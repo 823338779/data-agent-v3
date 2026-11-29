@@ -34,7 +34,8 @@ class MetricPlatformTransport {
     private static final String BEARER = "Bearer ", CODE = "code";
     private static final String CHANGED = "DEPLOYMENT_CHANGED", UNDEPLOYED = "UNDEPLOYED", FORBIDDEN = "FORBIDDEN";
     private static final String MISSING = "NOT_FOUND", INVALID = "INVALID_ARGUMENT", UNAVAILABLE = "UNAVAILABLE";
-    private static final Set<String> KNOWN_ERRORS = Set.of(CHANGED, UNDEPLOYED, FORBIDDEN, MISSING, INVALID, UNAVAILABLE);
+    private static final Set<String> KNOWN_ERRORS = Set.of(CHANGED, UNDEPLOYED, FORBIDDEN, MISSING, INVALID, UNAVAILABLE,
+            "SOURCE_UNAVAILABLE", "ARTIFACT_UNAVAILABLE", "RESOURCE_NOT_FOUND", "RESULT_TOO_LARGE", "INVALID_CURSOR");
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
     private static final int MAX_LOGIN_BYTES = 16 * 1024, MAX_MCP_BYTES = 2 * 1024 * 1024;
 
@@ -137,10 +138,22 @@ class MetricPlatformTransport {
                     case INVALID -> HttpStatus.BAD_REQUEST;
                     default -> HttpStatus.BAD_GATEWAY;
                 };
-                return new ResponseStatusException(status, "指标平台返回 " + code);
+                return new ToolFailure(status, code);
             }
         }
         return invalidResponse();
+    }
+
+    static final class ToolFailure extends ResponseStatusException {
+        /** 可公开的工具业务状态。 */
+        private final String code;
+
+        ToolFailure(HttpStatus status, String code) {
+            super(status, "指标平台返回 " + code);
+            this.code = code;
+        }
+
+        String code() { return code; }
     }
 
     static ResponseStatusException invalidResponse() {

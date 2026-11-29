@@ -85,13 +85,6 @@ public final class GitRepositoryFiles {
         return schema;
     }
 
-    public UUID verifiedBuild(UUID environmentId) {
-        // 历史资产和工具读取使用同一个 Git 校验入口。
-        GitSourceResolver.Source source = sources.resolve(environmentId);
-        open(source);
-        return source.activeBuildId();
-    }
-
     static int offset(JsonNode args) {
         int offset = args.path(OFFSET).asInt(0);
         if (args.has(OFFSET) && (!args.get(OFFSET).canConvertToInt() || offset < 0)) {

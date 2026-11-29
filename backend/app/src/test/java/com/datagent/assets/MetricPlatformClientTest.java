@@ -93,6 +93,20 @@ class MetricPlatformClientTest {
     }
 
     @Test
+    void resolvesOnlyTheBoundReadyEnvironment() {
+        UUID other = UUID.randomUUID();
+        output = Map.of(ITEMS, List.of(
+                Map.of(ENV_KEY, other, NAME, ENV_NAME, STATE, "READY", ACTIVE_BUILD, UUID.randomUUID()),
+                Map.of(ENV_KEY, ENV, NAME, ENV_NAME, STATE, "READY", ACTIVE_BUILD, BUILD)));
+        assertThat(client.activeBuild(ENV)).isEqualTo(BUILD);
+        assertThat(lastArguments().isEmpty()).isTrue();
+        output = Map.of(ITEMS, List.of(Map.of(ENV_KEY, ENV, STATE, UNDEPLOYED)));
+        assertThatThrownBy(() -> client.activeBuild(ENV)).isInstanceOf(IllegalStateException.class);
+        output = Map.of(ITEMS, List.of(Map.of(ENV_KEY, other, STATE, "READY", ACTIVE_BUILD, BUILD)));
+        assertThatThrownBy(() -> client.activeBuild(ENV)).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
     void rejectsWrongSourceAndTruncatedCommit() {
         output = source(UUID.randomUUID(), SHA);
         assertThatThrownBy(() -> client.source(ENV)).isInstanceOf(ResponseStatusException.class);

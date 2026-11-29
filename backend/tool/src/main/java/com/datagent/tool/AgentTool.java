@@ -12,6 +12,8 @@ public interface AgentTool {
     String OBJECT = "object";
     String STRING = "string";
     String INTEGER = "integer";
+    String ARRAY = "array";
+    String ITEMS = "items";
     String DESCRIPTION = "description";
     String PROPERTIES = "properties";
     String REQUIRED = "required";
@@ -72,7 +74,11 @@ public interface AgentTool {
 
     default Map<String, Object> schema() {
         LinkedHashMap<String, Object> fields = new LinkedHashMap<>();
-        parameters().forEach((key, desc) -> fields.put(key, Map.of(TYPE, parameterType(key), DESCRIPTION, desc)));
+        parameters().forEach((key, desc) -> {
+            String type = parameterType(key);
+            fields.put(key, ARRAY.equals(type) ? Map.of(TYPE, ARRAY, ITEMS, Map.of(TYPE, STRING), DESCRIPTION, desc)
+                    : Map.of(TYPE, type, DESCRIPTION, desc));
+        });
         return Map.of(TYPE, OBJECT, PROPERTIES, fields, REQUIRED, List.copyOf(requiredParameters()), ADDITIONAL, false);
     }
 }

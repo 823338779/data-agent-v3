@@ -13,6 +13,8 @@ import java.util.UUID;
 import com.datagent.tool.MemoryTool;
 import com.datagent.tool.AgentTool;
 import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.asset.PlatformAssetClient;
+import com.datagent.tool.asset.PlatformAssetTool;
 import com.datagent.tool.git.GitRepositoryFiles;
 import com.datagent.tool.git.GitRepositoryFiles.BuildVersion;
 import com.datagent.tool.git.ListDirectoryTool;
@@ -34,11 +36,11 @@ public class ToolExecution {
     private final ObjectMapper json;
     /** 外部读取前后使用短事务，记忆更新及其回执仍在同一事务内保存。 */
     private final TransactionTemplate transactions;
-    /** 核对资产证据所属的 Git 部署。 */
-    private final GitRepositoryFiles git;
+    /** 按指标平台的生效指针核对资产证据。 */
+    private final PlatformAssetClient platform;
 
     public UUID verifiedAssetBuild(UUID environmentId) {
-        return git.verifiedBuild(environmentId);
+        return platform.activeBuild(environmentId);
     }
 
     public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision, Runnable onStart) {
@@ -48,11 +50,13 @@ public class ToolExecution {
     public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
                           Runnable onStart, BuildVersion version) {
         AgentTool tool = tools.find(call.name());
-        if (tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
+        if (tool instanceof PlatformAssetTool || tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
             // 外部读取可安全重复；在取数前和提交回执前各自核对运行和已提交回执。
             ReadGuard guard = transactions.execute(tx -> check(runId, assistantSeq, call));
             if (guard.result() != null) return guard.result();
-            GitRepositoryFiles.Scope scope = new GitRepositoryFiles.Scope(guard.run().environmentId(), version);
+            AgentTool.Context scope = tool instanceof PlatformAssetTool
+                    ? new PlatformAssetTool.Scope(guard.run().sessionId(), guard.run().environmentId(), version)
+                    : new GitRepositoryFiles.Scope(guard.run().environmentId(), version);
             Message result = tools.prepare(call, scope, messages, onStart).get();
             return transactions.execute(tx -> {
                 Message existing = check(runId, assistantSeq, call).result();

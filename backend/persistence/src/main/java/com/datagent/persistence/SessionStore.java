@@ -49,7 +49,8 @@ public interface SessionStore {
     record RecentSession(String id, String title, Instant updatedAt) {}
 
     /** 工具执行锁中的运行归属和状态，environmentId 取自该运行所属会话。 */
-    record ToolRunGuard(String agentKey, UUID environmentId, boolean active, boolean pending) {}
+    record ToolRunGuard(/** 运行所属会话，用于绑定只读游标。 */ String sessionId,
+                        String agentKey, UUID environmentId, boolean active, boolean pending) {}
 
     /** 新一轮的模型材料和对应持久化边界。 */
     record ContextInput(int turn, Message user, Checkpoint checkpoint, List<RunView> history,

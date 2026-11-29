@@ -87,8 +87,7 @@ public class ToolRegistry {
             Set<String> fields = tool.parameters().keySet();
             if (args.isObject()) AgentTool.requireParameters(args.propertyNames(), tool.requiredParameters());
             if (!args.isObject() || !fields.containsAll(args.propertyNames())
-                    || args.propertyNames().stream().anyMatch(field -> AgentTool.INTEGER.equals(tool.parameterType(field))
-                            ? !args.get(field).isIntegralNumber() : !args.get(field).isString())) {
+                    || args.propertyNames().stream().anyMatch(field -> !validType(tool.parameterType(field), args.get(field)))) {
                 return () -> call.failed("工具参数与定义不符");
             }
             operation = tool.prepare(call, args);
@@ -104,6 +103,14 @@ public class ToolRegistry {
             onStart.run();
             return operation.get();
         };
+    }
+
+    private static boolean validType(String type, JsonNode value) {
+        if (AgentTool.INTEGER.equals(type)) return value.isIntegralNumber();
+        if (!AgentTool.ARRAY.equals(type)) return value.isString();
+        if (!value.isArray()) return false;
+        for (JsonNode item : value) if (!item.isString()) return false;
+        return true;
     }
 
 }

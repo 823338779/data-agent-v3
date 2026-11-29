@@ -173,15 +173,13 @@ class AssetConversationIntegrationTest extends PostgresTest {
     }
 
     @Test
-    void historicalEvidenceAlsoRechecksRemoteBranchBeforeTheFirstModelRequest() {
-        // 平台沿用旧构建标识却发布了不匹配的 SHA；缓存中的旧定义不能用来续答。
+    void historicalEvidenceRequiresAvailablePlatformDeploymentBeforeTheFirstModelRequest() {
+        // 平台无法确认部署时，缓存中的旧定义不能用来续答。
         UUID environment = publish(BRANCH_A, retailSha);
         String session = sessions.createSession(agent.key(), environment);
         answerFromFiles();
         runner.execute(sessions.beginRun(session, QUESTION), event -> {});
-        UUID build = platform.source(environment).activeBuildId();
-        when(platform.source(environment)).thenReturn(new Source(
-                work.resolve(REMOTE).toString(), BRANCH_A, wholesaleSha, build));
+        when(platform.activeBuild(environment)).thenThrow(new IllegalStateException("无法核实环境的生效构建"));
         clearInvocations(model);
         runner.execute(sessions.beginRun(session, QUESTION), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.FAILED);
@@ -199,6 +197,7 @@ class AssetConversationIntegrationTest extends PostgresTest {
         UUID build = UUID.randomUUID();
         when(platform.source(environment)).thenReturn(new Source(
                 work.resolve(REMOTE).toString(), branch, sha, build));
+        when(platform.activeBuild(environment)).thenReturn(build);
         return build;
     }
 

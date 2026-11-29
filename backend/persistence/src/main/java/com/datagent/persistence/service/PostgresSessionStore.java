@@ -214,7 +214,7 @@ public class PostgresSessionStore implements SessionStore {
         SessionEntity session = requireSession(run.getSessionId());
         boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
                 .isNull(SteerEntity::getMessageSeq).exists();
-        return new ToolRunGuard(session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()), pending);
+        return new ToolRunGuard(run.getSessionId(), session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()), pending);
     }
 
     /** 从助手的真实调用序号定位回执；不得将另一次模型请求的同名 ID 当成重放。 */

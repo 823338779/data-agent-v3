@@ -45,6 +45,24 @@ class ToolRegistryTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Test void validatesStringArrayArguments() {
+        AgentTool list = new AgentTool() {
+            public String name() { return PROBE; }
+            public String description() { return PROBE; }
+            public Map<String, String> parameters() { return Map.of("metrics", PROBE); }
+            public String parameterType(String name) { return "array"; }
+            public Supplier<Message> prepare(Call call, JsonNode arguments) {
+                return () -> Message.result(call.request(), PROBE, true);
+            }
+        };
+        ToolRegistry registry = new ToolRegistry(List.of(list), new JsonMapper());
+        assertThat(registry.invoke(new ToolCall(PROBE, PROBE, "{\"metrics\":[\"sales\"]}"), () -> {}).success()).isTrue();
+        for (String args : List.of("{\"metrics\":[\"sales\",123]}", "{\"metrics\":null}", "{\"metrics\":\"sales\"}",
+                "{\"metrics\":[\"sales\"],\"environmentId\":\"override\"}")) {
+            assertThat(registry.invoke(new ToolCall(PROBE, PROBE, args), () -> {}).success()).isFalse();
+        }
+    }
+
     @Test void discoversAndDispatchesNewImplementationsThroughAgentToolAlone() {
         // 注册表只接收一次实现列表；每次执行都将自己的上下文和消息交给同一工具。
         AgentTool.Context context = new AgentTool.Context() {};

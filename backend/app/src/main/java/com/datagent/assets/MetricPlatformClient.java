@@ -2,6 +2,7 @@ package com.datagent.assets;
 
 import static com.datagent.assets.MetricPlatformTransport.invalidResponse;
 
+import com.datagent.tool.asset.PlatformAssetClient;
 import com.datagent.tool.git.GitSourceResolver.Source;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,14 +11,16 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
 /** 按平台 MCP 契约读取租户可见环境及生效部署来源。 */
 @Component
 @RequiredArgsConstructor
-public class MetricPlatformClient {
+public class MetricPlatformClient implements PlatformAssetClient {
     private static final String ENVIRONMENTS = "list_query_environments", SOURCE = "get_query_environment_source";
     private static final String ITEMS = "items", NAME = "name", ENV_ID = "environmentId";
+    private static final String STATE = "state", READY = "READY", UNDEPLOYED = "UNDEPLOYED", UNAVAILABLE = "UNAVAILABLE";
     private static final String REPO = "repository", BRANCH = "branchName", SHA = "activeCommitSha", ACTIVE = "activeBuildId";
     private static final Pattern FULL_SHA = Pattern.compile("[a-f0-9]{40}(?:[a-f0-9]{24})?");
 
@@ -44,6 +47,31 @@ public class MetricPlatformClient {
         String commit = text(source, SHA);
         if (!environmentId.equals(uuid(source, ENV_ID)) || !FULL_SHA.matcher(commit).matches()) throw invalidResponse();
         return new Source(text(source, REPO), text(source, BRANCH), commit, uuid(source, ACTIVE));
+    }
+
+    @Override public UUID activeBuild(UUID environmentId) {
+        // 同轮复核只读取平台部署事实，Git 工具执行时单独校验远端。
+        UUID build = null;
+        for (JsonNode item : items(call(ENVIRONMENTS, Map.of()))) {
+            if (!environmentId.equals(uuid(item, ENV_ID))) continue;
+            String state = text(item, STATE);
+            if (UNDEPLOYED.equals(state)) throw new Failure(UNDEPLOYED, "环境尚未部署");
+            if (!READY.equals(state) || build != null) throw new Failure(UNAVAILABLE, "无法核实环境的生效构建");
+            build = uuid(item, ACTIVE);
+        }
+        if (build == null) throw new Failure(UNAVAILABLE, "无法核实环境的生效构建");
+        return build;
+    }
+
+    @Override public JsonNode call(String tool, Map<String, Object> args) {
+        // 工具只接收白名单错误码和平台传输层已清理的说明。
+        try {
+            return platform.call(tool, args);
+        } catch (MetricPlatformTransport.ToolFailure error) {
+            throw new Failure(error.code(), error.getReason());
+        } catch (ResponseStatusException error) {
+            throw new Failure(UNAVAILABLE, error.getReason());
+        }
     }
 
     private static JsonNode items(JsonNode parent) {

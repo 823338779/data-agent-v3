@@ -53,7 +53,8 @@ class AgentRunnerTest extends PostgresTest {
     void springToolsUseOnlyTheCallingRunsContext(@Autowired List<AgentTool> beans) {
         // 验证真实容器发现的全部模型工具，注册表在两个运行中共享同一批 Bean。
         assertThat(beans).extracting(AgentTool::name).containsExactlyInAnyOrder(CurrentTimeTool.NAME,
-                ConvertTimezoneTool.NAME, MemoryTool.NAME, LoadSkillTool.NAME, LIST_DIRECTORY, READ_FILE);
+                ConvertTimezoneTool.NAME, MemoryTool.NAME, LoadSkillTool.NAME, LIST_DIRECTORY, READ_FILE,
+                "search_assets", "search_metrics", "get_metric_definition", "list_metric_dimensions", "read_resource_source");
         assertThat(beans).allMatch(AgentTool::includeResultInHistory);
         String firstOwner = UUID.randomUUID().toString();
         String secondOwner = UUID.randomUUID().toString();
@@ -316,7 +317,7 @@ class AgentRunnerTest extends PostgresTest {
             String run = store.beginRun(session, i == 1 ? "只统计已支付订单" : "q".repeat(360));
             store.finish(run, Message.assistant("a".repeat(360), List.of()));
         }
-        ConversationContextService smallWindow = new ConversationContextService(json, tools, 7000, 512, 256);
+        ConversationContextService smallWindow = smallWindowWithPlatformTools(7000);
         ModelClient model = (ModelClient) (request, delta) -> {
             if (request.tools().isEmpty()) {
                 assertThat(request.maxOutputTokens()).isEqualTo(256);
@@ -342,7 +343,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void longToolChainCompactsInRunWithoutPersistingSyntheticMessages() {
         String session = store.createSession(agent.key(), ENVIRONMENT_ID);
-        ConversationContextService smallWindow = new ConversationContextService(json, tools, 6200, 512, 256);
+        ConversationContextService smallWindow = smallWindowWithPlatformTools(6200);
         // 用空白构造较大的真实协议参数，当前工具仍只执行一次同样的只读动作。
         AtomicInteger callNo = new AtomicInteger();
         AtomicInteger summaryNo = new AtomicInteger();
@@ -388,6 +389,14 @@ class AgentRunnerTest extends PostgresTest {
                 .contains("large-1", "large-2");
         assertThat(store.snapshot(session).runs().getLast().messages()).extracting(Message::content)
                 .noneMatch(text -> text.contains("本轮已完成工作"));
+    }
+
+    private ConversationContextService smallWindowWithPlatformTools(int window) {
+        // 补偿新增接口固定字节，保留测试原来留给聊天与工具回执的空间。
+        List<Map<String, Object>> platform = tools.definitions().stream()
+                .filter(definition -> tools.find((String) definition.get("name")) instanceof com.datagent.tool.asset.PlatformAssetTool)
+                .toList();
+        return new ConversationContextService(json, tools, window + json.writeValueAsBytes(platform).length - 1, 512, 256);
     }
 
     @Test void recentQuestionUsesInlineHistoryWithoutOfferingCoordinateLookup() {
