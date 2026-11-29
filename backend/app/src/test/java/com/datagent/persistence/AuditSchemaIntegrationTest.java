@@ -1,6 +1,7 @@
 package com.datagent.persistence;
 
 import com.datagent.session.PostgresTest;
+import com.datagent.exception.SessionException;
 import com.datagent.persistence.entity.MemoryEntity;
 import com.datagent.persistence.mapper.MemoryMapper;
 import java.io.IOException;
@@ -15,6 +16,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @Transactional
@@ -59,6 +61,7 @@ class AuditSchemaIntegrationTest extends PostgresTest {
     private static final String TOUCH = "UPDATE agent_session SET agent_key = 'updated' WHERE id = 'old'";
     private static final String RESTORE = "UPDATE agent_session SET is_deleted = false WHERE id = 'old'";
     private static final String KEY = "mapper-audit";
+    private static final String OLD_ID = "old";
     private static final String CONTENT = "记忆正文";
     private static final String USAGE_UPDATED = """
             SELECT business_calls = 1 AND update_at > create_at AND tenent_id = 1
@@ -75,7 +78,7 @@ class AuditSchemaIntegrationTest extends PostgresTest {
     @Test
     void directUsageWritesUpdateAuditTime(@Autowired SessionStore sessions) {
         // 统计没有实体，验证真实累计调用也能更新审计时间。
-        String session = sessions.createSession(KEY);
+        String session = sessions.createSession(KEY, ENVIRONMENT_ID);
         String run = sessions.beginRun(session, CONTENT);
         sessions.countModelCall(run, false);
         assertThat(jdbc.queryForObject(USAGE_UPDATED, Boolean.class, run)).isTrue();
@@ -132,6 +135,21 @@ class AuditSchemaIntegrationTest extends PostgresTest {
         assertThat(jdbc.queryForList(AUDIT_COLUMNS, Integer.class)).isNotEmpty().containsOnly(5);
         jdbc.update(INSERT_MEMORY);
         assertThat(jdbc.queryForObject(NEW_AUDIT, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void upgradedSessionRemainsReadableAndCannotStartNewRun(@Autowired SessionStore sessions) throws IOException {
+        // 从没有环境列的真实旧表执行迁移，保留原会话且不能给它添加新轮次。
+        jdbc.execute(CREATE_SCHEMA);
+        jdbc.execute(USE_SCHEMA);
+        jdbc.execute(OLD_SESSION);
+        jdbc.update(INSERT_OLD);
+        jdbc.execute(new ClassPathResource(SCRIPT).getContentAsString(StandardCharsets.UTF_8));
+        assertThat(sessions.snapshot(OLD_ID).environmentId()).isNull();
+        assertThatThrownBy(() -> sessions.beginRun(OLD_ID, CONTENT))
+                .isInstanceOfSatisfying(SessionException.class,
+                        error -> assertThat(error.reason()).isEqualTo(SessionException.Reason.UNBOUND_ENVIRONMENT));
+        assertThat(sessions.snapshot(OLD_ID).runs()).isEmpty();
     }
 
     @Test

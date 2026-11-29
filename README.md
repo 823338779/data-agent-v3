@@ -7,11 +7,11 @@
 | `backend/` 下的子模块 | 职责与调用入口 | 直接依赖的 产品模块 |
 | --- | --- | --- |
 | `model/` | 定义模型消息、`ModelClient` 和会话异常 `SessionException`，负责 Responses API 请求编码与流式响应解析。 | 无 |
-| `tool/` | 定义 `AgentTool`，由 `ToolRegistry` 发布并分派时间查询、时区换算、记忆读写和技能加载工具。 | `model`、`persistence`、`memory` |
+| `tool/` | 定义 `AgentTool`，由 `ToolRegistry` 发布并分派时间查询、时区换算、记忆读写、技能加载及 Git 目录和文件读取工具。 | `model`、`persistence`、`memory` |
 | `memory/` | 组装长期记忆快照及模型提示词，读取内置技能目录和正文。 | `persistence` |
 | `agent-runtime/` | 通过 `AgentRunner` 驱动一次运行，协调上下文压缩、模型请求和工具调用。 | `model`、`tool`、`memory`、`persistence` |
 | `persistence/` | 定义并实现 `SessionStore` 和 `MemoryRepository`，集中维护实体、Mapper、持久化服务、建表脚本和启动恢复。 | `model` |
-| `app/` | 装配 Spring Boot 应用及持久化实现，通过 HTTP 和 SSE 暴露会话与运行入口。 | `agent-runtime`、`model`、`persistence` |
+| `app/` | 装配 Spring Boot 应用及持久化实现，通过 HTTP 和 SSE 暴露会话与运行入口，并为 Git 工具提供环境部署来源。 | `agent-runtime`、`tool`、`model`、`persistence` |
 
 各模块的单元测试随实现存放；需要完整 Spring 应用和数据库的集成测试在 `backend/app/` 运行。可在 data-agent 目录运行 `mvn -pl backend/memory -am test`，只构建长期记忆及其依赖并执行对应的单元测试。
 
@@ -19,7 +19,7 @@
 
 Java 生产代码和测试代码中的局部变量都要显式声明类型，增强 `for` 循环和 `try` 资源声明也遵循此约定，禁止使用 `var`。
 
-所有工具都实现 `AgentTool`。每个工具都是 Spring Bean，`ToolRegistry` 按 Spring 注入顺序保存工具列表。注册表统一校验参数并返回待执行操作。运行时校验运行状态、按助手消息位置去重，并在同一事务内执行操作和保存回执。记忆工具接收已绑定 Agent 的读写入口，在待执行操作内按 `action` 分派读写。
+所有工具都实现 `AgentTool`。每个工具都是 Spring Bean，`ToolRegistry` 按 Spring 注入顺序保存工具列表。注册表统一校验参数并返回待执行操作。运行时校验运行状态并按助手消息位置去重。本地工具在同一事务内执行并保存回执；平台和 Git 读取在事务外执行，写入回执前再次校验运行。记忆工具接收已绑定 Agent 的读写入口，在待执行操作内按 `action` 分派读写。
 
 持久化模块在 `com.datagent.persistence` 下按职责分包：`entity` 存放数据库实体，`mapper` 存放 MyBatis Mapper，`service` 存放持久化服务，`mapping` 存放 MapStruct 转换器。检查点和运行视图的映射在编译期生成。后端使用 MyBatis-Plus 3.5.16，长期记忆通过 Mapper 执行带版本条件的更新。在持久化模块内定义 MyBatis Mapper 接口，使用 `@Mapper` 和 `BaseMapper<T>` 获得基本增删改查能力。条件查询优先使用 Lambda Wrapper 引用实体属性。实体按需使用 Lombok 的 `@Getter`、`@Setter`，构造器注入可使用 `@RequiredArgsConstructor`。
 
@@ -49,7 +49,26 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），发送“UTC 现在几点”，再问“把刚才的时间换算成东京时间”。回复会逐步显示，展开工具条目可查看实际参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
+打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），选择指标平台环境并创建对话，然后发送“这个环境有哪些指标？”。回复会逐步显示，展开工具条目可查看参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
+
+### 环境绑定与 dbt 资产
+
+启动后端前配置以下参数。后端通过指标平台的 `list_query_environments` 获取可选环境，通过 `get_query_environment_source` 解析会话环境的生效部署。
+
+| 后端配置 | 用途 |
+| --- | --- |
+| `AGENT_PLATFORM_URL` | 指标平台根地址，默认 `http://127.0.0.1:8090`。跨主机部署使用 HTTPS。 |
+| `AGENT_PLATFORM_USERNAME`、`AGENT_PLATFORM_PASSWORD` | 平台只读账号的登录名和密码，由后端运行环境注入。 |
+| `AGENT_ASSETS_GIT_REPOSITORY` | 可选。默认从会话环境取得 HTTP、HTTPS 或 SSH 仓库地址。配置此项时仅接受与配置完全一致的来源，也可指定受信任的本地仓库。后端系统账号须能通过 Git 非交互地只读访问对应仓库。 |
+| `AGENT_ASSETS_GIT_CACHE` | 后端可写的 Git 对象缓存目录，默认位于系统临时目录的 `data-agent-dbt` 子目录。 |
+
+新会话创建时只保存环境 ID。界面按该 ID 从平台环境列表取得当前名称，取不到名称时展示 ID。切换环境需要新建会话。升级前缺少绑定信息的会话保留历史，只供查看。API 客户端通过 `GET /api/environments` 读取可选项，再以 `{"environmentId":"<选中的 UUID>"}` 调用 `POST /api/sessions`。
+
+回答资产问题时，模型可以调用两个只读工具。先用 `list_directory({})` 查看根目录，再用返回的相对路径浏览子目录，或用 `read_file({"path":"dbt_project.yml"})` 读取文件原文。目录和文件都支持分页，将回执中的 `nextOffset` 作为下一次调用的 `offset` 即可续读。模型自行查找项目配置、说明、YAML 和 SQL，依据实际定义解释指标和维度，并引用相关文件。目录中也可能有草稿、停用模型或示例文件；文件存在本身不能证明对应资产已启用。
+
+仓库地址、分支、提交号由后端从会话环境解析并核验，只读凭据由后端持有。工具的路径从仓库根目录算起。其可读范围是该部署提交中的仓库文件，适合存放可交给当前会话模型阅读的定义和文档。
+
+同一会话可以跟随其环境的新部署。历史回答继续供用户查看，模型使用其中的资产信息前会重新核对版本。重新部署后，模型保留原问题，并按新版本重新核实口径。未部署、分支与部署不一致或无法验证时，本轮资产读取会报告原因。工具只读取文件，支持解释静态口径；业务数值需通过独立的查询能力取得。
 
 回答开始后，只要本轮仍可补充，输入框就显示「补充本轮」。正在生成的文字和已执行的工具不会撤回；补充在下次业务模型调用前纳入同一轮，即使上一段回答已经结束，也不另开会话或 Run。「等待纳入」表示服务端已收件但尚未写入对话；若本轮中断，未纳入的原文显示为「未使用」，可手动复制重发。每 Run 最多 30 次业务模型请求，开始最后一次请求的取件时关闭补充入口。单条补充最多 2 KiB UTF-8，每 Run 最多 8 条且累计最多 8 KiB。
 

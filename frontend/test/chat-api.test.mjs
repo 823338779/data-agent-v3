@@ -3,6 +3,34 @@ import assert from 'node:assert/strict'
 import { readEvents } from '../src/chat-api.ts'
 import * as chat from '../src/chat-api.ts'
 
+test('新建会话读取环境目录并在创建请求中绑定所选环境', async context => {
+  const selected = 'e85e0ab9-47fc-4511-866f-08bf44f65fc4'
+  const options = [{environmentId: selected, name: '华东销售'}]
+  const requests = []
+  const signal = new AbortController().signal
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.signal, signal)
+    requests.push([url, init.method ?? 'GET', init.body && JSON.parse(init.body)])
+    return Response.json(url === '/api/environments' ? options : {sessionId: 's'})
+  })
+  assert.deepEqual(await chat.listEnvironments(signal), options)
+  assert.equal(await chat.createSession(selected, signal), 's')
+  assert.deepEqual(requests, [
+    ['/api/environments', 'GET', undefined],
+    ['/api/sessions', 'POST', {environmentId: selected}],
+  ])
+})
+
+test('未选择环境时不能提交会话创建请求', async context => {
+  let posts = 0
+  context.mock.method(globalThis, 'fetch', async () => {
+    posts++
+    return Response.json({sessionId: 's'})
+  })
+  await assert.rejects(chat.createSession(''), /环境/)
+  assert.equal(posts, 0)
+})
+
 test('在中文 UTF-8 字符和 CRLF 帧边界中间切分仍可解码', async () => {
   const raw = 'event:text.delta\r\ndata:{"seq":1,"text":"时间"}\r\n\r\nevent:run.completed\ndata:{"seq":2,"text":"完成"}\n\n'
   const bytes = new TextEncoder().encode(raw)

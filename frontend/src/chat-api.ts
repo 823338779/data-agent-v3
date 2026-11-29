@@ -1,4 +1,6 @@
 const SESSIONS = '/api/sessions'
+const ENVIRONMENTS = '/api/environments'
+const POST = 'POST', JSON_HEADERS = { 'Content-Type': 'application/json' }
 const EVENT_PREFIX = 'event:'
 const DATA_PREFIX = 'data:'
 const POLL_MS = 500
@@ -20,7 +22,17 @@ export type Run = {
   canSteer?: boolean; steerCloseReason?: string | null; steers?: SteerReceipt[]
   eventSeq?: number
 }
-export type Snapshot = { sessionId: string; activeRunId: string | null; runs: Run[] }
+export type Environment = {
+  /** 工作区目录中用于创建会话的环境标识。 */
+  environmentId: string
+  /** 供用户选择和辨认环境的名称。 */
+  name: string
+}
+export type Snapshot = {
+  sessionId: string; activeRunId: string | null; runs: Run[]
+  /** 会话创建时绑定的环境，未绑定的历史会话为 null。 */
+  environmentId: string | null
+}
 /** 最近会话的标识、首条提问摘要和服务端最近活动时间。 */
 export type RecentSession = { id: string; title: string; updatedAt: string }
 export type RunEvent = {
@@ -83,8 +95,17 @@ export async function recentSessions(signal?: AbortSignal): Promise<RecentSessio
   return (await checked(await fetch(SESSIONS, { signal }))).json()
 }
 
-export async function createSession(): Promise<string> {
-  const response = await checked(await fetch(SESSIONS, { method: 'POST' }))
+/** 读取环境目录，供新会话选择以及按 ID 展示当前环境名称。 */
+export async function listEnvironments(signal?: AbortSignal): Promise<Environment[]> {
+  return (await checked(await fetch(ENVIRONMENTS, { signal }))).json()
+}
+
+/** 用户明确选定环境后，只在创建请求中传递绑定。 */
+export async function createSession(environmentId: string, signal?: AbortSignal): Promise<string> {
+  if (!environmentId.trim()) throw new Error('请选择环境。')
+  const response = await fetch(SESSIONS, { method: POST, headers: JSON_HEADERS, body: JSON.stringify({ environmentId }), signal })
+  if (response.status === 404 || response.status === 400) throw new Error('所选环境不可用，请刷新环境列表。')
+  await checked(response)
   return (await response.json()).sessionId
 }
 

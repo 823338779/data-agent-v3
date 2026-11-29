@@ -8,6 +8,7 @@ import com.datagent.memory.MemoryRequestAssembly;
 import com.datagent.persistence.SessionStore;
 import com.datagent.tool.execution.ToolExecution;
 import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.git.GitRepositoryFiles.BuildVersion;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.*;
 import org.springframework.stereotype.Service;
@@ -44,10 +45,11 @@ public class AgentRunner {
         turn.send(RunEvent.STARTED, null, null, null, null, true, null);
         try {
             // 每次请求都重新校验容量；数据库中的原始聊天不受压缩影响。
-            SessionStore.ContextInput initial = sessions.context(runId);
-            ConversationContext context = contexts.start(initial);
+            BuildVersion assetVersion = new BuildVersion();
+            SessionStore.ContextInput initial = verifiedHistory(runId, assetVersion);
+            ConversationContext context = contexts.start(initial, assetVersion.buildId());
             // 摘要只有实际请求模型时才计数，预算预检和轻量预览均不计入。
-            ModelClient summaryModel = (input, onText) -> complete(runId, true, input, onText);
+            ModelClient summaryModel = (input, onText) -> complete(runId, true, input, onText, initial.environmentId(), assetVersion);
             String owner = sessions.memoryOwner(runId);
             List<Map<String, Object>> toolDefinitions = tools.definitions();
             int retries = 0;
@@ -79,7 +81,7 @@ public class AgentRunner {
                         instructions + INSTRUCTION_SEPARATOR + memory.instructions(), toolDefinitions);
                 ModelClient.ModelReply reply;
                 try {
-                    reply = complete(runId, false, input, turn::delta);
+                    reply = complete(runId, false, input, turn::delta, initial.environmentId(), assetVersion);
                     if (reply.calls().isEmpty() && reply.text().isBlank()) {
                         throw new ModelClient.EmptyResponse("模型未返回回答");
                     }
@@ -110,8 +112,12 @@ public class AgentRunner {
                 Message assistant = Message.assistant(reply.text(), reply.calls());
                 if (reply.calls().isEmpty()) {
                     ConversationContext.Checkpoint checkpoint = context.checkpoint();
-                    SessionStore.ReplyCommit saved = sessions.commitTextReply(runId, assistant, checkpoint == null ? null
-                            : new SessionStore.Checkpoint(checkpoint.throughTurn(), checkpoint.summary()));
+                    // 仅新生成的跨轮摘要随本轮来源绑定；纯聊天检查点复用原有来源。
+                    SessionStore.Checkpoint savedCheckpoint = initial.checkpoint();
+                    if (checkpoint != null && (savedCheckpoint == null || checkpoint.throughTurn() != savedCheckpoint.throughTurn())) {
+                        savedCheckpoint = new SessionStore.Checkpoint(checkpoint.throughTurn(), checkpoint.summary(), assetVersion.buildId());
+                    }
+                    SessionStore.ReplyCommit saved = sessions.commitTextReply(runId, assistant, savedCheckpoint, assetVersion.buildId());
                     turn.messageSeq = saved.messageSeq();
                     turn.partial.setLength(0);
                     if (saved.terminal()) {
@@ -137,7 +143,7 @@ public class AgentRunner {
                 turn.partial.setLength(0);
                 for (Message.ToolCall call : reply.calls()) {
                     Message result = toolExecution.invoke(runId, turn.messageSeq, call, input.messages(), memory.revision(),
-                            () -> turn.send(RunEvent.TOOL_STARTED, null, call, null));
+                            () -> turn.send(RunEvent.TOOL_STARTED, null, call, null), assetVersion);
                     batch.add(result);
                     // 失败回执之后，旧摘要和调用前的文字都不能证明这次操作成功。
                     if (Boolean.TRUE.equals(result.success())) {
@@ -171,8 +177,21 @@ public class AgentRunner {
         }
     }
 
+    private SessionStore.ContextInput verifiedHistory(String runId, BuildVersion version) {
+        SessionStore.ContextInput input = sessions.context(runId);
+        UUID summaryBuild = input.checkpoint() == null ? null : input.checkpoint().assetBuildId();
+        if (input.assetBuilds().isEmpty() && summaryBuild == null) return input;
+        // 混合检查点无法拆分旧事实。回读其覆盖的原文，逐轮保留用户意图及普通聊天。
+        UUID live = toolExecution.verifiedAssetBuild(input.environmentId());
+        if (summaryBuild != null && !summaryBuild.equals(live)) input = sessions.context(runId, false);
+        if (live.equals(summaryBuild) || input.assetBuilds().containsValue(live)) version.verify(live);
+        return input;
+    }
+
     private ModelClient.ModelReply complete(String runId, boolean summary, ModelClient.ModelRequest input,
-                                            Consumer<String> onText) {
+                                            Consumer<String> onText, UUID environmentId, BuildVersion version) {
+        // 工具回执、复用历史和摘要在进入任一模型请求前均须与当前生效部署一致。
+        if (version.buildId() != null) version.verify(toolExecution.verifiedAssetBuild(environmentId));
         // 开始请求与用量回报分开落库，中断时保留次数和未知用量。
         sessions.countModelCall(runId, summary);
         return model.complete(input.withUsageListener((in, out) -> sessions.addTokens(runId, in, out)), onText);

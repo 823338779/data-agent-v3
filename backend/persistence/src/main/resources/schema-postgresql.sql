@@ -8,6 +8,26 @@ COMMENT ON COLUMN agent_session.id IS '会话标识';
 COMMENT ON COLUMN agent_session.agent_key IS '会话绑定的 Agent';
 COMMENT ON COLUMN agent_session.active_run_id IS '当前占用会话的运行';
 
+-- 旧会话没有可靠的环境来源，保留空绑定供历史读取。
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS environment_id uuid;
+COMMENT ON COLUMN agent_session.environment_id IS '创建时选定的指标平台环境标识；旧会话为空';
+
+-- 对所有写入入口强制新会话携带环境，并禁止修改已有会话的绑定。
+CREATE OR REPLACE FUNCTION agent_guard_session_environment() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW.environment_id IS NULL THEN
+            RAISE EXCEPTION '新会话需要有效的指标平台环境' USING ERRCODE = '23514';
+        END IF;
+    ELSIF NEW.environment_id IS DISTINCT FROM OLD.environment_id THEN
+        RAISE EXCEPTION '会话环境绑定不可修改' USING ERRCODE = '23514';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE TRIGGER agent_session_environment BEFORE INSERT OR UPDATE OF environment_id
+    ON agent_session FOR EACH ROW EXECUTE FUNCTION agent_guard_session_environment();
+
 -- 运行标识及关联数据。
 CREATE TABLE IF NOT EXISTS agent_run (
     id varchar(36) PRIMARY KEY,
@@ -52,6 +72,14 @@ COMMENT ON COLUMN agent_context_checkpoint.session_id IS '所属会话';
 COMMENT ON COLUMN agent_context_checkpoint.through_turn IS '摘要覆盖的最后一个成功轮次';
 COMMENT ON COLUMN agent_context_checkpoint.summary IS '仅供模型参考的会话摘要';
 COMMENT ON COLUMN agent_context_checkpoint.format_version IS '摘要格式版本';
+
+-- 标记模型已经见过的资产部署版本，覆盖后续依赖该历史的成功轮次及压缩摘要。
+ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS asset_build_id uuid;
+ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS asset_context_format integer;
+COMMENT ON COLUMN agent_run.asset_context_format IS '模型所见资产材料的格式版本；已有构建标识但缺少版本的旧回答可能包含 Git 来源';
+ALTER TABLE agent_context_checkpoint ADD COLUMN IF NOT EXISTS asset_build_id uuid;
+COMMENT ON COLUMN agent_run.asset_build_id IS '本轮回答使用的指标平台构建标识，包括从历史继承的资产证据';
+COMMENT ON COLUMN agent_context_checkpoint.asset_build_id IS '摘要可能含有的资产证据对应的构建标识，无资产来源时为空';
 
 ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS steer_close_reason text;
 COMMENT ON COLUMN agent_run.steer_close_reason IS '运行中关闭补充入口的原因；终态由 status 派生';

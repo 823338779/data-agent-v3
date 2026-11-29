@@ -28,7 +28,8 @@ import tools.jackson.databind.ObjectMapper;
 public class PostgresSessionStore implements SessionStore {
     private static final String LOCK_RUN = "FOR UPDATE";
     private static final int MAX_STEER_BYTES = 2048, MAX_STEERS = 8, MAX_RUN_STEER_BYTES = 8192;
-    private static final int CHECKPOINT_FORMAT = 1;
+    // 第二版资产上下文只含仓库相对路径与文件原文；第一版摘要可能混有 Git 来源。
+    private static final int CHECKPOINT_FORMAT = 2;
     /** 会话与活动运行指针。 */
     private final SessionPersistence sessions;
     /** 会话中的独立运行记录。 */
@@ -52,10 +53,12 @@ public class PostgresSessionStore implements SessionStore {
     }
 
     @Override
-    public String createSession(String agentKey) {
+    public String createSession(String agentKey, UUID environmentId) {
+        // 将平台校验过的环境标识写入，会话后续只读此绑定。
         SessionEntity session = new SessionEntity();
         session.setId(UUID.randomUUID().toString());
         session.setAgentKey(agentKey);
+        session.setEnvironmentId(environmentId);
         sessions.save(session);
         return session.getId();
     }
@@ -66,9 +69,13 @@ public class PostgresSessionStore implements SessionStore {
         // 条件更新在数据库内占用会话行，竞争失败时不会写入轮次或消息。
         String id = UUID.randomUUID().toString();
         boolean acquired = sessions.lambdaUpdate().eq(SessionEntity::getId, sessionId)
+                .isNotNull(SessionEntity::getEnvironmentId)
                 .isNull(SessionEntity::getActiveRunId).set(SessionEntity::getActiveRunId, id).update();
         if (!acquired) {
-            requireSession(sessionId);
+            // 迁移前的会话仅能读取历史，单独提示用户新建并选择环境。
+            if (requireSession(sessionId).getEnvironmentId() == null) {
+                throw new SessionException(SessionException.Reason.UNBOUND_ENVIRONMENT, "此历史会话未绑定环境，请新建会话");
+            }
             throw new SessionException(SessionException.Reason.ACTIVE_RUN, "该会话已有运行中的请求");
         }
         RunEntity run = new RunEntity();
@@ -165,12 +172,18 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint) {
+        return commitTextReply(runId, reply, checkpoint, null);
+    }
+
+    @Transactional
+    @Override
+    public ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId) {
         // 回答、是否续接与最终完成在同一事务内决定，禁止已收件无人消费。
         requireRunningRun(runId);
         int seq = append(runId, reply);
         boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
                 .isNull(SteerEntity::getMessageSeq).exists();
-        if (!pending) complete(runId, checkpoint);
+        if (!pending) complete(runId, checkpoint, assetBuildId);
         return new ReplyCommit(seq, !pending);
     }
 
@@ -197,10 +210,11 @@ public class PostgresSessionStore implements SessionStore {
     public ToolRunGuard lockToolRun(String runId) {
         RunEntity run = lockRun(runId);
         if (run == null) throw new IllegalStateException("运行不存在");
-        String owner = requireSession(run.getSessionId()).getAgentKey();
+        // 工具上下文从已锁运行的持久化会话推导环境。
+        SessionEntity session = requireSession(run.getSessionId());
         boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
                 .isNull(SteerEntity::getMessageSeq).exists();
-        return new ToolRunGuard(owner, RUNNING.equals(run.getStatus()), pending);
+        return new ToolRunGuard(session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()), pending);
     }
 
     /** 从助手的真实调用序号定位回执；不得将另一次模型请求的同名 ID 当成重放。 */
@@ -236,18 +250,37 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     @Override
     public ContextInput context(String id) {
+        return context(id, true);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Override
+    public ContextInput context(String id, boolean useCheckpoint) {
         // 从同一数据库快照读取检查点和成功轮次，不再按固定轮数丢历史。
         RunEntity current = runs.getById(id);
-        ContextCheckpointEntity saved = checkpoints.getById(current.getSessionId());
-        SessionStore.Checkpoint checkpoint = saved != null && saved.getFormatVersion() == CHECKPOINT_FORMAT
+        ContextCheckpointEntity saved = useCheckpoint ? checkpoints.getById(current.getSessionId()) : null;
+        SessionStore.Checkpoint checkpoint = saved != null && (saved.getFormatVersion() == CHECKPOINT_FORMAT
+                || saved.getFormatVersion() == 1 && saved.getAssetBuildId() == null)
                 ? mapping.toCheckpoint(saved) : null;
         List<RunEntity> previous = runs.lambdaQuery().eq(RunEntity::getSessionId, current.getSessionId())
                 .gt(RunEntity::getTurnNo, checkpoint == null ? 0 : checkpoint.throughTurn())
                 .lt(RunEntity::getTurnNo, current.getTurnNo()).eq(RunEntity::getStatus, SUCCEEDED)
                 .orderByAsc(RunEntity::getTurnNo).list();
         Map<String, List<Message>> grouped = readMessages(previous);
+        // 旧工具的回执和衍生回答包含分支、提交号；只向模型回放原用户问题。页面快照继续显示原文。
+        Map<Integer, UUID> assetBuilds = new HashMap<>();
+        for (RunEntity run : previous) {
+            if (run.getAssetBuildId() == null) continue;
+            if (Objects.equals(run.getAssetContextFormat(), CHECKPOINT_FORMAT)) {
+                assetBuilds.put(run.getTurnNo(), run.getAssetBuildId());
+            } else {
+                grouped.computeIfPresent(run.getId(), (key, rows) -> rows.stream()
+                        .filter(message -> Message.USER.equals(message.role())).toList());
+            }
+        }
         List<SessionStore.RunView> history = previous.stream().map(run -> view(run, grouped, List.of())).toList();
-        return new ContextInput(current.getTurnNo(), messageAt(id, 0), checkpoint, history);
+        return new ContextInput(current.getTurnNo(), messageAt(id, 0), checkpoint, history,
+                requireSession(current.getSessionId()).getEnvironmentId(), assetBuilds);
     }
 
     private Message messageAt(String runId, int seq) {
@@ -271,11 +304,11 @@ public class PostgresSessionStore implements SessionStore {
             throw new IllegalStateException("不能结束尚有补充待处理的运行");
         }
         append(id, answer);
-        complete(id, checkpoint);
+        complete(id, checkpoint, null);
     }
 
-    private void complete(String id, Checkpoint checkpoint) {
-        if (!close(id, SUCCEEDED, null)) throw new IllegalStateException("运行终态未保存");
+    private void complete(String id, Checkpoint checkpoint, UUID assetBuildId) {
+        if (!close(id, SUCCEEDED, null, assetBuildId)) throw new IllegalStateException("运行终态未保存");
         if (checkpoint != null) saveCheckpoint(id, checkpoint);
         release(id);
     }
@@ -288,7 +321,8 @@ public class PostgresSessionStore implements SessionStore {
         if (through >= current.getTurnNo() || through <= 0 || checkpoint.summary().isBlank()) {
             throw new IllegalArgumentException("无效的会话摘要边界");
         }
-        if (saved != null && saved.getThroughTurn() >= through && saved.getFormatVersion() == CHECKPOINT_FORMAT) return;
+        if (saved != null && saved.getThroughTurn() >= through && saved.getFormatVersion() == CHECKPOINT_FORMAT
+                && Objects.equals(saved.getAssetBuildId(), checkpoint.assetBuildId())) return;
         if (!runs.lambdaQuery().eq(RunEntity::getSessionId, current.getSessionId())
                 .eq(RunEntity::getTurnNo, through).eq(RunEntity::getStatus, SUCCEEDED).exists()) {
             throw new IllegalArgumentException("会话摘要边界必须是成功轮次");
@@ -308,7 +342,7 @@ public class PostgresSessionStore implements SessionStore {
     @Override
     public void fail(String id, String reason, String partial) {
         // 先锁定目标 Run，使失败与收件共用提交边界。
-        if (lockRun(id) != null && close(id, FAILED, reason)) {
+        if (lockRun(id) != null && close(id, FAILED, reason, null)) {
             if (!partial.isEmpty()) {
                 append(id, Message.assistant(partial, List.of()));
             }
@@ -316,9 +350,11 @@ public class PostgresSessionStore implements SessionStore {
         }
     }
 
-    private boolean close(String id, String status, String reason) {
+    private boolean close(String id, String status, String reason, UUID assetBuildId) {
         return runs.lambdaUpdate().eq(RunEntity::getId, id).eq(RunEntity::getStatus, RUNNING)
                 .set(RunEntity::getStatus, status).set(RunEntity::getFailure, reason)
+                .set(assetBuildId != null, RunEntity::getAssetBuildId, assetBuildId)
+                .set(assetBuildId != null, RunEntity::getAssetContextFormat, CHECKPOINT_FORMAT)
                 .set(RunEntity::getEndedAt, Instant.now()).update();
     }
 
@@ -346,7 +382,7 @@ public class PostgresSessionStore implements SessionStore {
                 .in(SteerEntity::getRunId, history.stream().map(RunEntity::getId).toList())
                 .orderByAsc(SteerEntity::getId).list().stream().collect(Collectors.groupingBy(SteerEntity::getRunId));
         List<SessionStore.RunView> views = history.stream().map(run -> view(run, grouped, receipts.getOrDefault(run.getId(), List.of()))).toList();
-        return new Snapshot(sessionId, session.getActiveRunId(), views);
+        return new Snapshot(sessionId, session.getEnvironmentId(), session.getActiveRunId(), views);
     }
 
     private RunView view(RunEntity run, Map<String, List<Message>> grouped, List<SteerEntity> rows) {

@@ -41,6 +41,7 @@ class AgentRunnerTest extends PostgresTest {
     private static final String RUN_USAGE = "SELECT * FROM agent_run_usage WHERE run_id = ?";
     private static final String VIEW_MEMORY = "你记住了什么？", ORDINARY = "生成周报";
     private static final String REMOVED_ARCHIVE_TOOL = "read_archive";
+    private static final String LIST_DIRECTORY = "list_directory", READ_FILE = "read_file";
     private static final String LEGACY_ARCHIVE = "[DATUS_ARCHIVED] path=pg:";
     private static final String READ_ARGUMENTS = "{\"action\":\"read\"}";
     private static final String MISSING_ACTION = "缺少必填参数：[action]";
@@ -52,12 +53,12 @@ class AgentRunnerTest extends PostgresTest {
     void springToolsUseOnlyTheCallingRunsContext(@Autowired List<AgentTool> beans) {
         // 验证真实容器发现的全部模型工具，注册表在两个运行中共享同一批 Bean。
         assertThat(beans).extracting(AgentTool::name).containsExactlyInAnyOrder(CurrentTimeTool.NAME,
-                ConvertTimezoneTool.NAME, MemoryTool.NAME, LoadSkillTool.NAME);
+                ConvertTimezoneTool.NAME, MemoryTool.NAME, LoadSkillTool.NAME, LIST_DIRECTORY, READ_FILE);
         assertThat(beans).allMatch(AgentTool::includeResultInHistory);
         String firstOwner = UUID.randomUUID().toString();
         String secondOwner = UUID.randomUUID().toString();
-        String first = store.beginRun(store.createSession(firstOwner), VIEW_MEMORY);
-        String second = store.beginRun(store.createSession(secondOwner), ORDINARY);
+        String first = store.beginRun(store.createSession(firstOwner, ENVIRONMENT_ID), VIEW_MEMORY);
+        String second = store.beginRun(store.createSession(secondOwner, ENVIRONMENT_ID), ORDINARY);
         jdbc.update("INSERT INTO agent_memory(agent_key,content,revision) VALUES (?,?,1)", firstOwner, VIEW_MEMORY);
         jdbc.update("INSERT INTO agent_memory(agent_key,content,revision) VALUES (?,?,1)", secondOwner, ORDINARY);
         List<Message> messages = List.of();
@@ -95,7 +96,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void recordsFailedBusinessAttemptWithoutInventingTokenCounts() {
         // 运行进入模型之后抛错，依然应记录一次业务调用，两个 token 维度均未知。
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String run = store.beginRun(session, "模拟断流");
         ModelClient broken = (request, delta) -> { throw new IllegalStateException("模型断流"); };
         new AgentRunner(store, tools, toolExecution, agent, broken, contexts, memories)
@@ -107,7 +108,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void explicitMemoryPersistsAcrossSessionsWithTheSameTools() {
         jdbc.update("DELETE FROM agent_memory WHERE agent_key = ?", agent.key());
-        String first = store.createSession(agent.key());
+        String first = store.createSession(agent.key(), ENVIRONMENT_ID);
         AtomicInteger calls = new AtomicInteger();
         List<ModelClient.ModelRequest> requests = new ArrayList<>();
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> {
@@ -120,7 +121,7 @@ class AgentRunnerTest extends PostgresTest {
         }, contexts, memories);
         ArrayList<RunEvent> events = new ArrayList<>();
         runner.execute(store.beginRun(first, "以后经营周报默认用万元"), events::add);
-        runner.execute(store.beginRun(store.createSession(agent.key()), "生成经营周报"), events::add);
+        runner.execute(store.beginRun(store.createSession(agent.key(), ENVIRONMENT_ID), "生成经营周报"), events::add);
         assertThat(requests.getFirst().tools().toString()).contains(MemoryTool.NAME);
         assertThat(requests.getLast().tools()).isEqualTo(tools.definitions());
         assertThat(requests.getLast().system()).contains("经营周报默认用万元");
@@ -133,7 +134,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void crossSessionUpdateIsVisibleOnNextBusinessCallAndAddUsesLatestSnapshot() {
         String key = "memory-refresh-" + UUID.randomUUID();
-        String session = store.createSession(key);
+        String session = store.createSession(key, ENVIRONMENT_ID);
         jdbc.update("INSERT INTO agent_memory(agent_key,content,revision) VALUES (?,?,1)", key, "周报默认用万元");
         AtomicInteger calls = new AtomicInteger();
         ArrayList<RunEvent> events = new ArrayList<>();
@@ -163,7 +164,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void committedMemoryRemainsWhenAnswerFailsAndExplicitForgetClearsBody() {
         String key = "memory-forget-" + UUID.randomUUID();
-        String session = store.createSession(key);
+        String session = store.createSession(key, ENVIRONMENT_ID);
         String preference = "经营周报默认用万元";
         AtomicInteger calls = new AtomicInteger();
         ArrayList<RunEvent> events = new ArrayList<>();
@@ -196,7 +197,7 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void ignoreSteerReachesModelAlongsideSnapshotAndCurrentReadResult() {
         String key = "memory-read-" + UUID.randomUUID();
-        String session = store.createSession(key);
+        String session = store.createSession(key, ENVIRONMENT_ID);
         String run = store.beginRun(session, "你记住了什么？");
         String sentinel = "读取曾经的偏好原文";
         jdbc.update("INSERT INTO agent_memory(agent_key,content,revision) VALUES (?,?,1)", key, sentinel);
@@ -247,7 +248,7 @@ class AgentRunnerTest extends PostgresTest {
                 default -> { onText.accept("东京 10 点"); yield new ModelReply("东京 10 点", List.of()); }
             };
         };
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories);
         ArrayList<RunEvent> events = new ArrayList<>();
         runner.execute(store.beginRun(session, "东京"), events::add);
@@ -271,7 +272,7 @@ class AgentRunnerTest extends PostgresTest {
     @ValueSource(strings = {"帮我梳理一下已有偏好", "/memory-organization 只看周报", "/memory-organize 只看周报"})
     void passesOriginalRequestAndLetsModelLoadTheSkill(String user) {
         String skill = "memory-organization";
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AtomicInteger steps = new AtomicInteger();
         List<RunEvent> events = new ArrayList<>();
         ModelClient model = (request, delta) -> {
@@ -310,7 +311,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void longConversationCompactsAndNextRunReadsPersistedCheckpoint() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         for (int i = 1; i <= 12; i++) {
             String run = store.beginRun(session, i == 1 ? "只统计已支付订单" : "q".repeat(360));
             store.finish(run, Message.assistant("a".repeat(360), List.of()));
@@ -340,7 +341,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void longToolChainCompactsInRunWithoutPersistingSyntheticMessages() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         ConversationContextService smallWindow = new ConversationContextService(json, tools, 6200, 512, 256);
         // 用空白构造较大的真实协议参数，当前工具仍只执行一次同样的只读动作。
         AtomicInteger callNo = new AtomicInteger();
@@ -390,7 +391,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void recentQuestionUsesInlineHistoryWithoutOfferingCoordinateLookup() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String previous = store.beginRun(session, "现在几点了？");
         store.finish(previous, Message.assistant("上午九点", List.of()));
         ModelClient model = (request, delta) -> {
@@ -406,7 +407,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void resumesLegacyCheckpointWithoutOfferingArchiveLookup() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String first = store.beginRun(session, ORDINARY);
         store.finish(first, Message.assistant(ORDINARY, List.of()));
         String folded = store.beginRun(session, ORDINARY);
@@ -423,7 +424,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void boundedToolPreviewPreservesOriginalHistory() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String historic = store.beginRun(session, ORDINARY);
         String prefix = "甲".repeat(999);
         String full = prefix + "😀" + "未截断的尾部".repeat(80);
@@ -448,7 +449,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void steersOnlyBetweenCompleteToolBatches() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String run = store.beginRun(session, "首问");
         AtomicInteger calls = new AtomicInteger();
         ArrayList<RunEvent> events = new ArrayList<>();
@@ -477,7 +478,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void failsAfterCommittedReplyWithoutDuplicatingPartialOrCheckpoint() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String old = store.beginRun(session, "旧口径");
         store.finish(old, Message.assistant("旧回答", List.of()));
         String saved = store.beginRun(session, "已总结");
@@ -506,7 +507,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void stopsOnThirtiethRequest() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AtomicInteger count = new AtomicInteger();
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) ->
                 new ModelReply("", List.of(new Message.ToolCall("t" + count.incrementAndGet(), "current_time", "{}"))), contexts, memories);
@@ -521,7 +522,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void interruptedStreamPreservesPartialTextAndReleasesSession() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> {
             delta.accept("未完成");
             throw new IllegalStateException("连接中断");
@@ -563,7 +564,7 @@ class AgentRunnerTest extends PostgresTest {
             ModelClient client = new ResponsesClient(json, URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
                     "", Duration.ofSeconds(5));
             AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories);
-            String session = store.createSession(agent.key());
+            String session = store.createSession(agent.key(), ENVIRONMENT_ID);
             String run = store.beginRun(session, "现在几点？");
             List<RunEvent> events = new ArrayList<>();
             runner.execute(run, events::add);
@@ -596,7 +597,7 @@ class AgentRunnerTest extends PostgresTest {
     @Test void boundsRetriesAndPreservesAlreadyDeliveredText() {
         // 没有交付正文时最多尝试三次；已交付部分正文的请求只尝试一次。
         for (boolean emitted : List.of(false, true)) {
-            String session = store.createSession(agent.key());
+            String session = store.createSession(agent.key(), ENVIRONMENT_ID);
             String run = store.beginRun(session, ORDINARY);
             ModelClient interrupted = (request, delta) -> {
                 if (emitted) delta.accept("已显示部分");
@@ -613,7 +614,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void newSteerCannotUsePreviousToolSummaryAsItsAnswer() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String run = store.beginRun(session, "现在几点？");
         AtomicInteger attempts = new AtomicInteger();
         ModelClient client = (request, delta) -> {
@@ -636,7 +637,7 @@ class AgentRunnerTest extends PostgresTest {
     }
 
     @Test void failedToolCannotBePresentedAsACompletedOperation() {
-        String session = store.createSession(agent.key());
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AtomicInteger attempts = new AtomicInteger();
         ModelClient client = (request, delta) -> {
             if (attempts.incrementAndGet() == 1) {

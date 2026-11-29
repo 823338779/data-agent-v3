@@ -18,9 +18,20 @@
     </properties>
 
     <dependencies>
+        <!-- 从指标平台获取环境及生效部署的来源。 -->
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp</artifactId>
+            <version>2.2.0</version>
+        </dependency>
         <dependency>
             <groupId>com.datagent</groupId>
             <artifactId>agent-runtime</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.datagent</groupId>
+            <artifactId>tool</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

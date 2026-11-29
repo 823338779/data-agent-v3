@@ -16,17 +16,52 @@ import com.datagent.model.Message;
 
 @SpringBootTest
 class SessionStoreIntegrationTest extends PostgresTest {
+    private static final String AGENT_KEY = "general";
+    private static final String INSERT_UNBOUND = "INSERT INTO agent_session(id, agent_key) VALUES (?, ?)";
+    private static final String CHANGE_ENVIRONMENT = "UPDATE agent_session SET environment_id = ? WHERE id = ?";
+    private static final String LEGACY_BUILD = "UPDATE agent_run SET asset_build_id = ? WHERE id = ?";
+    private static final String LEGACY_CHECKPOINT = "UPDATE agent_context_checkpoint SET format_version = 1 WHERE session_id = ?";
+    private static final String LEGACY_QUESTION = "解释旧口径", LEGACY_ANSWER = "旧回执及其衍生回答包含内部 Git 来源";
     @Autowired
     SessionStore store;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
+
+    @Test void databaseRequiresEnvironmentAndPreservesOriginalBinding() {
+        // 直接 SQL 也必须携带环境，创建后不能替换环境。
+        assertThatThrownBy(() -> jdbc.update(INSERT_UNBOUND, UUID.randomUUID().toString(), AGENT_KEY))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
+        assertThatThrownBy(() -> jdbc.update(CHANGE_ENVIRONMENT, UUID.randomUUID(), session))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(store.snapshot(session).environmentId()).isEqualTo(ENVIRONMENT_ID);
+    }
+
+    @Test void legacyAssetRepliesAndMixedSummariesStayOutOfModelHistory() {
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
+        UUID build = UUID.randomUUID();
+        // 按旧版本格式写入工具回答和压缩摘要，模拟升级已有的会话。
+        String previous = store.beginRun(session, LEGACY_QUESTION);
+        store.finish(previous, Message.assistant(LEGACY_ANSWER, List.of()));
+        jdbc.update(LEGACY_BUILD, build, previous);
+        String indirect = store.beginRun(session, LEGACY_QUESTION);
+        store.finishWithContext(indirect, Message.assistant(LEGACY_ANSWER, List.of()), new SessionStore.Checkpoint(1, LEGACY_ANSWER, build));
+        jdbc.update(LEGACY_BUILD, build, indirect);
+        jdbc.update(LEGACY_CHECKPOINT, session);
+        // 模型只看到用户原问题；界面历史仍有完整回答。
+        SessionStore.ContextInput next = store.context(store.beginRun(session, LEGACY_QUESTION));
+        assertThat(next.checkpoint()).isNull();
+        assertThat(next.history()).hasSize(2).allSatisfy(run ->
+                assertThat(run.messages()).containsExactly(Message.user(LEGACY_QUESTION)));
+        assertThat(store.snapshot(session).runs().getFirst().messages().getLast().content()).isEqualTo(LEGACY_ANSWER);
+    }
 
     @Test void schemaContainsConversationTables() {
         assertThat(jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=current_schema() and table_name in ('agent_run','agent_session','agent_message','agent_context_checkpoint')", Integer.class)).isEqualTo(4);
     }
 
     @Test void onlyOneConcurrentSenderAcquiresSession() throws Exception {
-        String id = store.createSession("general");
+        String id = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         CyclicBarrier ready = new CyclicBarrier(2);
         Callable<Boolean> send = () -> {
             ready.await();
@@ -48,7 +83,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void checkpointNeverReplacesOriginalMessagesAndHistoryIsSessionScoped() {
-        String session = store.createSession("general");
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String previous = store.beginRun(session, "仅统计已支付订单");
         store.finish(previous, Message.assistant("确认口径", List.of()));
 
@@ -60,7 +95,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
         assertThat(store.context(active).history()).extracting(SessionStore.RunView::turnNo).containsExactly(2);
         assertThat(store.snapshot(session).runs().getFirst().messages().getFirst().content()).isEqualTo("仅统计已支付订单");
 
-        String other = store.createSession("general");
+        String other = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String otherRun = store.beginRun(other, "另一个会话");
         assertThat(store.context(otherRun).history()).isEmpty();
         assertThat(store.context(otherRun).checkpoint()).isNull();
@@ -74,7 +109,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void acceptanceUsesRunOwnershipAndStableId() throws Exception {
-        String session = store.createSession("general");
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String run = store.beginRun(session, "首问");
         UUID key = UUID.randomUUID();
         CyclicBarrier ready = new CyclicBarrier(2);
@@ -89,7 +124,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
                     .containsExactlyInAnyOrder(true, false);
         }
         assertThat(store.snapshot(session).runs().getFirst().steers()).hasSize(1);
-        assertThatThrownBy(() -> store.acceptSteer(store.createSession("general"), run, key, "  保留原文  "))
+        assertThatThrownBy(() -> store.acceptSteer(store.createSession(AGENT_KEY, ENVIRONMENT_ID), run, key, "  保留原文  "))
                 .isInstanceOfSatisfying(SessionException.class,
                         wrong -> assertThat(wrong.reason()).isEqualTo(SessionException.Reason.NOT_FOUND));
         assertSteerCode(() -> store.acceptSteer(session, run, key, "更改"), SessionStore.ID_REUSED, null);
@@ -104,7 +139,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void rejectsUtf8LimitsWithoutChargingRetries() {
-        String session = store.createSession("general");
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String run = store.beginRun(session, "首问");
         UUID key = UUID.randomUUID();
         String exact = "字".repeat(682) + "ab";
@@ -122,7 +157,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void drainWritesInFifoAndRollsBackOnReceiptUpdateFailure() {
-        String session = store.createSession("general");
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String run = store.beginRun(session, "首问");
         store.acceptSteer(session, run, UUID.randomUUID(), "一");
         store.acceptSteer(session, run, UUID.randomUUID(), "二");
@@ -147,7 +182,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     @Test void closeAndLastDrainSerializeAgainstAcceptance() throws Exception {
         for (boolean limit : List.of(false, true)) {
             for (boolean receiveFirst : List.of(false, true)) {
-                String session = store.createSession("general");
+                String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
                 String run = store.beginRun(session, "首问");
                 Runnable receive = () -> store.acceptSteer(session, run, UUID.randomUUID(), "补充");
                 Runnable boundary = () -> {
@@ -189,7 +224,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void recoverLeavesUnreadReceiptUnchanged() {
-        String session = store.createSession("general");
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         String run = store.beginRun(session, "首问");
         UUID key = UUID.randomUUID();
         store.acceptSteer(session, run, key, "尚未纳入的补充");
@@ -217,7 +252,7 @@ class SessionStoreIntegrationTest extends PostgresTest {
     }
 
     @Test void recoversInterruptedRunBeforeAcceptingRequests() {
-        String id = store.createSession("general");
+        String id = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
         for (int i = 0; i < 11; i++) {
             String run = store.beginRun(id, "question " + i);
             store.finish(run, Message.assistant("answer " + i, List.of()));

@@ -18,13 +18,20 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.*;
 import com.datagent.model.*;
+import com.datagent.assets.MetricPlatformClient;
 import com.datagent.session.PostgresTest;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SessionHttpIntegrationTest extends PostgresTest {
+    private static final String ENVIRONMENT_ID_FIELD = "environmentId";
+    /** 指标平台目录返回的展示名称。 */
+    private static final String ENVIRONMENT_NAME = "集成测试环境";
+    private static final String ENVIRONMENT_NAME_FIELD = "environmentName";
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
     @MockitoBean ModelClient model;
+    /** 以平台公布的环境目录验证会话创建边界。 */
+    @MockitoBean MetricPlatformClient platform;
     private final HttpClient http = HttpClient.newHttpClient();
 
     private HttpRequest request(String path, String body) {
@@ -36,9 +43,26 @@ class SessionHttpIntegrationTest extends PostgresTest {
         return http.send(request(path, body), HttpResponse.BodyHandlers.ofString());
     }
     private String session() throws Exception {
-        HttpResponse<String> response = send("", "");
-        assertThat(response.statusCode()).isBetween(200, 201);
+        when(platform.environments()).thenReturn(List.of(new MetricPlatformClient.Environment(ENVIRONMENT_ID, ENVIRONMENT_NAME)));
+        HttpResponse<String> response = send("", json.writeValueAsString(Map.of(ENVIRONMENT_ID_FIELD, ENVIRONMENT_ID)));
+        assertThat(response.statusCode()).isEqualTo(201);
         return "/" + json.readTree(response.body()).get("sessionId").asString();
+    }
+
+    @Test void creationRequiresAnEnvironment() throws Exception {
+        // 空请求与缺少环境的对象都不能创建会话。
+        assertThat(send("", "").statusCode()).isEqualTo(400);
+        assertThat(send("", "{}").statusCode()).isEqualTo(400);
+        assertThat(send("", json.writeValueAsString(Map.of(ENVIRONMENT_ID_FIELD, UUID.randomUUID()))).statusCode()).isEqualTo(400);
+    }
+
+    @Test void snapshotRetainsTheCreatedEnvironmentWhenItsListingChanges() throws Exception {
+        // 创建后即使平台不再列出该环境，历史快照仍显示原始绑定。
+        String path = session();
+        when(platform.environments()).thenReturn(List.of());
+        JsonNode snapshot = json.readTree(send(path, null).body());
+        assertThat(snapshot.get(ENVIRONMENT_ID_FIELD).asString()).isEqualTo(ENVIRONMENT_ID.toString());
+        assertThat(snapshot.has(ENVIRONMENT_NAME_FIELD)).isFalse();
     }
 
     @Test void streamAndHttpErrorsHaveDistinctBoundaries() throws Exception {

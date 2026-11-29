@@ -1,6 +1,7 @@
 package com.datagent.api;
 
 import com.datagent.agent.AgentDefinition;
+import com.datagent.assets.MetricPlatformClient;
 import com.datagent.exception.SessionException;
 import com.datagent.persistence.SessionStore;
 import jakarta.servlet.http.HttpServletResponse;
@@ -27,15 +28,19 @@ public class SessionController {
     private final SessionStore sessions;
     /** 独立于 HTTP 连接的运行任务。 */
     private final RunStreamService streams;
+    /** 提供创建会话时可选的指标平台环境目录。 */
+    private final MetricPlatformClient platform;
 
     public record Created(String sessionId) {}
+    /** @param environmentId 用户选定的指标平台环境标识 */
+    public record CreateInput(UUID environmentId) {}
     public record Input(String message) {}
 
     /** 将会话操作的业务原因转换为对外的 HTTP 错误响应。 */
     @ExceptionHandler(SessionException.class)
     void sessionError(SessionException error, HttpServletResponse response) throws IOException {
         HttpStatus status = switch (error.reason()) {
-            case ACTIVE_RUN -> HttpStatus.CONFLICT;
+            case ACTIVE_RUN, UNBOUND_ENVIRONMENT -> HttpStatus.CONFLICT;
             case INVALID_STEER -> HttpStatus.BAD_REQUEST;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
         };
@@ -50,8 +55,15 @@ public class SessionController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Created create() {
-        return new Created(sessions.createSession(agent.key()));
+    public Created create(@RequestBody CreateInput input) {
+        // 只接受服务端目录列出的环境。
+        if (input.environmentId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择指标平台环境");
+        }
+        if (platform.environments().stream().noneMatch(environment -> input.environmentId().equals(environment.environmentId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选指标平台环境不存在");
+        }
+        return new Created(sessions.createSession(agent.key(), input.environmentId()));
     }
 
     @GetMapping(SESSION)

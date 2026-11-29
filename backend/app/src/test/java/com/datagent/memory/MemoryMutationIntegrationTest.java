@@ -28,7 +28,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
 
     @Test void rollbackAndReplayKeepOneRowAndOneToolResult() {
         String key = UUID.randomUUID().toString();
-        String session = sessions.createSession(key);
+        String session = sessions.createSession(key, ENVIRONMENT_ID);
         String run = sessions.beginRun(session, TEXT);
         ToolCall call = new ToolCall("memory-test-rollback", MemoryTool.NAME, ADD_ARGUMENTS);
         int seq = sessions.append(run, Message.assistant("", List.of(call)));
@@ -62,7 +62,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
 
     @Test void newSteerDefersAndNextCallUsesLatestCommittedBody() {
         String key = UUID.randomUUID().toString();
-        String session = sessions.createSession(key);
+        String session = sessions.createSession(key, ENVIRONMENT_ID);
         String run = sessions.beginRun(session, TEXT);
         ToolCall call = new ToolCall("x", MemoryTool.NAME, ADD_ARGUMENTS);
         sessions.acceptSteer(session, run, UUID.randomUUID(), "不用记住");
@@ -72,7 +72,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
         sessions.drainSteers(run, false);
 
         try {
-            String other = sessions.beginRun(sessions.createSession(key), TEXT);
+            String other = sessions.beginRun(sessions.createSession(key, ENVIRONMENT_ID), TEXT);
             int anotherSeq = sessions.append(other, Message.assistant("", List.of(call)));
             assertThat(repository.update(key, 0, "日报默认用元")).isTrue();
             Message result = invoke(other, anotherSeq, call);
@@ -87,7 +87,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
 
     @Test void rejectsInvalidEntriesAndSupportsWholeLineEdits() {
         String key = UUID.randomUUID().toString();
-        String run = sessions.beginRun(sessions.createSession(key), TEXT);
+        String run = sessions.beginRun(sessions.createSession(key, ENVIRONMENT_ID), TEXT);
         try {
             // 有效操作由工具参数决定，目标、条目边界和存储容量由工具检查。
             String daily = "经营日报默认用元";
@@ -118,7 +118,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
 
     @Test void editsOnlyAnExactUniqueFragmentFromTheCurrentSnapshot() {
         String key = UUID.randomUUID().toString();
-        String run = sessions.beginRun(sessions.createSession(key), TEXT);
+        String run = sessions.beginRun(sessions.createSession(key, ENVIRONMENT_ID), TEXT);
         String daily = "日报/[草稿]+/每周五发2份，编号111。";
         String weekly = "📅周报：每周  ２　份。";
         try {

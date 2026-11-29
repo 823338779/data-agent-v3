@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
-import { createSession, recentSessions, runAndRestore, restoreSession, SteerRejection, submitSteer } from './chat-api'
-import type { Message, RecentSession, Run, Snapshot, SteerInput, SteerReceipt } from './chat-api'
+import { listEnvironments, recentSessions, runAndRestore, restoreSession, SteerRejection, submitSteer } from './chat-api'
+import type { Environment, Message, RecentSession, Run, Snapshot, SteerInput, SteerReceipt } from './chat-api'
+import { EnvironmentPicker } from './environment-picker'
 import { applyRunEvent, applySteerReceipt, deriveComposerMode, deriveSteerDisplay, mergeRunSnapshot } from './steer-state'
 
 const SESSION_PARAM = 'session'
@@ -12,11 +13,15 @@ const STEER_STORAGE = 'data-agent-v3.steer:'
 const STEER_CONFIRMING = '正在确认补充'
 const SEND = '发送', STEER = '补充本轮'
 type PendingSteer = SteerInput & { runId: string }
-const labels: Record<string, string> = { current_time: '查询当前时间', convert_timezone: '换算时区' }
+const labels: Record<string, string> = { current_time: '查询当前时间', convert_timezone: '换算时区', discover_dbt_assets: '读取环境资产', list_directory: '查看目录', read_file: '读取文件' }
 const MOBILE = '(max-width: 44rem)'
 const DARK = 'dark', LIGHT = 'light', THEME_KEY = 'data-agent-v3.theme'
 const NEW_CHAT = '新建对话', ENTER = 'Enter'
-const EXAMPLES = ['UTC 现在几点？', '北京时间上午 9 点是东京几点？']
+const ENVIRONMENT_LABEL = '环境', UNBOUND = '未绑定环境'
+const LEGACY_HINT = '此历史会话仅供查看。请选择环境并新建对话。'
+const SWITCH = '新建对话以切换环境', RETRY_OPEN = '重新打开会话', SELECT_FIRST = '请先选择环境并创建会话'
+const QUESTION_HINT = '输入问题或继续追问…'
+const EXAMPLES = ['当前环境有哪些指标？', 'UTC 现在几点？']
 const NO_EMBEDS = ['img']
 const dateFormat = new Intl.DateTimeFormat('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
@@ -79,9 +84,12 @@ const Transcript = memo(function Transcript({ turn }: { turn: Run }) {
 })
 
 export function Chat() {
-  const [session, setSession] = useState('')
+  // 空地址展示新建入口；已有会话只以服务端快照确认绑定。
+  const [session, setSession] = useState(() => new URL(location.href).searchParams.get(SESSION_PARAM) ?? '')
+  const [environmentId, setEnvironmentId] = useState<Snapshot['environmentId']>()
+  const [displayEnvironment, setDisplayEnvironment] = useState<Environment>()
   const [history, setHistory] = useState<Run[]>([])
-  const [busy, setBusy] = useState(true)
+  const [busy, setBusy] = useState(Boolean(session))
   const [question, setQuestion] = useState('')
   const [pending, setPending] = useState<PendingSteer | null>(null)
   const [steerSending, setSteerSending] = useState(false)
@@ -131,7 +139,7 @@ export function Chat() {
   }
 
   async function transmitSteer(id: string, sendingSteer: PendingSteer) {
-    if (id !== sessionRef.current || requestInFlight.current) return
+    if (!environmentId || id !== sessionRef.current || requestInFlight.current) return
     requestInFlight.current = true
     setSteerSending(true)
     setSteerError('')
@@ -178,8 +186,22 @@ export function Chat() {
     return () => controller.abort()
   }, [revision])
 
+  // 名称只用于展示。目录不可用时仍用已绑定的 ID 打开会话。
+  useEffect(() => {
+    if (!environmentId) return
+    const controller = new AbortController()
+    listEnvironments(controller.signal).then(rows => {
+      if (!controller.signal.aborted) setDisplayEnvironment(rows.find(row => row.environmentId === environmentId))
+    }).catch(() => {
+      if (!controller.signal.aborted) setDisplayEnvironment(undefined)
+    })
+    return () => controller.abort()
+  }, [environmentId])
+
   function receive(state: Snapshot) {
     if (state.sessionId !== sessionRef.current) return
+    // 未绑定的历史快照仍展示消息，禁止发送和补充。
+    setEnvironmentId(state.environmentId)
     setHistory(previous => mergeRunSnapshot(previous, state.runs))
     const waiting = pendingRef.current
     if (waiting) {
@@ -191,33 +213,34 @@ export function Chat() {
   }
 
   useEffect(() => {
-    let alive = true
+    if (!session) return
     const controller = new AbortController()
     lifecycle.current = controller
+    sessionRef.current = session
     async function load() {
       try {
-        const url = new URL(location.href)
-        const id = url.searchParams.get(SESSION_PARAM) || await createSession()
-        if (!alive) return
-        url.searchParams.set(SESSION_PARAM, id)
-        window.history.replaceState(null, '', url)
-        sessionRef.current = id
-        setSession(id)
-        const unconfirmed = loadPending(id)
-        if (unconfirmed) updatePending(id, unconfirmed)
-        await restoreSession(id, receive, setError, controller.signal)
+        const unconfirmed = loadPending(session)
+        if (unconfirmed) updatePending(session, unconfirmed)
+        await restoreSession(session, receive, setError, controller.signal)
       } catch (cause) {
-        if (alive) {
-          setSession('')
+        if (!controller.signal.aborted) {
+          setEnvironmentId(undefined)
           setError(cause instanceof Error ? cause.message : '会话加载失败')
         }
       } finally {
-        if (alive) setBusy(false)
+        if (!controller.signal.aborted) setBusy(false)
       }
     }
     void load()
-    return () => { alive = false; sessionRef.current = ''; controller.abort() }
-  }, [])
+    return () => { sessionRef.current = ''; controller.abort() }
+  }, [session])
+
+  // 创建成功后固定地址；刷新和分享均恢复同一环境及会话。
+  function openCreated(id: string) {
+    window.history.replaceState(null, '', chatUrl(id))
+    setBusy(true)
+    setSession(id)
+  }
 
   useEffect(() => {
     // 逐块跟随流式回复，用户向上翻阅时保留当前位置。
@@ -226,7 +249,7 @@ export function Chat() {
   }, [history, busy])
 
   async function send() {
-    if (!question.trim() || !session || mode === 'disabled') return
+    if (!question.trim() || !session || !environmentId || mode === 'disabled') return
     const id = session
     if (mode === 'steer' && active) {
       // 每次点击冻结目标 Run 与原文，重试复用该 UUID，不会改成下一轮。
@@ -290,28 +313,34 @@ export function Chat() {
     <main>
       <header><button className="panel-toggle" aria-controls="sessions" aria-expanded={sidebar}
         aria-label={sidebar ? '收起会话侧栏' : '展开会话侧栏'} onClick={() => setSidebar(!sidebar)}>
-        <span aria-hidden="true" className="panel-icon" /></button><span>Data Agent</span></header>
+        <span aria-hidden="true" className="panel-icon" /></button><span>Data Agent</span>
+        {environmentId !== undefined && <span className="bound-environment">{ENVIRONMENT_LABEL} · {displayEnvironment?.environmentId === environmentId ? displayEnvironment.name : environmentId ?? UNBOUND}</span>}
+        {session && <a className="switch-environment" href={chatUrl()}>{SWITCH}</a>}
+      </header>
       <section className="conversation" aria-label="对话记录" ref={conversation} onScroll={event => {
         const panel = event.currentTarget
         follow.current = panel.scrollHeight - panel.scrollTop - panel.clientHeight < 64
       }}>
         <div className="thread">
           <div className="welcome">欢迎使用 Data Agent</div>
-          {!history.length && !busy && !error && <div className="examples">{EXAMPLES.map(example =>
+          {!session && <EnvironmentPicker onCreated={openCreated} />}
+          {environmentId && !history.length && !busy && !error && <div className="examples">{EXAMPLES.map(example =>
             <button key={example} onClick={() => { editDraft(example); input.current?.focus() }}>{example}</button>)}</div>}
           {history.map(turn => <Transcript key={turn.id} turn={turn} />)}
           {busy && <p className="status" role="status">{session ? '正在处理…' : '正在打开会话…'}</p>}
-          {error && <p className="error" role="alert">{error}</p>}
+          {error && <p className="error" role="alert">{error} {session && !busy && environmentId === undefined &&
+            <a className="switch-environment" href={chatUrl(session)}>{RETRY_OPEN}</a>}</p>}
         </div>
       </section>
     <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-      <textarea id="question" ref={input} aria-label="消息" rows={2} value={question} placeholder="输入问题或继续追问…"
+      <textarea id="question" ref={input} aria-label="消息" rows={2} value={question} disabled={!environmentId}
+        placeholder={environmentId === null ? LEGACY_HINT : session ? QUESTION_HINT : SELECT_FIRST}
         onChange={event => editDraft(event.target.value)} onKeyDown={event => {
           if (event.key === ENTER && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault(); void send()
           }
         }} />
-      {pending && <div className="steer-status" role="status">{STEER_CONFIRMING}
+      {environmentId && pending && <div className="steer-status" role="status">{STEER_CONFIRMING}
         {!steerSending && <button type="button" onClick={() => void transmitSteer(session, pending)}>重试确认</button>}
       </div>}
       {steerError && <div className="steer-status error" role="alert">{steerError}
@@ -320,10 +349,10 @@ export function Chat() {
           setRejectedDraft('')
         }}>找回补充草稿</button>}
       </div>}
-      <div className="composer-tools"><span>{active?.steerCloseReason === 'LIMIT'
-        ? '本轮已开始最后一次模型请求' : 'Shift + Enter 换行'}</span>
+      <div className="composer-tools"><span>{environmentId && (active?.steerCloseReason === 'LIMIT'
+        ? '本轮已开始最后一次模型请求' : 'Shift + Enter 换行')}</span>
         <button className={mode === 'steer' ? 'send steer-send' : 'send'} aria-label={active ? STEER : SEND}
-          title={active ? STEER : SEND} disabled={!session || mode === 'disabled' || !question.trim()}>
+          title={active ? STEER : SEND} disabled={!environmentId || mode === 'disabled' || !question.trim()}>
           {active ? STEER : <span aria-hidden="true">↑</span>}</button></div>
     </form>
     </main>

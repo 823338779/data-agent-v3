@@ -48,6 +48,18 @@ header { padding: .5rem .85rem; gap: .55rem; font-weight: 600; }
 .panel-toggle { width: 2.1rem; height: 2.1rem; display: grid; place-items: center; border-radius: .4rem; }
 .panel-icon { display: block; width: 1.1rem; height: .95rem; border: 1.5px solid currentColor; border-radius: .2rem; }
 .panel-icon::before { content: ""; display: block; height: 100%; width: 32%; border-right: 1.5px solid currentColor; }
+/* 环境绑定常驻标题栏，长名称换行后仍可使用新建入口。 */
+header { flex-wrap: wrap; }
+.bound-environment { color: var(--muted); font-size: .85rem; font-weight: 500; overflow-wrap: anywhere; }
+.switch-environment, .environment-picker > button { color: var(--purple); text-decoration: underline; font-size: .85rem; }
+header .switch-environment { margin-inline-start: auto; }
+.environment-picker { margin-block: 1rem; }
+.environment-picker form, .environment-picker label { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.environment-picker select { max-width: 100%; font: inherit; color: inherit; padding: .45rem .65rem; border: 1px solid var(--line);
+  border-radius: .4rem; background: var(--surface); }
+.environment-picker .create-session { padding: .5rem .8rem; border-radius: .4rem; background: var(--action); color: white; }
+.environment-picker .create-session:disabled { background: var(--soft); color: var(--muted); cursor: default; }
+.environment-picker .error { display: inline-block; margin-block: .45rem; }
 .conversation { min-height: 0; overflow: auto; }
 .thread, .composer { width: min(calc(100% - 2rem), 66rem, 84%); margin-inline: auto; }
 .thread { padding: .5rem 0 1.4rem; }

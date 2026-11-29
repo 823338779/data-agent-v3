@@ -61,10 +61,17 @@ class ConversationContextService {
         this.summaryTokens = summaryTokens;
     }
 
-    ConversationContext start(ContextInput input) {
+    ConversationContext start(ContextInput input, UUID verifiedBuild) {
         Checkpoint checkpoint = input.checkpoint();
         List<ConversationContext.Group> history = input.history().stream()
-                .map(run -> new ConversationContext.Group(run.turnNo(), 0, historyMessages(run.messages()))).toList();
+                .map(run -> {
+                    // 已过期的工具回执与其衍生回答一起移出模型视图，用户原问题和补充继续保留。
+                    UUID build = input.assetBuilds().get(run.turnNo());
+                    List<Message> messages = build != null && !build.equals(verifiedBuild)
+                            ? run.messages().stream().filter(message -> Message.USER.equals(message.role())).toList()
+                            : historyMessages(run.messages());
+                    return new ConversationContext.Group(run.turnNo(), 0, messages);
+                }).toList();
         return new ConversationContext(checkpoint == null ? null
                 : new ConversationContext.Checkpoint(checkpoint.throughTurn(), LEGACY_ARCHIVE_LINE.matcher(checkpoint.summary()).replaceAll("").strip()),
                 history, input.turn(), input.user(), RECENT_TURNS, PREVIEW_CHARS);

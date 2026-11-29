@@ -8,13 +8,18 @@ import com.datagent.persistence.SessionStore;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import com.datagent.tool.MemoryTool;
 import com.datagent.tool.AgentTool;
 import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.git.GitRepositoryFiles;
+import com.datagent.tool.git.GitRepositoryFiles.BuildVersion;
+import com.datagent.tool.git.ListDirectoryTool;
+import com.datagent.tool.git.ReadFileTool;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 /** 负责工具调用的运行状态、回执与事务边界。 */
@@ -27,14 +32,52 @@ public class ToolExecution {
     private final MemoryRepository memory;
     private final ToolRegistry tools;
     private final ObjectMapper json;
+    /** 外部读取前后使用短事务，记忆更新及其回执仍在同一事务内保存。 */
+    private final TransactionTemplate transactions;
+    /** 核对资产证据所属的 Git 部署。 */
+    private final GitRepositoryFiles git;
 
-    @Transactional
+    public UUID verifiedAssetBuild(UUID environmentId) {
+        return git.verifiedBuild(environmentId);
+    }
+
     public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision, Runnable onStart) {
-        // 锁定 Run 并按助手消息位置查找回执，重放时直接返回已提交结果。
+        return invoke(runId, assistantSeq, call, messages, memoryRevision, onStart, new BuildVersion());
+    }
+
+    public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
+                          Runnable onStart, BuildVersion version) {
+        AgentTool tool = tools.find(call.name());
+        if (tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
+            // 外部读取可安全重复；在取数前和提交回执前各自核对运行和已提交回执。
+            ReadGuard guard = transactions.execute(tx -> check(runId, assistantSeq, call));
+            if (guard.result() != null) return guard.result();
+            GitRepositoryFiles.Scope scope = new GitRepositoryFiles.Scope(guard.run().environmentId(), version);
+            Message result = tools.prepare(call, scope, messages, onStart).get();
+            return transactions.execute(tx -> {
+                Message existing = check(runId, assistantSeq, call).result();
+                if (existing != null) return existing;
+                sessions.append(runId, result);
+                return result;
+            });
+        }
+        return transactions.execute(tx -> invokeLocal(runId, assistantSeq, call, messages, memoryRevision, onStart));
+    }
+
+    private record ReadGuard(SessionStore.ToolRunGuard run, Message result) {}
+
+    private ReadGuard check(String runId, int assistantSeq, ToolCall call) {
         SessionStore.ToolRunGuard guard = sessions.lockToolRun(runId);
         Message existing = sessions.recordedToolResult(runId, assistantSeq, call);
-        if (existing != null) return existing;
-        if (!guard.active()) throw new IllegalStateException("运行已结束");
+        if (existing == null && !guard.active()) throw new IllegalStateException("运行已结束");
+        return new ReadGuard(guard, existing);
+    }
+
+    private Message invokeLocal(String runId, int assistantSeq, ToolCall call, List<Message> messages,
+                                long memoryRevision, Runnable onStart) {
+        ReadGuard checked = check(runId, assistantSeq, call);
+        if (checked.result() != null) return checked.result();
+        SessionStore.ToolRunGuard guard = checked.run();
 
         // 工具只接收已绑定归属的入口；执行和追加回执在同一事务内完成。
         Message result;

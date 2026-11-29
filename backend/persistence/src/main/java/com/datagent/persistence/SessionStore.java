@@ -3,6 +3,7 @@ package com.datagent.persistence;
 import com.datagent.model.Message;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -35,8 +36,10 @@ public interface SessionStore {
             this.reason = reason;
         }
     }
-    /** 单个事务快照中的活动运行与全部历史。 */
-    record Snapshot(String sessionId, String activeRunId, List<RunView> runs) {}
+    /** 单个事务快照中的活动运行与全部历史。
+     * @param environmentId 创建时绑定的环境，旧会话为空
+     */
+    record Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs) {}
 
     /** 侧栏中的会话摘要。
      * @param id 用于打开会话详情的标识
@@ -45,16 +48,21 @@ public interface SessionStore {
      */
     record RecentSession(String id, String title, Instant updatedAt) {}
 
-    record ToolRunGuard(String agentKey, boolean active, boolean pending) {}
+    /** 工具执行锁中的运行归属和状态，environmentId 取自该运行所属会话。 */
+    record ToolRunGuard(String agentKey, UUID environmentId, boolean active, boolean pending) {}
 
     /** 新一轮的模型材料和对应持久化边界。 */
-    record ContextInput(int turn, Message user, Checkpoint checkpoint, List<RunView> history) {}
+    record ContextInput(int turn, Message user, Checkpoint checkpoint, List<RunView> history,
+                        /** 读取资产时必须核验的会话环境。 */ UUID environmentId,
+                        /** 带资产证据的历史轮次及其构建标识。 */ Map<Integer, UUID> assetBuilds) {}
     /** 已成功历史的摘要。 */
-    record Checkpoint(int throughTurn, String summary) {}
+    record Checkpoint(int throughTurn, String summary, /** 摘要中资产证据的构建标识。 */ UUID assetBuildId) {
+        public Checkpoint(int throughTurn, String summary) { this(throughTurn, summary, null); }
+    }
 
     List<RecentSession> recent(String agentKey);
 
-    String createSession(String agentKey);
+    String createSession(String agentKey, UUID environmentId);
 
     String beginRun(String sessionId, String userText);
 
@@ -70,6 +78,8 @@ public interface SessionStore {
 
     ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint);
 
+    ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId);
+
     String memoryOwner(String runId);
 
     ToolRunGuard lockToolRun(String runId);
@@ -77,6 +87,8 @@ public interface SessionStore {
     Message recordedToolResult(String runId, int assistantSeq, Message.ToolCall call);
 
     ContextInput context(String id);
+
+    ContextInput context(String id, boolean useCheckpoint);
 
     void finish(String id, Message answer);
 
