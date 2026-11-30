@@ -38,6 +38,8 @@ export function AccountApp() {
 }
 
 function OwnerLogin({ onLogin }: { onLogin: () => void }) {
+  // 登录失败时保留账号，重新输入密码即可重试。
+  const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -45,10 +47,15 @@ function OwnerLogin({ onLogin }: { onLogin: () => void }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    const account = username.trim()
+    if (!account) {
+      setError('请输入账号')
+      return
+    }
     setBusy(true)
     setError('')
     try {
-      if ((await loginOwner(password)).authenticated) onLogin()
+      if ((await loginOwner(account, password)).authenticated) onLogin()
       else setError('登录未生效，请重试')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '登录失败')
@@ -58,13 +65,23 @@ function OwnerLogin({ onLogin }: { onLogin: () => void }) {
     }
   }
 
-  return <section className="account-card" aria-labelledby="account-login">
+  return <section className="account-card account-login" aria-labelledby="account-login">
     <h1 id="account-login">登录 Data Agent</h1>
-    <form onSubmit={submit}>
-      <label htmlFor="owner-password">账号密码</label>
-      <input id="owner-password" type="password" autoComplete="current-password" required
-        value={password} onChange={event => setPassword(event.target.value)} />
-      <button className="account-primary" disabled={busy}>登录</button>
+    <form onSubmit={submit} aria-busy={busy}>
+      <div className="account-login-field">
+        <label htmlFor="owner-username">账号</label>
+        <input id="owner-username" name="username" type="text" autoComplete="username"
+          autoCapitalize="none" spellCheck={false} required readOnly={busy}
+          value={username} onChange={event => setUsername(event.target.value)} />
+      </div>
+      <div className="account-login-field">
+        <label htmlFor="owner-password">密码</label>
+        <input id="owner-password" name="password" type="password" autoComplete="current-password"
+          required readOnly={busy} value={password} onChange={event => setPassword(event.target.value)} />
+      </div>
+      <button className="account-primary" type="submit" disabled={busy}>
+        {busy ? '正在登录…' : '登录'}
+      </button>
     </form>
     {error && <p className="error" role="alert">{error}</p>}
   </section>

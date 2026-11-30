@@ -1,3 +1,13 @@
+-- 本地登录账号以固定 ID 关联平台绑定，登录名可由数据库配置。
+CREATE TABLE IF NOT EXISTS agent_account (
+    account_id text PRIMARY KEY CHECK (account_id = 'owner'),
+    username text NOT NULL CHECK (username <> '' AND username = btrim(username)),
+    password_hash text NOT NULL CHECK (password_hash ~ '^\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}$')
+);
+COMMENT ON COLUMN agent_account.account_id IS '本地账号的稳定 ID，当前单用户部署使用 owner';
+COMMENT ON COLUMN agent_account.username IS '用户在 Data Agent 登录表单中输入的账号';
+COMMENT ON COLUMN agent_account.password_hash IS '用于登录验证的 BCrypt 密码哈希';
+
 -- 会话标识及关联数据。
 CREATE TABLE IF NOT EXISTS agent_session (
     id varchar(36) PRIMARY KEY,
@@ -198,7 +208,8 @@ BEGIN
     FOREACH business_table IN ARRAY ARRAY[
         'agent_session'::regclass, 'agent_run'::regclass, 'agent_message'::regclass,
         'agent_context_checkpoint'::regclass, 'agent_run_steer'::regclass,
-        'agent_memory'::regclass, 'agent_run_usage'::regclass, 'agent_platform_binding'::regclass
+        'agent_memory'::regclass, 'agent_run_usage'::regclass, 'agent_platform_binding'::regclass,
+        'agent_account'::regclass
     ] LOOP
         SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = business_table
                            AND attname = 'create_at' AND NOT attisdropped) INTO needs_history;

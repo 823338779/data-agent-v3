@@ -45,9 +45,10 @@ export async function currentSession(signal?: AbortSignal): Promise<OwnerSession
   return session
 }
 
-export async function loginOwner(password: string) {
+export async function loginOwner(username: string, password: string) {
+  // 用当前会话的 CSRF 值提交用户填写的账号和原始密码。
   await currentSession()
-  const response = await ownerFetch(LOGIN, { method: 'POST', body: new URLSearchParams({ username: 'owner', password }) })
+  const response = await ownerFetch(LOGIN, { method: 'POST', body: new URLSearchParams({ username, password }) })
   if (!response.ok) throw new Error('登录失败，请检查账号密码或启动配置')
   return currentSession()
 }

@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
 public class LoadSkillTool implements AgentTool {
     public static final String NAME = "load_skill";
     private static final String SKILL_NAME = "skill_name", CONTENT = "content";
-    private static final String HELP = "按名称加载技能步骤。整理长期记忆时调用本工具，参数示例：{\"skill_name\":\"memory-organization\"}。";
+    private static final String HELP = "按目录名称加载匹配技能，本轮复用。";
     private static final Map<String, String> PARAMETERS = Map.of(SKILL_NAME, "available_skills 中的技能名。");
     /** 与系统提示词共享的内置技能目录。 */
     private final SkillCatalog skills;

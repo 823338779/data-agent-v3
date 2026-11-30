@@ -13,10 +13,14 @@ import com.datagent.session.PostgresTest;
 import com.datagent.tool.ToolRegistry;
 import com.datagent.tool.asset.PlatformAssetTool;
 import com.datagent.tool.git.GitRepositoryFiles.BuildVersion;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -84,6 +88,55 @@ class PlatformAssetConversationTest extends PostgresTest {
         assertThat(filters.at("/properties/access/enum").toString()).contains("ALL", "QUERYABLE");
         JsonNode dimensions = json.valueToTree(tools.find("list_metric_dimensions").schema());
         assertThat(dimensions.at("/properties/metrics/description").asString()).contains("queryName");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "  "})
+    void blankCatalogCursorFetchesFirstPage(String blank) {
+        // 重放模型的首次指标列表调用，平台应收到筛选条件并直接选择当前部署。
+        String catalog = "search_assets";
+        Map<String, Object> filters = Map.of("assetTypes", List.of("METRIC"), "access", "ALL");
+        ObjectNode arguments = json.valueToTree(filters);
+        arguments.put(CURSOR, blank);
+        var upstream = new HashMap<>(filters);
+        upstream.put(ENV, ENVIRONMENT_ID.toString());
+        ObjectNode page = json.createObjectNode().putNull(NEXT);
+        page.set("items", json.createArrayNode());
+        page.set(SCOPE, json.valueToTree(scope(UUID.randomUUID())));
+        when(platform.call(catalog, upstream)).thenReturn(page);
+
+        var context = new PlatformAssetTool.Scope("first", ENVIRONMENT_ID, new BuildVersion());
+        Message result = tools.prepare(new Message.ToolCall("search", catalog, arguments.toString()),
+                context, List.of(), () -> {}).get();
+        assertThat(result.success()).as(result.content()).isTrue();
+        // 长维度清单可能被投影为前缀预览，分页状态必须出现在业务列表之前。
+        assertThat(result.content()).containsSubsequence("已到末页", NEXT, "items");
+        assertThat(result.content()).containsSubsequence("环境目录包含未授权资产", "items");
+        verify(platform).call(catalog, upstream);
+        verify(platform, never()).activeBuild(any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "我有哪些维度？,QUERYABLE", "帮我查询一下现在我有哪些维度？,QUERYABLE",
+            "这个环境有哪些维度？,ALL", "我有哪些维度？另外列出环境的全部维度。,ALL"})
+    void usesScopeOfCurrentDimensionQuestion(String question, String expectedAccess) {
+        // 复现模型为个人清单误传 ALL；环境清单和明确的补充仍可以查询 ALL。
+        String catalog = "search_assets";
+        var args = Map.of("assetTypes", List.of("DIMENSION"), "access", "ALL");
+        var upstream = Map.of(ENV, ENVIRONMENT_ID.toString(), "assetTypes", List.of("DIMENSION"), "access", expectedAccess);
+        ObjectNode page = json.createObjectNode().putNull(NEXT);
+        page.set("items", json.createArrayNode());
+        page.set(SCOPE, json.valueToTree(scope(UUID.randomUUID())));
+        when(platform.call(catalog, upstream)).thenReturn(page);
+        var context = new PlatformAssetTool.Scope("test", ENVIRONMENT_ID, new BuildVersion());
+        var history = List.of(Message.user("[历史任务] 我有哪些维度？"), Message.user("[本轮任务] 我有哪些维度？"),
+                Message.user("[本轮补充] " + question));
+        Message result = tools.prepare(new Message.ToolCall("search", catalog, json.writeValueAsString(args)),
+                context, history, () -> {}).get();
+        assertThat(result.success()).isTrue();
+        assertThat(json.readTree(result.content()).path("access").asString()).isEqualTo(expectedAccess);
+        verify(platform).call(catalog, upstream);
     }
 
     @Test void cursorIsBoundToTheOriginalSearchAndBuild() {

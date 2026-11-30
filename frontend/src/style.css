@@ -36,6 +36,13 @@ a { color: inherit; text-decoration: none; }
 .account-card dd { margin: 0; overflow-wrap: anywhere; }
 .account-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 
+/* 登录页的标签靠近对应输入框，提交按钮与字段等宽。 */
+.account-login { width: min(calc(100% - 2rem), 25rem); }
+.account-login form { gap: .95rem; }
+.account-login-field { display: grid; gap: .35rem; }
+.account-login .account-primary { justify-self: stretch; min-height: 2.6rem; margin-block-start: .25rem; }
+.account-login .account-primary:enabled:hover { filter: brightness(1.1); }
+
 /* 侧栏保持独立滚动；收起时主区自然填满窗口。 */
 .workspace { display: flex; height: 100dvh; }
 aside { flex: 0 0 clamp(13rem, 19.3vw, 21rem); min-width: 0; padding: .85rem .6rem .5rem;

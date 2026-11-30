@@ -9,8 +9,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /** 发布平台只读能力，由运行时注入会话环境和同轮构建。 */
@@ -20,17 +23,27 @@ public final class PlatformAssetTool implements AgentTool {
     private static final String ID = "resourceId", METRICS = "metrics", ASSET_TYPES = "assetTypes", ACCESS = "access";
     private static final String ENUM = "enum", MIN_ITEMS = "minItems", UNIQUE_ITEMS = "uniqueItems";
     private static final List<String> ASSET_FILTERS = List.of("METRIC", "DIMENSION", "DATASET");
-    private static final List<String> ACCESS_FILTERS = List.of("ALL", "QUERYABLE");
+    private static final String ALL = "ALL", QUERYABLE = "QUERYABLE", SCOPE_NOTE = "scopeNote";
+    private static final List<String> ACCESS_FILTERS = List.of(ALL, QUERYABLE);
+    private static final String CATALOG_NOTE = "环境目录包含未授权资产，granted=false 的条目不属于账号可查清单。";
+    private static final String EMPTY_ACCOUNT_PAGE = "当前账号在这些筛选条件下有 0 项可查资产。";
+    private static final String TASK = "[本轮任务] ", SUPPLEMENT = "[本轮补充] ";
+    /** 只匹配完整、明确询问本人可用清单的短问句，复合问题继续使用模型选择的范围。 */
+    private static final Pattern PERSONAL_LIST = Pattern.compile(
+            "请?(?:帮我)?(?:查(?:询)?(?:一下)?)?(?:现在|当前)?我(?:有|能查|可查|可以查询|有权限查询)哪些(?:指标|维度|数据集)[呢吗？?。！!]*");
     private static final String DIMENSION_INPUT = "传指标的 queryName";
+    private static final String CURSOR_INPUT = "首页省略。续页原样传同一工具、相同筛选条件上一页返回的 nextCursor。返回 null 时结束。";
+    private static final String ACCESS_INPUT = "“我有哪些指标、维度或数据集”选 QUERYABLE；仅在浏览整个环境目录时选 ALL。";
+    private static final String HAS_MORE = "hasMore", PAGINATION = "pagination", LAST_PAGE = "已到末页，请汇总本次搜索结果。";
     private static final String OFFSET = "offset", ROWS = "items", CODE = "code", CHANGED = "DEPLOYMENT_CHANGED";
     private static final TypeReference<LinkedHashMap<String, Object>> ARGUMENTS = new TypeReference<>() {};
     private static final String INVALID_SCOPE = "指标平台回执与本轮环境或构建不符";
 
     public enum Kind {
-        ASSETS("search_assets", "找指标、维度和数据集", Map.of(ASSET_TYPES, ARRAY, KEYWORD, STRING,
-                ACCESS, STRING, LIMIT, INTEGER, CURSOR, STRING), Set.of(), List.of(ROWS, NEXT)),
-        METRIC_SEARCH("search_metrics", "按词找指标", Map.of(KEYWORD, STRING, LIMIT, INTEGER, CURSOR, STRING),
-                Set.of(KEYWORD), List.of(ROWS, NEXT)),
+        ASSETS("search_assets", "列出环境资产。查询当前账号可用资产时选 QUERYABLE，浏览全部目录时选 ALL。", Map.of(ASSET_TYPES, ARRAY, KEYWORD, STRING,
+                ACCESS, STRING, LIMIT, INTEGER, CURSOR, STRING), Set.of(), List.of(NEXT, ROWS)),
+        METRIC_SEARCH("search_metrics", "按具体关键词查找指标定义。列举指标请用 search_assets。", Map.of(KEYWORD, STRING, LIMIT, INTEGER, CURSOR, STRING),
+                Set.of(KEYWORD), List.of(NEXT, ROWS)),
         DEFINITION("get_metric_definition", "读指标定义", Map.of(ID, STRING), Set.of(ID),
                 List.of(ID, "queryName", "label", "description", "queryNameUnique", "metricType", "definition", "unit")),
         DIMENSIONS("list_metric_dimensions", "查指标可用维度", Map.of(METRICS, ARRAY), Set.of(METRICS),
@@ -82,13 +95,30 @@ public final class PlatformAssetTool implements AgentTool {
     @Override public String parameterType(String field) { return kind.types.get(field); }
     @Override public Set<String> requiredParameters() { return kind.required; }
 
+    /** 旧轮次保留资产和分页事实，省去只对原查询有意义的续页凭据。 */
+    public String forHistory(String text, boolean arguments, ObjectMapper json) {
+        if (!kind.search()) return text;
+        String field = arguments ? CURSOR : NEXT;
+        try {
+            if (json.readTree(text) instanceof ObjectNode object && object.has(field)) {
+                JsonNode cursor = object.remove(field);
+                if (!arguments) object.put(HAS_MORE, !cursor.isNull());
+                return json.writeValueAsString(object);
+            }
+        } catch (JacksonException malformed) {
+            // 参数校验失败的历史调用可能不是 JSON，仍保留其原始诊断。
+        }
+        return text;
+    }
+
     @Override public Map<String, Object> schema() {
-        // 参数说明集中放在系统提示，保留模型上下文给定义和源码。
+        // 在入参旁说明分页和标识符的来源，模型可直接依据 schema 组装调用。
         Map<String, Object> fields = new LinkedHashMap<>();
         kind.types.forEach((key, type) -> fields.put(key, switch (key) {
             case ASSET_TYPES -> Map.of(TYPE, ARRAY, ITEMS, Map.of(TYPE, STRING, ENUM, ASSET_FILTERS),
                     MIN_ITEMS, 1, UNIQUE_ITEMS, true);
-            case ACCESS -> Map.of(TYPE, STRING, ENUM, ACCESS_FILTERS);
+            case ACCESS -> Map.of(TYPE, STRING, ENUM, ACCESS_FILTERS, DESCRIPTION, ACCESS_INPUT);
+            case CURSOR -> Map.of(TYPE, STRING, DESCRIPTION, CURSOR_INPUT);
             case METRICS -> Map.of(TYPE, ARRAY, ITEMS, Map.of(TYPE, STRING), MIN_ITEMS, 1, DESCRIPTION, DIMENSION_INPUT);
             default -> Map.of(TYPE, type);
         }));
@@ -105,7 +135,11 @@ public final class PlatformAssetTool implements AgentTool {
         try {
             // 搜索首项可由平台定版，精确读取与续页先确认当前部署。
             Map<String, Object> params = call.json().convertValue(args, ARGUMENTS);
+            // 对明确的个人清单按当前用户请求选择查询范围，再绑定分页条件。
+            if (kind == Kind.ASSETS && asksForPersonalList(call.messages())) params.put(ACCESS, QUERYABLE);
             String cursor = (String) params.remove(CURSOR);
+            // 模型有时会给可选字符串填空值，此时仍按首页请求，由平台确定构建。
+            if (cursor != null && cursor.isBlank()) cursor = null;
             Map<String, Object> filters = new LinkedHashMap<>(params);
             filters.remove(LIMIT);
             UUID expected = scope.version().buildId();
@@ -121,6 +155,16 @@ public final class PlatformAssetTool implements AgentTool {
             if (!scope.environmentId().equals(uuid(returned.path(ENV)))
                     || expected != null && !expected.equals(deployment)) throw new IllegalStateException(INVALID_SCOPE);
             ObjectNode result = call.json().createObjectNode();
+            // 即使模型选错查询范围，也能从回执识别目录并改查当前账号可用清单。
+            if (kind == Kind.ASSETS) {
+                String access = (String) params.getOrDefault(ACCESS, ALL);
+                result.put(ACCESS, access);
+                if (ALL.equals(access)) result.put(SCOPE_NOTE, CATALOG_NOTE);
+                if (QUERYABLE.equals(access) && cursor == null && upstream.path(NEXT).isNull()
+                        && upstream.path(ROWS).isArray() && upstream.path(ROWS).isEmpty()) result.put(SUMMARY, EMPTY_ACCOUNT_PAGE);
+            }
+            // 将末页提示置于长列表前面，截短的模型预览也能看见分页已结束。
+            if (kind.search() && upstream.path(NEXT).isNull()) result.put(PAGINATION, LAST_PAGE);
             for (String field : kind.fields) {
                 if (!upstream.has(field)) throw new IllegalStateException(INVALID_SCOPE);
                 result.set(field, upstream.get(field));
@@ -138,6 +182,17 @@ public final class PlatformAssetTool implements AgentTool {
             if (CHANGED.equals(failure.code())) throw failure;
             return call.failed(Map.of(CODE, failure.code(), ERROR, failure.getMessage()));
         }
+    }
+
+    private static boolean asksForPersonalList(List<Message> messages) {
+        // 从最新的本轮用户输入取意图，历史问句和工具回执不参与选范围。
+        for (Message message : messages.reversed()) {
+            if (!Message.USER.equals(message.role())) continue;
+            String text = message.content();
+            if (text.startsWith(TASK)) return PERSONAL_LIST.matcher(text.substring(TASK.length()).strip()).matches();
+            if (text.startsWith(SUPPLEMENT)) return PERSONAL_LIST.matcher(text.substring(SUPPLEMENT.length()).strip()).matches();
+        }
+        return false;
     }
 
     private static UUID uuid(JsonNode node) {

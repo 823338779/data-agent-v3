@@ -5,6 +5,7 @@ import com.datagent.tool.AgentTool;
 import com.datagent.tool.CurrentTimeTool;
 import com.datagent.tool.MemoryTool;
 import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.asset.PlatformAssetTool;
 import java.time.Clock;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -12,6 +13,17 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ConversationHistoryTest {
+    @Test void historicalSearchKeepsAssetsButCannotSupplyTheNextTurnsCursor() {
+        // 重放先查指标再查维度时进入下一轮的模型历史，保留原始调用供会话页面展示。
+        var search = new PlatformAssetTool(null, null, PlatformAssetTool.Kind.ASSETS);
+        var call = new Message.ToolCall("page", search.name(), "{\"assetTypes\":[\"METRIC\"],\"cursor\":\"old-token\"}");
+        var receipt = Message.result(call, "{\"items\":[{\"name\":\"sales\"}],\"nextCursor\":\"another-token\"}", true);
+        var source = List.of(Message.assistant("", List.of(call)), receipt);
+        var history = contexts(search).historyMessages(source);
+        assertThat(history.toString()).contains("METRIC", "sales").doesNotContain("old-token", "another-token");
+        assertThat(source.toString()).contains("old-token", "another-token");
+    }
+
     private ConversationContextService contexts(AgentTool... tools) {
         var json = new ObjectMapper();
         return new ConversationContextService(json, new ToolRegistry(List.of(tools), json), 32768, 2048, 768);

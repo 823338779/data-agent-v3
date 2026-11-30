@@ -2,6 +2,7 @@ package com.datagent.agent;
 
 import com.datagent.tool.AgentTool;
 import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.asset.PlatformAssetTool;
 import com.datagent.model.ResponsesClient;
 import com.datagent.model.Message;
 import com.datagent.model.Message.ToolCall;
@@ -79,27 +80,48 @@ class ConversationContextService {
 
     /** 历史回放与摘要按工具自身的声明过滤；未注册的历史调用保留。 */
     List<Message> historyMessages(List<Message> messages) {
+        return projectMessages(messages, true);
+    }
+
+    private List<Message> projectMessages(List<Message> messages, boolean historical) {
         // 调用 ID 只在当前助手批次内匹配，后续批次可能复用 ID。
         Set<String> omittedIds = new HashSet<>();
+        Map<String, PlatformAssetTool> assetCalls = new HashMap<>();
         List<Message> projected = new ArrayList<>(messages.size());
         for (Message message : messages) {
             if (Message.ASSISTANT.equals(message.role())) {
                 omittedIds.clear();
+                assetCalls.clear();
+                List<ToolCall> retained = new ArrayList<>();
                 for (ToolCall call : message.calls()) {
                     AgentTool tool = tools.find(call.name());
-                    if (tool != null && !tool.includeResultInHistory()) omittedIds.add(call.id());
+                    if (tool != null && !tool.includeResultInHistory()) {
+                        omittedIds.add(call.id());
+                        continue;
+                    }
+                    // 跨轮历史隐藏目录调用参数和回执中的游标，本轮压缩仍使用原始回执。
+                    if (historical && tool instanceof PlatformAssetTool asset) {
+                        assetCalls.put(call.id(), asset);
+                        call = new ToolCall(call.id(), call.name(), asset.forHistory(call.arguments(), true, json));
+                    }
+                    retained.add(call);
                 }
                 // 在混合批次中保留助手正文和其余调用，避免产生没有回执的调用。
-                if (!omittedIds.isEmpty()) {
-                    List<ToolCall> retained = message.calls().stream()
-                            .filter(call -> !omittedIds.contains(call.id())).toList();
+                if (!omittedIds.isEmpty() || !assetCalls.isEmpty()) {
                     if (!retained.isEmpty() || !message.content().isBlank()) {
                         projected.add(Message.assistant(message.content(), retained));
                     }
                     continue;
                 }
             }
-            if (Message.TOOL.equals(message.role()) && omittedIds.contains(message.toolCallId())) continue;
+            if (Message.TOOL.equals(message.role())) {
+                if (omittedIds.contains(message.toolCallId())) continue;
+                PlatformAssetTool asset = assetCalls.get(message.toolCallId());
+                if (asset != null && Boolean.TRUE.equals(message.success())) {
+                    message = new Message(message.role(), asset.forHistory(message.content(), false, json),
+                            message.calls(), message.toolCallId(), message.success());
+                }
+            }
             projected.add(message);
         }
         return List.copyOf(projected);
@@ -118,7 +140,7 @@ class ConversationContextService {
     private String summarize(ModelClient model, String name, String prior, List<ConversationContext.Group> groups,
                              boolean inRun) {
         List<ConversationContext.Group> sourceGroups = groups.stream().map(group -> new ConversationContext.Group(group.turn(), group.firstSeq(),
-                historyMessages(group.messages()))).toList();
+                projectMessages(group.messages(), !inRun))).toList();
         String source = json.writeValueAsString(Map.of(PREVIOUS, prior, SOURCE, sourceGroups, IN_RUN, inRun));
         ModelRequest request = new ModelRequest(name, SUMMARY_INSTRUCTION, List.of(Message.user(source)),
                 List.of(), summaryTokens);

@@ -49,7 +49,18 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），使用本地账号密码登录，在「账号设置」粘贴指标平台签发的 Agent 访问令牌。绑定成功后，返回对话，选择环境并发送“这个环境有哪些指标？”。回复会逐步显示，展开工具条目可查看参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
+打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），输入业务数据库配置的登录账号和对应密码，再到「账号设置」粘贴指标平台签发的 Agent 访问令牌。绑定成功后，返回对话，选择环境并发送“这个环境有哪些指标？”。回复会逐步显示，展开工具条目可查看参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
+
+### 登录账号
+
+后端首次启动会在业务库创建 `agent_account` 表。部署者生成 BCrypt 哈希，再在业务库写入单用户账号。`account_id` 固定为 `owner`，作为指标平台绑定的稳定 ID。`username` 是用户在登录表单里输入的账号。更新数据库中账号或哈希后，后续登录会读取新值。
+
+```sql
+INSERT INTO agent_account (account_id, username, password_hash)
+VALUES ('owner', 'owner', '<BCrypt 哈希>')
+ON CONFLICT (account_id) DO UPDATE
+SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash;
+```
 
 ### 环境绑定与 dbt 资产
 
@@ -58,14 +69,13 @@ npm run dev
 | 后端配置 | 用途 |
 | --- | --- |
 | `AGENT_PLATFORM_URL` | 指标平台根地址，默认 `http://127.0.0.1:8090`。跨主机部署使用 HTTPS。 |
-| `AGENT_OWNER_PASSWORD_HASH` | 本地单用户账号 `owner` 的 BCrypt 密码哈希，经部署环境注入。 |
 | `AGENT_PLATFORM_TOKEN_ENCRYPTION_KEY` | 用于加密已绑定的令牌。使用持久保存的 32 随机字节，并以标准 Base64 编码后注入。 |
 | `AGENT_PLATFORM_EXPECTED_TENANT_ID`、`AGENT_PLATFORM_EXPECTED_IDENTITY_ID` | 复用已有会话或长期记忆的旧库时，首次绑定需填写原平台的租户 ID 和只读身份 UUID。 |
 | `SERVER_SERVLET_SESSION_COOKIE_SECURE` | HTTPS 部署设为 `true`。 |
 | `AGENT_ASSETS_GIT_REPOSITORY` | 可选。默认从会话环境取得 HTTP、HTTPS 或 SSH 仓库地址。配置此项时仅接受与配置完全一致的来源，也可指定受信任的本地仓库。后端系统账号须能通过 Git 非交互地只读访问对应仓库。 |
 | `AGENT_ASSETS_GIT_CACHE` | 后端可写的 Git 对象缓存目录，默认位于系统临时目录的 `data-agent-dbt` 子目录。 |
 
-先升级指标平台，在「账号管理」为原本使用的只读账号签发令牌，再配置 Data Agent 的登录密码哈希和加密密钥。复用旧库时，先核对并注入原平台身份。无法核对归属时，为新版准备空库并保留旧库。完成账号设置中的绑定后，清理启动配置里原先使用的 `AGENT_PLATFORM_USERNAME` 和 `AGENT_PLATFORM_PASSWORD`。同一身份可以手动替换令牌。解除连接会清除本地凭据，保留已绑定的平台身份。
+先升级指标平台，在「账号管理」为原本使用的只读账号签发令牌。为 Data Agent 配置业务库登录账号及后端加密密钥。复用旧库时，先核对并注入原平台身份。无法核对归属时，为新版准备空库并保留旧库。完成账号设置中的绑定后，清理启动配置里原先使用的 `AGENT_PLATFORM_USERNAME` 和 `AGENT_PLATFORM_PASSWORD`。同一身份可以手动替换令牌。解除连接会清除本地凭据，保留已绑定的平台身份。
 
 新会话创建时只保存环境 ID。界面按该 ID 从平台环境列表取得当前名称，取不到名称时展示 ID。切换环境需要新建会话。升级前缺少绑定信息的会话保留历史，只供查看。API 客户端登录后通过 `GET /api/environments` 读取可选项，再以 `{"environmentId":"<选中的 UUID>"}` 调用 `POST /api/sessions`。API 认证与浏览器相同，登录前后分别从 `GET /api/auth/session` 获取当前 CSRF 值，写请求需携带 `X-CSRF-TOKEN` 和会话 Cookie。
 
@@ -94,7 +104,7 @@ npm --prefix frontend run build
 
 近期问答直接进入模型上下文。较早的长工具结果在模型上下文中只保留有界预览。默认保护最近 4 个历史轮次；轮中预算占用达到 75% 时优先保护最新 5 条工具结果，接近硬预算时优先保留最近一批。普通预览最多 1000 个 UTF-16 单元，失败结果使用双倍预览。
 
-工具回执在本轮交给模型续答。所有内置工具均使用 `AgentTool.includeResultInHistory()` 的默认值 `true`，调用参数、成功回执和错误回执都会进入后续轮次的历史和摘要。工具可以覆盖此方法以控制历史回放。跨轮检查点随成功 Run 提交，聊天界面仍展示原始消息。
+工具回执在本轮交给模型续答。所有内置工具均使用 `AgentTool.includeResultInHistory()` 的默认值 `true`，调用参数、成功回执和错误回执都会进入后续轮次的历史和摘要。资产搜索在跨轮回放时保留筛选条件、资产列表及是否还有后续页，省去旧查询的游标值。工具可以覆盖此方法以控制历史回放。跨轮检查点随成功 Run 提交，聊天界面仍展示原始消息。
 
 `agent.context.window`（默认 32768）必须按实际端点配置；`agent.context.answer-tokens`（默认 8192）和 `agent.context.summary-tokens`（默认 4096）分别限制普通回复和摘要的输出。预检用协议 JSON 的 UTF-8 字节数加固定余量做保守估算，不等同于端点的精确 token 计数。若原问题或工具调用参数本身太长，且无法安全压缩，返回明确错误。上下文压缩节省模型输入，不删除原始数据，也不减少数据库保留容量。
 

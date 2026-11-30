@@ -18,9 +18,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.DynamicPropertyRegistry;
-import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import tools.jackson.databind.*;
 import com.datagent.model.*;
@@ -35,40 +34,50 @@ class SessionHttpIntegrationTest extends PostgresTest {
     private static final String ENVIRONMENT_NAME_FIELD = "environmentName";
     @LocalServerPort int port;
     @Autowired ObjectMapper json;
+    /** 只在隔离的 PostgreSQL 中准备登录凭据。 */
+    @Autowired JdbcTemplate jdbc;
     @MockitoBean ModelClient model;
     /** 以平台公布的环境目录验证会话创建边界。 */
     @MockitoBean MetricPlatformClient platform;
-    private static final String FIXTURE_PASSWORD = "isolated-owner-fixture";
+    private static final String FIXTURE_USERNAME = "db-owner-fixture", FIXTURE_PASSWORD = "isolated-owner-fixture";
+    private static final String ROTATED_PASSWORD = "rotated-owner-fixture";
     private static final String CSRF_HEADER = "X-CSRF-TOKEN";
+    private static final String CONFIGURE_OWNER = """
+            INSERT INTO agent_account (account_id, username, password_hash) VALUES ('owner', ?, ?)
+            ON CONFLICT (account_id) DO UPDATE SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash
+            """;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
     private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies).build();
     private String csrf;
 
-    @DynamicPropertySource
-    static void ownerPassword(DynamicPropertyRegistry registry) {
-        String hash = new BCryptPasswordEncoder().encode(FIXTURE_PASSWORD);
-        registry.add("agent.owner.password.hash", () -> hash);
+    private void configureOwner(String password) {
+        jdbc.update(CONFIGURE_OWNER, FIXTURE_USERNAME, new BCryptPasswordEncoder().encode(password));
     }
 
     @BeforeEach void authenticateOwner() throws Exception {
         // 使用真实浏览器会话协议为既有会话断言建立登录上下文。
-        csrf = csrfToken();
+        configureOwner(FIXTURE_PASSWORD);
+        csrf = csrfToken(http);
         String previousCookie = cookies.getCookieStore().getCookies().getFirst().getValue();
-        HttpRequest login = HttpRequest.newBuilder(base("/api/auth/login"))
-                .header("Content-Type", "application/x-www-form-urlencoded").header(CSRF_HEADER, csrf)
-                .POST(HttpRequest.BodyPublishers.ofString("username=owner&password=" + FIXTURE_PASSWORD)).build();
-        assertThat(http.send(login, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        assertThat(login(http, csrf, FIXTURE_PASSWORD)).isEqualTo(204);
         assertThat(cookies.getCookieStore().getCookies().getFirst().getValue()).isNotEqualTo(previousCookie);
-        csrf = csrfToken();
+        csrf = csrfToken(http);
     }
 
     private URI base(String path) { return URI.create("http://127.0.0.1:" + port + path); }
 
-    private String csrfToken() throws Exception {
-        HttpResponse<String> session = http.send(HttpRequest.newBuilder(base("/api/auth/session")).GET().build(),
+    private String csrfToken(HttpClient client) throws Exception {
+        HttpResponse<String> session = client.send(HttpRequest.newBuilder(base("/api/auth/session")).GET().build(),
                 HttpResponse.BodyHandlers.ofString());
         assertThat(session.statusCode()).isEqualTo(200);
         return json.readTree(session.body()).path("csrfToken").asString();
+    }
+
+    private int login(HttpClient client, String token, String password) throws Exception {
+        HttpRequest login = HttpRequest.newBuilder(base("/api/auth/login"))
+                .header("Content-Type", "application/x-www-form-urlencoded").header(CSRF_HEADER, token)
+                .POST(HttpRequest.BodyPublishers.ofString("username=" + FIXTURE_USERNAME + "&password=" + password)).build();
+        return client.send(login, HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 
     private HttpRequest request(String path, String body) {
@@ -92,6 +101,14 @@ class SessionHttpIntegrationTest extends PostgresTest {
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
             assertThat(anonymous.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
         }
+    }
+
+    @Test void subsequentLoginsUseUpdatedDatabasePassword() throws Exception {
+        configureOwner(ROTATED_PASSWORD);
+        HttpClient anonymous = HttpClient.newBuilder()
+                .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL)).build();
+        assertThat(login(anonymous, csrfToken(anonymous), FIXTURE_PASSWORD)).isEqualTo(401);
+        assertThat(login(anonymous, csrfToken(anonymous), ROTATED_PASSWORD)).isEqualTo(204);
     }
 
     @Test void writesRequireCsrfAndLogoutClosesSession() throws Exception {
