@@ -21,6 +21,21 @@ a { color: inherit; text-decoration: none; }
 :focus-visible { outline: 2px solid var(--purple); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
+/* 登录和账号设置沿用会话色板，为表单保留独立的阅读宽度。 */
+.account-card { width: min(calc(100% - 2rem), 32rem); margin: 8vh auto; padding: 1.5rem;
+  background: var(--surface); border: 1px solid var(--line); border-radius: .65rem; }
+.account-card h1 { font-size: 1.4rem; }
+.account-card h2 { font-size: 1.05rem; }
+.account-card form { display: grid; gap: .6rem; margin-block: 1rem; }
+.account-card input { min-width: 0; width: 100%; border: 1px solid var(--line); padding: .55rem;
+  border-radius: .4rem; color: inherit; background: var(--canvas); font: inherit; }
+.account-card button { padding: .4rem .65rem; border: 1px solid var(--line); border-radius: .4rem; }
+.account-card button:disabled { opacity: .55; cursor: default; }
+.account-card .account-primary { justify-self: start; background: var(--action); border-color: transparent; color: white; }
+.account-card dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem 1rem; }
+.account-card dd { margin: 0; overflow-wrap: anywhere; }
+.account-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
 /* 侧栏保持独立滚动；收起时主区自然填满窗口。 */
 .workspace { display: flex; height: 100dvh; }
 aside { flex: 0 0 clamp(13rem, 19.3vw, 21rem); min-width: 0; padding: .85rem .6rem .5rem;

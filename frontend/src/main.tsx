@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client'
 import './style.css'
-import { Chat } from './chat'
+import { AccountApp } from './account'
 
 const ROOT_ID = 'root'
 
 // 将单用户对话页面挂载到现有入口。
-createRoot(document.getElementById(ROOT_ID)!).render(<Chat />)
+createRoot(document.getElementById(ROOT_ID)!).render(<AccountApp />)

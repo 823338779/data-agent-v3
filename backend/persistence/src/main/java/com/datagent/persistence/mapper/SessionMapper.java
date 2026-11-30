@@ -26,4 +26,9 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
 
     @Select(RECENT_QUERY)
     List<SessionStore.RecentSession> recent(@Param("agentKey") String agentKey);
+
+    String HAS_SESSIONS = "SELECT EXISTS (SELECT 1 FROM agent_session WHERE agent_key = #{key} AND NOT is_deleted)";
+
+    @Select(HAS_SESSIONS)
+    boolean hasSessions(@Param("key") String key);
 }

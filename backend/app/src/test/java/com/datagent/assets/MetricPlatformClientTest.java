@@ -2,6 +2,8 @@ package com.datagent.assets;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.datagent.tool.git.GitSourceResolver.Source;
 import com.sun.net.httpserver.HttpExchange;
@@ -30,7 +32,7 @@ class MetricPlatformClientTest {
     private static final String LIST = "list_query_environments", SOURCE = "get_query_environment_source";
     private static final String REPO = "https://git.example.test/catalog.git", BRANCH = "main", SHA = "e".repeat(40);
     private static final String USER = "reader", PASSWORD = "test-password", TOKEN = "unit-test-token";
-    private static final String READ_ONLY = "READ_ONLY", MANAGER = "TENANT_MANAGER";
+    private static final String REPLACEMENT = "second-static-fixture";
     private static final String JSON_TYPE = "application/json", SSE = "text/event-stream";
     private static final String ENV_KEY = "environmentId", NAME = "name", ITEMS = "items";
     private static final String PARAMS = "params", TYPE = "type", TEXT = "text", ARGUMENTS = "arguments";
@@ -41,8 +43,7 @@ class MetricPlatformClientTest {
     private static final String TOKEN_ENDPOINT = "/api/v1/auth/token", MCP_ENDPOINT = "/api/mcp", HOST = "127.0.0.1", BASE = "http://127.0.0.1:";
     private static final String ENV_NAME = "测试", STATE = "state", UNDEPLOYED = "UNDEPLOYED", REPO_KEY = "repository", BRANCH_KEY = "branchName";
     private static final String COMMIT_KEY = "activeCommitSha", ACTIVE_BUILD = "activeBuildId";
-    private static final String USERNAME = "username", PASSWORD_KEY = "password", ACCESS_TOKEN = "accessToken", IDENTITY = "identity", ROLE = "role";
-    private static final String EXPIRES = "expiresIn", TOKEN_TYPE = "tokenType", BEARER = "Bearer", PREFIX = "Bearer ";
+    private static final String PREFIX = "Bearer ";
     private static final String AUTHORIZATION = "Authorization", CONTENT_TYPE = "Content-Type", POST = "POST";
     private static final String TOOLS_KEY = "tools", CAPABILITIES = "capabilities", SERVER_INFO = "serverInfo", VERSION = "version", ONE = "1", SERVER = "test-platform";
     private static final String INPUT_SCHEMA = "inputSchema", OUTPUT_SCHEMA = "outputSchema", OBJECT = "object", ERROR = "isError", CONTENT = "content";
@@ -53,7 +54,7 @@ class MetricPlatformClientTest {
     private HttpServer server;
     /** 通过生产客户端调用真实 HTTP 传输。 */
     private MetricPlatformClient client;
-    /** 登录次数用于验证只读令牌缓存。 */
+    /** 静态凭据访问不经过用户名密码登录。 */
     private final AtomicInteger logins = new AtomicInteger();
     /** 服务端收到的已认证 JSON-RPC 消息。 */
     private final List<JsonNode> messages = new CopyOnWriteArrayList<>();
@@ -61,8 +62,9 @@ class MetricPlatformClientTest {
     private volatile Map<String, Object> output = Map.of();
     /** 模拟受控平台业务失败。 */
     private volatile boolean toolError;
-    /** 登录回执中的账号角色。 */
-    private volatile String role = READ_ONLY;
+    /** 模拟绑定服务及平台当前承认的静态值。 */
+    private final PlatformBindingService bindings = mock(PlatformBindingService.class);
+    private volatile String accepted = TOKEN;
 
     @BeforeEach
     void start() throws IOException {
@@ -71,7 +73,8 @@ class MetricPlatformClientTest {
         server.createContext(MCP_ENDPOINT, this::mcp);
         server.start();
         URI base = URI.create(BASE + server.getAddress().getPort());
-        client = new MetricPlatformClient(new MetricPlatformTransport(JSON, base, USER, PASSWORD));
+        when(bindings.credential()).thenReturn(TOKEN);
+        client = new MetricPlatformClient(new MetricPlatformTransport(JSON, base, bindings));
     }
 
     @AfterEach
@@ -86,7 +89,7 @@ class MetricPlatformClientTest {
                 .containsExactly(new MetricPlatformClient.Environment(ENV, ENV_NAME));
         output = source(ENV, SHA);
         assertThat(client.source(ENV)).isEqualTo(new Source(REPO, BRANCH, SHA, BUILD));
-        assertThat(logins).hasValue(1);
+        assertThat(logins).hasValue(0);
         assertThat(messages.stream().map(message -> message.path(METHOD).stringValue()))
                 .containsSubsequence(INITIALIZE, INITIALIZED, TOOLS, CALL);
         assertThat(lastArguments()).isEqualTo(JSON.valueToTree(Map.of(ENV_KEY, ENV)));
@@ -128,13 +131,17 @@ class MetricPlatformClientTest {
     }
 
     @Test
-    void rejectsManagerCredentialBeforeIssuingAnyMcpRequest() {
-        role = MANAGER;
+    void reportsRevocationAndReadsReplacedCredentialOnNextRequest() {
+        accepted = REPLACEMENT;
         assertThatThrownBy(client::environments).isInstanceOfSatisfying(ResponseStatusException.class, error -> {
-            assertThat(error.getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+            assertThat(error.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
             assertThat(error.getReason()).doesNotContain(USER, PASSWORD, TOKEN);
         });
         assertThat(messages).isEmpty();
+        when(bindings.credential()).thenReturn(REPLACEMENT);
+        output = Map.of(ITEMS, List.of(Map.of(ENV_KEY, ENV, NAME, ENV_NAME, STATE, UNDEPLOYED)));
+        assertThat(client.environments()).containsExactly(new MetricPlatformClient.Environment(ENV, ENV_NAME));
+        assertThat(logins).hasValue(0);
     }
 
     private static Map<String, Object> source(UUID id, String commit) {
@@ -147,20 +154,14 @@ class MetricPlatformClientTest {
 
     private void login(HttpExchange request) throws IOException {
         try (request) {
-            JsonNode input = JSON.readTree(request.getRequestBody());
-            if (!input.equals(JSON.valueToTree(Map.of(USERNAME, USER, PASSWORD_KEY, PASSWORD)))) {
-                request.sendResponseHeaders(401, -1);
-                return;
-            }
             logins.incrementAndGet();
-            send(request, JSON_TYPE, JSON.writeValueAsString(Map.of(ACCESS_TOKEN, TOKEN, IDENTITY, Map.of(ROLE, role),
-                    EXPIRES, 36000, TOKEN_TYPE, BEARER)));
+            request.sendResponseHeaders(401, -1);
         }
     }
 
     private void mcp(HttpExchange request) throws IOException {
         try (request) {
-            if (!(PREFIX + TOKEN).equals(request.getRequestHeaders().getFirst(AUTHORIZATION))) {
+            if (!(PREFIX + accepted).equals(request.getRequestHeaders().getFirst(AUTHORIZATION))) {
                 request.sendResponseHeaders(401, -1);
                 return;
             }

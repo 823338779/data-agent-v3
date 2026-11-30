@@ -8,6 +8,29 @@ COMMENT ON COLUMN agent_session.id IS '会话标识';
 COMMENT ON COLUMN agent_session.agent_key IS '会话绑定的 Agent';
 COMMENT ON COLUMN agent_session.active_run_id IS '当前占用会话的运行';
 
+-- Agent 账号只有一个平台身份；断开时保留身份并清除令牌密文。
+CREATE TABLE IF NOT EXISTS agent_platform_binding (
+    agent_account_id text PRIMARY KEY,
+    tenant_id text NOT NULL,
+    identity_id uuid NOT NULL,
+    subject text NOT NULL,
+    display_name text NOT NULL,
+    credential_id uuid,
+    expires_at timestamptz,
+    encrypted_token text,
+    version bigint NOT NULL CHECK (version > 0),
+    CHECK ((credential_id IS NULL) = (encrypted_token IS NULL))
+);
+COMMENT ON COLUMN agent_platform_binding.agent_account_id IS '认证后的本地 Agent 账号标识';
+COMMENT ON COLUMN agent_platform_binding.tenant_id IS '已验证的指标平台租户标识';
+COMMENT ON COLUMN agent_platform_binding.identity_id IS '首次绑定确定的指标平台账号标识';
+COMMENT ON COLUMN agent_platform_binding.subject IS '最近验签的平台登录名';
+COMMENT ON COLUMN agent_platform_binding.display_name IS '用于账号设置展示的平台账号名称';
+COMMENT ON COLUMN agent_platform_binding.credential_id IS '当前令牌在指标平台中的标识，断开时为空';
+COMMENT ON COLUMN agent_platform_binding.expires_at IS '当前令牌到期时间，空值表示永不过期或断开';
+COMMENT ON COLUMN agent_platform_binding.encrypted_token IS '后端认证加密后的静态令牌';
+COMMENT ON COLUMN agent_platform_binding.version IS '防止并发绑定或轮换覆盖的版本';
+
 -- 旧会话没有可靠的环境来源，保留空绑定供历史读取。
 ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS environment_id uuid;
 COMMENT ON COLUMN agent_session.environment_id IS '创建时选定的指标平台环境标识；旧会话为空';
@@ -175,7 +198,7 @@ BEGIN
     FOREACH business_table IN ARRAY ARRAY[
         'agent_session'::regclass, 'agent_run'::regclass, 'agent_message'::regclass,
         'agent_context_checkpoint'::regclass, 'agent_run_steer'::regclass,
-        'agent_memory'::regclass, 'agent_run_usage'::regclass
+        'agent_memory'::regclass, 'agent_run_usage'::regclass, 'agent_platform_binding'::regclass
     ] LOOP
         SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = business_table
                            AND attname = 'create_at' AND NOT attisdropped) INTO needs_history;

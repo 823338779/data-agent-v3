@@ -5,6 +5,7 @@ import type { Environment } from './chat-api'
 const SELECT_ENVIRONMENT = '选择环境', SELECT_PROMPT = '请选择环境'
 const CREATE = '创建会话', CREATING = '正在创建…', LOADING = '正在加载环境…'
 const EMPTY = '暂无可用环境', RETRY = '重试', REFRESH = '刷新环境列表'
+const LOAD_FAILED = '环境列表加载失败。'
 
 /** 选择只属于当前新会话，确认后由服务端绑定，取消导航会释放未完成的请求。 */
 export function EnvironmentPicker({ onCreated }: { onCreated: (id: string) => void }) {
@@ -25,8 +26,8 @@ export function EnvironmentPicker({ onCreated }: { onCreated: (id: string) => vo
     setError('')
     listEnvironments(controller.signal).then(rows => {
       if (!controller.signal.aborted) setOptions(rows)
-    }).catch(() => {
-      if (!controller.signal.aborted) setError('环境列表加载失败。')
+    }).catch(cause => {
+      if (!controller.signal.aborted) setError(cause instanceof Error && !(cause instanceof TypeError) ? cause.message : LOAD_FAILED)
     })
     return () => controller.abort()
   }, [revision])

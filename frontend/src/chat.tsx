@@ -83,7 +83,7 @@ const Transcript = memo(function Transcript({ turn }: { turn: Run }) {
   })}{turn.failure && <p className="error" role="alert">{turn.failure}</p>}</article>
 })
 
-export function Chat() {
+export function Chat({ onSettings, credentialRevision }: { onSettings: () => void; credentialRevision: number }) {
   // 空地址展示新建入口；已有会话只以服务端快照确认绑定。
   const [session, setSession] = useState(() => new URL(location.href).searchParams.get(SESSION_PARAM) ?? '')
   const [environmentId, setEnvironmentId] = useState<Snapshot['environmentId']>()
@@ -196,7 +196,7 @@ export function Chat() {
       if (!controller.signal.aborted) setDisplayEnvironment(undefined)
     })
     return () => controller.abort()
-  }, [environmentId])
+  }, [environmentId, credentialRevision])
 
   function receive(state: Snapshot) {
     if (state.sessionId !== sessionRef.current) return
@@ -316,6 +316,7 @@ export function Chat() {
         <span aria-hidden="true" className="panel-icon" /></button><span>Data Agent</span>
         {environmentId !== undefined && <span className="bound-environment">{ENVIRONMENT_LABEL} · {displayEnvironment?.environmentId === environmentId ? displayEnvironment.name : environmentId ?? UNBOUND}</span>}
         {session && <a className="switch-environment" href={chatUrl()}>{SWITCH}</a>}
+        <button className="switch-environment" onClick={onSettings}>账号设置</button>
       </header>
       <section className="conversation" aria-label="对话记录" ref={conversation} onScroll={event => {
         const panel = event.currentTarget
@@ -323,7 +324,7 @@ export function Chat() {
       }}>
         <div className="thread">
           <div className="welcome">欢迎使用 Data Agent</div>
-          {!session && <EnvironmentPicker onCreated={openCreated} />}
+          {!session && <EnvironmentPicker key={credentialRevision} onCreated={openCreated} />}
           {environmentId && !history.length && !busy && !error && <div className="examples">{EXAMPLES.map(example =>
             <button key={example} onClick={() => { editDraft(example); input.current?.focus() }}>{example}</button>)}</div>}
           {history.map(turn => <Transcript key={turn.id} turn={turn} />)}

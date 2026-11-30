@@ -22,4 +22,9 @@ public interface MemoryMapper extends BaseMapper<MemoryEntity> {
 
     @Update(REPLACE)
     int replace(@Param("key") String key, @Param("version") long version, @Param("content") String content);
+
+    String HAS_MEMORY = "SELECT EXISTS (SELECT 1 FROM agent_memory WHERE agent_key = #{key} AND NOT is_deleted)";
+
+    @Select(HAS_MEMORY)
+    boolean hasMemory(@Param("key") String key);
 }

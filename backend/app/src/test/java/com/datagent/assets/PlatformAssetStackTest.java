@@ -25,6 +25,9 @@ import tools.jackson.databind.ObjectMapper;
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "AGENT_PLATFORM_STACK_TEST", matches = "1")
 class PlatformAssetStackTest extends PostgresTest {
+    private static final String TOKEN_ENV = "AGENT_PLATFORM_STACK_TOKEN";
+    /** 真实服务联调由平台签发的静态凭据完成首次绑定。 */
+    @Autowired PlatformBindingService bindings;
     private static final String ENV_A = "AGENT_STACK_ENV_A", ENV_B = "AGENT_STACK_ENV_B";
     private static final String SEARCH = "search_metrics", DEFINITION = "get_metric_definition";
     private static final String DIMENSIONS = "list_metric_dimensions", SOURCE = "read_resource_source";
@@ -40,6 +43,7 @@ class PlatformAssetStackTest extends PostgresTest {
     @Autowired ObjectMapper json;
 
     @Test void queriesTwoDeployedEnvironmentsThroughPlatformMcp() {
+        bindings.bind(System.getenv(TOKEN_ENV), 0);
         check(ENV_A, NET, REGION, GROSS);
         check(ENV_B, GROSS, CHANNEL, NET);
     }

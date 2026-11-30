@@ -1,3 +1,5 @@
+import { ownerFetch } from './account-api.ts'
+
 const SESSIONS = '/api/sessions'
 const ENVIRONMENTS = '/api/environments'
 const POST = 'POST', JSON_HEADERS = { 'Content-Type': 'application/json' }
@@ -43,6 +45,12 @@ export type RunEvent = {
 
 async function checked(response: Response) {
   if (response.ok) return response
+  if (response.status === 409 || response.status === 403 || response.status === 502 || response.status === 503) {
+    const error = await response.clone().json().catch(() => ({}))
+    if (typeof error.code === 'string' && error.code.startsWith('PLATFORM_') && typeof error.message === 'string') {
+      throw new Error(error.message)
+    }
+  }
   if (response.status === 409) throw new Error('会话正在运行，请稍后发送。')
   if (response.status === 404) throw new Error('找不到这个会话。')
   if (response.status >= 500) throw new TemporaryServerError(`服务暂时不可用（HTTP ${response.status}）`)
@@ -72,7 +80,7 @@ const STEER_REJECTION_TEXT: Record<string, string> = {
 export async function submitSteer(sessionId: string, runId: string, input: SteerInput,
   signal?: AbortSignal): Promise<SteerReceipt> {
   const path = `${SESSIONS}/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/steers`
-  const response = await fetch(path, {
+  const response = await ownerFetch(path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal,
   })
   if (!response.ok) {
@@ -92,29 +100,29 @@ export async function submitSteer(sessionId: string, runId: string, input: Steer
 
 /** 侧栏读取服务端保存的最近会话，打开时再加载完整消息。 */
 export async function recentSessions(signal?: AbortSignal): Promise<RecentSession[]> {
-  return (await checked(await fetch(SESSIONS, { signal }))).json()
+  return (await checked(await ownerFetch(SESSIONS, { signal }))).json()
 }
 
 /** 读取环境目录，供新会话选择以及按 ID 展示当前环境名称。 */
 export async function listEnvironments(signal?: AbortSignal): Promise<Environment[]> {
-  return (await checked(await fetch(ENVIRONMENTS, { signal }))).json()
+  return (await checked(await ownerFetch(ENVIRONMENTS, { signal }))).json()
 }
 
 /** 用户明确选定环境后，只在创建请求中传递绑定。 */
 export async function createSession(environmentId: string, signal?: AbortSignal): Promise<string> {
   if (!environmentId.trim()) throw new Error('请选择环境。')
-  const response = await fetch(SESSIONS, { method: POST, headers: JSON_HEADERS, body: JSON.stringify({ environmentId }), signal })
+  const response = await ownerFetch(SESSIONS, { method: POST, headers: JSON_HEADERS, body: JSON.stringify({ environmentId }), signal })
   if (response.status === 404 || response.status === 400) throw new Error('所选环境不可用，请刷新环境列表。')
   await checked(response)
   return (await response.json()).sessionId
 }
 
 async function snapshot(id: string, signal?: AbortSignal): Promise<Snapshot> {
-  return (await checked(await fetch(`${SESSIONS}/${encodeURIComponent(id)}`, { signal }))).json()
+  return (await checked(await ownerFetch(`${SESSIONS}/${encodeURIComponent(id)}`, { signal }))).json()
 }
 
 async function run(id: string, message: string, onEvent: (event: RunEvent) => void, signal?: AbortSignal) {
-  const response = await checked(await fetch(`${SESSIONS}/${encodeURIComponent(id)}/runs`, {
+  const response = await checked(await ownerFetch(`${SESSIONS}/${encodeURIComponent(id)}/runs`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }), signal,
   }))
   if (!response.body) throw new Error('浏览器未收到事件流。')

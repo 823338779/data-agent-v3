@@ -49,7 +49,7 @@ npm ci
 npm run dev
 ```
 
-打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），选择指标平台环境并创建对话，然后发送“这个环境有哪些指标？”。回复会逐步显示，展开工具条目可查看参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
+打开 Vite 输出的本地地址（默认 `http://127.0.0.1:5173`），使用本地账号密码登录，在「账号设置」粘贴指标平台签发的 Agent 访问令牌。绑定成功后，返回对话，选择环境并发送“这个环境有哪些指标？”。回复会逐步显示，展开工具条目可查看参数与结果。左侧可新建对话，也可按首条提问找回最近有过交互的 50 个会话。窄屏点击左上角按钮展开侧栏。保存含 `session` 参数的网址可直接回到同一会话。
 
 ### 环境绑定与 dbt 资产
 
@@ -58,11 +58,16 @@ npm run dev
 | 后端配置 | 用途 |
 | --- | --- |
 | `AGENT_PLATFORM_URL` | 指标平台根地址，默认 `http://127.0.0.1:8090`。跨主机部署使用 HTTPS。 |
-| `AGENT_PLATFORM_USERNAME`、`AGENT_PLATFORM_PASSWORD` | 平台只读账号的登录名和密码，由后端运行环境注入。 |
+| `AGENT_OWNER_PASSWORD_HASH` | 本地单用户账号 `owner` 的 BCrypt 密码哈希，经部署环境注入。 |
+| `AGENT_PLATFORM_TOKEN_ENCRYPTION_KEY` | 用于加密已绑定的令牌。使用持久保存的 32 随机字节，并以标准 Base64 编码后注入。 |
+| `AGENT_PLATFORM_EXPECTED_TENANT_ID`、`AGENT_PLATFORM_EXPECTED_IDENTITY_ID` | 复用已有会话或长期记忆的旧库时，首次绑定需填写原平台的租户 ID 和只读身份 UUID。 |
+| `SERVER_SERVLET_SESSION_COOKIE_SECURE` | HTTPS 部署设为 `true`。 |
 | `AGENT_ASSETS_GIT_REPOSITORY` | 可选。默认从会话环境取得 HTTP、HTTPS 或 SSH 仓库地址。配置此项时仅接受与配置完全一致的来源，也可指定受信任的本地仓库。后端系统账号须能通过 Git 非交互地只读访问对应仓库。 |
 | `AGENT_ASSETS_GIT_CACHE` | 后端可写的 Git 对象缓存目录，默认位于系统临时目录的 `data-agent-dbt` 子目录。 |
 
-新会话创建时只保存环境 ID。界面按该 ID 从平台环境列表取得当前名称，取不到名称时展示 ID。切换环境需要新建会话。升级前缺少绑定信息的会话保留历史，只供查看。API 客户端通过 `GET /api/environments` 读取可选项，再以 `{"environmentId":"<选中的 UUID>"}` 调用 `POST /api/sessions`。
+先升级指标平台，在「账号管理」为原本使用的只读账号签发令牌，再配置 Data Agent 的登录密码哈希和加密密钥。复用旧库时，先核对并注入原平台身份。无法核对归属时，为新版准备空库并保留旧库。完成账号设置中的绑定后，清理启动配置里原先使用的 `AGENT_PLATFORM_USERNAME` 和 `AGENT_PLATFORM_PASSWORD`。同一身份可以手动替换令牌。解除连接会清除本地凭据，保留已绑定的平台身份。
+
+新会话创建时只保存环境 ID。界面按该 ID 从平台环境列表取得当前名称，取不到名称时展示 ID。切换环境需要新建会话。升级前缺少绑定信息的会话保留历史，只供查看。API 客户端登录后通过 `GET /api/environments` 读取可选项，再以 `{"environmentId":"<选中的 UUID>"}` 调用 `POST /api/sessions`。API 认证与浏览器相同，登录前后分别从 `GET /api/auth/session` 获取当前 CSRF 值，写请求需携带 `X-CSRF-TOKEN` 和会话 Cookie。
 
 回答已部署资产问题时，Agent 经 Metric Platform MCP 调用 `search_assets`、`search_metrics`、`get_metric_definition`、`list_metric_dimensions`，需要核对原文时调用 `read_resource_source`。同轮固定一个生效构建。源码按资源定位，回执的 `nextOffset` 用于续读。
 
@@ -79,7 +84,7 @@ npm run dev
 ```powershell
 mvn clean verify
 npm --prefix frontend ci
-node --test frontend/test/chat-api.test.mjs
+node --test frontend/test/account-api.test.mjs frontend/test/chat-api.test.mjs frontend/test/steer-state.test.mjs
 npm --prefix frontend run build
 ```
 

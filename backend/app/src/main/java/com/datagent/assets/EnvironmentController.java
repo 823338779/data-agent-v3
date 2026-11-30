@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class EnvironmentController {
     private static final String ENVIRONMENTS = "/api/environments";
-    /** 后端固定只读账号使用的环境客户端。 */
+    /** 使用当前账号绑定查询可选环境的客户端。 */
     private final MetricPlatformClient platform;
 
     @GetMapping(ENVIRONMENTS)

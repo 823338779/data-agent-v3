@@ -3,6 +3,8 @@ package com.datagent.api;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.net.URI;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
 import java.net.http.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -12,10 +14,14 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import tools.jackson.databind.*;
 import com.datagent.model.*;
 import com.datagent.assets.MetricPlatformClient;
@@ -32,11 +38,42 @@ class SessionHttpIntegrationTest extends PostgresTest {
     @MockitoBean ModelClient model;
     /** 以平台公布的环境目录验证会话创建边界。 */
     @MockitoBean MetricPlatformClient platform;
-    private final HttpClient http = HttpClient.newHttpClient();
+    private static final String FIXTURE_PASSWORD = "isolated-owner-fixture";
+    private static final String CSRF_HEADER = "X-CSRF-TOKEN";
+    private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+    private final HttpClient http = HttpClient.newBuilder().cookieHandler(cookies).build();
+    private String csrf;
+
+    @DynamicPropertySource
+    static void ownerPassword(DynamicPropertyRegistry registry) {
+        String hash = new BCryptPasswordEncoder().encode(FIXTURE_PASSWORD);
+        registry.add("agent.owner.password.hash", () -> hash);
+    }
+
+    @BeforeEach void authenticateOwner() throws Exception {
+        // 使用真实浏览器会话协议为既有会话断言建立登录上下文。
+        csrf = csrfToken();
+        String previousCookie = cookies.getCookieStore().getCookies().getFirst().getValue();
+        HttpRequest login = HttpRequest.newBuilder(base("/api/auth/login"))
+                .header("Content-Type", "application/x-www-form-urlencoded").header(CSRF_HEADER, csrf)
+                .POST(HttpRequest.BodyPublishers.ofString("username=owner&password=" + FIXTURE_PASSWORD)).build();
+        assertThat(http.send(login, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        assertThat(cookies.getCookieStore().getCookies().getFirst().getValue()).isNotEqualTo(previousCookie);
+        csrf = csrfToken();
+    }
+
+    private URI base(String path) { return URI.create("http://127.0.0.1:" + port + path); }
+
+    private String csrfToken() throws Exception {
+        HttpResponse<String> session = http.send(HttpRequest.newBuilder(base("/api/auth/session")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(session.statusCode()).isEqualTo(200);
+        return json.readTree(session.body()).path("csrfToken").asString();
+    }
 
     private HttpRequest request(String path, String body) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/sessions" + path))
-                .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json");
+        HttpRequest.Builder builder = HttpRequest.newBuilder(base("/api/sessions" + path))
+                .timeout(Duration.ofSeconds(15)).header("Content-Type", "application/json").header(CSRF_HEADER, csrf);
         return (body == null ? builder.GET() : builder.POST(HttpRequest.BodyPublishers.ofString(body))).build();
     }
     private HttpResponse<String> send(String path, String body) throws Exception {
@@ -47,6 +84,24 @@ class SessionHttpIntegrationTest extends PostgresTest {
         HttpResponse<String> response = send("", json.writeValueAsString(Map.of(ENVIRONMENT_ID_FIELD, ENVIRONMENT_ID)));
         assertThat(response.statusCode()).isEqualTo(201);
         return "/" + json.readTree(response.body()).get("sessionId").asString();
+    }
+
+    @Test void anonymousRequestsCannotReadEnvironmentOrSessionData() throws Exception {
+        HttpClient anonymous = HttpClient.newHttpClient();
+        for (String path : List.of("/api/environments", "/api/sessions", "/api/account/platform-binding")) {
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).GET().build();
+            assertThat(anonymous.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test void writesRequireCsrfAndLogoutClosesSession() throws Exception {
+        HttpRequest noCsrf = HttpRequest.newBuilder(base("/api/account/platform-binding"))
+                .PUT(HttpRequest.BodyPublishers.ofString("{}")).build();
+        assertThat(http.send(noCsrf, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+        HttpRequest logout = HttpRequest.newBuilder(base("/api/auth/logout")).header(CSRF_HEADER, csrf)
+                .POST(HttpRequest.BodyPublishers.noBody()).build();
+        assertThat(http.send(logout, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(204);
+        assertThat(send("", null).statusCode()).isEqualTo(401);
     }
 
     @Test void creationRequiresAnEnvironment() throws Exception {
