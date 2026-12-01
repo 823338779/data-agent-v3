@@ -1,5 +1,9 @@
 package com.datagent.tool.execution;
 
+import com.datagent.persistence.mapper.ModelingSessionMapper;
+import com.datagent.tool.git.ModelingGitRepository;
+import com.datagent.tool.git.GitEditExecution;
+import com.datagent.tool.git.EditModelFilesTool;
 import com.datagent.model.Message;
 import com.datagent.model.Message.ToolCall;
 import com.datagent.persistence.MemoryRepository;
@@ -36,6 +40,11 @@ public class ToolExecution {
     private final ObjectMapper json;
     /** 外部读取前后使用短事务，记忆更新及其回执仍在同一事务内保存。 */
     private final TransactionTemplate transactions;
+    /** 从会话主键解析任务分支，忽略模型给出的来源。 */
+    private final ModelingSessionMapper modelingSessions;
+    private final ModelingGitRepository modelingGit;
+    /** 写入工具的事务外编排与恢复。 */
+    private final GitEditExecution gitEdits;
     /** 按指标平台的生效指针核对资产证据。 */
     private final PlatformAssetClient platform;
 
@@ -50,17 +59,23 @@ public class ToolExecution {
     public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
                           Runnable onStart, BuildVersion version) {
         AgentTool tool = tools.find(call.name());
-        if (tool instanceof PlatformAssetTool || tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
+        if (tool instanceof EditModelFilesTool || tool instanceof PlatformAssetTool || tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
             // 外部读取可安全重复；在取数前和提交回执前各自核对运行和已提交回执。
             ReadGuard guard = transactions.execute(tx -> check(runId, assistantSeq, call));
-            if (guard.result() != null) return guard.result();
+            boolean editing = tool instanceof EditModelFilesTool;
+            if (guard.result() != null && !(editing && gitEdits.provisional(guard.result()))) return guard.result();
             AgentTool.Context scope = tool instanceof PlatformAssetTool
                     ? new PlatformAssetTool.Scope(guard.run().sessionId(), guard.run().environmentId(), version)
                     : new GitRepositoryFiles.Scope(guard.run().environmentId(), version);
+            if (tool instanceof EditModelFilesTool) {
+                scope = new EditModelFilesTool.Scope(modelingSessions.binding(guard.run().sessionId()),runId,assistantSeq,gitEdits);
+            } else if (guard.run().environmentId() == null && !(tool instanceof PlatformAssetTool)) {
+                scope = new GitRepositoryFiles.ModelingScope(modelingSessions.binding(guard.run().sessionId()), modelingGit);
+            }
             Message result = tools.prepare(call, scope, messages, onStart).get();
             return transactions.execute(tx -> {
                 Message existing = check(runId, assistantSeq, call).result();
-                if (existing != null) return existing;
+                if (existing != null) return editing && gitEdits.provisional(existing) ? result : existing;
                 sessions.append(runId, result);
                 return result;
             });

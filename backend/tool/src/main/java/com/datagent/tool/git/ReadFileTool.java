@@ -28,6 +28,6 @@ public final class ReadFileTool implements AgentTool {
         // 注册表已校验必填路径；续读按工具回执提供偏移。
         String path = args.get(GitRepositoryFiles.PATH).asString();
         int offset = GitRepositoryFiles.offset(args);
-        return git.prepare(call, snapshot -> snapshot.read(path, offset));
+        return git.prepare(call, args, snapshot -> snapshot.read(path, offset));
     }
 }

@@ -40,6 +40,17 @@ class ToolRegistryTest {
         assertThat(restricted.definitions()).hasSize(1);
     }
 
+    @Test void modelingArgumentErrorsShowStructuredReplacementExample() {
+        AgentTool editor = new com.datagent.tool.git.EditModelFilesTool();
+        ToolRegistry registry = new ToolRegistry(List.of(editor), new JsonMapper());
+        for (String args : List.of("{\"expectedSha\":\"v\",\"changes\":\"[]\"}", "{\"expected_sha\":\"v\",\"changes\":[]}")) {
+            Message error = registry.invoke(new ToolCall(PROBE, editor.name(), args), () -> fail("编辑不应开始"));
+            assertThat(error.success()).isFalse();
+            assertThat(new JsonMapper().readTree(error.content()).path("error").asString())
+                    .contains("\"expectedSha\"", "\"changes\":[{", "\"oldText\"");
+        }
+    }
+
     @Test void rejectsDuplicateNamesAtStartup() {
         assertThatThrownBy(() -> new ToolRegistry(List.of(tools.getFirst(), tools.getFirst()), new JsonMapper()))
                 .isInstanceOf(IllegalArgumentException.class);

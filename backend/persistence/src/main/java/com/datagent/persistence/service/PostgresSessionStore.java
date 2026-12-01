@@ -1,5 +1,8 @@
 package com.datagent.persistence.service;
 
+import com.datagent.persistence.mapper.ModelingSessionMapper;
+import com.datagent.persistence.mapper.GitEditMapper;
+import com.datagent.persistence.RunLeaseService;
 import com.datagent.persistence.entity.ContextCheckpointEntity;
 import com.datagent.persistence.entity.MessageEntity;
 import com.datagent.persistence.entity.RunEntity;
@@ -30,6 +33,12 @@ public class PostgresSessionStore implements SessionStore {
     private static final int MAX_STEER_BYTES = 2048, MAX_STEERS = 8, MAX_RUN_STEER_BYTES = 8192;
     // 第二版资产上下文只含仓库相对路径与文件原文；第一版摘要可能混有 Git 来源。
     private static final int CHECKPOINT_FORMAT = 2;
+    /** 展示原工具调用的持久远端结果，包括已结束运行的迟到核对。 */
+    private final GitEditMapper edits;
+    /** 建模会话绑定独立于环境及部署。 */
+    private final ModelingSessionMapper modelingSessions;
+    /** 多副本模式下校验执行归属，单副本模式沿用既有恢复。 */
+    private final RunLeaseService leases;
     /** 会话与活动运行指针。 */
     private final SessionPersistence sessions;
     /** 会话中的独立运行记录。 */
@@ -69,11 +78,12 @@ public class PostgresSessionStore implements SessionStore {
         // 条件更新在数据库内占用会话行，竞争失败时不会写入轮次或消息。
         String id = UUID.randomUUID().toString();
         boolean acquired = sessions.lambdaUpdate().eq(SessionEntity::getId, sessionId)
-                .isNotNull(SessionEntity::getEnvironmentId)
+                .and(q -> q.isNotNull(SessionEntity::getEnvironmentId).or().eq(SessionEntity::getBranchReady, true))
                 .isNull(SessionEntity::getActiveRunId).set(SessionEntity::getActiveRunId, id).update();
         if (!acquired) {
             // 迁移前的会话仅能读取历史，单独提示用户新建并选择环境。
-            if (requireSession(sessionId).getEnvironmentId() == null) {
+            SessionEntity current = requireSession(sessionId);
+            if (current.getEnvironmentId() == null && !Boolean.TRUE.equals(current.getBranchReady())) {
                 throw new SessionException(SessionException.Reason.UNBOUND_ENVIRONMENT, "此历史会话未绑定环境，请新建会话");
             }
             throw new SessionException(SessionException.Reason.ACTIVE_RUN, "该会话已有运行中的请求");
@@ -84,6 +94,7 @@ public class PostgresSessionStore implements SessionStore {
         run.setTurnNo(runs.getBaseMapper().nextTurn(sessionId));
         run.setStatus(RUNNING);
         runs.save(run);
+        leases.claim(id);
         runs.getBaseMapper().initUsage(id);
         append(id, Message.user(userText));
         return id;
@@ -103,8 +114,14 @@ public class PostgresSessionStore implements SessionStore {
         if (input != null || output != null) runs.getBaseMapper().addTokens(runId, input, output);
     }
 
+    @Transactional
     @Override
     public int append(String id, Message message) {
+        if (leases.enabled()) requireRunningRun(id);
+        return appendLocked(id, message);
+    }
+
+    private int appendLocked(String id, Message message) {
         // 同一 Run 只有一个写入者，唯一约束保护消息顺序。
         MessageEntity row = new MessageEntity();
         row.setRunId(id);
@@ -193,7 +210,7 @@ public class PostgresSessionStore implements SessionStore {
 
     private RunEntity requireRunningRun(String runId) {
         RunEntity run = lockRun(runId);
-        if (run == null || !RUNNING.equals(run.getStatus())) throw new IllegalStateException("运行已结束");
+        if (run == null || !RUNNING.equals(run.getStatus()) || !leases.active(runId)) throw new IllegalStateException("运行已结束");
         return run;
     }
 
@@ -214,7 +231,7 @@ public class PostgresSessionStore implements SessionStore {
         SessionEntity session = requireSession(run.getSessionId());
         boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
                 .isNull(SteerEntity::getMessageSeq).exists();
-        return new ToolRunGuard(run.getSessionId(), session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()), pending);
+        return new ToolRunGuard(run.getSessionId(), session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()) && leases.active(runId), pending);
     }
 
     /** 从助手的真实调用序号定位回执；不得将另一次模型请求的同名 ID 当成重放。 */
@@ -344,7 +361,7 @@ public class PostgresSessionStore implements SessionStore {
         // 先锁定目标 Run，使失败与收件共用提交边界。
         if (lockRun(id) != null && close(id, FAILED, reason, null)) {
             if (!partial.isEmpty()) {
-                append(id, Message.assistant(partial, List.of()));
+                appendLocked(id, Message.assistant(partial, List.of()));
             }
             release(id);
         }
@@ -366,6 +383,10 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public void recover() {
+        if (leases.enabled()) {
+            leases.recoverExpired();
+            return;
+        }
         // 单实例接收请求前，原子关闭上个进程的运行并清理占用。
         runs.lambdaUpdate().eq(RunEntity::getStatus, RUNNING).set(RunEntity::getStatus, FAILED)
                 .set(RunEntity::getFailure, "服务中断，本轮已结束").set(RunEntity::getEndedAt, Instant.now()).update();
@@ -382,7 +403,16 @@ public class PostgresSessionStore implements SessionStore {
                 .in(SteerEntity::getRunId, history.stream().map(RunEntity::getId).toList())
                 .orderByAsc(SteerEntity::getId).list().stream().collect(Collectors.groupingBy(SteerEntity::getRunId));
         List<SessionStore.RunView> views = history.stream().map(run -> view(run, grouped, receipts.getOrDefault(run.getId(), List.of()))).toList();
-        return new Snapshot(sessionId, session.getEnvironmentId(), session.getActiveRunId(), views);
+        Binding binding = modelingSessions.binding(sessionId);
+        // 写入核对记录与封存的聊天消息独立保存，后续编辑不能遮蔽较早的回执。
+        List<LastEdit> editHistory = binding == null ? List.of() : edits.history(sessionId).stream()
+                .map(entry -> new LastEdit(entry.runId(), entry.assistantSeq(), entry.callId(), entry.state(),
+                        entry.candidateSha(), List.of(json.readValue(entry.paths(), String[].class)))).toList();
+        LastEdit lastEdit = editHistory.isEmpty() ? null : editHistory.getLast();
+        Modeling modeling = binding == null ? null : new Modeling(binding.baseBranch(), binding.baseSha(),
+                binding.taskBranch(), binding.lastConfirmedSha(), editHistory.stream().anyMatch(edit -> PENDING.equals(edit.state())) ? PENDING : IDLE, lastEdit, editHistory);
+        return new Snapshot(sessionId, session.getEnvironmentId(), session.getActiveRunId(), views,
+                binding == null ? QA : MODELING, modeling);
     }
 
     private RunView view(RunEntity run, Map<String, List<Message>> grouped, List<SteerEntity> rows) {

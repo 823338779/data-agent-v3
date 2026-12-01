@@ -30,7 +30,16 @@ export type Environment = {
   /** 供用户选择和辨认环境的名称。 */
   name: string
 }
+/** 已确认的任务版本及最近一次远端操作。 */
+export type EditReceipt = {runId: string; assistantSeq: number; callId: string; state: string; commitSha: string; paths: string[]}
+export type Modeling = {
+  baseBranch: string; baseSha: string; taskBranch: string; lastConfirmedSha: string
+  writeState: 'IDLE' | 'PENDING'
+  lastEdit: EditReceipt | null
+  receipts: EditReceipt[]
+}
 export type Snapshot = {
+  mode?: 'QA' | 'MODELING'; modeling?: Modeling | null
   sessionId: string; activeRunId: string | null; runs: Run[]
   /** 会话创建时绑定的环境，未绑定的历史会话为 null。 */
   environmentId: string | null
@@ -115,6 +124,26 @@ export async function createSession(environmentId: string, signal?: AbortSignal)
   if (response.status === 404 || response.status === 400) throw new Error('所选环境不可用，请刷新环境列表。')
   await checked(response)
   return (await response.json()).sessionId
+}
+
+const MODELING_BRANCHES = '/api/modeling/branches', MODELING_MODE = 'MODELING'
+
+/** 建模创建从 Git 选择起点，同一意图的网络重试使用同一个键。 */
+export async function listModelingBranches(signal?: AbortSignal): Promise<string[]> {
+  const response = await checked(await ownerFetch(MODELING_BRANCHES, {signal}))
+  return (await response.json()).branches
+}
+
+export class ModelingBranchConflict extends Error {}
+
+export async function createModelingSession(baseBranch: string, clientRequestId: string, signal?: AbortSignal): Promise<string> {
+  const response = await ownerFetch(SESSIONS, {method: POST, headers: JSON_HEADERS,
+    body: JSON.stringify({mode: MODELING_MODE, baseBranch, clientRequestId}), signal})
+  if (response.status === 409) {
+    const detail = await response.clone().json().catch(() => ({}))
+    if (detail.code === 'MODELING_BRANCH_CONFLICT') throw new ModelingBranchConflict(detail.message)
+  }
+  return (await (await checked(response)).json()).sessionId
 }
 
 async function snapshot(id: string, signal?: AbortSignal): Promise<Snapshot> {

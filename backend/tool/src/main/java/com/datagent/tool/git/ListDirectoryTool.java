@@ -29,6 +29,6 @@ public final class ListDirectoryTool implements AgentTool {
         // 省略路径时从根目录开始。
         String path = args.path(GitRepositoryFiles.PATH).asString(ROOT);
         int offset = GitRepositoryFiles.offset(args);
-        return git.prepare(call, snapshot -> snapshot.list(path, offset));
+        return git.prepare(call, args, snapshot -> snapshot.list(path, offset));
     }
 }

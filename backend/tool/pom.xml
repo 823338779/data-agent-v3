@@ -12,6 +12,11 @@
     <artifactId>tool</artifactId>
 
     <dependencies>
+        <!-- 与内置技能使用相同解析器，校验建模 YAML 的语法。 -->
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+        </dependency>
         <dependency>
             <groupId>com.datagent</groupId>
             <artifactId>memory</artifactId>

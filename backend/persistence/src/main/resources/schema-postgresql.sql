@@ -45,20 +45,43 @@ COMMENT ON COLUMN agent_platform_binding.version IS '防止并发绑定或轮换
 ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS environment_id uuid;
 COMMENT ON COLUMN agent_session.environment_id IS '创建时选定的指标平台环境标识；旧会话为空';
 
--- 对所有写入入口强制新会话携带环境，并禁止修改已有会话的绑定。
+-- Git 建模会话使用独立绑定；历史行保留现有问答归属。
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'QA' CHECK(mode IN ('QA','MODELING'));
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS request_key uuid;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS repository text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS base_branch text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS base_sha text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS last_confirmed_sha text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS branch_ready boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN agent_session.mode IS '环境问答或远程 Git 建模模式';
+COMMENT ON COLUMN agent_session.request_key IS '建模会话创建请求的稳定标识';
+COMMENT ON COLUMN agent_session.repository IS '创建时固定的远程建模仓库';
+COMMENT ON COLUMN agent_session.base_branch IS '用户选择的任务起点分支';
+COMMENT ON COLUMN agent_session.base_sha IS '任务起点的不可变提交';
+COMMENT ON COLUMN agent_session.last_confirmed_sha IS '最近确认远端已保存的模型版本';
+COMMENT ON COLUMN agent_session.branch_ready IS '任务分支是否已经成功创建';
+CREATE UNIQUE INDEX IF NOT EXISTS agent_modeling_request ON agent_session(agent_key,request_key);
+
+-- 数据库校验两类绑定及其不可变来源。
 CREATE OR REPLACE FUNCTION agent_guard_session_environment() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF NEW.environment_id IS NULL THEN
+        IF NEW.mode = 'MODELING' THEN
+            IF NEW.environment_id IS NOT NULL OR NEW.repository IS NULL OR NEW.base_sha IS NULL
+               OR NEW.request_key IS NULL OR NEW.base_branch IS NULL THEN
+                RAISE EXCEPTION '建模会话缺少仓库绑定' USING ERRCODE = '23514';
+            END IF;
+        ELSIF NEW.environment_id IS NULL THEN
             RAISE EXCEPTION '新会话需要有效的指标平台环境' USING ERRCODE = '23514';
         END IF;
-    ELSIF NEW.environment_id IS DISTINCT FROM OLD.environment_id THEN
+    ELSIF (NEW.environment_id,NEW.mode,NEW.repository,NEW.base_branch,NEW.base_sha,NEW.request_key)
+          IS DISTINCT FROM (OLD.environment_id,OLD.mode,OLD.repository,OLD.base_branch,OLD.base_sha,OLD.request_key) THEN
         RAISE EXCEPTION '会话环境绑定不可修改' USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
 END;
 $$;
-CREATE OR REPLACE TRIGGER agent_session_environment BEFORE INSERT OR UPDATE OF environment_id
+CREATE OR REPLACE TRIGGER agent_session_environment BEFORE INSERT OR UPDATE OF environment_id,mode,repository,base_branch,base_sha,request_key
     ON agent_session FOR EACH ROW EXECUTE FUNCTION agent_guard_session_environment();
 
 -- 运行标识及关联数据。
@@ -72,6 +95,10 @@ CREATE TABLE IF NOT EXISTS agent_run (
     ended_at timestamptz,
     UNIQUE (session_id, turn_no)
 );
+ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS lease_owner uuid;
+ALTER TABLE agent_run ADD COLUMN IF NOT EXISTS lease_until timestamptz;
+COMMENT ON COLUMN agent_run.lease_owner IS '负责执行本轮的实例启动 UUID';
+COMMENT ON COLUMN agent_run.lease_until IS '数据库时钟上的运行租约截止时间';
 COMMENT ON COLUMN agent_run.id IS '运行标识';
 COMMENT ON COLUMN agent_run.session_id IS '所属会话';
 COMMENT ON COLUMN agent_run.turn_no IS '会话内轮次';
@@ -80,6 +107,40 @@ COMMENT ON COLUMN agent_run.failure IS '失败原因';
 COMMENT ON COLUMN agent_run.started_at IS '开始时间';
 COMMENT ON COLUMN agent_run.ended_at IS '结束时间';
 
+-- 在远端写入前固定候选，使结果在实例退出后仍能核对。
+-- 已原子执行的业务表迁移，避免同版本副本重启时重放 DDL。
+CREATE TABLE IF NOT EXISTS agent_schema_history (checksum text PRIMARY KEY);
+COMMENT ON COLUMN agent_schema_history.checksum IS '已成功应用的业务表脚本内容摘要';
+CREATE TABLE IF NOT EXISTS agent_git_edit (
+    session_id varchar(36) NOT NULL REFERENCES agent_session(id),
+    run_id varchar(36) NOT NULL REFERENCES agent_run(id),
+    assistant_seq integer NOT NULL,
+    call_id text NOT NULL,
+    parent_sha text NOT NULL,
+    candidate_sha text NOT NULL,
+    stamp text NOT NULL,
+    paths text NOT NULL,
+    state text NOT NULL CHECK(state IN ('PENDING','PUSHED','UNCHANGED','HEAD_CHANGED','NOT_SENT')),
+    PRIMARY KEY(run_id, assistant_seq, call_id)
+);
+ALTER TABLE agent_git_edit ADD COLUMN IF NOT EXISTS active_sends integer NOT NULL DEFAULT 0;
+COMMENT ON COLUMN agent_git_edit.active_sends IS '可能尚在传输中的比较推送次数；防止将迟到的远端成功误记为未送达';
+COMMENT ON COLUMN agent_git_edit.session_id IS '目标任务分支所属会话';
+COMMENT ON COLUMN agent_git_edit.run_id IS '提交操作的原始运行';
+COMMENT ON COLUMN agent_git_edit.assistant_seq IS '发起编辑的助手消息序号';
+COMMENT ON COLUMN agent_git_edit.call_id IS '助手消息内的工具调用身份';
+COMMENT ON COLUMN agent_git_edit.parent_sha IS '原文读取及推送比较的父提交';
+COMMENT ON COLUMN agent_git_edit.candidate_sha IS '候选提交或无需修改时的原提交';
+COMMENT ON COLUMN agent_git_edit.stamp IS '重建 Git 作者与提交时间所用的固定 UTC 时间';
+COMMENT ON COLUMN agent_git_edit.paths IS '发生修改的仓库相对路径 JSON 数组';
+COMMENT ON COLUMN agent_git_edit.state IS '远端写入等待核对或最终结果';
+ALTER TABLE agent_git_edit ADD COLUMN IF NOT EXISTS send_until timestamptz;
+ALTER TABLE agent_git_edit ADD COLUMN IF NOT EXISTS awaiting_comparison boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN agent_git_edit.send_until IS '发送观察期截止时间；截止本身不判定远端结果';
+COMMENT ON COLUMN agent_git_edit.awaiting_comparison IS '已终结运行的候选，等待与用户后续修改在同一父提交上的比较结果';
+CREATE UNIQUE INDEX IF NOT EXISTS agent_git_one_writer ON agent_git_edit(session_id)
+    WHERE state='PENDING' AND NOT awaiting_comparison;
+DROP INDEX IF EXISTS agent_git_one_pending;
 -- 所属运行及关联数据。
 CREATE TABLE IF NOT EXISTS agent_message (
     id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
@@ -209,7 +270,7 @@ BEGIN
         'agent_session'::regclass, 'agent_run'::regclass, 'agent_message'::regclass,
         'agent_context_checkpoint'::regclass, 'agent_run_steer'::regclass,
         'agent_memory'::regclass, 'agent_run_usage'::regclass, 'agent_platform_binding'::regclass,
-        'agent_account'::regclass
+        'agent_account'::regclass, 'agent_git_edit'::regclass, 'agent_schema_history'::regclass
     ] LOOP
         SELECT NOT EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = business_table
                            AND attname = 'create_at' AND NOT attisdropped) INTO needs_history;

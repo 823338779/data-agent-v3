@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import { listEnvironments, recentSessions, runAndRestore, restoreSession, SteerRejection, submitSteer } from './chat-api'
-import type { Environment, Message, RecentSession, Run, Snapshot, SteerInput, SteerReceipt } from './chat-api'
+import type { EditReceipt, Environment, Message, RecentSession, Run, Snapshot, SteerInput, SteerReceipt } from './chat-api'
+import { ModelingPicker } from './modeling-picker'
 import { EnvironmentPicker } from './environment-picker'
 import { applyRunEvent, applySteerReceipt, deriveComposerMode, deriveSteerDisplay, mergeRunSnapshot } from './steer-state'
 
@@ -14,6 +15,7 @@ const STEER_CONFIRMING = '正在确认补充'
 const SEND = '发送', STEER = '补充本轮'
 type PendingSteer = SteerInput & { runId: string }
 const labels: Record<string, string> = { current_time: '查询当前时间', convert_timezone: '换算时区', discover_dbt_assets: '读取环境资产', list_directory: '查看目录', read_file: '读取文件' }
+const editStates: Record<string, string> = { PENDING: '等待远端核对', PUSHED: '已推送', UNCHANGED: '内容相同', HEAD_CHANGED: '分支冲突', NOT_SENT: '未送达' }
 const MOBILE = '(max-width: 44rem)'
 const DARK = 'dark', LIGHT = 'light', THEME_KEY = 'data-agent-v3.theme'
 const NEW_CHAT = '新建对话', ENTER = 'Enter'
@@ -51,7 +53,7 @@ function savePending(sessionId: string, pending: PendingSteer | null) {
 }
 
 // 已结束的轮次保持引用稳定，新文本到达时仅解析当前轮的 Markdown。
-const Transcript = memo(function Transcript({ turn }: { turn: Run }) {
+const Transcript = memo(function Transcript({ turn, receipts }: { turn: Run; receipts?: EditReceipt[] }) {
   return <article className="turn">{turn.messages.map((message, index) => {
     if (message.role === TOOL) return null
     if (message.role === USER) return <div className="question" key={index}>{message.content}</div>
@@ -67,10 +69,12 @@ const Transcript = memo(function Transcript({ turn }: { turn: Run }) {
       </Markdown></div>}
       {message.calls.map(call => {
         const result = results.get(call.id)
-        const status = result ? (result.success ? '完成' : '失败') : (turn.status === RUNNING ? '执行中' : '中断')
+        const edit = receipts?.find(item => item.runId === turn.id && item.assistantSeq === index && item.callId === call.id)
+        const status = edit ? editStates[edit.state] : result ? (result.success ? '完成' : '失败') : (turn.status === RUNNING ? '执行中' : '中断')
         return <details className="tool" key={call.id}><summary>
           <span>{labels[call.name] ?? call.name}</span><small>{status}</small></summary>
           <dl><dt>调用参数</dt><dd><pre>{call.arguments}</pre></dd>
+            {edit && <><dt>远端核对结果</dt><dd><pre>{[status, edit.commitSha, ...edit.paths].join('\n')}</pre></dd></>}
             {result && <><dt>执行结果</dt><dd><pre>{result.content}</pre></dd></>}</dl>
         </details>
       })}
@@ -87,6 +91,9 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
   // 空地址展示新建入口；已有会话只以服务端快照确认绑定。
   const [session, setSession] = useState(() => new URL(location.href).searchParams.get(SESSION_PARAM) ?? '')
   const [environmentId, setEnvironmentId] = useState<Snapshot['environmentId']>()
+  const [creationMode, setCreationMode] = useState<'QA' | 'MODELING'>()
+  const [modeling, setModeling] = useState<Snapshot['modeling']>()
+  const canChat = Boolean(environmentId || modeling)
   const [displayEnvironment, setDisplayEnvironment] = useState<Environment>()
   const [history, setHistory] = useState<Run[]>([])
   const [busy, setBusy] = useState(Boolean(session))
@@ -139,7 +146,7 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
   }
 
   async function transmitSteer(id: string, sendingSteer: PendingSteer) {
-    if (!environmentId || id !== sessionRef.current || requestInFlight.current) return
+    if (!canChat || id !== sessionRef.current || requestInFlight.current) return
     requestInFlight.current = true
     setSteerSending(true)
     setSteerError('')
@@ -201,6 +208,7 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
   function receive(state: Snapshot) {
     if (state.sessionId !== sessionRef.current) return
     // 未绑定的历史快照仍展示消息，禁止发送和补充。
+    setModeling(state.modeling)
     setEnvironmentId(state.environmentId)
     setHistory(previous => mergeRunSnapshot(previous, state.runs))
     const waiting = pendingRef.current
@@ -249,7 +257,7 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
   }, [history, busy])
 
   async function send() {
-    if (!question.trim() || !session || !environmentId || mode === 'disabled') return
+    if (!question.trim() || !session || !canChat || mode === 'disabled') return
     const id = session
     if (mode === 'steer' && active) {
       // 每次点击冻结目标 Run 与原文，重试复用该 UUID，不会改成下一轮。
@@ -314,7 +322,9 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
       <header><button className="panel-toggle" aria-controls="sessions" aria-expanded={sidebar}
         aria-label={sidebar ? '收起会话侧栏' : '展开会话侧栏'} onClick={() => setSidebar(!sidebar)}>
         <span aria-hidden="true" className="panel-icon" /></button><span>Data Agent</span>
-        {environmentId !== undefined && <span className="bound-environment">{ENVIRONMENT_LABEL} · {displayEnvironment?.environmentId === environmentId ? displayEnvironment.name : environmentId ?? UNBOUND}</span>}
+        {modeling && <span className="bound-environment">从 {modeling.baseBranch} 创建 · {modeling.taskBranch} · <code title={modeling.lastConfirmedSha}>{modeling.lastConfirmedSha.slice(0, 12)}</code>
+          {modeling.writeState === 'PENDING' && ' · 正在核对远端提交'}</span>}
+        {!modeling && environmentId !== undefined && <span className="bound-environment">{ENVIRONMENT_LABEL} · {displayEnvironment?.environmentId === environmentId ? displayEnvironment.name : environmentId ?? UNBOUND}</span>}
         {session && <a className="switch-environment" href={chatUrl()}>{SWITCH}</a>}
         <button className="switch-environment" onClick={onSettings}>账号设置</button>
       </header>
@@ -324,24 +334,29 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
       }}>
         <div className="thread">
           <div className="welcome">欢迎使用 Data Agent</div>
-          {!session && <EnvironmentPicker key={credentialRevision} onCreated={openCreated} />}
+          {!session && <div className="environment-picker" role="group" aria-label="会话用途">
+            <button type="button" aria-pressed={creationMode === 'QA'} onClick={() => setCreationMode('QA')}>指标问答</button>
+            <button type="button" aria-pressed={creationMode === 'MODELING'} onClick={() => setCreationMode('MODELING')}>模型编辑</button>
+          </div>}
+          {!session && creationMode === 'QA' && <EnvironmentPicker key={credentialRevision} onCreated={openCreated} />}
+          {!session && creationMode === 'MODELING' && <ModelingPicker onCreated={openCreated} />}
           {environmentId && !history.length && !busy && !error && <div className="examples">{EXAMPLES.map(example =>
             <button key={example} onClick={() => { editDraft(example); input.current?.focus() }}>{example}</button>)}</div>}
-          {history.map(turn => <Transcript key={turn.id} turn={turn} />)}
+          {history.map(turn => <Transcript key={turn.id} turn={turn} receipts={modeling?.receipts} />)}
           {busy && <p className="status" role="status">{session ? '正在处理…' : '正在打开会话…'}</p>}
           {error && <p className="error" role="alert">{error} {session && !busy && environmentId === undefined &&
             <a className="switch-environment" href={chatUrl(session)}>{RETRY_OPEN}</a>}</p>}
         </div>
       </section>
     <form className="composer" onSubmit={event => { event.preventDefault(); void send() }}>
-      <textarea id="question" ref={input} aria-label="消息" rows={2} value={question} disabled={!environmentId}
-        placeholder={environmentId === null ? LEGACY_HINT : session ? QUESTION_HINT : SELECT_FIRST}
+      <textarea id="question" ref={input} aria-label="消息" rows={2} value={question} disabled={!canChat}
+        placeholder={environmentId === null && !modeling ? LEGACY_HINT : session ? QUESTION_HINT : SELECT_FIRST}
         onChange={event => editDraft(event.target.value)} onKeyDown={event => {
           if (event.key === ENTER && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault(); void send()
           }
         }} />
-      {environmentId && pending && <div className="steer-status" role="status">{STEER_CONFIRMING}
+      {canChat && pending && <div className="steer-status" role="status">{STEER_CONFIRMING}
         {!steerSending && <button type="button" onClick={() => void transmitSteer(session, pending)}>重试确认</button>}
       </div>}
       {steerError && <div className="steer-status error" role="alert">{steerError}
@@ -350,10 +365,10 @@ export function Chat({ onSettings, credentialRevision }: { onSettings: () => voi
           setRejectedDraft('')
         }}>找回补充草稿</button>}
       </div>}
-      <div className="composer-tools"><span>{environmentId && (active?.steerCloseReason === 'LIMIT'
+      <div className="composer-tools"><span>{canChat && (active?.steerCloseReason === 'LIMIT'
         ? '本轮已开始最后一次模型请求' : 'Shift + Enter 换行')}</span>
         <button className={mode === 'steer' ? 'send steer-send' : 'send'} aria-label={active ? STEER : SEND}
-          title={active ? STEER : SEND} disabled={!environmentId || mode === 'disabled' || !question.trim()}>
+          title={active ? STEER : SEND} disabled={!canChat || mode === 'disabled' || !question.trim()}>
           {active ? STEER : <span aria-hidden="true">↑</span>}</button></div>
     </form>
     </main>

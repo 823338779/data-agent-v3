@@ -51,7 +51,7 @@ public class AgentRunner {
             // 摘要只有实际请求模型时才计数，预算预检和轻量预览均不计入。
             ModelClient summaryModel = (input, onText) -> complete(runId, true, input, onText, initial.environmentId(), assetVersion);
             String owner = sessions.memoryOwner(runId);
-            List<Map<String, Object>> toolDefinitions = tools.definitions();
+            List<Map<String, Object>> toolDefinitions = tools.definitions(initial.environmentId() == null);
             int retries = 0;
             boolean retryingEmptyReply = false;
             Message lastSuccessfulTool = null;
@@ -74,8 +74,8 @@ public class AgentRunner {
                             receipt.clientMessageId(), null, null);
                     turn.messageSeq++;
                 }
-                MemoryRequestAssembly.Prepared memory = memories.prepare(owner, requestNo == MAX_REQUESTS);
-                String instructions = agent.instructions();
+                MemoryRequestAssembly.Prepared memory = memories.prepare(owner, requestNo == MAX_REQUESTS, initial.environmentId() == null);
+                String instructions = agent.instructions(initial.environmentId() == null);
                 if (retryingEmptyReply) instructions += INSTRUCTION_SEPARATOR + EMPTY_REPLY_HINT;
                 ModelClient.ModelRequest input = contexts.prepare(context, summaryModel, agent,
                         instructions + INSTRUCTION_SEPARATOR + memory.instructions(), toolDefinitions);

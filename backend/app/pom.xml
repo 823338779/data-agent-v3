@@ -18,6 +18,11 @@
     </properties>
 
     <dependencies>
+        <!-- 集群共享浏览器登录和 CSRF 会话，版本由 Boot BOM 管理。 -->
+        <dependency>
+            <groupId>org.springframework.session</groupId>
+            <artifactId>spring-session-jdbc</artifactId>
+        </dependency>
         <!-- 从指标平台获取环境及生效部署的来源。 -->
         <dependency>
             <groupId>io.modelcontextprotocol.sdk</groupId>

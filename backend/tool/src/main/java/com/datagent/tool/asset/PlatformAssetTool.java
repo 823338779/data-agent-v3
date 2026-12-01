@@ -89,6 +89,7 @@ public final class PlatformAssetTool implements AgentTool {
         this.kind = kind;
     }
 
+    @Override public boolean available(boolean modeling) { return !modeling; }
     @Override public String name() { return kind.name; }
     @Override public String description() { return kind.help; }
     @Override public Map<String, String> parameters() { return kind.types; }

@@ -39,7 +39,22 @@ public interface SessionStore {
     /** 单个事务快照中的活动运行与全部历史。
      * @param environmentId 创建时绑定的环境，旧会话为空
      */
-    record Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs) {}
+    String QA = "QA", MODELING = "MODELING", TASK_PREFIX = "agent/", IDLE = "IDLE", PENDING = "PENDING";
+
+    /** 固定的建模来源，仅供服务端使用。 */
+    record Binding(String id, String repository, String baseBranch, String baseSha, String lastConfirmedSha, boolean branchReady) {
+        public String taskBranch() { return TASK_PREFIX + id; }
+    }
+    /** 浏览器可见的建模版本和写入状态。 */
+    record Modeling(String baseBranch, String baseSha, String taskBranch, String lastConfirmedSha, String writeState, LastEdit lastEdit,
+                    /** 按原运行与消息序号展示已核对的所有写入。 */ List<LastEdit> receipts) {}
+    /** 最近一次远端操作的核对结果。 */
+    record LastEdit(String runId, int assistantSeq, String callId, String state, String commitSha, List<String> paths) {}
+    record Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs, String mode, Modeling modeling) {
+        public Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs) {
+            this(sessionId, environmentId, activeRunId, runs, QA, null);
+        }
+    }
 
     /** 侧栏中的会话摘要。
      * @param id 用于打开会话详情的标识

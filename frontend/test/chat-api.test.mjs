@@ -21,6 +21,20 @@ test('新建会话读取环境目录并在创建请求中绑定所选环境', as
   ])
 })
 
+test('建模会话使用分支端点并可重用同一创建请求键', async context => {
+  const requests = []
+  context.mock.method(globalThis, 'fetch', async (url, init) => {
+    requests.push([url, init.body && JSON.parse(init.body)])
+    return Response.json(init.method === 'POST' ? {sessionId:'model-1'} : {branches:['dbt-dev']})
+  })
+  assert.deepEqual(await chat.listModelingBranches(), ['dbt-dev'])
+  await chat.createModelingSession('dbt-dev','same-id')
+  await chat.createModelingSession('dbt-dev','same-id')
+  assert.deepEqual(requests[1], requests[2])
+  assert.deepEqual(requests[1][1], {mode:'MODELING',baseBranch:'dbt-dev',clientRequestId:'same-id'})
+  assert.equal(requests[0][0], '/api/modeling/branches')
+})
+
 test('未选择环境时不能提交会话创建请求', async context => {
   let posts = 0
   context.mock.method(globalThis, 'fetch', async () => {

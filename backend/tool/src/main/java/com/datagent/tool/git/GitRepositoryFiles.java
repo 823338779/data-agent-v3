@@ -1,5 +1,7 @@
 package com.datagent.tool.git;
 
+import com.datagent.persistence.SessionStore.Binding;
+import tools.jackson.databind.node.ObjectNode;
 import com.datagent.model.Message;
 import com.datagent.tool.AgentTool;
 import com.datagent.tool.AgentTool.InputError;
@@ -25,6 +27,7 @@ import tools.jackson.databind.JsonNode;
 public final class GitRepositoryFiles {
     static final String PATH = "path", OFFSET = "offset", NEXT = "nextOffset";
     static final Map<String, String> PARAMETERS = Map.of(PATH, "相对路径", OFFSET, NEXT);
+    private static final int LOCAL_TIMEOUT_SECONDS = 30, MODELING_REMOTE_TIMEOUT_SECONDS = 120;
     private static final String GIT = "git", INIT = "init", BARE = "--bare", FETCH = "fetch", HEADS = "refs/heads/";
     private static final String LS_REMOTE = "ls-remote", HEADS_ONLY = "--heads", END = "--", DEPTH = "--depth=1";
     private static final String NO_TAGS = "--no-tags", FETCH_HEAD = "FETCH_HEAD^{commit}", REV_PARSE = "rev-parse";
@@ -62,6 +65,11 @@ public final class GitRepositoryFiles {
     public record Scope(/** 会话绑定的环境 ID。 */ UUID environmentId,
                         /** 同一轮调用共享的部署版本。 */ BuildVersion version) implements AgentTool.Context {}
 
+    /** 只在建模会话使用的服务端仓库来源。 */
+    public record ModelingScope(Binding binding, ModelingGitRepository repository)
+            implements AgentTool.Context {}
+    public static final String COMMIT_SHA = "commitSha";
+
     public static final class BuildVersion {
         /** 本轮首次读取或沿用的资产构建；后续必须继续使用同一部署。 */
         private UUID buildId;
@@ -93,7 +101,19 @@ public final class GitRepositoryFiles {
         return offset;
     }
 
-    Supplier<Message> prepare(AgentTool.Call call, Function<Snapshot, ?> read) {
+    Supplier<Message> prepare(AgentTool.Call call, JsonNode args, Function<Snapshot, ?> read) {
+        if (call.context() instanceof ModelingScope modeling) return () -> {
+            try {
+                if (args.path(OFFSET).asInt(0) > 0 && !args.has(COMMIT_SHA))
+                    throw new InputError("续读需要上一页的提交号");
+                Snapshot snapshot = modeling.repository().snapshot(modeling.binding(), args.path(COMMIT_SHA).asString(null));
+                ObjectNode page = call.json().valueToTree(read.apply(snapshot));
+                page.put(COMMIT_SHA, snapshot.sha);
+                return Message.result(call.request(), call.json().writeValueAsString(page), true);
+            } catch (RuntimeException failure) {
+                return call.failed(failure.getMessage());
+            }
+        };
         if (!(call.context() instanceof Scope scope) || scope.environmentId() == null) throw new SecurityException();
         return () -> {
             // 部署变化终止本轮；文件路径错误以可修正的工具回执返回。
@@ -144,11 +164,11 @@ public final class GitRepositoryFiles {
 
     static final class Snapshot {
         /** 当前快照对应的私有对象库。 */
-        private final Path objects;
+        final Path objects;
         /** 已与远端分支核对的固定提交。 */
-        private final String sha;
+        final String sha;
 
-        private Snapshot(Path objects, String sha) {
+        Snapshot(Path objects, String sha) {
             this.objects = objects;
             this.sha = sha;
         }
@@ -227,7 +247,7 @@ public final class GitRepositoryFiles {
         if (!isRelativePath(path)) throw new InputError("请使用仓库相对路径");
     }
 
-    private static boolean isRelativePath(String path) {
+    static boolean isRelativePath(String path) {
         if (path == null || path.indexOf('\0') >= 0 || path.indexOf('\\') >= 0 || DRIVE.matcher(path).find()) {
             return false;
         }
@@ -295,31 +315,66 @@ public final class GitRepositoryFiles {
         T read(InputStream output) throws IOException;
     }
 
-    private static String git(Path objects, String... args) {
+    static String git(Path objects, String... args) {
+        return git(objects, LOCAL_TIMEOUT_SECONDS, args);
+    }
+
+    static String modelingRemote(Path objects, String... args) {
+        // 远端协商可能跨多个网络往返，给传输独立的超时预算。
+        return git(objects, MODELING_REMOTE_TIMEOUT_SECONDS, args);
+    }
+
+    private static String git(Path objects, int seconds, String... args) {
         return run(objects, output -> {
             byte[] metadata = output.readNBytes(METADATA_LIMIT + 1);
             if (metadata.length > METADATA_LIMIT) throw new IOException();
             return new String(metadata, StandardCharsets.UTF_8);
-        }, args);
+        }, Map.of(), new byte[0], seconds, args);
+    }
+
+    static List<String> branches(Path cache, String repository) {
+        // 每个任务都会增加一个分支，逐行消费远端引用，避免元数据单对象的 64 KiB 上限。
+        return run(cache, stream -> {
+            BufferedReader lines = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
+            return lines.lines().map(line -> line.substring(line.indexOf(TAB) + 1 + HEADS.length())).sorted().toList();
+        }, Map.of(), new byte[0], MODELING_REMOTE_TIMEOUT_SECONDS, LS_REMOTE, HEADS_ONLY, END, repository);
+    }
+
+    static String command(Path objects, Map<String,String> env, byte[] input, String... args) {
+        return run(objects, stream -> {
+            byte[] bytes = stream.readNBytes(4 * 1024 * 1024 + 1);
+            if (bytes.length > 4 * 1024 * 1024) throw new InputError("单次编辑的文件超过 4 MiB");
+            return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }, env, input, LOCAL_TIMEOUT_SECONDS, args);
     }
 
     private static <T> T run(Path objects, GitOutput<T> reader, String... args) {
+        return run(objects, reader, Map.of(), new byte[0], LOCAL_TIMEOUT_SECONDS, args);
+    }
+
+    private static <T> T run(Path objects, GitOutput<T> reader, Map<String,String> env, byte[] input, int seconds, String... args) {
         // Git 直接接收参数，禁止交互式提示。标准错误可能含地址或路径，不能出现在工具回执中。
         List<String> command = new ArrayList<>(List.of(GIT));
         command.addAll(List.of(args));
         ProcessBuilder builder = new ProcessBuilder(command).directory(objects.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().putAll(env);
         builder.environment().put(PROMPT, DISABLED);
         builder.environment().put(GCM, NEVER);
         try {
             Process process = builder.start();
             try {
-                process.getOutputStream().close();
+                FutureTask<Void> writer = new FutureTask<>(() -> {
+                    try (OutputStream stream = process.getOutputStream()) { stream.write(input); }
+                    return null;
+                });
+                Thread.startVirtualThread(writer);
                 FutureTask<T> output = new FutureTask<>(() -> {
                     try (InputStream stream = new BufferedInputStream(process.getInputStream())) { return reader.read(stream); }
                 });
                 Thread.startVirtualThread(output);
-                T result = output.get(30, TimeUnit.SECONDS);
-                if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) throw new IOException();
+                writer.get(seconds, TimeUnit.SECONDS);
+                T result = output.get(seconds, TimeUnit.SECONDS);
+                if (!process.waitFor(seconds, TimeUnit.SECONDS) || process.exitValue() != 0) throw new IOException();
                 return result;
             } finally {
                 // 超时或提前失败时结束仍占用缓存或凭据助手的进程。
@@ -332,10 +387,10 @@ public final class GitRepositoryFiles {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Git 对象读取已中断");
         } catch (ExecutionException failed) {
-            if (failed.getCause() instanceof InputError input) throw input;
+            if (failed.getCause() instanceof InputError invalid) throw invalid;
             throw new IllegalStateException("无法读取 Git 对象");
         } catch (IOException | TimeoutException failure) {
-            throw new IllegalStateException("无法读取 Git 仓库，请核对只读访问配置及缓存目录");
+            throw new IllegalStateException("Git 操作未完成，请核对网络、仓库权限和缓存目录");
         }
     }
 }

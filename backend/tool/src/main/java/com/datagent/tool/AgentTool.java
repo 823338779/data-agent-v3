@@ -21,6 +21,8 @@ public interface AgentTool {
     String ERROR = "error";
     /** 成功回执中可直接展示给用户的简短结果。 */
     String SUMMARY = "summary";
+    /** 工具可用于哪一类会话。 */
+    default boolean available(boolean modeling) { return true; }
     String name();
     String description();
     Map<String, String> parameters();
@@ -55,6 +57,8 @@ public interface AgentTool {
 
     /** 工具参数默认使用字符串，分页参数可声明为整数。 */
     default String parameterType(String field) { return STRING; }
+
+    default String arrayItemType(String field) { return STRING; }
 
     /** 默认要求全部参数，分页工具可为游标提供默认值。 */
     default Set<String> requiredParameters() { return parameters().keySet(); }

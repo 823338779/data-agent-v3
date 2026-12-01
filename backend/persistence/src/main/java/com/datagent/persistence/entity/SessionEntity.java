@@ -19,6 +19,8 @@ public class SessionEntity extends BaseEntity {
     /** 创建时选择的指标平台环境标识，旧会话无绑定。 */
     @TableField(typeHandler = ObjectTypeHandler.class, updateStrategy = FieldStrategy.NEVER)
     private UUID environmentId;
+    /** 建模会话的任务分支已在远端创建。 */
+    private Boolean branchReady;
     /** 正在占用会话的运行标识。 */
     private String activeRunId;
 }

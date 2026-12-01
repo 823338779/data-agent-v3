@@ -24,13 +24,18 @@ public class MemoryRequestAssembly {
     private final ObjectMapper json;
     /** 已渲染的技能目录和待填入快照的记忆模板。 */
     private final String skillDirectory;
+    /** 建模请求只公布能从源码读取口径的资产技能。 */
+    private final String modelingDirectory;
+    private static final String MODELING = "dbt-modeling", DISCOVERY = "asset-discovery";
     private final String memoryTemplate;
 
     MemoryRequestAssembly(MemoryRepository repository, ObjectMapper json, SkillCatalog skills) {
         this.repository = repository;
         this.json = json;
         // 所有请求共用目录，技能正文按需从工具回执进入对话。
-        skillDirectory = load(SKILLS_TEMPLATE).replace(SKILLS_PLACEHOLDER, encode(skills.available()));
+        String directory = load(SKILLS_TEMPLATE);
+        skillDirectory = directory.replace(SKILLS_PLACEHOLDER, encode(skills.available().stream().filter(skill -> !MODELING.equals(skill.name())).toList()));
+        modelingDirectory = directory.replace(SKILLS_PLACEHOLDER, encode(skills.available().stream().filter(skill -> !DISCOVERY.equals(skill.name())).toList()));
         memoryTemplate = load(MEMORY_TEMPLATE);
     }
 
@@ -39,13 +44,17 @@ public class MemoryRequestAssembly {
 
     /** 每次业务请求读取当前快照，由模型结合用户消息决定如何使用。 */
     public Prepared prepare(String owner, boolean last) {
+        return prepare(owner,last,false);
+    }
+
+    public Prepared prepare(String owner, boolean last, boolean modeling) {
         MemoryRepository.Snapshot snapshot;
         try {
             snapshot = repository.read(owner);
         } catch (org.springframework.dao.DataAccessException unavailable) {
             throw new IllegalStateException("长期记忆读取失败，本轮未能核实记忆。", unavailable);
         }
-        String prompt = skillDirectory + SEPARATOR + memoryTemplate.replace(PLACEHOLDER, encode(snapshot.content()));
+        String prompt = (modeling ? modelingDirectory : skillDirectory) + SEPARATOR + memoryTemplate.replace(PLACEHOLDER, encode(snapshot.content()));
         return new Prepared(last ? prompt + SEPARATOR + LAST : prompt, snapshot.revision());
     }
 
