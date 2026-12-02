@@ -10,7 +10,7 @@
 
 ```powershell
 mvn -f backend/pom.xml -B package
-java -jar backend/target/react-agent-chat-0.1.0.jar
+java -jar backend/app/target/react-agent-chat-0.1.0.jar
 ```
 
 在第二个终端，从工程根目录启动前端。
@@ -46,6 +46,15 @@ npm --prefix frontend run dev
 
 ## 运行与持久化
 
+`backend/pom.xml` 聚合两个独立职责的 Maven 子模块：
+
+| 子模块 | 职责 |
+| --- | --- |
+| `backend/app` | Spring Boot 启动入口、Agent、Tool、Skill 和 HTTP/SSE 接口。 |
+| `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 H2，包含会话、轮次、工具记录及检查点的数据映射和建表脚本。 |
+
+现有 H2 文件可以直接打开。数据库结构和检查点编码沿用原有格式。
+
 每个会话的 UUID 是框架的 `threadId`。后端锁定 H2 中对应的会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
 
 从 PostgreSQL 版本升级时，已有数据保留在原数据库。首次启动 H2 会创建空的会话库，旧记录需单独迁移。
@@ -74,7 +83,7 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-本地工具在 `backend/src/main/java/dev/tool/ChatTools.java` 中通过 `FunctionToolCallback` 注册。添加工具时声明输入类型、工具名及用途，并注册为 `ToolCallback` Bean，Agent 会统一加载。
+本地工具在 `backend/app/src/main/java/dev/tool/ChatTools.java` 中通过 `FunctionToolCallback` 注册。添加工具时声明输入类型、工具名及用途，并注册为 `ToolCallback` Bean，Agent 会统一加载。
 
 项目内置技能位于 `skills/meeting-notes/SKILL.md`。新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 

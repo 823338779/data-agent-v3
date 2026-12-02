@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-JAR = ROOT / "backend/target/react-agent-chat-0.1.0.jar"
+JAR = ROOT / "backend/app/target/react-agent-chat-0.1.0.jar"
 SECRET = "云杉-" + secrets.token_hex(4)
 FIRST_DELTA_READ = threading.Event()
 CLIENT_DISCONNECTED = threading.Event()
@@ -194,11 +194,14 @@ class ChatTest(unittest.TestCase):
                 return events
 
         # 分片和工具结果均走真实 HTTP 流，每次工具调用只推送一条最终记录。
-        stream_path = "/" + api(self.port, "", {})["id"] + "/turns"
+        stream_session = api(self.port, "", {})
+        self.assertEqual("新对话", stream_session["title"])
+        stream_path = "/" + stream_session["id"] + "/turns"
         FIRST_DELTA_READ.clear()
         events = stream(stream_path, "流式验证")
         self.assertEqual(["收", "到", "。"], [e["data"] for e in events if e["type"] == "delta"])
         self.assertEqual("done", events[-1]["type"])
+        self.assertEqual("流式验证", api(self.port, "")[0]["title"])
         for question, (name, arguments, expected) in TOOL_REQUESTS.items():
             request_id = str(uuid4())
             events = stream(stream_path, question, request_id)
@@ -216,6 +219,7 @@ class ChatTest(unittest.TestCase):
             self.assertEqual([finish["data"]], events[-1]["data"]["tools"])
             self.assertEqual([events[-1]], stream(stream_path, question, request_id))
             self.assertEqual(events[-1]["data"], api(self.port, stream_path)[-1])
+        self.assertEqual("流式验证", api(self.port, "")[0]["title"])
 
         # 上游异常断开时，前端应收到中止事件，数据库不能留下伪造的完整轮次。
         failed = stream(stream_path, "中途断流")
