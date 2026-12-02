@@ -50,8 +50,11 @@ class ModelHandler(BaseHTTPRequestHandler):
         reason = "stop"
         if last["role"] == "tool":
             reply["content"] = last["content"]
-        elif last["content"] in TOOL_REQUESTS:
-            name, arguments, _ = TOOL_REQUESTS[last["content"]]
+        elif last["content"] in TOOL_REQUESTS or last["content"].startswith("tool-fixture "):
+            if last["content"].startswith("tool-fixture "):
+                name, arguments = json.loads(last["content"].removeprefix("tool-fixture "))
+            else:
+                name, arguments, _ = TOOL_REQUESTS[last["content"]]
             tools = [tool["function"]["name"] for tool in body["tools"]]
             assert name in tools, tools
             if name == "read_skill":
@@ -119,7 +122,7 @@ def api(port, path, payload=None):
         return json.load(response)
 
 
-class ChatTest(unittest.TestCase):
+class BackendTest(unittest.TestCase):
     def start_backend(self):
         process = subprocess.Popen(["java", "-jar", str(JAR)], cwd=self.workdir, env=self.env)
         self.addCleanup(self.stop, process)
@@ -139,7 +142,7 @@ class ChatTest(unittest.TestCase):
             process.terminate()
             process.wait(timeout=15)
 
-    def test_chat_survives_restart_and_dispatches_tools(self):
+    def setUp(self):
         self.assertTrue(JAR.exists(), "请先构建可运行的后端 JAR")
         # 以临时目录作为工作目录，验证真实默认配置能创建并重新打开 H2 文件。
         database_dir = tempfile.TemporaryDirectory(prefix="react-chat-h2-")
@@ -157,6 +160,10 @@ class ChatTest(unittest.TestCase):
         self.env = dict(env, CHAT_SKILLS_DIR=str(ROOT / "skills"), CHAT_MODEL_API_KEY="test",
                         CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port),
                         SERVER_TOMCAT_THREADS_MAX="1", SERVER_TOMCAT_THREADS_MIN_SPARE="1")
+
+
+class ChatTest(BackendTest):
+    def test_chat_survives_restart_and_dispatches_tools(self):
         process = self.start_backend()
         first = "/" + api(self.port, "", {})["id"] + "/turns"
         second = "/" + api(self.port, "", {})["id"] + "/turns"

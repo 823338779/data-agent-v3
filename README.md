@@ -44,6 +44,38 @@ npm --prefix frontend run dev
 | `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `sa`，密码为空。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 
+## 数据工具的启动配置
+
+所有聊天会话使用同一组后端配置。平台查询读取指定环境的生效构建，Git 工具读写指定仓库中已经存在的专用分支。长期偏好保存在本机 H2 中，所有会话共享。
+
+| 环境变量 | Spring Boot 启动参数 | 用途 |
+| --- | --- | --- |
+| `CHAT_PLATFORM_URL` | `--chat.platform.url` | 指标平台根地址，默认 `http://127.0.0.1:8090`。 |
+| `CHAT_PLATFORM_ENVIRONMENT_ID` | `--chat.platform.environment-id` | 平台环境 UUID。 |
+| `CHAT_PLATFORM_TOKEN` | `--chat.platform.token` | 该环境可用的只读 Bearer 令牌。建议通过环境变量传入。 |
+| `CHAT_GIT_REPOSITORY` | `--chat.git.repository` | Git 远端地址或本地裸仓库的绝对路径。使用服务进程的 Git 凭据。 |
+| `CHAT_GIT_BRANCH` | `--chat.git.branch` | 专用分支的短名称，服务进程须有该分支的推送权限。 |
+| `CHAT_GIT_CACHE` | `--chat.git.cache` | 裸对象缓存路径，默认 `./data/git-cache`。 |
+
+例如，在 PowerShell 中设置 `CHAT_PLATFORM_TOKEN` 后，从工程目录启动，替换示例环境、仓库和分支即可。未配置平台或 Git 时，聊天和长期记忆仍可使用，调用相应数据工具时会提示缺少配置。
+
+```powershell
+java -jar backend/app/target/react-agent-chat-0.1.0.jar `
+  --chat.platform.url=http://127.0.0.1:8090 `
+  --chat.platform.environment-id=00000000-0000-4000-8000-000000000001 `
+  --chat.git.repository=https://git.example.org/analytics/models.git `
+  --chat.git.branch=chat-modeling
+```
+
+| 对话请求 | 可调用的工具 |
+| --- | --- |
+| “记住我习惯用人民币”，之后在另一会话问“我保存了哪些偏好？” | `memory` 支持读取、追加、精确替换和删除。 |
+| “我有哪些可用指标？销售额的定义、可用维度和源码是什么？” | `search_assets`、`search_metrics`、`get_metric_definition`、`list_metric_dimensions`、`read_resource_source`。 |
+| “列出 models 目录，读出 orders.yml” | `list_directory`、`read_file` 返回专用分支的提交号，续页可读取同一版本。 |
+| “把 orders.yml 里的订单模型描述改为‘已支付订单’” | `edit_model_files` 使用读取时的提交号，在 `models/` 下创建或精确替换 YAML，校验整批内容后推送一次。 |
+
+Git 推送独立于本地聊天事务。推送后若聊天中断，可重新读取专用分支确认结果。
+
 ## 运行与持久化
 
 `backend/pom.xml` 聚合两个独立职责的 Maven 子模块：
@@ -93,7 +125,7 @@ data: "你好"
 
 ```powershell
 mvn -f backend/pom.xml -B clean package
-python -B tests/test_chat.py
+python -B -m unittest discover -s tests
 npm --prefix frontend ci
 node --test frontend/test/turn-stream.test.mjs
 npm --prefix frontend run build

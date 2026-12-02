@@ -1,5 +1,6 @@
 package dev.reactchat;
 
+import dev.tool.asset.MetricPlatformClient;
 import com.alibaba.cloud.ai.graph.NodeOutput;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
@@ -28,7 +29,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 class AgentRuntime {
     private static final String AGENT_NAME = "notebook";
     private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，"
-            + "调用对应工具。一次调用一个工具，收到结果后再继续。整理会议时先读取会议纪要技能。";
+            + "调用对应工具。查询指标或仓库内容时使用对应工具；用户要求修改模型文件时，先读取专用分支取得提交号。"
+            + "用户要求记住、查看或更新长期偏好时调用 memory。一次调用一个工具，收到结果后再继续。整理会议时先读取会议纪要技能。";
     private static final String MESSAGES = "messages";
     private static final String RESPONSE_CHECK = "require_model_response";
     /** 1.1.2.2 会把上游异常包装成助手消息，只有成功返回的结果携带原始 ChatResponse。 */
@@ -73,7 +75,8 @@ class AgentRuntime {
             working.put(config, previous);
         }
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
-                .saver(working).releaseThread(false).tools(tools).hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
+                .saver(working).releaseThread(false).tools(tools).toolContext(MetricPlatformClient.turnContext(sessionId))
+                .hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。
         String answer;

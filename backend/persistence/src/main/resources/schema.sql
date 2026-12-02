@@ -33,3 +33,11 @@ COMMENT ON COLUMN chat_turn.question IS '用户发送的原始消息';
 COMMENT ON COLUMN chat_turn.answer IS 'Agent 的最终回复';
 
 COMMENT ON COLUMN chat_turn.tool_calls IS '按完成顺序保存工具标识、名称、参数、结束状态和返回值';
+
+CREATE TABLE IF NOT EXISTS chat_memory (
+    id INT PRIMARY KEY CHECK (id = 1),
+    content VARCHAR NOT NULL,
+    revision BIGINT NOT NULL
+);
+INSERT INTO chat_memory (id, content, revision)
+SELECT 1, '', 0 WHERE NOT EXISTS (SELECT 1 FROM chat_memory WHERE id = 1);
