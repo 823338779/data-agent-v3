@@ -10,33 +10,21 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ModelRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelResponse;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
-import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegistry;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
-import dev.tool.ChatTools;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.openai.OpenAiChatModel;
-import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.context.annotation.Import;
 import org.springframework.util.StringUtils;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-@Configuration
-@Import(ChatTools.class)
 class AgentRuntime {
     private static final String AGENT_NAME = "notebook";
     private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，"
@@ -75,23 +63,6 @@ class AgentRuntime {
 
     /** answer 是用户可见的最终回复，checkpoint 用于下一轮恢复。 */
     record Result(String answer, Checkpoint checkpoint) { }
-
-    @Bean
-    ChatModel model(@Value("${chat.model.base-url}") String url, @Value("${chat.model.api-key}") String key,
-                    @Value("${chat.model.name}") String name) {
-        // 模型服务使用 OpenAI Chat Completions 兼容协议。
-        OpenAiApi api = OpenAiApi.builder().baseUrl(url).apiKey(key).build();
-        return OpenAiChatModel.builder().openAiApi(api)
-                .defaultOptions(OpenAiChatOptions.builder().model(name).build()).build();
-    }
-
-    @Bean
-    SkillsAgentHook skills(@Value("${CHAT_SKILLS_DIR:./skills}") Path directory) {
-        // 只向模型公布技能目录，框架通过 read_skill 按需读取正文。
-        FileSystemSkillRegistry registry = FileSystemSkillRegistry.builder()
-                .projectSkillsDirectory(directory.toAbsolutePath().toString()).build();
-        return SkillsAgentHook.builder().skillRegistry(registry).build();
-    }
 
     static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model,
                       List<ToolCallback> tools, SkillsAgentHook skills, TurnEvents events) throws Exception {

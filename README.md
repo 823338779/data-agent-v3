@@ -83,7 +83,7 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-本地工具在 `backend/app/src/main/java/dev/tool/ChatTools.java` 中通过 `FunctionToolCallback` 注册。添加工具时声明输入类型、工具名及用途，并注册为 `ToolCallback` Bean，Agent 会统一加载。
+本地工具各自实现在 `backend/app/src/main/java/dev/tool/` 下。新增工具时在该目录创建独立类，并在 `AgentConfiguration` 中通过 `FunctionToolCallback` 注册。模型和 Skill Hook 的 Bean 也由同一个配置类装配。
 
 项目内置技能位于 `skills/meeting-notes/SKILL.md`。新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 
