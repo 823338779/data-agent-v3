@@ -53,7 +53,15 @@ npm --prefix frontend run dev
 | `POST /api/sessions` | 创建空会话，返回会话 ID。 |
 | `GET /api/sessions/{id}/turns` | 按提交顺序读取该会话的问答。 |
 | `POST /api/sessions/{id}/turns` | 提交 `{"requestId":"<UUID>","question":"东京现在几点？"}`，成功返回 `question` 与 `answer`。 |
-| `POST /api/sessions/{id}/turns/stream` | 同样的请求体，返回 UTF-8 的 `application/x-ndjson`。每行一条事件，格式为 `{"type":"...","data":...}`。 |
+| `POST /api/sessions/{id}/turns/stream` | 同样的 JSON 请求体，请求头使用 `Accept: text/event-stream`。服务器通过 UTF-8 SSE 返回命名事件。 |
+
+前端用 `fetch` 提交 POST 并读取响应流。每个事件通过 `event:` 指定类型，`data:` 携带 JSON 编码的载荷，以空行结束。例如，下面的事件会向当前回复追加“你好”。
+
+```text
+event: delta
+data: "你好"
+
+```
 
 流内的 `delta` 携带新增正文。每次工具调用通过相同的 `id` 关联两条 `tool` 事件，状态从 `running` 变为 `success` 或 `failed`。`done` 在数据库提交后返回最终的 `question`、`answer` 和 `tools`。已开始发送内容时遇到异常，以 `error` 结束；在 `done` 前断开连接，可使用原请求标识重试。已提交的请求重试时直接返回 `done`，其中包含历史工具记录。旧版本已保存的轮次返回空工具列表。
 

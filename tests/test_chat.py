@@ -158,15 +158,24 @@ class ChatTest(unittest.TestCase):
         def stream(path, question, token=None):
             payload = {"requestId": token or str(uuid4()), "question": question}
             req = Request(f"http://127.0.0.1:{self.port}/api/sessions{path}/stream",
-                          data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+                          data=json.dumps(payload).encode(),
+                          headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
             with urlopen(req, timeout=20) as response:
-                self.assertEqual("application/x-ndjson", response.headers.get_content_type())
+                self.assertEqual("text/event-stream", response.headers.get_content_type())
                 events = []
+                event_type = None
+                data = []
                 for line in response:
-                    event = json.loads(line)
-                    if question == "流式验证" and event["type"] == "delta":
-                        FIRST_DELTA_READ.set()
-                    events.append(event)
+                    line = line.decode("utf-8").rstrip("\r\n")
+                    if line.startswith("event:"):
+                        event_type = line.removeprefix("event:").strip()
+                    elif line.startswith("data:"):
+                        data.append(line.removeprefix("data:").removeprefix(" "))
+                    elif not line and data:
+                        events.append({"type": event_type, "data": json.loads("\n".join(data))})
+                        if question == "流式验证" and event_type == "delta":
+                            FIRST_DELTA_READ.set()
+                        event_type, data = None, []
                 return events
 
         # 分片、工具开始和结束均走真实 HTTP 流，重放同一请求不能重复执行工具。

@@ -6,6 +6,7 @@ import './style.css'
 
 const API = '/api/sessions'
 const LAST_SESSION = 'react-chat.session'
+const SSE = 'text/event-stream'
 const EXAMPLES = [
   { icon: '◷', title: '查询当地时间', text: '东京现在几点？', type: '时间工具' },
   { icon: '≡', title: '整理会议纪要', text: '请帮我整理会议纪要：周三发布新版本，小林负责回归测试，周二前完成。', type: '会议技能' },
@@ -13,14 +14,19 @@ const EXAMPLES = [
 
 async function request(path = '', payload, onEvent) {
   const response = await fetch(API + path, payload === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: onEvent ? SSE : 'application/json' },
+    body: JSON.stringify(payload),
   })
   if (!response.ok) {
     const messages = { 400: '消息格式有误，请检查后重试。', 404: '会话不存在，请重新选择。',
       409: '此会话正在回复或存在请求冲突，请稍后重试。', 502: '模型调用失败，请检查后端的模型地址和密钥后重试。' }
     throw new Error(messages[response.status] || '服务暂时不可用，请检查连接后重试。')
   }
-  return onEvent ? readTurnStream(response.body, onEvent) : response.json()
+  if (!onEvent) return response.json()
+  if (response.headers.get('content-type')?.split(';')[0].trim() !== SSE) {
+    throw new Error('服务未返回 SSE 对话流，请确认已启动新版后端。')
+  }
+  return readTurnStream(response.body, onEvent)
 }
 
 const TOOL_STATUS = { running: '调用中', success: '已完成', failed: '失败' }

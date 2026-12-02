@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.UUID;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping(ChatController.SESSIONS)
@@ -29,6 +30,8 @@ class ChatController {
     private static final String DISABLE_BUFFERING = "X-Accel-Buffering";
     private static final String NO_BUFFERING = "no";
     private static final String NO_CACHE_STORAGE = "no-store";
+    /** SSE 以空行分隔事件，data 使用 JSON 编码以保留正文与工具结果的换行。 */
+    private static final String SSE_FRAME = "event: %s\ndata: %s\n\n";
     private static final int MAX_QUESTION_LENGTH = 16000;
     /** 负责会话读取与单轮提交。 */
     private final ChatService service;
@@ -64,15 +67,16 @@ class ChatController {
         return execute(id, request, new TurnEvents(null));
     }
 
-    @PostMapping(value = STREAM, produces = MediaType.APPLICATION_NDJSON_VALUE)
+    @PostMapping(value = STREAM, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     void stream(@PathVariable UUID id, @RequestBody SendRequest request, HttpServletResponse response) throws Exception {
-        response.setContentType(MediaType.APPLICATION_NDJSON_VALUE);
+        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.setHeader(HttpHeaders.CACHE_CONTROL, NO_CACHE_STORAGE);
         response.setHeader(DISABLE_BUFFERING, NO_BUFFERING);
         TurnEvents events = new TurnEvents(event -> {
             try {
-                response.getOutputStream().write(mapper.writeValueAsBytes(event));
-                response.getOutputStream().write('\n');
+                String frame = SSE_FRAME.formatted(event.type(), mapper.writeValueAsString(event.data()));
+                response.getOutputStream().write(frame.getBytes(StandardCharsets.UTF_8));
                 response.flushBuffer();
             } catch (IOException ex) {
                 throw new UncheckedIOException(ex);
@@ -85,7 +89,7 @@ class ChatController {
         } catch (UncheckedIOException disconnected) {
             throw disconnected.getCause();
         } catch (Exception failure) {
-            // 首个事件之前还能设置 HTTP 状态，同时保持响应体符合 NDJSON 协议。
+            // 首个事件之前还能设置 HTTP 状态，响应体继续使用 SSE 帧。
             if (!response.isCommitted()) {
                 response.setStatus(failure instanceof ResponseStatusException status
                         ? status.getStatusCode().value() : HttpStatus.INTERNAL_SERVER_ERROR.value());
