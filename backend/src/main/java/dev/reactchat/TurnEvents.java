@@ -4,6 +4,7 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -56,22 +57,37 @@ final class TurnEvents extends ToolInterceptor {
 
     @Override
     public ToolCallResponse interceptToolCall(ToolCallRequest request, ToolCallHandler handler) {
-        // 在真实工具调用两侧发布事件，涵盖业务工具与框架注入的 read_skill。
-        recordCall(request, RUNNING, null);
+        // 拦截器记录实际开始执行的工具，并保留框架结果消息中缺少的调用参数和成功状态。
+        recordCall(request, RUNNING, null, true);
         ToolCallResponse response;
         try {
             response = handler.call(request);
         } catch (RuntimeException failure) {
-            recordCall(request, FAILED, "工具执行失败");
+            recordCall(request, FAILED, "工具执行失败", true);
             throw failure;
         }
-        recordCall(request, response.isError() ? FAILED : SUCCESS, response.getResult());
+        recordCall(request, response.isError() ? FAILED : SUCCESS, response.getResult(), false);
         return response;
     }
 
-    private synchronized void recordCall(ToolCallRequest request, String status, String result) {
+    /** 用框架的工具完成消息关联调用参数与模型收到的结果。 */
+    synchronized void toolFinished(ToolResponseMessage message) {
+        for (ToolResponseMessage.ToolResponse result : message.getResponses()) {
+            ToolCall call = calls.get(result.id());
+            if (call != null) {
+                String status = RUNNING.equals(call.status()) ? FAILED : call.status();
+                ToolCall finished = new ToolCall(call.id(), call.name(), call.arguments(), status, result.responseData());
+                calls.put(finished.id(), finished);
+                emit(TOOL, finished);
+            }
+        }
+    }
+
+    private synchronized void recordCall(ToolCallRequest request, String status, String result, boolean publish) {
         ToolCall call = new ToolCall(request.getToolCallId(), request.getToolName(), request.getArguments(), status, result);
         calls.put(call.id(), call);
-        emit(TOOL, call);
+        if (publish) {
+            emit(TOOL, call);
+        }
     }
 }

@@ -43,7 +43,7 @@ npm --prefix frontend run dev
 
 ## 运行与持久化
 
-每个会话的 UUID 是框架的 `threadId`。后端锁定对应的 PostgreSQL 会话行，加载上次提交的检查点。聊天页面通过 `ReactAgent.stream` 逐段接收模型正文，工具执行时可展开查看名称、参数、状态和结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
+每个会话的 UUID 是框架的 `threadId`。后端锁定对应的 PostgreSQL 会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量，以 `AGENT_TOOL_FINISHED` 发送工具结果。工具开始事件由工具拦截器发送。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
 
 接口均位于后端的 `/api/sessions` 路径下。
 

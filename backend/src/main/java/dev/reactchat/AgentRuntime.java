@@ -1,5 +1,6 @@
 package dev.reactchat;
 
+import com.alibaba.cloud.ai.graph.NodeOutput;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
@@ -13,9 +14,9 @@ import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegi
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.model.ChatResponse;
-import reactor.core.publisher.Flux;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
@@ -25,14 +26,17 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.util.StringUtils;
+import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 
 import java.nio.file.Path;
 import java.time.DateTimeException;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.UUID;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
@@ -126,14 +130,8 @@ class AgentRuntime {
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。
         String answer;
         if (events.streaming()) {
-            // 每轮只订阅一次，只将模型的可见正文增量写给客户端。
-            agent.stream(question, config).doOnNext(output -> {
-                if (output instanceof StreamingOutput<?> part && part.getOutputType() == OutputType.AGENT_MODEL_STREAMING
-                        && part.message() instanceof AssistantMessage message
-                        && message.getText() != null && !message.getText().isEmpty()) {
-                    events.emit(TurnEvents.DELTA, message.getText());
-                }
-            }).blockLast();
+            Flux<NodeOutput> stream = agent.stream(question, config);
+            consumeStream(stream, events);
             // 工具调用前的模型文字也可能流出，最终回复以完成检查点中的末条消息为准。
             Object messages = working.get(config).orElseThrow().getState().get(MESSAGES);
             if (!(messages instanceof List<?> history) || history.isEmpty()
@@ -148,5 +146,32 @@ class AgentRuntime {
             throw new IllegalStateException("模型未能完成本轮请求");
         }
         return new Result(answer, working.get(config).orElseThrow());
+    }
+
+    private static void consumeStream(Flux<NodeOutput> stream, TurnEvents events) throws Exception {
+        // 订阅一次，按框架输出类型分发正文增量和工具结果。
+        CompletableFuture<Void> finished = new CompletableFuture<>();
+        Disposable subscription = stream.subscribe(output -> {
+            if (!(output instanceof StreamingOutput<?> part)) {
+                return;
+            }
+            OutputType type = part.getOutputType();
+            if (type == OutputType.AGENT_MODEL_STREAMING && part.message() instanceof AssistantMessage message
+                    && message.getText() != null && !message.getText().isEmpty()) {
+                events.emit(TurnEvents.DELTA, message.getText());
+            } else if (type == OutputType.AGENT_TOOL_FINISHED && part.message() instanceof ToolResponseMessage message) {
+                events.toolFinished(message);
+            }
+        }, finished::completeExceptionally, () -> finished.complete(null));
+
+        // SSE 工作线程等待整条流结束，事务才能读取最终检查点并提交。
+        try {
+            finished.get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            subscription.dispose();
+        }
     }
 }
