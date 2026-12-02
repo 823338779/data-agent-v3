@@ -13,14 +13,13 @@ class MemoryRequestAssemblyTest {
     private final MemoryRequestAssembly assembly;
 
     MemoryRequestAssemblyTest() throws IOException {
-        assembly = new MemoryRequestAssembly(repository, json, new SkillCatalog());
+        assembly = new MemoryRequestAssembly(repository, json);
     }
 
-    @Test void listsSkillMetadataAndLegacyCommandWithoutLoadingBodies() {
+    @Test void rendersOnlyMemoryAndLastAttemptInstructions() {
         when(repository.read("general")).thenReturn(new MemoryRepository.Snapshot("", 0));
-        assertThat(assembly.prepare("general", false).instructions()).contains("快照", "<available_skills>", "load_skill",
-                "session-summarize", "memory-organization", "/memory-organize", "storage-classify", "description")
-                .doesNotContain("Storage Classify", "Memory Organization", "Session Summarize");
+        assertThat(assembly.prepare("general", false).instructions()).contains("快照", "<memory>")
+                .doesNotContain("<available_skills>", "Storage Classify", "Memory Organization", "Session Summarize");
         assertThat(assembly.prepare("general", true).instructions()).contains("最后一次模型请求");
     }
 

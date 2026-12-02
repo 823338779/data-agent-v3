@@ -58,19 +58,35 @@ public class ToolExecution {
 
     public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
                           Runnable onStart, BuildVersion version) {
+        return invoke(runId, assistantSeq, call, messages, memoryRevision, onStart, version, null);
+    }
+
+    /** 框架从已认证会话状态传入的工具归属。 */
+    public record Scope(String sessionId, String agentKey, UUID environmentId) {
+        static Scope verified(ReadGuard guard, Scope requested) {
+            var locked = guard.run();
+            Scope active = new Scope(locked.sessionId(), locked.agentKey(), locked.environmentId());
+            if (requested != null && !requested.equals(active)) throw new IllegalStateException("工具归属与运行不一致");
+            return requested == null ? active : requested;
+        }
+    }
+
+    public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
+                          Runnable onStart, BuildVersion version, Scope requested) {
         AgentTool tool = tools.find(call.name());
         if (tool instanceof EditModelFilesTool || tool instanceof PlatformAssetTool || tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
             // 外部读取可安全重复；在取数前和提交回执前各自核对运行和已提交回执。
             ReadGuard guard = transactions.execute(tx -> check(runId, assistantSeq, call));
+            Scope binding = Scope.verified(guard, requested);
             boolean editing = tool instanceof EditModelFilesTool;
             if (guard.result() != null && !(editing && gitEdits.provisional(guard.result()))) return guard.result();
             AgentTool.Context scope = tool instanceof PlatformAssetTool
-                    ? new PlatformAssetTool.Scope(guard.run().sessionId(), guard.run().environmentId(), version)
-                    : new GitRepositoryFiles.Scope(guard.run().environmentId(), version);
+                    ? new PlatformAssetTool.Scope(binding.sessionId(), binding.environmentId(), version)
+                    : new GitRepositoryFiles.Scope(binding.environmentId(), version);
             if (tool instanceof EditModelFilesTool) {
-                scope = new EditModelFilesTool.Scope(modelingSessions.binding(guard.run().sessionId()),runId,assistantSeq,gitEdits);
-            } else if (guard.run().environmentId() == null && !(tool instanceof PlatformAssetTool)) {
-                scope = new GitRepositoryFiles.ModelingScope(modelingSessions.binding(guard.run().sessionId()), modelingGit);
+                scope = new EditModelFilesTool.Scope(modelingSessions.binding(binding.sessionId()),runId,assistantSeq,gitEdits);
+            } else if (binding.environmentId() == null && !(tool instanceof PlatformAssetTool)) {
+                scope = new GitRepositoryFiles.ModelingScope(modelingSessions.binding(binding.sessionId()), modelingGit);
             }
             Message result = tools.prepare(call, scope, messages, onStart).get();
             return transactions.execute(tx -> {
@@ -80,7 +96,7 @@ public class ToolExecution {
                 return result;
             });
         }
-        return transactions.execute(tx -> invokeLocal(runId, assistantSeq, call, messages, memoryRevision, onStart));
+        return transactions.execute(tx -> invokeLocal(runId, assistantSeq, call, messages, memoryRevision, onStart, requested));
     }
 
     private record ReadGuard(SessionStore.ToolRunGuard run, Message result) {}
@@ -93,14 +109,15 @@ public class ToolExecution {
     }
 
     private Message invokeLocal(String runId, int assistantSeq, ToolCall call, List<Message> messages,
-                                long memoryRevision, Runnable onStart) {
+                                long memoryRevision, Runnable onStart, Scope requested) {
         ReadGuard checked = check(runId, assistantSeq, call);
+        Scope binding = Scope.verified(checked, requested);
         if (checked.result() != null) return checked.result();
         SessionStore.ToolRunGuard guard = checked.run();
 
         // 工具只接收已绑定归属的入口；执行和追加回执在同一事务内完成。
         Message result;
-        AgentTool.Call invocation = new AgentTool.Call(call, bindMemory(guard.agentKey(), guard.pending(), memoryRevision), messages, json);
+        AgentTool.Call invocation = new AgentTool.Call(call, bindMemory(binding.agentKey(), guard.pending(), memoryRevision), messages, json);
         try {
             result = tools.prepare(invocation, onStart).get();
         } catch (MemoryWriteDeferred deferred) {

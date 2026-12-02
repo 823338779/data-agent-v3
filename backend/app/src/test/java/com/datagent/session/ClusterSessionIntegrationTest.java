@@ -62,6 +62,8 @@ class ClusterSessionIntegrationTest extends PostgresTest {
         store.recover();
         String next = store.beginRun(session, OWNER);
         assertThatThrownBy(() -> store.append(old, Message.user(OWNER))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.commitGraphReply(old, Message.assistant(OWNER, java.util.List.of()),
+                null, null, java.util.UUID.randomUUID().toString())).isInstanceOf(IllegalStateException.class);
         assertThat(store.snapshot(session).activeRunId()).isEqualTo(next);
         store.fail(next, OWNER);
     }

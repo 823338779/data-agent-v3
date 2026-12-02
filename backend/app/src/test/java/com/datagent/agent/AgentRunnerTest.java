@@ -28,6 +28,8 @@ import tools.jackson.databind.JsonNode;
 class AgentRunnerTest extends PostgresTest {
     @Autowired
     SessionStore store;
+    @Autowired SessionGraph graph;
+    @Autowired javax.sql.DataSource dataSource;
     @Autowired AgentDefinition agent;
     @Autowired ToolRegistry tools;
     @Autowired
@@ -53,7 +55,7 @@ class AgentRunnerTest extends PostgresTest {
     void springToolsUseOnlyTheCallingRunsContext(@Autowired List<AgentTool> beans) {
         // 验证真实容器发现的全部模型工具，注册表在两个运行中共享同一批 Bean。
         assertThat(beans).extracting(AgentTool::name).containsExactlyInAnyOrder(CurrentTimeTool.NAME,
-                ConvertTimezoneTool.NAME, MemoryTool.NAME, LoadSkillTool.NAME, LIST_DIRECTORY, READ_FILE,
+                ConvertTimezoneTool.NAME, MemoryTool.NAME, LIST_DIRECTORY, READ_FILE,
                 "search_assets", "search_metrics", "get_metric_definition", "list_metric_dimensions", "read_resource_source");
         assertThat(beans).allMatch(AgentTool::includeResultInHistory);
         String firstOwner = UUID.randomUUID().toString();
@@ -95,13 +97,41 @@ class AgentRunnerTest extends PostgresTest {
                 .hasMessageContaining("运行已结束");
     }
 
+    @Test void completedGraphIsTheSourceOfTheNextTurn() {
+        String session = store.createSession(agent.key(), ENVIRONMENT_ID, "alice");
+        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) ->
+                new ModelReply("图中的回答", List.of()), contexts, memories, graph);
+        var invocation = store.openTurn(session, Message.user(ORDINARY));
+        String first = invocation.runId();
+        assertThat(store.snapshot(session).runs().getFirst().messages()).isEmpty();
+        runner.execute(invocation, ignored -> {});
+        assertThat(store.snapshot(session).runs().getFirst().messages()).first().isEqualTo(Message.user(ORDINARY));
+        String second = store.beginRun(session, VIEW_MEMORY);
+        assertThat(store.graphRun(second).checkpointId()).isNotBlank();
+        assertThat(store.graphRun(second).loginName()).isEqualTo("alice");
+        jdbc.update("UPDATE agent_message SET payload=jsonb_set(payload,'{content}',to_jsonb('界面副本'::text)) WHERE run_id=? AND seq=1", first);
+        List<ModelClient.ModelRequest> captured = new ArrayList<>();
+        new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> {
+            captured.add(request);
+            return new ModelReply(ORDINARY, List.of());
+        }, contexts, memories, new SessionGraph(dataSource, json)).execute(store.graphRun(second), ignored -> {});
+        assertThat(captured.getFirst().messages().toString()).contains("图中的回答").doesNotContain("界面副本");
+    }
+
+    private void assertFrameworkTools(ModelClient.ModelRequest request) {
+        // 全部业务工具契约与框架技能工具一起发布。
+        assertThat(request.tools()).containsAll(tools.definitions());
+        assertThat(request.tools()).extracting(definition -> definition.get("name"))
+                .contains(SessionGraph.READ_SKILL, "search_skills", "disable_skill").doesNotHaveDuplicates();
+    }
+
     @Test void recordsFailedBusinessAttemptWithoutInventingTokenCounts() {
         // 运行进入模型之后抛错，依然应记录一次业务调用，两个 token 维度均未知。
         String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         String run = store.beginRun(session, "模拟断流");
         ModelClient broken = (request, delta) -> { throw new IllegalStateException("模型断流"); };
-        new AgentRunner(store, tools, toolExecution, agent, broken, contexts, memories)
-                .execute(run, event -> {});
+        new AgentRunner(store, tools, toolExecution, agent, broken, contexts, memories, graph)
+                .execute(store.graphRun(run), event -> {});
         assertThat(jdbc.queryForMap(RUN_USAGE, run)).containsEntry("business_calls", 1L)
                 .containsEntry("summary_calls", 0L).containsEntry("input_tokens", null)
                 .containsEntry("output_tokens", null).containsEntry("input_reported_calls", 0L);
@@ -119,12 +149,12 @@ class AgentRunnerTest extends PostgresTest {
                         "{\"action\":\"add\",\"content\":\"经营周报默认用万元\"}")));
             }
             return new ModelReply("完成", List.of());
-        }, contexts, memories);
+        }, contexts, memories, graph);
         ArrayList<RunEvent> events = new ArrayList<>();
-        runner.execute(store.beginRun(first, "以后经营周报默认用万元"), events::add);
-        runner.execute(store.beginRun(store.createSession(agent.key(), ENVIRONMENT_ID), "生成经营周报"), events::add);
+        runner.execute(store.openTurn(first, Message.user("以后经营周报默认用万元")), events::add);
+        runner.execute(store.openTurn(store.createSession(agent.key(), ENVIRONMENT_ID), Message.user("生成经营周报")), events::add);
         assertThat(requests.getFirst().tools().toString()).contains(MemoryTool.NAME);
-        assertThat(requests.getLast().tools()).isEqualTo(tools.definitions());
+        assertFrameworkTools(requests.getLast());
         assertThat(requests.getLast().system()).contains("经营周报默认用万元");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM agent_memory WHERE agent_key = ?", Integer.class, agent.key()))
                 .isEqualTo(1);
@@ -140,7 +170,7 @@ class AgentRunnerTest extends PostgresTest {
         AtomicInteger calls = new AtomicInteger();
         ArrayList<RunEvent> events = new ArrayList<>();
         ModelClient model = (input, delta) -> {
-            assertThat(input.tools()).isEqualTo(tools.definitions());
+            assertFrameworkTools(input);
             if (calls.getAndIncrement() == 0) {
                 assertThat(input.system()).contains("周报默认用万元");
                 jdbc.update("UPDATE agent_memory SET content = ?, revision = 2 WHERE agent_key = ?", "周报默认用元", key);
@@ -154,8 +184,8 @@ class AgentRunnerTest extends PostgresTest {
             return new ModelReply("完成", List.of());
         };
         try {
-            new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories)
-                    .execute(store.beginRun(session, "这次周报用元"), events::add);
+            new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph)
+                    .execute(store.openTurn(session, Message.user("这次周报用元")), events::add);
             assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
             assertThat(jdbc.queryForObject("SELECT revision FROM agent_memory WHERE agent_key = ?", Long.class, key)).isEqualTo(3);
         } finally {
@@ -181,14 +211,14 @@ class AgentRunnerTest extends PostgresTest {
                 yield new ModelReply("已遗忘", List.of());
             }
         };
-        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories);
+        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph);
         try {
-            runner.execute(store.beginRun(session, "以后" + preference), events::add);
+            runner.execute(store.openTurn(session, Message.user("以后" + preference)), events::add);
             assertThat(events.getLast().type()).isEqualTo(RunEvent.FAILED);
             assertThat(store.snapshot(session).runs().getFirst().messages()).filteredOn(row -> "same-id".equals(row.toolCallId()))
                     .singleElement().satisfies(row -> assertThat(row.success()).isTrue());
             assertThat(jdbc.queryForObject("SELECT content FROM agent_memory WHERE agent_key = ?", String.class, key)).isEqualTo(preference);
-            runner.execute(store.beginRun(session, "忘记「" + preference + "」"), events::add);
+            runner.execute(store.openTurn(session, Message.user("忘记「" + preference + "」")), events::add);
             assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
             assertThat(jdbc.queryForObject("SELECT revision FROM agent_memory WHERE agent_key = ?", Long.class, key)).isEqualTo(2);
         } finally {
@@ -210,7 +240,7 @@ class AgentRunnerTest extends PostgresTest {
                 store.acceptSteer(session, run, UUID.randomUUID(), "这次忽略记忆");
                 return new ModelReply("", List.of(new Message.ToolCall("read", MemoryTool.NAME, READ_ARGUMENTS)));
             }
-            assertThat(input.tools()).isEqualTo(tools.definitions());
+            assertFrameworkTools(input);
             assertThat(input.system()).contains(sentinel);
             assertThat(input.messages()).filteredOn(row -> "read".equals(row.toolCallId()))
                     .singleElement().satisfies(row -> assertThat(row.content()).contains(sentinel));
@@ -219,7 +249,7 @@ class AgentRunnerTest extends PostgresTest {
             return new ModelReply("本轮忽略记忆", List.of());
         };
         try {
-            new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories).execute(run, events::add);
+            new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph).execute(store.graphRun(run), events::add);
             assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
             assertThat(store.snapshot(session).runs().getFirst().messages()).filteredOn(row -> "read".equals(row.toolCallId()))
                     .singleElement().satisfies(row -> {
@@ -250,9 +280,9 @@ class AgentRunnerTest extends PostgresTest {
             };
         };
         String session = store.createSession(agent.key(), ENVIRONMENT_ID);
-        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories);
+        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph);
         ArrayList<RunEvent> events = new ArrayList<>();
-        runner.execute(store.beginRun(session, "东京"), events::add);
+        runner.execute(store.openTurn(session, Message.user("东京")), events::add);
         assertThat(inputs.get(1)).extracting(Message::toolCallId).containsSequence("1", "2");
         assertThat(inputs.get(1).getLast().success()).isFalse();
         assertThat(inputs.get(1).getLast().content()).contains(MISSING_TIME_FIELDS);
@@ -260,7 +290,7 @@ class AgentRunnerTest extends PostgresTest {
         assertThat(events).extracting(RunEvent::type).containsExactly("run.started", "tool.started", "tool.finished",
                 "tool.finished", "tool.started", "tool.finished", "text.delta", "run.completed");
         assertThat(events.getLast().messageSeq()).isEqualTo(6);
-        runner.execute(store.beginRun(session, "刚才"), events::add);
+        runner.execute(store.openTurn(session, Message.user("刚才")), events::add);
         // 错误回执和后续修正都在同一工具链，下一轮、会话快照和事件不携带推理。
         assertThat(traces).containsExactly(Map.of(), Map.of(1, firstTrace),
                 Map.of(1, firstTrace, 4, secondTrace), Map.of());
@@ -281,32 +311,32 @@ class AgentRunnerTest extends PostgresTest {
             assertThat(request.system()).containsSubsequence("## 当前任务", "## 工具调用", "## 可用技能",
                     "<available_skills>", skill, "</available_skills>", "## 长期记忆", "<memory>")
                     .doesNotContain("### Memory Organization");
-            assertThat(request.tools()).anyMatch(schema -> LoadSkillTool.NAME.equals(schema.get("name")));
+            assertThat(request.tools()).anyMatch(schema -> SessionGraph.READ_SKILL.equals(schema.get("name")));
             return switch (steps.getAndIncrement()) {
                 case 0 -> {
                     assertThat(request.messages().getLast().content()).isEqualTo("[本轮任务] " + user);
-                    yield new ModelReply("", List.of(new Message.ToolCall("unknown", LoadSkillTool.NAME,
+                    yield new ModelReply("", List.of(new Message.ToolCall("unknown", SessionGraph.READ_SKILL,
                             json.writeValueAsString(Map.of("skill_name", "../unlisted")))));
                 }
                 case 1 -> {
                     Message failure = request.messages().getLast();
                     assertThat(failure.success()).isFalse();
-                    assertThat(failure.content()).contains("未知技能", "available_skills");
-                    yield new ModelReply("", List.of(new Message.ToolCall("known", LoadSkillTool.NAME,
+                    assertThat(failure.content()).contains("Skill not found", "../unlisted");
+                    yield new ModelReply("", List.of(new Message.ToolCall("known", SessionGraph.READ_SKILL,
                             json.writeValueAsString(Map.of("skill_name", skill)))));
                 }
                 default -> {
                     Message receipt = request.messages().getLast();
                     assertThat(receipt.toolCallId()).isEqualTo("known");
                     assertThat(receipt.success()).isTrue();
-                    assertThat(json.readTree(receipt.content()).path("content").asString())
+                    assertThat(receipt.content())
                             .contains("### Memory Organization", "不执行修改或遗忘").doesNotContain("### Session Summarize");
                     yield new ModelReply("整理完成", List.of());
                 }
             };
         };
-        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories)
-                .execute(store.beginRun(session, user), events::add);
+        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph)
+                .execute(store.openTurn(session, Message.user(user)), events::add);
         assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
         assertThat(steps.get()).isEqualTo(3);
     }
@@ -328,16 +358,16 @@ class AgentRunnerTest extends PostgresTest {
                     .anyMatch(text -> text.contains("会话历史摘要") && text.contains("已支付"));
             return new ModelReply("按地区查询已支付订单", List.of());
         };
-        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, smallWindow, memories);
+        AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, model, smallWindow, memories, graph);
         ArrayList<RunEvent> events = new ArrayList<>();
-        runner.execute(store.beginRun(session, "按地区拆分"), events::add);
+        runner.execute(store.openTurn(session, Message.user("按地区拆分")), events::add);
         assertThat(events.getLast().type()).isEqualTo("run.completed");
         assertThat(store.snapshot(session).runs().getFirst().messages().getFirst().content()).isEqualTo("只统计已支付订单");
         String next = store.beginRun(session, "继续");
         String checkpointText = store.context(next).checkpoint().summary();
         assertThat(checkpointText).contains("已支付");
         assertThat(checkpointText).doesNotContain(LEGACY_ARCHIVE);
-        runner.execute(next, events::add);
+        runner.execute(store.graphRun(next), events::add);
         assertThat(events.getLast().type()).isEqualTo("run.completed");
     }
 
@@ -373,8 +403,8 @@ class AgentRunnerTest extends PostgresTest {
             };
         };
         ArrayList<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, model, smallWindow, memories)
-                .execute(store.beginRun(session, original), events::add);
+        new AgentRunner(store, tools, toolExecution, agent, model, smallWindow, memories, graph)
+                .execute(store.openTurn(session, Message.user(original)), events::add);
         assertThat(events.getLast().type()).isEqualTo("run.completed");
         assertThat(events.stream().filter(e -> "tool.started".equals(e.type()))).hasSize(2);
         assertThat(summaryNo.get()).isPositive();
@@ -396,7 +426,14 @@ class AgentRunnerTest extends PostgresTest {
         List<Map<String, Object>> platform = tools.definitions().stream()
                 .filter(definition -> tools.find((String) definition.get("name")) instanceof com.datagent.tool.asset.PlatformAssetTool)
                 .toList();
-        return new ConversationContextService(json, tools, window + json.writeValueAsBytes(platform).length - 1, 512, 256);
+        // 该测试限定聊天内容的剩余空间。原生技能工具也会占用固定的请求字节。
+        int skills = graph.skills(SessionStore.QA).getTools().stream().mapToInt(callback -> {
+            var definition = callback.getToolDefinition();
+            return json.writeValueAsBytes(Map.of("type", "function", "name", definition.name(),
+                    "description", definition.description(), "parameters", json.readTree(definition.inputSchema()),
+                    "strict", false)).length + 1;
+        }).sum();
+        return new ConversationContextService(json, tools, window + json.writeValueAsBytes(platform).length - 1 + skills, 512, 256);
     }
 
     @Test void recentQuestionUsesInlineHistoryWithoutOfferingCoordinateLookup() {
@@ -410,8 +447,8 @@ class AgentRunnerTest extends PostgresTest {
             return new ModelReply("现在几点了？", List.of());
         };
         ArrayList<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories)
-                .execute(store.beginRun(session, "我刚才的问题是什么？"), events::add);
+        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph)
+                .execute(store.openTurn(session, Message.user("我刚才的问题是什么？")), events::add);
         assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
     }
 
@@ -429,7 +466,7 @@ class AgentRunnerTest extends PostgresTest {
                     .anyMatch(text -> text.contains(summary)).noneMatch(text -> text.contains(LEGACY_ARCHIVE));
             return new ModelReply(ORDINARY, List.of());
         };
-        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories).execute(store.beginRun(session, ORDINARY), event -> {});
+        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph).execute(store.openTurn(session, Message.user(ORDINARY)), event -> {});
     }
 
     @Test void boundedToolPreviewPreservesOriginalHistory() {
@@ -452,7 +489,7 @@ class AgentRunnerTest extends PostgresTest {
             return new ModelReply(ORDINARY, List.of());
         };
         ArrayList<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories).execute(store.beginRun(session, ORDINARY), events::add);
+        new AgentRunner(store, tools, toolExecution, agent, model, contexts, memories, graph).execute(store.openTurn(session, Message.user(ORDINARY)), events::add);
         assertThat(events.getLast().type()).isEqualTo(RunEvent.COMPLETED);
         assertThat(store.snapshot(session).runs().getFirst().messages()).extracting(Message::content).contains(full);
     }
@@ -471,7 +508,7 @@ class AgentRunnerTest extends PostgresTest {
             assertThat(request.messages()).extracting(Message::content).endsWith("[本轮补充] 补一", "[本轮补充] 补二");
             return new ModelReply("完成", List.of());
         };
-        new AgentRunner(store, tools, toolExecution, agent, fake, contexts, memories).execute(run, event -> {
+        new AgentRunner(store, tools, toolExecution, agent, fake, contexts, memories, graph).execute(store.graphRun(run), event -> {
             events.add(event);
             // 第一个工具已经开始，第二个还没完成；测试其间补充不得伪装成批内消息。
             if (RunEvent.TOOL_STARTED.equals(event.type()) && "a".equals(event.call().id())) {
@@ -504,7 +541,7 @@ class AgentRunnerTest extends PostgresTest {
             throw new IllegalStateException("模型不可用");
         };
         ArrayList<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, failure, contexts, memories).execute(run, events::add);
+        new AgentRunner(store, tools, toolExecution, agent, failure, contexts, memories, graph).execute(store.graphRun(run), events::add);
         assertThat(events.getLast().type()).isEqualTo(RunEvent.FAILED);
         SessionStore.RunView failed = store.snapshot(session).runs().getLast();
         assertThat(failed.messages()).extracting(Message::content).containsExactly("首问", "已显示回答", "补充原文");
@@ -519,9 +556,9 @@ class AgentRunnerTest extends PostgresTest {
         String session = store.createSession(agent.key(), ENVIRONMENT_ID);
         AtomicInteger count = new AtomicInteger();
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) ->
-                new ModelReply("", List.of(new Message.ToolCall("t" + count.incrementAndGet(), "current_time", "{}"))), contexts, memories);
+                new ModelReply("", List.of(new Message.ToolCall("t" + count.incrementAndGet(), "current_time", "{}"))), contexts, memories, graph);
         ArrayList<RunEvent> events = new ArrayList<>();
-        runner.execute(store.beginRun(session, "loop"), events::add);
+        runner.execute(store.openTurn(session, Message.user("loop")), events::add);
         assertThat(count.get()).isEqualTo(30);
         assertThat(events).filteredOn(e -> RunEvent.STEER_GATE.equals(e.type()))
                 .singleElement().satisfies(e -> assertThat(e.steerCloseReason()).isEqualTo(SessionStore.LIMIT));
@@ -535,14 +572,14 @@ class AgentRunnerTest extends PostgresTest {
         AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> {
             delta.accept("未完成");
             throw new IllegalStateException("连接中断");
-        }, contexts, memories);
+        }, contexts, memories, graph);
         ArrayList<RunEvent> events = new ArrayList<>();
-        runner.execute(store.beginRun(session, "hi"), events::add);
+        runner.execute(store.openTurn(session, Message.user("hi")), events::add);
         assertThat(events.getLast().type()).isEqualTo("run.failed");
         assertThat(store.snapshot(session).runs().getLast().messages().getLast().content()).isEqualTo("未完成");
         String emptyRun = store.beginRun(session, "empty");
-        new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> new ModelReply(" ", List.of()), contexts, memories)
-                .execute(emptyRun, events::add);
+        new AgentRunner(store, tools, toolExecution, agent, (request, delta) -> new ModelReply(" ", List.of()), contexts, memories, graph)
+                .execute(store.graphRun(emptyRun), events::add);
         SessionStore.RunView failed = store.snapshot(session).runs().getLast();
         assertThat(failed.status()).isEqualTo("FAILED");
         assertThat(failed.messages()).extracting(Message::role).containsExactly(Message.USER);
@@ -551,13 +588,13 @@ class AgentRunnerTest extends PostgresTest {
 
     @Test void retriesOnlyTheInterruptedExchangeThenUsesTheSuccessfulToolSummary() throws Exception {
         // 用真实 SSE 流模拟 Ollama：工具已执行，续答断流，再次请求只返回推理。
-        String tool = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":["
+        String tool = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"model\":\"model\",\"created_at\":1,\"status\":\"completed\",\"output\":["
                 + "{\"type\":\"function_call\",\"call_id\":\"a\",\"name\":\"current_time\",\"arguments\":\"{}\"}]}}\n\n";
-        String thought = "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"private-trace\"}\n\n";
-        String empty = thought + "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":["
-                + "{\"type\":\"reasoning\",\"encrypted_content\":\"private-trace\",\"summary\":[]}]}}\n\n";
-        String answered = "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":["
-                + "{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"已回答新问题\"}]}]}}\n\n";
+        String thought = "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"private-trace\"}\n\n";
+        String empty = thought + "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"model\":\"model\",\"created_at\":1,\"status\":\"completed\",\"output\":["
+                + "{\"type\":\"reasoning\",\"id\":\"rs_test\",\"encrypted_content\":\"private-trace\",\"summary\":[]}]}}\n\n";
+        String answered = "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_test\",\"model\":\"model\",\"created_at\":1,\"status\":\"completed\",\"output\":["
+                + "{\"type\":\"message\",\"id\":\"msg_test\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"已回答新问题\"}]}]}}\n\n";
         List<String> responses = List.of(tool, thought, empty, empty, answered);
         List<String> requests = new CopyOnWriteArrayList<>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -572,11 +609,11 @@ class AgentRunnerTest extends PostgresTest {
         try {
             ModelClient client = new ResponsesClient(json, URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
                     "", Duration.ofSeconds(5));
-            AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories);
+            AgentRunner runner = new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories, graph);
             String session = store.createSession(agent.key(), ENVIRONMENT_ID);
             String run = store.beginRun(session, "现在几点？");
             List<RunEvent> events = new ArrayList<>();
-            runner.execute(run, events::add);
+            runner.execute(store.graphRun(run), events::add);
             assertThat(requests).hasSize(3);
             var timeTool = json.readTree(requests.getFirst()).path("tools").get(0);
             assertThat(timeTool.path("type").asString()).isEqualTo("function");
@@ -591,7 +628,7 @@ class AgentRunnerTest extends PostgresTest {
             assertThat(jdbc.queryForMap(RUN_USAGE, run)).containsEntry("business_calls", 3L);
 
             // 新一轮只有推理时重试，交付本轮正文，不复用上轮工具摘要。
-            runner.execute(store.beginRun(session, "另一个问题"), events::add);
+            runner.execute(store.openTurn(session, Message.user("另一个问题")), events::add);
             assertThat(requests).hasSize(5);
             assertThat(json.readTree(requests.get(4)).path("input")).isEqualTo(json.readTree(requests.get(3)).path("input"));
             assertThat(json.readTree(requests.get(4)).path("instructions").asString()).contains("上次响应没有可见回答");
@@ -613,7 +650,7 @@ class AgentRunnerTest extends PostgresTest {
                 throw new ModelClient.InterruptedResponse("模型连接中断", null);
             };
             List<RunEvent> events = new ArrayList<>();
-            new AgentRunner(store, tools, toolExecution, agent, interrupted, contexts, memories).execute(run, events::add);
+            new AgentRunner(store, tools, toolExecution, agent, interrupted, contexts, memories, graph).execute(store.graphRun(run), events::add);
             assertThat(events.getLast().type()).isEqualTo(RunEvent.FAILED);
             assertThat(jdbc.queryForMap(RUN_USAGE, run)).containsEntry("business_calls", emitted ? 1L : 3L);
             if (emitted) {
@@ -633,7 +670,7 @@ class AgentRunnerTest extends PostgresTest {
             throw new ModelClient.EmptyResponse("模型正常结束但仅返回推理");
         };
         List<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories).execute(run, event -> {
+        new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories, graph).execute(store.graphRun(run), event -> {
             events.add(event);
             if (RunEvent.TOOL_FINISHED.equals(event.type())) store.acceptSteer(session, run, UUID.randomUUID(), ORDINARY);
         });
@@ -656,8 +693,8 @@ class AgentRunnerTest extends PostgresTest {
             throw new ModelClient.EmptyResponse("模型正常结束但仅返回推理");
         };
         List<RunEvent> events = new ArrayList<>();
-        new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories)
-                .execute(store.beginRun(session, ORDINARY), events::add);
+        new AgentRunner(store, tools, toolExecution, agent, client, contexts, memories, graph)
+                .execute(store.openTurn(session, Message.user(ORDINARY)), events::add);
         assertThat(attempts.get()).isEqualTo(4);
         assertThat(events.getLast().type()).isEqualTo(RunEvent.FAILED);
         assertThat(events.getLast().text()).contains("模型未返回回答");

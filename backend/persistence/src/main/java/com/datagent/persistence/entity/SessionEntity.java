@@ -11,6 +11,14 @@ import org.apache.ibatis.type.ObjectTypeHandler;
 @Setter
 @TableName(value = "agent_session", autoResultMap = true)
 public class SessionEntity extends BaseEntity {
+    /** 创建会话的稳定账号主键。 */
+    private String accountId;
+    /** 创建时经认证的登录名。 */
+    private String loginName;
+    /** 会话业务模式。 */
+    private String mode;
+    /** 最近一次成功发布的框架检查点。 */
+    private String graphCheckpointId;
     /** 会话 UUID。 */
     @TableId(type = IdType.INPUT)
     private String id;

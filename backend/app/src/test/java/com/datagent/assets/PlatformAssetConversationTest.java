@@ -59,7 +59,7 @@ class PlatformAssetConversationTest extends PostgresTest {
         });
 
         String session = sessions.createSession(agent.key(), ENVIRONMENT_ID);
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.SUCCEEDED);
         InOrder ordered = inOrder(platform);
         ordered.verify(platform).activeBuild(ENVIRONMENT_ID);
@@ -75,7 +75,7 @@ class PlatformAssetConversationTest extends PostgresTest {
         when(model.complete(any(), any())).thenReturn(request(SOURCE, SOURCE_ARGS));
 
         String session = sessions.createSession(agent.key(), ENVIRONMENT_ID);
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         SessionStore.RunView failed = sessions.snapshot(session).runs().getLast();
         assertThat(failed.status()).isEqualTo(SessionStore.FAILED);
         assertThat(failed.failure()).contains("重新部署");
@@ -172,7 +172,7 @@ class PlatformAssetConversationTest extends PostgresTest {
         when(platform.call(eq(SOURCE), anyMap())).thenReturn(source(oldBuild, OLD));
         when(model.complete(any(), any())).thenReturn(request(SOURCE, SOURCE_ARGS), new ModelClient.ModelReply(OLD, List.of()));
         String session = sessions.createSession(agent.key(), ENVIRONMENT_ID);
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.SUCCEEDED);
 
         // 后续模型请求不复用同会话中旧部署的工具原文和根据它形成的回答。
@@ -182,7 +182,7 @@ class PlatformAssetConversationTest extends PostgresTest {
             assertThat(input.messages().toString()).contains(QUESTION).doesNotContain(OLD);
             return new ModelClient.ModelReply(NEW, List.of());
         }).when(model).complete(any(), any());
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.SUCCEEDED);
     }
 

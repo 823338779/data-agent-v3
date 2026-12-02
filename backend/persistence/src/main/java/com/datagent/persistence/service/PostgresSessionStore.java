@@ -62,11 +62,14 @@ public class PostgresSessionStore implements SessionStore {
     }
 
     @Override
-    public String createSession(String agentKey, UUID environmentId) {
+    public String createSession(String agentKey, UUID environmentId, String loginName) {
         // 将平台校验过的环境标识写入，会话后续只读此绑定。
         SessionEntity session = new SessionEntity();
         session.setId(UUID.randomUUID().toString());
         session.setAgentKey(agentKey);
+        session.setAccountId(OWNER);
+        session.setLoginName(loginName);
+        session.setMode(QA);
         session.setEnvironmentId(environmentId);
         sessions.save(session);
         return session.getId();
@@ -75,9 +78,17 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public String beginRun(String sessionId, String userText) {
+        GraphRun invocation = openTurn(sessionId, Message.user(userText));
+        recordInput(invocation);
+        return invocation.runId();
+    }
+
+    @Override
+    @Transactional
+    public GraphRun openTurn(String sessionId, Message user) {
         // 条件更新在数据库内占用会话行，竞争失败时不会写入轮次或消息。
         String id = UUID.randomUUID().toString();
-        boolean acquired = sessions.lambdaUpdate().eq(SessionEntity::getId, sessionId)
+        boolean acquired = sessions.lambdaUpdate().eq(SessionEntity::getAccountId, OWNER).eq(SessionEntity::getId, sessionId)
                 .and(q -> q.isNotNull(SessionEntity::getEnvironmentId).or().eq(SessionEntity::getBranchReady, true))
                 .isNull(SessionEntity::getActiveRunId).set(SessionEntity::getActiveRunId, id).update();
         if (!acquired) {
@@ -96,8 +107,17 @@ public class PostgresSessionStore implements SessionStore {
         runs.save(run);
         leases.claim(id);
         runs.getBaseMapper().initUsage(id);
-        append(id, Message.user(userText));
-        return id;
+        return graphRun(run, user);
+    }
+
+    @Override
+    @Transactional
+    public void recordInput(GraphRun invocation) {
+        // 图已接收输入时生成界面回放。相同节点重复通知不能重复插入用户消息。
+        requireRunningRun(invocation.runId());
+        Message saved = messageAt(invocation.runId(), 0);
+        if (saved == null) appendLocked(invocation.runId(), invocation.user());
+        else if (!saved.equals(invocation.user())) throw new IllegalStateException("运行输入不一致");
     }
 
     /** 业务与摘要独立计数；即使模型抛错或服务停止，已发起次数仍可查询。 */
@@ -138,6 +158,7 @@ public class PostgresSessionStore implements SessionStore {
             throw new SessionException(SessionException.Reason.INVALID_STEER, "请输入补充消息和有效的提交 ID");
         }
         // 锁内先校验归属并查旧收件；关闭或配额耗尽后仍可查询同一笔提交。
+        requireSession(sessionId);
         RunEntity run = lockRun(runId);
         if (run == null || !sessionId.equals(run.getSessionId())) {
             throw new SessionException(SessionException.Reason.NOT_FOUND, "运行不存在");
@@ -195,12 +216,53 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId) {
+        return commitGraphReply(runId, reply, checkpoint, assetBuildId, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public GraphRun graphRun(String runId) {
+        // 同一运行的状态绑定只能从服务端会话读取。
+        return graphRun(runs.getById(runId), messageAt(runId, 0));
+    }
+
+    private GraphRun graphRun(RunEntity run, Message user) {
+        SessionEntity session = requireSession(run.getSessionId());
+        return new GraphRun(run.getId(), session.getId(), session.getAccountId(), session.getLoginName(), session.getAgentKey(),
+                session.getMode(), session.getEnvironmentId(), modelingSessions.binding(session.getId()),
+                session.getGraphCheckpointId(), run.getTurnNo(), user);
+    }
+
+    @Override
+    @Transactional
+    public ReplyCommit prepareGraphReply(String runId, Message reply) {
+        // 原子决定续答或关闭收件。最终回复将在图检查点写完后发布。
+        RunEntity run = requireRunningRun(runId);
+        if (steers.lambdaQuery().eq(SteerEntity::getRunId, runId).isNull(SteerEntity::getMessageSeq).exists()) {
+            return new ReplyCommit(appendLocked(runId, reply), false);
+        }
+        if (run.getSteerCloseReason() == null) {
+            runs.lambdaUpdate().eq(RunEntity::getId, runId).set(RunEntity::getSteerCloseReason, TERMINAL).update();
+        }
+        return new ReplyCommit(-1, true);
+    }
+
+    @Override
+    @Transactional
+    public ReplyCommit commitGraphReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId, String checkpointId) {
         // 回答、是否续接与最终完成在同一事务内决定，禁止已收件无人消费。
         requireRunningRun(runId);
         int seq = append(runId, reply);
         boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
                 .isNull(SteerEntity::getMessageSeq).exists();
-        if (!pending) complete(runId, checkpoint, assetBuildId);
+        if (!pending) {
+            // 检查点已独立落库，只有仍占用会话的运行能发布引用。
+            if (checkpointId != null && !sessions.lambdaUpdate().eq(SessionEntity::getActiveRunId, runId)
+                    .set(SessionEntity::getGraphCheckpointId, checkpointId).update()) {
+                throw new IllegalStateException("运行已失去会话归属");
+            }
+            complete(runId, checkpoint, assetBuildId);
+        }
         return new ReplyCommit(seq, !pending);
     }
 
@@ -433,7 +495,7 @@ public class PostgresSessionStore implements SessionStore {
 
     private SessionEntity requireSession(String id) {
         SessionEntity session = sessions.getById(id);
-        if (session == null) {
+        if (session == null || !OWNER.equals(session.getAccountId())) {
             throw new SessionException(SessionException.Reason.NOT_FOUND, "会话不存在");
         }
         return session;

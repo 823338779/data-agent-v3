@@ -17,6 +17,9 @@ import tools.jackson.databind.json.JsonMapper;
 class ResponsesClientTest {
     private static final JsonMapper JSON = new JsonMapper();
     private static final String DELTA = "response.output_text.delta", COMPLETED = "response.completed";
+    private static final String RESPONSE = "response", OUTPUT = "output", INDEX = "output_index";
+    private static final String MODEL = "model", ID = "id", CREATED = "created_at", SEQUENCE = "sequence_number";
+    private static final String RESPONSE_ID = "resp_test", DELTA_SUFFIX = ".delta";
     private final ModelClient.ModelRequest request = new ModelClient.ModelRequest("model", "system", List.of(Message.user("hi")), List.of());
     private final AtomicReference<JsonNode> sent = new AtomicReference<>();
     private HttpServer server;
@@ -40,6 +43,17 @@ class ResponsesClientTest {
 
     private static String event(String type, Map<String, Object> fields) {
         Map<String, Object> data = new LinkedHashMap<>(fields);
+        // 模拟标准 Responses 事件；消息输出项位于推理项之后。
+        data.put(SEQUENCE, 1);
+        if (type.endsWith(DELTA_SUFFIX)) data.put(INDEX, DELTA.equals(type) ? 1 : 0);
+        if (data.get(RESPONSE) instanceof Map<?, ?> snapshot) {
+            Map<Object, Object> response = new LinkedHashMap<>(snapshot);
+            response.put(ID, RESPONSE_ID);
+            response.put(MODEL, MODEL);
+            response.put(CREATED, 1);
+            response.putIfAbsent(OUTPUT, List.of());
+            data.put(RESPONSE, response);
+        }
         data.put("type", type);
         return "event: " + type + "\ndata: " + JSON.writeValueAsString(data) + "\n\n";
     }
@@ -56,8 +70,9 @@ class ResponsesClientTest {
         // 输出参数分片可能交错，终止快照给出完整调用顺序和推理项。
         var reasoning = Map.of("id", "rs_1", "type", "reasoning", "encrypted_content", "opaque",
                 "summary", List.of(Map.of("type", "summary_text", "text", "摘要")));
-        var message = Map.of("type", "message", "content", List.of(Map.of("type", "output_text", "text", "你好")));
-        String stream = event(DELTA, Map.of("delta", "你"))
+        var message = Map.of("type", "message", "id", "msg_test", "status", "completed", "role", "assistant", "content", List.of(Map.of("type", "output_text", "text", "你好", "annotations", List.of())));
+        String stream = event("response.created", Map.of(RESPONSE, Map.of("status", "in_progress")))
+                + event(DELTA, Map.of("delta", "你"))
                 + event("response.function_call_arguments.delta", Map.of("item_id", "fc_b", "delta", "{"))
                 + event("response.reasoning_summary_text.delta", Map.of("delta", "摘要"))
                 + event("response.function_call_arguments.delta", Map.of("item_id", "fc_a", "delta", "{"))
@@ -71,6 +86,7 @@ class ResponsesClientTest {
         assertThat(reply.toolReasoning()).containsExactly(JSON.valueToTree(reasoning));
         assertThat(sent.get().path("instructions").asString()).isEqualTo("system");
         assertThat(sent.get().path("store").asBoolean()).isFalse();
+        assertThat(sent.get()).isEqualTo(JSON.valueToTree(ResponsesClient.wireRequest(request)));
 
         // 回执按 call_id 与独立的函数调用项配对；摘要请求和历史轮次没有推理项。
         List<Message> history = List.of(Message.user("hi"), Message.assistant(reply.text(), reply.calls()),
@@ -85,7 +101,7 @@ class ResponsesClientTest {
     }
 
     @Test void reportsUsageOnceEvenWhenTruncated() throws Exception {
-        var usage = Map.of("input_tokens", 37, "output_tokens", 0);
+        var usage = Map.of("input_tokens", 37, "output_tokens", 0, "total_tokens", 37);
         String stream = event("response.incomplete", Map.of("response", Map.of("status", "incomplete",
                 "incomplete_details", Map.of("reason", "max_output_tokens"), "usage", usage)));
         ArrayList<List<Long>> samples = new ArrayList<>();
@@ -97,23 +113,32 @@ class ResponsesClientTest {
 
     @Test void treatsOllamaCompletedAtTheTokenLimitAsPotentialTruncation() throws Exception {
         String stream = event(COMPLETED, Map.of("response", Map.of("status", "completed",
-                "usage", Map.of("output_tokens", 8), "output", List.of(call("a", "first")))));
+                "usage", Map.of("input_tokens", 4, "output_tokens", 8, "total_tokens", 12), "output", List.of(call("a", "first")))));
         var client = endpoint(stream, 0, Duration.ofSeconds(3));
         var limited = new ModelClient.ModelRequest("model", "system", List.of(Message.user("hi")), List.of(), 8);
         assertThatThrownBy(() -> client.complete(limited, ignored -> {})).hasMessageContaining("截断");
     }
 
     @Test void reasoningOnlyAndCompletedIsRecoverableWithoutExposingReasoning() throws Exception {
-        var client = endpoint(completed(Map.of("type", "reasoning", "encrypted_content", "private-trace")), 0, Duration.ofSeconds(3));
+        var client = endpoint(completed(Map.of("type", "reasoning", "id", "rs_test", "summary", List.of(), "encrypted_content", "private-trace")), 0, Duration.ofSeconds(3));
         assertThatThrownBy(() -> client.complete(request, text -> fail("不应推送推理")))
                 .isInstanceOf(ModelClient.EmptyResponse.class).hasMessageContaining("仅返回推理").hasMessageNotContaining("private-trace");
     }
 
     @Test void partialEventOrTransportMarkerCannotCompleteAToolCall() throws Exception {
-        String stream = event("response.output_item.done", Map.of("item", call("a", "first")))
+        String stream = event("response.output_item.done", Map.of(INDEX, 0, "item", call("a", "first")))
                 + "data: [DONE]\n\ndata: {\"type\":\"response.completed\"";
         var client = endpoint(stream, 0, Duration.ofSeconds(3));
         assertThatThrownBy(() -> client.complete(request, ignored -> {})).isInstanceOf(ModelClient.InterruptedResponse.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "data: [DONE]\n\n"})
+    void emptyStreamWithoutTerminalIsRetryable(String stream) throws Exception {
+        // 两种无终止快照的空流都要走断流重试，不能作为已完成的空答复。
+        ResponsesClient client = endpoint(stream, 0, Duration.ofSeconds(3));
+        assertThatThrownBy(() -> client.complete(request, ignored -> {}))
+                .isInstanceOf(ModelClient.InterruptedResponse.class);
     }
 
     @ParameterizedTest
@@ -126,7 +151,7 @@ class ResponsesClientTest {
     }
 
     @Test void failedTerminalIsNotAnEmptyAnswer() throws Exception {
-        String stream = event("response.failed", Map.of("response", Map.of("status", "failed", "error", Map.of("code", "server_error"))));
+        String stream = event("response.failed", Map.of("response", Map.of("status", "failed", "error", Map.of("code", "server_error", "message", "fixture failure"))));
         var client = endpoint(stream, 0, Duration.ofSeconds(3));
         assertThatThrownBy(() -> client.complete(request, ignored -> {})).hasMessageContaining("server_error")
                 .isNotInstanceOf(ModelClient.EmptyResponse.class);
@@ -137,9 +162,29 @@ class ResponsesClientTest {
         assertThatThrownBy(() -> client.complete(request, ignored -> {})).hasMessageContaining("超时");
     }
 
+    @Test void firstBodyByteReleasesDeadlineBeforeFirstModelEvent() throws Exception {
+        // SSE 心跳已经到达；即使第一条模型事件晚于启动期限，仍然可以完成。
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/responses", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.sendResponseHeaders(200, 0);
+                exchange.getResponseBody().write(": heartbeat\n\n".getBytes(StandardCharsets.UTF_8));
+                exchange.getResponseBody().flush();
+                Thread.sleep(800);
+                exchange.getResponseBody().write(completed(call("a", "first")).getBytes(StandardCharsets.UTF_8));
+            } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        });
+        server.start();
+        URI address = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses");
+        try (ResponsesClient client = new ResponsesClient(JSON, address, "", Duration.ofMillis(300))) {
+            assertThat(client.complete(request, ignored -> {}).calls()).extracting(Message.ToolCall::id).containsExactly("a");
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void waitsForResponseBodyEndAfterTerminalEventAndDoneMarker(boolean empty) throws Exception {
+    void deliversTerminalResultAtDoneMarkerBeforeHttpBodyEnds(boolean empty) throws Exception {
         CountDownLatch flushed = new CountDownLatch(1), finishBody = new CountDownLatch(1);
         String terminal = empty ? completed() : completed(call("a", "first"));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -158,16 +203,15 @@ class ResponsesClientTest {
                 "", Duration.ofSeconds(1));
         CompletableFuture<ModelClient.ModelReply> pending = CompletableFuture.supplyAsync(() -> client.complete(request, ignored -> {}));
         try {
-            // 终止事件已送达，响应体仍保持打开；此时既不能交付工具，也不能判空重试。
+            // 服务端尚未关闭 HTTP 响应体，SDK 的流结束标记已允许交付最终结果。
             assertThat(flushed.await(3, TimeUnit.SECONDS)).isTrue();
-            assertThatThrownBy(() -> pending.get(1500, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            if (empty) {
+                assertThatThrownBy(() -> pending.get(3, TimeUnit.SECONDS)).hasCauseInstanceOf(ModelClient.EmptyResponse.class);
+            } else {
+                assertThat(pending.get(3, TimeUnit.SECONDS).calls()).extracting(Message.ToolCall::id).containsExactly("a");
+            }
         } finally {
             finishBody.countDown();
-        }
-        if (empty) {
-            assertThatThrownBy(() -> pending.get(3, TimeUnit.SECONDS)).hasCauseInstanceOf(ModelClient.EmptyResponse.class);
-        } else {
-            assertThat(pending.get(3, TimeUnit.SECONDS).calls()).extracting(Message.ToolCall::id).containsExactly("a");
         }
     }
 }

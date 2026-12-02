@@ -27,6 +27,19 @@ class SessionStoreIntegrationTest extends PostgresTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
 
+    @Test void onlyCompletedRunPublishesGraphCheckpoint() {
+        String session = store.createSession(AGENT_KEY, ENVIRONMENT_ID);
+        String run = store.beginRun(session, AGENT_KEY);
+        String checkpoint = UUID.randomUUID().toString();
+        store.commitGraphReply(run, Message.assistant(AGENT_KEY, List.of()), null, null, checkpoint);
+        String next = store.beginRun(session, AGENT_KEY);
+        assertThat(store.graphRun(next).checkpointId()).isEqualTo(checkpoint);
+        store.fail(next, AGENT_KEY);
+        assertThatThrownBy(() -> store.commitGraphReply(next, Message.assistant(AGENT_KEY, List.of()),
+                null, null, UUID.randomUUID().toString())).isInstanceOf(IllegalStateException.class);
+        assertThat(store.graphRun(store.beginRun(session, AGENT_KEY)).checkpointId()).isEqualTo(checkpoint);
+    }
+
     @Test void databaseRequiresEnvironmentAndPreservesOriginalBinding() {
         // 直接 SQL 也必须携带环境，创建后不能替换环境。
         assertThatThrownBy(() -> jdbc.update(INSERT_UNBOUND, UUID.randomUUID().toString(), AGENT_KEY))

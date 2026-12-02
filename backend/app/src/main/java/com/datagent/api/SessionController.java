@@ -66,9 +66,9 @@ public class SessionController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    public Created create(@RequestBody CreateInput input) {
+    public Created create(@RequestBody CreateInput input, java.security.Principal principal) {
         if (SessionStore.MODELING.equals(input.mode()) && input.environmentId() == null)
-            return new Created(modeling.create(agent.key(), input.baseBranch(), input.clientRequestId()));
+            return new Created(modeling.create(agent.key(), input.baseBranch(), input.clientRequestId(), principal.getName()));
         if ((input.mode() != null && !SessionStore.QA.equals(input.mode())) || input.baseBranch() != null || input.clientRequestId() != null)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "会话绑定参数不匹配");
         // 只接受服务端目录列出的环境。
@@ -78,7 +78,7 @@ public class SessionController {
         if (platform.environments().stream().noneMatch(environment -> input.environmentId().equals(environment.environmentId()))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "所选指标平台环境不存在");
         }
-        return new Created(sessions.createSession(agent.key(), input.environmentId()));
+        return new Created(sessions.createSession(agent.key(), input.environmentId(), principal.getName()));
     }
 
     @GetMapping(SESSION)
@@ -106,6 +106,6 @@ public class SessionController {
         if (input.message() == null || input.message().isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入消息");
         }
-        return streams.start(sessions.beginRun(sessionId.toString(), input.message()));
+        return streams.start(sessionId.toString(), input.message());
     }
 }

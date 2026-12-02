@@ -9,6 +9,17 @@ import lombok.Getter;
 
 /** 会话、轮次及其事务操作的业务接口。 */
 public interface SessionStore {
+    /** 单用户登录账号的稳定主键。 */
+    String OWNER = "owner";
+    /** 一轮开始时固定的会话绑定和最近成功图版本。 */
+    record GraphRun(String runId, String sessionId, String accountId, String loginName, String agentKey, String mode,
+                    UUID environmentId, Binding binding, String checkpointId, int turn, Message user) {}
+    GraphRun graphRun(String runId);
+    GraphRun openTurn(String sessionId, Message user);
+    void recordInput(GraphRun invocation);
+    ReplyCommit prepareGraphReply(String runId, Message reply);
+    ReplyCommit commitGraphReply(String runId, Message reply, Checkpoint summary, UUID build, String checkpointId);
+
     String RUNNING = "RUNNING";
     String SUCCEEDED = "SUCCEEDED";
     String FAILED = "FAILED";
@@ -78,7 +89,11 @@ public interface SessionStore {
 
     List<RecentSession> recent(String agentKey);
 
-    String createSession(String agentKey, UUID environmentId);
+    default String createSession(String agentKey, UUID environmentId) {
+        return createSession(agentKey, environmentId, OWNER);
+    }
+
+    String createSession(String agentKey, UUID environmentId, String loginName);
 
     String beginRun(String sessionId, String userText);
 

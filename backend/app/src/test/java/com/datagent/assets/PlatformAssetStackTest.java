@@ -81,7 +81,7 @@ class PlatformAssetStackTest extends PostgresTest {
             };
         }).when(model).complete(any(), any());
         String session = sessions.createSession(agent.key(), environment);
-        runner.execute(sessions.beginRun(session, QUERY), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUERY)), event -> {});
         SessionStore.RunView run = sessions.snapshot(session).runs().getLast();
         assertThat(run.status()).as(run.failure()).isEqualTo(SessionStore.SUCCEEDED);
         assertThat(run.messages().getLast().content()).isEqualTo(measure);

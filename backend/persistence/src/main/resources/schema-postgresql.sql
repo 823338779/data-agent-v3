@@ -18,6 +18,14 @@ COMMENT ON COLUMN agent_session.id IS '会话标识';
 COMMENT ON COLUMN agent_session.agent_key IS '会话绑定的 Agent';
 COMMENT ON COLUMN agent_session.active_run_id IS '当前占用会话的运行';
 
+-- 新会话记录认证归属，未绑定账号的历史会话不进入新的运行时。
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS account_id text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS login_name text;
+ALTER TABLE agent_session ADD COLUMN IF NOT EXISTS graph_checkpoint_id text;
+COMMENT ON COLUMN agent_session.account_id IS '创建会话的稳定账号主键';
+COMMENT ON COLUMN agent_session.login_name IS '创建时认证主体的登录名';
+COMMENT ON COLUMN agent_session.graph_checkpoint_id IS '最近成功发布的 ReactAgent 图检查点';
+
 -- Agent 账号只有一个平台身份；断开时保留身份并清除令牌密文。
 CREATE TABLE IF NOT EXISTS agent_platform_binding (
     agent_account_id text PRIMARY KEY,

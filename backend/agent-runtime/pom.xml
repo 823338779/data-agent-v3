@@ -12,6 +12,12 @@
     <artifactId>agent-runtime</artifactId>
 
     <dependencies>
+        <!-- Graph 负责业务模型与工具节点的调度。 -->
+        <dependency>
+            <groupId>com.alibaba.cloud.ai</groupId>
+            <artifactId>spring-ai-alibaba-agent-framework</artifactId>
+            <version>2.1.0.1</version>
+        </dependency>
         <dependency>
             <groupId>com.datagent</groupId>
             <artifactId>model</artifactId>

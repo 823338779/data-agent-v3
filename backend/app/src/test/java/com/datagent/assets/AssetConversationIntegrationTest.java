@@ -135,25 +135,27 @@ class AssetConversationIntegrationTest extends PostgresTest {
         UUID environment = publish(BRANCH_A, retailSha);
         String session = sessions.createSession(agent.key(), environment);
         // 保留一轮与资产无关的聊天，随后产生一轮带工具的公式和一轮仅复用公式的结论。
-        sessions.finish(sessions.beginRun(session, ORDINARY), Message.assistant(ORDINARY, List.of()));
+        doReturn(new ModelClient.ModelReply(ORDINARY, List.of())).when(model).complete(any(), any());
+        runner.execute(sessions.openTurn(session, Message.user(ORDINARY)), ignored -> {});
         answerFromFiles();
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         doAnswer(call -> {
             ModelClient.ModelRequest request = call.getArgument(0);
             assertThat(request.messages().toString()).contains(FORMULA_A);
             return new ModelClient.ModelReply(DERIVED, List.of());
         }).when(model).complete(any(), any());
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
 
         if (compact) {
             // 用完整普通轮次填满默认窗口，让真实摘要经过持久化且覆盖旧部署和排版约定。
             String filler = ORDINARY.repeat(160);
+            doReturn(new ModelClient.ModelReply(filler, List.of())).when(model).complete(any(), any());
             for (int index = 0; index < 12; index++) {
-                sessions.finish(sessions.beginRun(session, filler), Message.assistant(filler, List.of()));
+                runner.execute(sessions.openTurn(session, Message.user(filler)), ignored -> {});
             }
             doReturn(new ModelClient.ModelReply(ORDINARY + FORMULA_A + DERIVED, List.of()))
                     .when(model).complete(any(), any());
-            runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+            runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         }
         // 同一环境改为另一部署。历史模型输入中仍有普通对话和原问题，但不能携带旧事实。
         String next = sessions.beginRun(session, QUESTION);
@@ -168,7 +170,7 @@ class AssetConversationIntegrationTest extends PostgresTest {
             assertThat(request.messages().toString()).contains(ORDINARY).doesNotContain(FORMULA_A, DERIVED);
             return new ModelClient.ModelReply(ORDINARY, List.of());
         }).when(model).complete(any(), any());
-        runner.execute(next, event -> {});
+        runner.execute(sessions.graphRun(next), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.SUCCEEDED);
     }
 
@@ -178,10 +180,10 @@ class AssetConversationIntegrationTest extends PostgresTest {
         UUID environment = publish(BRANCH_A, retailSha);
         String session = sessions.createSession(agent.key(), environment);
         answerFromFiles();
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         when(platform.activeBuild(environment)).thenThrow(new IllegalStateException("无法核实环境的生效构建"));
         clearInvocations(model);
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.FAILED);
         verifyNoInteractions(model);
     }
@@ -204,7 +206,7 @@ class AssetConversationIntegrationTest extends PostgresTest {
     private SessionStore.RunView ask(UUID environment) {
         // 运行任务以真实会话绑定启动，工具参数不包含环境或版本。
         String session = sessions.createSession(agent.key(), environment);
-        runner.execute(sessions.beginRun(session, QUESTION), event -> {});
+        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
         return sessions.snapshot(session).runs().getFirst();
     }
 

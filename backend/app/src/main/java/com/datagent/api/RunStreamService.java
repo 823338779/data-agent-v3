@@ -20,20 +20,22 @@ public class RunStreamService {
     private final AgentRunner runner;
     private final SessionStore sessions;
 
-    public SseEmitter start(String runId) {
+    public SseEmitter start(String sessionId, String question) {
+        // 在返回 SSE 前抢占会话；用户原文随调用直接交给模型图。
+        SessionStore.GraphRun invocation = sessions.openTurn(sessionId, com.datagent.model.Message.user(question));
         Connection connection = new Connection();
         try {
             workers.execute(connection::drain);
             workers.execute(() -> {
                 try {
-                    runner.execute(runId, connection::publish);
+                    runner.execute(invocation, connection::publish);
                 } finally {
                     connection.endProducer();
                 }
             });
         } catch (RejectedExecutionException unavailable) {
             connection.detach();
-            sessions.fail(runId, "执行服务正在关闭");
+            sessions.fail(invocation.runId(), "执行服务正在关闭");
             throw unavailable;
         }
         return connection.emitter;

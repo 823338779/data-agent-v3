@@ -1,6 +1,6 @@
 # Data Agent
 
-在 IntelliJ IDEA 中打开 `data-agent/pom.xml` 即可导入工程。产品根 POM 聚合 `backend/`，统一管理 Java 21 和 Spring Boot 4.1.0。`backend/pom.xml` 是六个后端 Java 子模块的 Maven 父工程与聚合入口。React 19 前端位于 `frontend/`，使用 TypeScript、Vite 和 npm 独立构建。
+在 IntelliJ IDEA 中打开 `data-agent/pom.xml` 即可导入工程。产品根 POM 聚合 `backend/`，统一管理 Java 21 和 Spring Boot 4.2.0。`backend/pom.xml` 是六个后端 Java 子模块的 Maven 父工程与聚合入口。React 19 前端位于 `frontend/`，使用 TypeScript、Vite 和 npm 独立构建。
 
 ## Java 模块与依赖方向
 
@@ -9,7 +9,7 @@
 | `model/` | 定义模型消息、`ModelClient` 和会话异常 `SessionException`，负责 Responses API 请求编码与流式响应解析。 | 无 |
 | `tool/` | 定义 `AgentTool`，由 `ToolRegistry` 发布并分派时间查询、时区换算、记忆读写、技能加载及 Git 目录和文件读取工具。 | `model`、`persistence`、`memory` |
 | `memory/` | 组装长期记忆快照及模型提示词，读取内置技能目录和正文。 | `persistence` |
-| `agent-runtime/` | 通过 `AgentRunner` 驱动一次运行，协调上下文压缩、模型请求和工具调用。 | `model`、`tool`、`memory`、`persistence` |
+| `agent-runtime/` | 通过 `AgentRunner` 驱动一次运行，由 Spring AI Alibaba 的 `ReactAgent` 调度业务模型与工具。 | `model`、`tool`、`memory`、`persistence` |
 | `persistence/` | 定义并实现 `SessionStore` 和 `MemoryRepository`，集中维护实体、Mapper、持久化服务、建表脚本和启动恢复。 | `model` |
 | `app/` | 装配 Spring Boot 应用及持久化实现，通过 HTTP 和 SSE 暴露会话与运行入口，并为 Git 工具提供环境部署来源。 | `agent-runtime`、`tool`、`model`、`persistence` |
 
@@ -18,6 +18,8 @@
 ## 后端开发约定
 
 Java 生产代码和测试代码中的局部变量都要显式声明类型，增强 `for` 循环和 `try` 资源声明也遵循此约定，禁止使用 `var`。
+
+每个 Run 创建独立的 `ReactAgent`（Spring AI Alibaba 2.1.0.1）。模型节点通过 Spring AI 的 `ChatClient` 调用一次业务模型，正文增量沿用会话 SSE。每次调用前，运行时纳入已收到的补充，再按预算组装模型上下文。同一条助手消息中的工具按顺序交给 `ToolExecution`，写完该批回执后才开始下一次模型调用。提交最终答复时若有新补充，服务在原 Run 内继续。摘要调用独立计数。
 
 所有工具都实现 `AgentTool`。每个工具都是 Spring Bean，`ToolRegistry` 按 Spring 注入顺序保存工具列表。注册表统一校验参数并返回待执行操作。运行时校验运行状态并按助手消息位置去重。本地工具在同一事务内执行并保存回执；平台和 Git 读取在事务外执行，写入回执前再次校验运行。记忆工具接收已绑定 Agent 的读写入口，在待执行操作内按 `action` 分派读写。
 
@@ -31,7 +33,9 @@ Java 生产代码和测试代码中的局部变量都要显式声明类型，增
 
 在工作区根目录执行 `docker compose -f infra/compose/compose.yml run --rm data-agent-db-init` 初始化独立数据库。后端的数据库地址、账号和密码统一填写在[配置文件](backend/app/src/main/resources/application.properties)中。本地连接 `localhost:5432/data_agent_v3`，账号为 `data_agent`。在 data-agent 目录打开两个终端。后端运行在容器内时使用 Compose 主机名 `postgres`。
 
-默认模型端点为本机 Ollama 的 `http://localhost:11434/v1/responses`，模型名为 `qwen3.5:9b`。也可使用支持流式工具调用的兼容端点，通过 `agent.model.endpoint`、`agent.model.name`、`agent.model.token` 配置完整请求 URL、模型名和可选凭据。`agent.model.timeout` 限制请求发出到收到响应体首字节的等待时间（默认 120 秒）。流开始后，客户端持续读取到本次 HTTP 响应体结束，再判定正文和工具调用。
+默认模型端点为本机 Ollama 的 `http://localhost:11434/v1/responses`，模型名为 `qwen3.5:9b`。通过 `agent.model.endpoint`、`agent.model.name`、`agent.model.token` 配置完整请求 URL、模型名和可选凭据。`agent.model.timeout` 限制请求发出到收到响应体首字节的等待时间（默认 120 秒）。
+
+模型层使用 Spring AI 2.1.0 的 `OpenAiResponsesChatModel`。兼容端点需提供标准 Responses 事件和终止快照（含 `id`、`model`、`created_at`）。端点报告用量时需提供 `input_tokens`、`output_tokens` 和 `total_tokens`。收到完整终止事件和流结束标记 `[DONE]` 后，客户端即可交付结果。单独收到 `[DONE]` 按断流处理。
 
 服务使用无状态 Responses API，每次随 `input` 提交上下文，通过 `call_id` 关联工具调用和回执。正文按事件增量显示，工具只在收到完整的 `response.completed` 后执行。本机 Ollama 0.32.1 耗尽输出预算时也可能报告 `completed`，因此当端点报告的输出 token 数达到请求上限时，客户端将其作为可能截断处理。
 
@@ -120,7 +124,7 @@ npm --prefix frontend run build
 
 可按 `run_id` 查询 PostgreSQL 表 `agent_run_usage`。每个新 Run 创建一行，`business_calls` 和 `summary_calls` 在发起业务或摘要模型调用时分别加一，失败与中断计入次数。升级前的历史 Run 没有统计行。
 
-`input_tokens` 和 `output_tokens` 分别累加端点实际报告的输入和输出 token，未收到该项报告时为 NULL。`input_reported_calls` 和 `output_reported_calls` 表示各自覆盖的调用数，少于本轮总调用数时，用量为部分合计。统计不参与上下文预算估算。用量取自 Responses API 终止事件的 `response.usage`。
+`input_tokens` 和 `output_tokens` 分别累加端点实际报告的输入和输出 token，未收到该项报告时为 NULL。`input_reported_calls` 和 `output_reported_calls` 表示各自覆盖的调用数，少于本轮总调用数时，用量为部分合计。统计不参与上下文预算估算。模型层记录 Spring AI 在完成或截断时交付的 `response.usage`。若框架直接抛出生成失败异常，本次调用只计次数。
 
 ### 跨会话长期记忆
 

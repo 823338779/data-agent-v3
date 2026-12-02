@@ -19,13 +19,17 @@ public class ModelingSessionService {
     private final ModelingGitRepository git;
 
     public String create(String agent, String branch, UUID key) {
+        return create(agent, branch, key, com.datagent.persistence.SessionStore.OWNER);
+    }
+
+    public String create(String agent, String branch, UUID key, String loginName) {
         if (branch == null || branch.isBlank() || key == null)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择起点分支并提供创建请求标识");
         Binding binding = sessions.byRequest(agent, key);
         if (binding == null) {
             String sha = git.head(branch);
             if (sha == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "起点分支不存在");
-            sessions.reserve(UUID.randomUUID().toString(), agent, key, git.repository(), branch, sha);
+            sessions.reserve(UUID.randomUUID().toString(), agent, key, git.repository(), branch, sha, loginName);
             binding = sessions.byRequest(agent, key);
         }
         if (!binding.baseBranch().equals(branch)) throw new ResponseStatusException(HttpStatus.CONFLICT, "同一创建请求不能更换起点分支");

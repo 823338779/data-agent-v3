@@ -19,7 +19,7 @@ public interface SessionMapper extends BaseMapper<SessionEntity> {
             FROM agent_session s
             JOIN agent_run r ON r.session_id = s.id AND r.turn_no = 1
             JOIN agent_message m ON m.run_id = r.id AND m.seq = 0
-            WHERE s.agent_key = #{agentKey} AND NOT s.is_deleted AND NOT r.is_deleted AND NOT m.is_deleted
+            WHERE s.account_id = 'owner' AND s.agent_key = #{agentKey} AND NOT s.is_deleted AND NOT r.is_deleted AND NOT m.is_deleted
             ORDER BY s.update_at DESC, s.id DESC
             LIMIT 50
             """;
