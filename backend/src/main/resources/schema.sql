@@ -32,4 +32,4 @@ COMMENT ON COLUMN chat_turn.request_id IS '客户端生成的本轮请求标识'
 COMMENT ON COLUMN chat_turn.question IS '用户发送的原始消息';
 COMMENT ON COLUMN chat_turn.answer IS 'Agent 的最终回复';
 
-COMMENT ON COLUMN chat_turn.tool_calls IS '按开始顺序保存工具标识、名称、参数、结束状态和返回值';
+COMMENT ON COLUMN chat_turn.tool_calls IS '按完成顺序保存工具标识、名称、参数、结束状态和返回值';

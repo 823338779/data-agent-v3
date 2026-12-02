@@ -29,7 +29,7 @@ async function request(path = '', payload, onEvent) {
   return readTurnStream(response.body, onEvent)
 }
 
-const TOOL_STATUS = { running: '调用中', success: '已完成', failed: '失败' }
+const TOOL_STATUS = { success: '已完成', failed: '失败' }
 
 function ToolRecords({ tools }) {
   if (!tools?.length) return null
@@ -109,17 +109,12 @@ function App() {
       setPending({ question, answer: '', tools: [], failed: false })
       setDraft(question)
       try {
-        // 将模型正文追加到当前回复；工具以调用标识匹配开始、结束事件。
+        // 分别追加正文增量和最终工具记录。
         const turn = await request('/' + session.id + '/turns/stream', { requestId, question }, event => {
           if (event.type === 'delta') {
             setPending(current => ({ ...current, answer: current.answer + event.data }))
           } else if (event.type === 'tool') {
-            setPending(current => {
-              const call = event.data
-              const tools = current.tools.some(item => item.id === call.id)
-                ? current.tools.map(item => item.id === call.id ? call : item) : [...current.tools, call]
-              return { ...current, tools }
-            })
+            setPending(current => ({ ...current, tools: [...current.tools, event.data] }))
           }
         })
         setTurns(items => [...items, turn])

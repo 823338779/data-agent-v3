@@ -193,7 +193,7 @@ class ChatTest(unittest.TestCase):
                         event_type, data = None, []
                 return events
 
-        # 分片、工具开始和结束均走真实 HTTP 流，重放同一请求不能重复执行工具。
+        # 分片和工具结果均走真实 HTTP 流，每次工具调用只推送一条最终记录。
         stream_path = "/" + api(self.port, "", {})["id"] + "/turns"
         FIRST_DELTA_READ.clear()
         events = stream(stream_path, "流式验证")
@@ -202,14 +202,15 @@ class ChatTest(unittest.TestCase):
         for question, (name, arguments, expected) in TOOL_REQUESTS.items():
             request_id = str(uuid4())
             events = stream(stream_path, question, request_id)
-            start, finish = [e for e in events if e["type"] == "tool"]
-            self.assertEqual(["running", "success"], [e["data"]["status"] for e in (start, finish)])
-            self.assertEqual(name, start["data"]["name"])
-            self.assertEqual(start["data"]["id"], finish["data"]["id"])
-            self.assertEqual(arguments, json.loads(start["data"]["arguments"]))
+            tool_events = [e for e in events if e["type"] == "tool"]
+            self.assertEqual(1, len(tool_events))
+            finish = tool_events[0]
+            self.assertEqual("success", finish["data"]["status"])
+            self.assertEqual(name, finish["data"]["name"])
+            self.assertTrue(finish["data"]["id"])
+            self.assertEqual(arguments, json.loads(finish["data"]["arguments"]))
             self.assertRegex(finish["data"]["result"], expected)
             first_delta = next(e for e in events if e["type"] == "delta")
-            self.assertLess(events.index(start), events.index(finish))
             self.assertLess(events.index(finish), events.index(first_delta))
             self.assertEqual("done", events[-1]["type"])
             self.assertEqual([finish["data"]], events[-1]["data"]["tools"])

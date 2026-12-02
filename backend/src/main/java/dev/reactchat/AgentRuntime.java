@@ -15,7 +15,6 @@ import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import dev.tool.ChatTools;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -127,7 +126,7 @@ class AgentRuntime {
     }
 
     private static void consumeStream(Flux<NodeOutput> stream, TurnEvents events) throws Exception {
-        // 订阅一次，按框架输出类型分发正文增量和工具结果。
+        // 只从图输出提取正文增量，工具结果由拦截器在调用结束时发送。
         CompletableFuture<Void> finished = new CompletableFuture<>();
         Disposable subscription = stream.subscribe(output -> {
             if (!(output instanceof StreamingOutput<?> part)) {
@@ -137,8 +136,6 @@ class AgentRuntime {
             if (type == OutputType.AGENT_MODEL_STREAMING && part.message() instanceof AssistantMessage message
                     && message.getText() != null && !message.getText().isEmpty()) {
                 events.emit(TurnEvents.DELTA, message.getText());
-            } else if (type == OutputType.AGENT_TOOL_FINISHED && part.message() instanceof ToolResponseMessage message) {
-                events.toolFinished(message);
             }
         }, finished::completeExceptionally, () -> finished.complete(null));
 
