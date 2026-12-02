@@ -117,7 +117,20 @@ data: "你好"
 
 本地工具各自实现在 `backend/app/src/main/java/dev/tool/` 下。新增工具时实现 `ToolCallback` 并标注 `@Component`。工具在 `getToolDefinition()` 返回名称、描述和入参结构，在 `call(...)` 解析 JSON 并执行。Spring 通过组件扫描把工具加入 Agent 的工具列表。`AgentConfiguration` 集中装配模型和 Skill Hook。
 
-项目内置技能位于 `skills/meeting-notes/SKILL.md`。新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
+同一会话可以使用以下项目技能。查询已部署指标时读取平台资产技能；核对或修改专用 Git 分支上的模型源文件时读取 dbt 建模技能。
+
+| 技能 | 示例请求 |
+| --- | --- |
+| `asset-discovery` | “我有哪些可用指标？销售额的口径是什么？” |
+| `dbt-modeling` | “从专用分支的 dbt 模型里核对销售额的计算逻辑。” |
+| `session-summarize` | “总结本次对话里值得长期保留的偏好，列出候选。” |
+| `storage-classify` | “帮我区分这些内容里哪些是个人偏好，哪些是业务规则。” |
+| `memory-organization` | “检查已保存的偏好，列出重复或冲突的条目。” |
+| `meeting-notes` | “把这段讨论整理为会议纪要。” |
+
+总结和整理记忆时先给出候选或建议，由用户指定要保存或修改的条目。技能使用项目已有工具，平台和 Git 的启动参数见上文「数据工具的启动配置」。
+
+新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 
 ## 验证
 

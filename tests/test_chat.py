@@ -27,8 +27,16 @@ TOOL_REQUESTS = {
     "时区换算": ("convert_time_zone", {"dateTime": "2026-12-02T23:30:00-05:00", "targetZone": "Asia/Tokyo"},
                  r'^"2026-12-03T13:30:00\+09:00\[Asia/Tokyo\]"$'),
     "日期差": ("days_between", {"startDate": "2024-02-28", "endDate": "2024-03-01"}, "^2$"),
+    "查资产清单的步骤": ("read_skill", {"skill_name": "asset-discovery"}, "选择搜索范围"),
+    "核对模型分支的步骤": ("read_skill", {"skill_name": "dbt-modeling"}, "oldText 必须逐字且唯一"),
+    "回顾偏好的步骤": ("read_skill", {"skill_name": "session-summarize"}, "只有“长期记忆候选”进入清单"),
+    "区分存储归属的步骤": ("read_skill", {"skill_name": "storage-classify"}, "把混合表述拆成独立条目"),
+    "整理偏好的步骤": ("read_skill", {"skill_name": "memory-organization"}, "比较偏好时先核对作用范围"),
     "整理会议": ("read_skill", {"skill_name": "meeting-notes"}, "决定事项"),
 }
+
+
+ASSET_QUESTION = "请列出当前账号可查的指标。"
 
 
 class ModelHandler(BaseHTTPRequestHandler):
@@ -48,17 +56,27 @@ class ModelHandler(BaseHTTPRequestHandler):
         last = messages[-1]
         reply = {"role": "assistant"}
         reason = "stop"
-        if last["role"] == "tool":
-            reply["content"] = last["content"]
-        elif last["content"] in TOOL_REQUESTS or last["content"].startswith("tool-fixture "):
-            if last["content"].startswith("tool-fixture "):
-                name, arguments = json.loads(last["content"].removeprefix("tool-fixture "))
+        tool_request = None
+        if last["role"] == "user" and last["content"] == ASSET_QUESTION:
+            tool_request = ("read_skill", {"skill_name": "asset-discovery"})
+        elif last["role"] == "tool":
+            question = next(message["content"] for message in reversed(messages) if message["role"] == "user")
+            if question == ASSET_QUESTION and "选择搜索范围" in last["content"]:
+                tool_request = ("search_assets", {"assetTypes": ["METRIC"], "access": "QUERYABLE"})
             else:
-                name, arguments, _ = TOOL_REQUESTS[last["content"]]
+                reply["content"] = last["content"]
+        elif last["content"] in TOOL_REQUESTS:
+            tool_request = TOOL_REQUESTS[last["content"]][:2]
+        elif last["content"].startswith("tool-fixture "):
+            tool_request = json.loads(last["content"].removeprefix("tool-fixture "))
+        if tool_request:
+            name, arguments = tool_request
             tools = [tool["function"]["name"] for tool in body["tools"]]
             assert name in tools, tools
             if name == "read_skill":
-                assert "meeting-notes" in str(messages[:-1])
+                catalog = "\n".join(message["content"] for message in messages if message["role"] == "system")
+                assert arguments["skill_name"] in catalog
+                assert "oldText 必须逐字且唯一" not in catalog
             reason = "tool_calls"
             reply["tool_calls"] = [{"id": "call_" + uuid4().hex, "type": "function",
                                     "function": {"name": name, "arguments": json.dumps(arguments)}}]
@@ -67,7 +85,7 @@ class ModelHandler(BaseHTTPRequestHandler):
             return
         elif last["content"] == "代号是什么":
             reply["content"] = SECRET if any(SECRET in str(m["content"]) for m in messages[:-1]) else "未知"
-        else:
+        elif last["role"] != "tool":
             reply["content"] = "收到"
         if body.get("stream"):
             self.send_response(200)

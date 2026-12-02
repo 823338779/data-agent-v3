@@ -6,7 +6,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from uuid import uuid4
 
-from test_chat import BackendTest, api
+from test_chat import ASSET_QUESTION, BackendTest, api
 
 ENVIRONMENT, BUILD = str(uuid4()), str(uuid4())
 METRIC = "metric.demo.sales"
@@ -107,6 +107,11 @@ class DataToolTest(BackendTest):
         self.assertEqual("version: 3", git("-C", "models.git", "show", changed["commitSha"] + ":" + change["path"]))
         self.assertEqual(parent, git("-C", "models.git", "rev-parse", "main"))
         self.assertEqual("version: 2", self.call(first, "read_file", {"path": change["path"], "commitSha": created})["content"])
+
+        guided = api(self.port, first, {"requestId": str(uuid4()), "question": ASSET_QUESTION})
+        self.assertEqual(["read_skill", "search_assets"], [step["name"] for step in guided["tools"]])
+        self.assertEqual({"skill_name": "asset-discovery"}, json.loads(guided["tools"][0]["arguments"]))
+        self.assertEqual([{"name": "sales"}], json.loads(guided["tools"][1]["result"])["items"])
 
         filters = {"access": "QUERYABLE", "assetTypes": ["METRIC"]}
         assets = self.call(first, "search_assets", filters)

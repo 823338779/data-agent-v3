@@ -30,7 +30,8 @@ class AgentRuntime {
     private static final String AGENT_NAME = "notebook";
     private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，"
             + "调用对应工具。查询指标或仓库内容时使用对应工具；用户要求修改模型文件时，先读取专用分支取得提交号。"
-            + "用户要求记住、查看或更新长期偏好时调用 memory。一次调用一个工具，收到结果后再继续。整理会议时先读取会议纪要技能。";
+            + "用户要求记住、查看或更新长期偏好时调用 memory。任务匹配技能目录中的描述时，先用 read_skill 读取对应技能，按正文执行。"
+            + "仅在用户明确要求保存、更正或遗忘指定偏好时写入记忆。一次调用一个工具，收到结果后再继续。";
     private static final String MESSAGES = "messages";
     private static final String RESPONSE_CHECK = "require_model_response";
     /** 1.1.2.2 会把上游异常包装成助手消息，只有成功返回的结果携带原始 ChatResponse。 */
