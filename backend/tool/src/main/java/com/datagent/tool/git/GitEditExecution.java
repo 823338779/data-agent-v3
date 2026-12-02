@@ -1,11 +1,13 @@
 package com.datagent.tool.git;
 
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.datagent.persistence.SessionStore;
 import com.datagent.persistence.SessionStore.Binding;
 import com.datagent.persistence.mapper.GitEditMapper;
 import com.datagent.persistence.mapper.GitEditMapper.Entry;
-import com.datagent.tool.AgentTool;
+import com.datagent.tool.ToolInputException;
+import com.datagent.tool.ToolInvocation;
 import com.datagent.tool.git.EditModelFilesTool.Scope;
 import java.time.Instant;
 import java.util.*;
@@ -31,12 +33,12 @@ public class GitEditExecution {
     private final ObjectMapper json;
 
     /** 网络超时回执只标记一次观察；重放时读取同一操作的最新状态。 */
-    public boolean provisional(Message result) {
+    public boolean provisional(SessionMessage result) {
         return result != null && Boolean.FALSE.equals(result.success())
                 && UNKNOWN.equals(json.readTree(result.content()).path(CODE).asString());
     }
 
-    Message execute(Scope scope,AgentTool.Call call,String parent,List<ModelFileEdits.Change> changes) {
+    ToolResultPart execute(Scope scope,ToolInvocation call,String parent,List<ModelFileEdits.Change> changes) {
         Binding binding = scope.binding();
         git.checkBinding(binding);
         Entry pending = edits.pending(binding.id());
@@ -59,7 +61,7 @@ public class GitEditExecution {
             if (!parent.equals(observed)) return conflict(call, observed);
             var snapshot = new GitRepositoryFiles.Snapshot(git.objectsFor(binding.taskBranch(), parent), parent);
             candidate = ModelFileEdits.prepare(snapshot, changes, stamp, operation);
-        } catch (AgentTool.InputError | IllegalStateException failure) {
+        } catch (ToolInputException | IllegalStateException failure) {
             // 此时还没有登记或发送任何写入，模型可以安全地重新读取并发起调用。
             return call.failed(failure.getMessage());
         }
@@ -171,9 +173,9 @@ public class GitEditExecution {
                 edits.confirm(entry.sessionId(),entry.candidateSha());
                 if (PUSHED.equals(state)) edits.closeSiblings(entry);
                 if (guard.active()) {
-                    Message.ToolCall original = new Message.ToolCall(entry.callId(),EditModelFilesTool.NAME,edits.arguments(entry));
-                    Message previous = sessions.recordedToolResult(entry.runId(),entry.assistantSeq(),original);
-                    Message confirmed = success(original,entry,state);
+                    SessionMessage.ToolCall original = new SessionMessage.ToolCall(entry.callId(),EditModelFilesTool.NAME,edits.arguments(entry));
+                    SessionMessage previous = sessions.recordedToolResult(entry.runId(),entry.assistantSeq(),original);
+                    SessionMessage confirmed = SessionMessage.result(success(original,entry,state));
                     if (previous == null) sessions.append(entry.runId(),confirmed);
                     else if (provisional(previous)) edits.resolveReceipt(entry.runId(),entry.assistantSeq(),entry.callId(),
                             json.writeValueAsString(confirmed));
@@ -182,23 +184,23 @@ public class GitEditExecution {
         });
     }
 
-    private Message response(AgentTool.Call call,Entry entry,Binding binding) {
+    private ToolResultPart response(ToolInvocation call,Entry entry,Binding binding) {
         if (PENDING.equals(entry.state())) return unknown(call,binding);
         if (CONFLICT.equals(entry.state())) return conflict(call,git.head(binding.taskBranch()));
         if (NOT_SENT.equals(entry.state())) return call.failed("原调用结束，候选未送达");
         return success(call.request(),entry,entry.state());
     }
 
-    private Message success(Message.ToolCall call,Entry entry,String state) {
-        return Message.result(call,json.writeValueAsString(Map.of(STATE,state,SHA,entry.candidateSha(),
+    private ToolResultPart success(SessionMessage.ToolCall call,Entry entry,String state) {
+        return call.resultPart(json.writeValueAsString(Map.of(STATE,state,SHA,entry.candidateSha(),
                 PATHS,json.readTree(entry.paths()))),true);
     }
 
-    private Message unknown(AgentTool.Call call,Binding binding) {
+    private ToolResultPart unknown(ToolInvocation call,Binding binding) {
         return call.failed(Map.of(CODE,UNKNOWN,LAST,binding.lastConfirmedSha()));
     }
 
-    private Message conflict(AgentTool.Call call,String head) {
+    private ToolResultPart conflict(ToolInvocation call,String head) {
         return call.failed(Map.of(CODE,CONFLICT,HEAD,head==null ? "" : head));
     }
 }

@@ -2,10 +2,11 @@ package com.datagent.tool.git;
 
 import com.datagent.persistence.SessionStore.Binding;
 import tools.jackson.databind.node.ObjectNode;
-import com.datagent.model.Message;
-import com.datagent.tool.AgentTool;
-import com.datagent.tool.AgentTool.InputError;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+import com.datagent.tool.ToolInvocation;
+import com.datagent.tool.ToolInputException;
 import java.io.*;
+import java.math.BigInteger;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -15,18 +16,16 @@ import java.security.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.io.JsonStringEncoder;
-import tools.jackson.databind.JsonNode;
 
 /** 逐次核对部署分支，从固定提交的裸对象库浏览目录并读取原文。 */
 @Component
 public final class GitRepositoryFiles {
-    static final String PATH = "path", OFFSET = "offset", NEXT = "nextOffset";
-    static final Map<String, String> PARAMETERS = Map.of(PATH, "相对路径", OFFSET, NEXT);
+    static final String PATH_HELP = "相对路径", OFFSET_HELP = "nextOffset";
+    static final String COMMIT_HELP = "可选；续页或跨文件核对时使用上次读取的完整提交号";
     private static final int LOCAL_TIMEOUT_SECONDS = 30, MODELING_REMOTE_TIMEOUT_SECONDS = 120;
     private static final String GIT = "git", INIT = "init", BARE = "--bare", FETCH = "fetch", HEADS = "refs/heads/";
     private static final String LS_REMOTE = "ls-remote", HEADS_ONLY = "--heads", END = "--", DEPTH = "--depth=1";
@@ -63,11 +62,10 @@ public final class GitRepositoryFiles {
 
     /** 只读工具的服务端调用上下文。 */
     public record Scope(/** 会话绑定的环境 ID。 */ UUID environmentId,
-                        /** 同一轮调用共享的部署版本。 */ BuildVersion version) implements AgentTool.Context {}
+                        /** 同一轮调用共享的部署版本。 */ BuildVersion version) {}
 
     /** 只在建模会话使用的服务端仓库来源。 */
-    public record ModelingScope(Binding binding, ModelingGitRepository repository)
-            implements AgentTool.Context {}
+    public record ModelingScope(Binding binding, ModelingGitRepository repository) {}
     public static final String COMMIT_SHA = "commitSha";
 
     public static final class BuildVersion {
@@ -82,51 +80,34 @@ public final class GitRepositoryFiles {
         }
     }
 
-    static Map<String, Object> schema(Set<String> required) {
-        // 分页约定由提示词共享，参数定义只携带类型。
-        Map<String, Object> schema = new LinkedHashMap<>();
-        schema.put(AgentTool.TYPE, AgentTool.OBJECT);
-        schema.put(AgentTool.PROPERTIES, Map.of(PATH, Map.of(AgentTool.TYPE, AgentTool.STRING),
-                OFFSET, Map.of(AgentTool.TYPE, AgentTool.INTEGER)));
-        if (!required.isEmpty()) schema.put(AgentTool.REQUIRED, required);
-        schema.put(AgentTool.ADDITIONAL, false);
-        return schema;
-    }
-
-    static int offset(JsonNode args) {
-        int offset = args.path(OFFSET).asInt(0);
-        if (args.has(OFFSET) && (!args.get(OFFSET).canConvertToInt() || offset < 0)) {
-            throw new InputError("偏移量必须是非负整数");
-        }
-        return offset;
-    }
-
-    Supplier<Message> prepare(AgentTool.Call call, JsonNode args, Function<Snapshot, ?> read) {
-        if (call.context() instanceof ModelingScope modeling) return () -> {
+    ToolResultPart read(ToolInvocation call, String commitSha, int offset, Function<Snapshot, ?> read) {
+        if (call.scope() instanceof ModelingScope modeling) {
+            // 建模续页必须沿用已选版本，首读可以从分支头开始。
+            if (modeling.binding() == null) throw new SecurityException();
+            if (offset > 0 && commitSha == null) throw new ToolInputException("续读需要上一页的提交号");
+            if (commitSha != null && !HASH.matcher(commitSha).matches()) throw new ToolInputException("提交不属于此任务分支");
+            call.started();
             try {
-                if (args.path(OFFSET).asInt(0) > 0 && !args.has(COMMIT_SHA))
-                    throw new InputError("续读需要上一页的提交号");
-                Snapshot snapshot = modeling.repository().snapshot(modeling.binding(), args.path(COMMIT_SHA).asString(null));
+                Snapshot snapshot = modeling.repository().snapshot(modeling.binding(), commitSha);
                 ObjectNode page = call.json().valueToTree(read.apply(snapshot));
                 page.put(COMMIT_SHA, snapshot.sha);
-                return Message.result(call.request(), call.json().writeValueAsString(page), true);
+                return call.success(page);
             } catch (RuntimeException failure) {
                 return call.failed(failure.getMessage());
             }
-        };
-        if (!(call.context() instanceof Scope scope) || scope.environmentId() == null) throw new SecurityException();
-        return () -> {
-            // 部署变化终止本轮；文件路径错误以可修正的工具回执返回。
-            GitSourceResolver.Source source = sources.resolve(scope.environmentId());
-            scope.version().verify(source.activeBuildId());
-            Snapshot snapshot = open(source);
-            try {
-                Object page = read.apply(snapshot);
-                return Message.result(call.request(), call.json().writeValueAsString(page), true);
-            } catch (InputError invalid) {
-                return call.failed(invalid.getMessage());
-            }
-        };
+        }
+        // 环境问答只读取已部署版本，部署变化必须终止本轮。
+        if (!(call.scope() instanceof Scope scope) || scope.environmentId() == null) throw new SecurityException();
+        call.started();
+        GitSourceResolver.Source source = sources.resolve(scope.environmentId());
+        scope.version().verify(source.activeBuildId());
+        Snapshot snapshot = open(source);
+        try {
+            Object page = read.apply(snapshot);
+            return call.success(page);
+        } catch (ToolInputException invalid) {
+            return call.failed(invalid.getMessage());
+        }
     }
 
     synchronized Snapshot open(GitSourceResolver.Source source) {
@@ -174,7 +155,7 @@ public final class GitRepositoryFiles {
         }
 
         DirectoryPage list(String path, int offset) {
-            validate(path, offset);
+            validate(path, BigInteger.valueOf(offset), false);
             boolean root = path.isEmpty() || DOT.equals(path);
             String tree = root ? sha : lookup(path, DIRECTORY);
             String prefix = root ? EMPTY : path + SLASH;
@@ -196,14 +177,13 @@ public final class GitRepositoryFiles {
                     entries.add(new Entry(child, item.type));
                     bytes += entryBytes;
                 }
-                if (offset > index) throw new InputError("目录偏移量超出范围");
+                if (offset > index) throw new ToolInputException("目录偏移量超出范围");
                 return new DirectoryPage(entries, null);
             }, LS_TREE, ZERO, tree);
         }
 
         FilePage read(String path, int offset) {
-            validate(path, offset);
-            if (path.isEmpty() || DOT.equals(path)) throw new InputError("请指定仓库相对文件路径");
+            validate(path, BigInteger.valueOf(offset), true);
             String blob = lookup(path, FILE);
             // 只按对象号读取普通文件；严格解码并保留所有换行、缩进和完整 Unicode 码点。
             return run(objects, output -> textPage(output, path, offset), CAT_FILE, BLOB, blob);
@@ -213,7 +193,7 @@ public final class GitRepositoryFiles {
             // 固定提交参数；用户路径仅作为 -- 后的字面路径，并与返回路径逐字核对。
             TreeItem item = run(objects, GitRepositoryFiles::treeItem, LITERAL, LS_TREE, ZERO, sha, END, path);
             if (item == null || !path.equals(item.path) || !type.equals(item.type)) {
-                throw new InputError("路径不存在或不是所需类型的仓库条目");
+                throw new ToolInputException("路径不存在或不是所需类型的仓库条目");
             }
             return item.hash;
         }
@@ -229,22 +209,25 @@ public final class GitRepositoryFiles {
             for (int size; (size = text.read(buffer)) != -1;) {
                 for (int index = 0; index < size; index++) {
                     char value = buffer[index];
-                    if (Character.isISOControl(value) && !Character.isWhitespace(value)) throw new InputError("文件包含二进制内容");
+                    if (Character.isISOControl(value) && !Character.isWhitespace(value)) throw new ToolInputException("文件包含二进制内容");
                     if (!Character.isLowSurrogate(value)) count++;
                     if (count > offset && count <= end) page.append(value);
                 }
             }
         } catch (CharacterCodingException invalid) {
-            throw new InputError("文件不是 UTF-8 文本");
+            throw new ToolInputException("文件不是 UTF-8 文本");
         }
-        if (offset > count) throw new InputError("文件偏移量超出范围");
-        if (end == Integer.MAX_VALUE && count > end) throw new InputError("文件偏移量超过整数上限");
+        if (offset > count) throw new ToolInputException("文件偏移量超出范围");
+        if (end == Integer.MAX_VALUE && count > end) throw new ToolInputException("文件偏移量超过整数上限");
         return new FilePage(path, page.toString(), count > end ? end : null);
     }
 
-    private static void validate(String path, int offset) {
-        if (offset < 0) throw new InputError("偏移量必须为非负整数");
-        if (!isRelativePath(path)) throw new InputError("请使用仓库相对路径");
+    static int validate(String path, BigInteger offset, boolean file) {
+        // 直接读取快照与工具调用共用校验，省略游标代表第一页。
+        if (offset != null && (offset.signum() < 0 || offset.bitLength() > Integer.SIZE - 1)) throw new ToolInputException("偏移量必须为非负整数");
+        if (!isRelativePath(path)) throw new ToolInputException("请使用仓库相对路径");
+        if (file && (path.isEmpty() || DOT.equals(path))) throw new ToolInputException("请指定仓库相对文件路径");
+        return offset == null ? 0 : offset.intValue();
     }
 
     static boolean isRelativePath(String path) {
@@ -343,7 +326,7 @@ public final class GitRepositoryFiles {
     static String command(Path objects, Map<String,String> env, byte[] input, String... args) {
         return run(objects, stream -> {
             byte[] bytes = stream.readNBytes(4 * 1024 * 1024 + 1);
-            if (bytes.length > 4 * 1024 * 1024) throw new InputError("单次编辑的文件超过 4 MiB");
+            if (bytes.length > 4 * 1024 * 1024) throw new ToolInputException("单次编辑的文件超过 4 MiB");
             return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         }, env, input, LOCAL_TIMEOUT_SECONDS, args);
     }
@@ -387,7 +370,7 @@ public final class GitRepositoryFiles {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Git 对象读取已中断");
         } catch (ExecutionException failed) {
-            if (failed.getCause() instanceof InputError invalid) throw invalid;
+            if (failed.getCause() instanceof ToolInputException invalid) throw invalid;
             throw new IllegalStateException("无法读取 Git 对象");
         } catch (IOException | TimeoutException failure) {
             throw new IllegalStateException("Git 操作未完成，请核对网络、仓库权限和缓存目录");

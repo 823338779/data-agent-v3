@@ -21,8 +21,6 @@ public class PlatformBindingService {
     private final MetricPlatformIdentityClient platform;
     /** 只在服务端加解密凭据。 */
     private final PlatformCredentialCipher cipher;
-    /** 用于识别当前 Agent 的存量数据。 */
-    private final AgentDefinition agent;
     /** 统一判断当前令牌有效期。 */
     private final Clock clock;
     /** 存量数据原先归属的平台租户。 */
@@ -31,13 +29,12 @@ public class PlatformBindingService {
     private final String expectedIdentity;
 
     PlatformBindingService(PlatformBindingStore store, MetricPlatformIdentityClient platform,
-                           PlatformCredentialCipher cipher, AgentDefinition agent, Clock clock,
+                           PlatformCredentialCipher cipher, Clock clock,
                            @Value("${agent.platform.expected.tenant.id:}") String expectedTenant,
                            @Value("${agent.platform.expected.identity.id:}") String expectedIdentity) {
         this.store = store;
         this.platform = platform;
         this.cipher = cipher;
-        this.agent = agent;
         this.clock = clock;
         this.expectedTenant = expectedTenant.strip();
         this.expectedIdentity = expectedIdentity.strip();
@@ -56,7 +53,7 @@ public class PlatformBindingService {
         // 固定首次身份，旧部署必须由运维确认已有数据的归属。
         if (current != null) {
             if (!sameIdentity(current, verified)) throw conflict("此 Agent 账号已绑定另一个指标平台身份");
-        } else if (store.hasExistingData(agent.key()) || !expectedTenant.isEmpty() || !expectedIdentity.isEmpty()) {
+        } else if (store.hasExistingData(AgentDefinition.GENERAL) || !expectedTenant.isEmpty() || !expectedIdentity.isEmpty()) {
             if (!expectedTenant.equals(verified.tenantId()) || !expectedIdentity.equals(verified.identityId().toString())) {
                 throw conflict("存量数据需绑定部署配置指定的原指标平台身份");
             }

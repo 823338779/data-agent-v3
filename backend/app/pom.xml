@@ -91,6 +91,13 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
+                    <!-- 原生技能注册表通过 JDK ZIP 文件系统扫描普通 JAR，启动时解包技能所在依赖。 -->
+                    <requiresUnpack>
+                        <dependency>
+                            <groupId>com.datagent</groupId>
+                            <artifactId>memory</artifactId>
+                        </dependency>
+                    </requiresUnpack>
                     <excludes>
                         <exclude>
                             <groupId>org.projectlombok</groupId>

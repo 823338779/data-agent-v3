@@ -26,8 +26,6 @@ public class RunEntity extends BaseEntity {
     private UUID assetBuildId;
     /** 本轮及继承的资产证据使用的模型上下文格式，旧资产工具产生的回答为空。 */
     private Integer assetContextFormat;
-    /** 仍在运行时，关闭补充入口的原因。 */
-    private String steerCloseReason;
     /** 失败或中断原因。 */
     private String failure;
     /** 运行创建时间。 */

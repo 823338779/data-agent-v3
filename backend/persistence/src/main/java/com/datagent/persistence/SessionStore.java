@@ -1,11 +1,10 @@
 package com.datagent.persistence;
 
-import com.datagent.model.Message;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import lombok.Getter;
 
 /** 会话、轮次及其事务操作的业务接口。 */
 public interface SessionStore {
@@ -13,43 +12,22 @@ public interface SessionStore {
     String OWNER = "owner";
     /** 一轮开始时固定的会话绑定和最近成功图版本。 */
     record GraphRun(String runId, String sessionId, String accountId, String loginName, String agentKey, String mode,
-                    UUID environmentId, Binding binding, String checkpointId, int turn, Message user) {}
+                    UUID environmentId, Binding binding, String checkpointId, int turn, SessionMessage user) {}
     GraphRun graphRun(String runId);
-    GraphRun openTurn(String sessionId, Message user);
+    GraphRun openTurn(String sessionId, SessionMessage user);
     void recordInput(GraphRun invocation);
-    ReplyCommit prepareGraphReply(String runId, Message reply);
-    ReplyCommit commitGraphReply(String runId, Message reply, Checkpoint summary, UUID build, String checkpointId);
+    /** 在同一事务内记录最终回答、发布检查点并释放运行，返回回答的消息序号。 */
+    int commitGraphReply(String runId, SessionMessage reply, Checkpoint summary, UUID build, String checkpointId);
 
     String RUNNING = "RUNNING";
     String SUCCEEDED = "SUCCEEDED";
     String FAILED = "FAILED";
-    String STEER_LIMIT = "STEER_LIMIT", STEER_CLOSED = "STEER_CLOSED", ID_REUSED = "ID_REUSED";
-    String LIMIT = "LIMIT", TERMINAL = "TERMINAL";
 
-    /** 一轮的显示内容，消息位置即运行内序号。 */
+    /** 一轮的显示内容，消息位置即运行内序号。读取旧图检查点时忽略已下线的界面字段。 */
+    @JsonIgnoreProperties(ignoreUnknown = true)
     record RunView(String id, int turnNo, String status, String failure, Instant startedAt, Instant endedAt,
-                          List<Message> messages, boolean canSteer, String steerCloseReason, List<SteerReceipt> steers) {}
-    /** 客户端按消息序号和 Run 状态推导收件显示。 */
-    record SteerReceipt(String runId, UUID clientMessageId, String message, String runStatus, Integer messageSeq) {}
-    record SteerAcceptance(SteerReceipt receipt, boolean created) {}
-    record SteerDrain(List<SteerReceipt> incorporated, boolean closedAtLimit) {}
-    record ReplyCommit(int messageSeq, boolean terminal) {}
+                   List<SessionMessage> messages) {}
 
-    @Getter
-    final class SteerRejected extends RuntimeException {
-        /** HTTP 可稳定匹配的业务错误码和关闭原因。 */
-        private final String code;
-        private final String reason;
-
-        public SteerRejected(String code, String reason) {
-            super(code);
-            this.code = code;
-            this.reason = reason;
-        }
-    }
-    /** 单个事务快照中的活动运行与全部历史。
-     * @param environmentId 创建时绑定的环境，旧会话为空
-     */
     String QA = "QA", MODELING = "MODELING", TASK_PREFIX = "agent/", IDLE = "IDLE", PENDING = "PENDING";
 
     /** 固定的建模来源，仅供服务端使用。 */
@@ -61,6 +39,9 @@ public interface SessionStore {
                     /** 按原运行与消息序号展示已核对的所有写入。 */ List<LastEdit> receipts) {}
     /** 最近一次远端操作的核对结果。 */
     record LastEdit(String runId, int assistantSeq, String callId, String state, String commitSha, List<String> paths) {}
+    /** 单个事务快照中的活动运行与全部历史。
+     * @param environmentId 创建时绑定的环境，旧会话为空
+     */
     record Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs, String mode, Modeling modeling) {
         public Snapshot(String sessionId, UUID environmentId, String activeRunId, List<RunView> runs) {
             this(sessionId, environmentId, activeRunId, runs, QA, null);
@@ -76,10 +57,10 @@ public interface SessionStore {
 
     /** 工具执行锁中的运行归属和状态，environmentId 取自该运行所属会话。 */
     record ToolRunGuard(/** 运行所属会话，用于绑定只读游标。 */ String sessionId,
-                        String agentKey, UUID environmentId, boolean active, boolean pending) {}
+                        String agentKey, UUID environmentId, boolean active) {}
 
     /** 新一轮的模型材料和对应持久化边界。 */
-    record ContextInput(int turn, Message user, Checkpoint checkpoint, List<RunView> history,
+    record ContextInput(int turn, SessionMessage user, Checkpoint checkpoint, List<RunView> history,
                         /** 读取资产时必须核验的会话环境。 */ UUID environmentId,
                         /** 带资产证据的历史轮次及其构建标识。 */ Map<Integer, UUID> assetBuilds) {}
     /** 已成功历史的摘要。 */
@@ -101,29 +82,21 @@ public interface SessionStore {
 
     void addTokens(String runId, Long input, Long output);
 
-    int append(String id, Message message);
-
-    SteerAcceptance acceptSteer(String sessionId, String runId, UUID clientMessageId, String text);
-
-    SteerDrain drainSteers(String runId, boolean lastBusinessRequest);
-
-    ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint);
-
-    ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId);
+    int append(String id, SessionMessage message);
 
     String memoryOwner(String runId);
 
     ToolRunGuard lockToolRun(String runId);
 
-    Message recordedToolResult(String runId, int assistantSeq, Message.ToolCall call);
+    SessionMessage recordedToolResult(String runId, int assistantSeq, SessionMessage.ToolCall call);
 
     ContextInput context(String id);
 
     ContextInput context(String id, boolean useCheckpoint);
 
-    void finish(String id, Message answer);
+    void finish(String id, SessionMessage answer);
 
-    void finishWithContext(String id, Message answer, Checkpoint checkpoint);
+    void finishWithContext(String id, SessionMessage answer, Checkpoint checkpoint);
 
     void fail(String id, String reason);
 

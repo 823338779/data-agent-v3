@@ -24,7 +24,6 @@ public class SessionController {
     private static final String CODE = "code", MESSAGE = "message", BRANCH_CONFLICT = "MODELING_BRANCH_CONFLICT";
     private static final String SESSION = "/{sessionId}";
     private static final String RUNS = SESSION + "/runs";
-    private static final String STEERS = RUNS + "/{runId}/steers";
     /** 启动会话时绑定的 Agent。 */
     private final AgentDefinition agent;
     /** 会话占用与快照服务。 */
@@ -46,7 +45,6 @@ public class SessionController {
     void sessionError(SessionException error, HttpServletResponse response) throws IOException {
         HttpStatus status = switch (error.reason()) {
             case ACTIVE_RUN, UNBOUND_ENVIRONMENT -> HttpStatus.CONFLICT;
-            case INVALID_STEER -> HttpStatus.BAD_REQUEST;
             case NOT_FOUND -> HttpStatus.NOT_FOUND;
         };
         response.sendError(status.value(), error.getMessage());
@@ -84,20 +82,6 @@ public class SessionController {
     @GetMapping(SESSION)
     public SessionStore.Snapshot snapshot(@PathVariable UUID sessionId) {
         return sessions.snapshot(sessionId.toString());
-    }
-
-    public record SteerInput(UUID clientMessageId, String message) {}
-    public record SteerError(String code, String reason) {}
-
-    @PostMapping(STEERS)
-    public ResponseEntity<?> steer(@PathVariable UUID sessionId, @PathVariable UUID runId, @RequestBody SteerInput input) {
-        try {
-            SessionStore.SteerAcceptance result = sessions.acceptSteer(sessionId.toString(), runId.toString(), input.clientMessageId(), input.message());
-            return ResponseEntity.status(result.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(result.receipt());
-        } catch (SessionStore.SteerRejected rejected) {
-            int status = SessionStore.STEER_LIMIT.equals(rejected.getCode()) ? 422 : 409;
-            return ResponseEntity.status(status).body(new SteerError(rejected.getCode(), rejected.getReason()));
-        }
     }
 
     @PostMapping(value = RUNS, produces = MediaType.TEXT_EVENT_STREAM_VALUE)

@@ -1,6 +1,6 @@
 package com.datagent.tool.git;
 
-import com.datagent.tool.AgentTool.InputError;
+import com.datagent.tool.ToolInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -120,11 +120,11 @@ class GitRepositoryFilesTest {
         // 路径表达式必须精确指向提交中的普通文件，错误参数可由模型在下一次调用修正。
         for (String invalid : List.of("/outside", "C:/outside", "../outside", "docs/../" + FILE, "docs/", BINARY,
                 LINK, DOCS, ".", "missing", ":(glob)**", "docs/*.txt", "HEAD:" + FILE, "docs\\file")) {
-            assertThatThrownBy(() -> files.read(invalid, 0)).isInstanceOf(InputError.class);
+            assertThatThrownBy(() -> files.read(invalid, 0)).isInstanceOf(ToolInputException.class);
         }
-        assertThatThrownBy(() -> files.list(FILE, 0)).isInstanceOf(InputError.class);
-        assertThatThrownBy(() -> files.list(DOT, -1)).isInstanceOf(InputError.class);
-        assertThatThrownBy(() -> files.read(FILE, Integer.MAX_VALUE)).isInstanceOf(InputError.class);
+        assertThatThrownBy(() -> files.list(FILE, 0)).isInstanceOf(ToolInputException.class);
+        assertThatThrownBy(() -> files.list(DOT, -1)).isInstanceOf(ToolInputException.class);
+        assertThatThrownBy(() -> files.read(FILE, Integer.MAX_VALUE)).isInstanceOf(ToolInputException.class);
     }
 
     @Test void readsEndOfLargeTextFileByCodePointOffset() throws Exception {

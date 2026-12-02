@@ -6,7 +6,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verify;
 
-import com.datagent.agent.AgentDefinition;
 import com.datagent.persistence.PlatformBindingStore;
 import com.datagent.session.PostgresTest;
 import com.sun.net.httpserver.HttpExchange;
@@ -64,7 +63,7 @@ class PlatformBindingIntegrationTest extends PostgresTest {
     @Test void disconnectCannotTargetVersionThatWasMissingAtTheRead() {
         PlatformBindingStore empty = mock(PlatformBindingStore.class);
         PlatformBindingService service = new PlatformBindingService(empty, mock(MetricPlatformIdentityClient.class),
-                mock(PlatformCredentialCipher.class), mock(AgentDefinition.class), Clock.systemUTC(), "", "");
+                mock(PlatformCredentialCipher.class), Clock.systemUTC(), "", "");
         assertThatThrownBy(() -> service.disconnect(1)).isInstanceOfSatisfying(PlatformBindingFailure.class,
                 failure -> assertThat(failure.code()).isEqualTo(PlatformBindingFailure.CONFLICT));
         verify(empty).find(PlatformBindingService.ACCOUNT);

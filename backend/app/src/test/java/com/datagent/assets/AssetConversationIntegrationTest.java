@@ -2,8 +2,14 @@ package com.datagent.assets;
 
 import com.datagent.agent.AgentDefinition;
 import com.datagent.agent.AgentRunner;
-import com.datagent.model.Message;
-import com.datagent.model.ModelClient;
+import static com.datagent.support.ChatModelFixture.*;
+import com.datagent.persistence.SessionMessage;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 import com.datagent.persistence.SessionStore;
 import com.datagent.session.PostgresTest;
 import com.datagent.tool.git.GitSourceResolver.Source;
@@ -17,6 +23,7 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -62,7 +69,7 @@ class AssetConversationIntegrationTest extends PostgresTest {
     /** 分支的真实提交号，由各自的 Git 提交产生。 */
     private static String retailSha, wholesaleSha;
     @MockitoBean MetricPlatformClient platform;
-    @MockitoBean ModelClient model;
+    @MockitoBean ChatModel model;
     @Autowired ObjectMapper json;
     @Autowired SessionStore sessions;
     @Autowired AgentDefinition agent;
@@ -88,6 +95,10 @@ class AssetConversationIntegrationTest extends PostgresTest {
         wholesaleSha = commitFormula(repository, WHOLESALE_SCHEMA, FORMULA_B);
     }
 
+    @BeforeEach void configureModel() {
+        stubModelOptions(model);
+    }
+
     @Test
     void sameQuestionReturnsOnlyTheFormulaFromEachBoundEnvironment() {
         UUID retail = publish(BRANCH_A, retailSha), wholesale = publish(BRANCH_B, wholesaleSha);
@@ -96,7 +107,7 @@ class AssetConversationIntegrationTest extends PostgresTest {
         // 分别核对最终落库回答和工具原文，另一个部署的公式不能出现在消息中。
         assertFormula(ask(retail), FORMULA_A, FORMULA_B);
         assertFormula(ask(wholesale), FORMULA_B, FORMULA_A);
-        verify(model, times(8)).complete(any(), any());
+        verify(model, times(8)).stream(any(Prompt.class));
     }
 
     @Test
@@ -107,10 +118,10 @@ class AssetConversationIntegrationTest extends PostgresTest {
         assertFormula(ask(environment), FORMULA_A, FORMULA_B);
 
         // 四次模型输入覆盖提示词、工具定义、调用参数和后续回执，均只能看到仓库内的相对路径。
-        ArgumentCaptor<ModelClient.ModelRequest> inputs = ArgumentCaptor.forClass(ModelClient.ModelRequest.class);
-        verify(model, times(4)).complete(inputs.capture(), any());
-        for (ModelClient.ModelRequest input : inputs.getAllValues()) {
-            assertThat(input.system() + input.tools() + input.messages()).doesNotContain(
+        ArgumentCaptor<Prompt> inputs = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(4)).stream(inputs.capture());
+        for (Prompt input : inputs.getAllValues()) {
+            assertThat(input.getSystemMessage().getText() + definitions(input) + input.getInstructions()).doesNotContain(
                     work.getFileName().toString(), BRANCH_A, BRANCH_B, retailSha, wholesaleSha,
                     environment.toString(), build.toString());
         }
@@ -120,13 +131,13 @@ class AssetConversationIntegrationTest extends PostgresTest {
     void mismatchedDeploymentStopsBeforeAnotherModelRequest() {
         // 平台将另一个分支的真实提交号错误地声明为当前生效版本。
         UUID environment = publish(BRANCH_A, wholesaleSha);
-        when(model.complete(any(), any())).thenReturn(toolCall(LIST_DIRECTORY, BROWSE),
-                new ModelClient.ModelReply(ANSWER, List.of()));
+        when(model.stream(any(Prompt.class))).thenReturn(requestTool(LIST_DIRECTORY, BROWSE),
+                reply(ANSWER));
         SessionStore.RunView run = ask(environment);
         assertThat(run.status()).isEqualTo(SessionStore.FAILED);
-        assertThat(run.messages()).extracting(Message::content)
+        assertThat(run.messages()).extracting(SessionMessage::content)
                 .allSatisfy(text -> assertThat(text).doesNotContain(FORMULA_A, FORMULA_B));
-        verify(model, times(1)).complete(any(), any());
+        verify(model, times(1)).stream(any(Prompt.class));
     }
 
     @ParameterizedTest
@@ -135,27 +146,33 @@ class AssetConversationIntegrationTest extends PostgresTest {
         UUID environment = publish(BRANCH_A, retailSha);
         String session = sessions.createSession(agent.key(), environment);
         // 保留一轮与资产无关的聊天，随后产生一轮带工具的公式和一轮仅复用公式的结论。
-        doReturn(new ModelClient.ModelReply(ORDINARY, List.of())).when(model).complete(any(), any());
-        runner.execute(sessions.openTurn(session, Message.user(ORDINARY)), ignored -> {});
+        doReturn(reply(ORDINARY)).when(model).stream(any(Prompt.class));
+        runner.execute(sessions.openTurn(session, SessionMessage.user(ORDINARY)), mock(AgentRunner.Listener.class));
         answerFromFiles();
-        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
         doAnswer(call -> {
-            ModelClient.ModelRequest request = call.getArgument(0);
-            assertThat(request.messages().toString()).contains(FORMULA_A);
-            return new ModelClient.ModelReply(DERIVED, List.of());
-        }).when(model).complete(any(), any());
-        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+            Prompt request = call.getArgument(0);
+            assertThat(request.getInstructions().toString()).contains(FORMULA_A);
+            return reply(DERIVED);
+        }).when(model).stream(any(Prompt.class));
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
 
         if (compact) {
             // 用完整普通轮次填满默认窗口，让真实摘要经过持久化且覆盖旧部署和排版约定。
             String filler = ORDINARY.repeat(160);
-            doReturn(new ModelClient.ModelReply(filler, List.of())).when(model).complete(any(), any());
+            // 工具契约的长度会影响触发摘要的轮次，按请求用途模拟模型，只归纳输入中出现的事实。
+            doAnswer(invocation -> {
+                Prompt request = invocation.getArgument(0);
+                if (!definitions(request).isEmpty()) return reply(filler);
+                String source = request.getUserMessage().getText();
+                String summary = ORDINARY + (source.contains(FORMULA_A) ? FORMULA_A : EMPTY)
+                        + (source.contains(DERIVED) ? DERIVED : EMPTY);
+                return reply(summary);
+            }).when(model).stream(any(Prompt.class));
             for (int index = 0; index < 12; index++) {
-                runner.execute(sessions.openTurn(session, Message.user(filler)), ignored -> {});
+                runner.execute(sessions.openTurn(session, SessionMessage.user(filler)), mock(AgentRunner.Listener.class));
             }
-            doReturn(new ModelClient.ModelReply(ORDINARY + FORMULA_A + DERIVED, List.of()))
-                    .when(model).complete(any(), any());
-            runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+            runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
         }
         // 同一环境改为另一部署。历史模型输入中仍有普通对话和原问题，但不能携带旧事实。
         String next = sessions.beginRun(session, QUESTION);
@@ -166,11 +183,11 @@ class AssetConversationIntegrationTest extends PostgresTest {
         }
         publish(environment, BRANCH_B, wholesaleSha);
         doAnswer(call -> {
-            ModelClient.ModelRequest request = call.getArgument(0);
-            assertThat(request.messages().toString()).contains(ORDINARY).doesNotContain(FORMULA_A, DERIVED);
-            return new ModelClient.ModelReply(ORDINARY, List.of());
-        }).when(model).complete(any(), any());
-        runner.execute(sessions.graphRun(next), event -> {});
+            Prompt request = call.getArgument(0);
+            assertThat(request.getInstructions().toString()).contains(ORDINARY).doesNotContain(FORMULA_A, DERIVED);
+            return reply(ORDINARY);
+        }).when(model).stream(any(Prompt.class));
+        runner.execute(sessions.graphRun(next), mock(AgentRunner.Listener.class));
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.SUCCEEDED);
     }
 
@@ -180,10 +197,10 @@ class AssetConversationIntegrationTest extends PostgresTest {
         UUID environment = publish(BRANCH_A, retailSha);
         String session = sessions.createSession(agent.key(), environment);
         answerFromFiles();
-        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
         when(platform.activeBuild(environment)).thenThrow(new IllegalStateException("无法核实环境的生效构建"));
         clearInvocations(model);
-        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
         assertThat(sessions.snapshot(session).runs().getLast().status()).isEqualTo(SessionStore.FAILED);
         verifyNoInteractions(model);
     }
@@ -206,21 +223,22 @@ class AssetConversationIntegrationTest extends PostgresTest {
     private SessionStore.RunView ask(UUID environment) {
         // 运行任务以真实会话绑定启动，工具参数不包含环境或版本。
         String session = sessions.createSession(agent.key(), environment);
-        runner.execute(sessions.openTurn(session, Message.user(QUESTION)), event -> {});
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUESTION)), mock(AgentRunner.Listener.class));
         return sessions.snapshot(session).runs().getFirst();
     }
 
     private void answerFromFiles() {
         // 模型先浏览根目录，再用目录回执返回的路径选择下一步工具。
-        when(model.complete(any(), any())).thenAnswer(call -> {
-            ModelClient.ModelRequest request = call.getArgument(0);
-            Message last = request.messages().getLast();
-            if (Message.USER.equals(last.role())) return toolCall(LIST_DIRECTORY, BROWSE);
-            assertThat(last.role()).isEqualTo(Message.TOOL);
-            assertThat(last.success()).as(last.content()).isTrue();
-            JsonNode receipt = json.readTree(last.content());
+        when(model.stream(any(Prompt.class))).thenAnswer(call -> {
+            Prompt request = call.getArgument(0);
+            Message last = request.getInstructions().getLast();
+            if (last instanceof org.springframework.ai.chat.messages.UserMessage) return requestTool(LIST_DIRECTORY, BROWSE);
+            assertThat(last).isInstanceOf(org.springframework.ai.chat.messages.ToolResponseMessage.class);
+            var result = lastResult(request);
+            assertThat(result.isError()).as(resultText(result)).isFalse();
+            JsonNode receipt = json.readTree(resultText(result));
             assertThat(receipt.path(NEXT).isNull()).isTrue();
-            Message.ToolCall previous = request.messages().get(request.messages().size() - 2).calls().getFirst();
+            AssistantMessage.ToolCall previous = ((AssistantMessage) request.getInstructions().get(request.getInstructions().size() - 2)).getToolCalls().getFirst();
             if (LIST_DIRECTORY.equals(previous.name())) {
                 assertThat(receipt.propertyNames()).containsExactlyInAnyOrder(ENTRIES, NEXT);
                 boolean root = BROWSE.equals(previous.arguments());
@@ -229,10 +247,10 @@ class AssetConversationIntegrationTest extends PostgresTest {
                     assertThat(entry.propertyNames()).containsExactlyInAnyOrder(PATH, TYPE);
                     if (type.equals(entry.path(TYPE).asString())) {
                         String arguments = json.writeValueAsString(Map.of(PATH, entry.path(PATH).asString()));
-                        return toolCall(root ? LIST_DIRECTORY : READ_FILE, arguments);
+                        return requestTool(root ? LIST_DIRECTORY : READ_FILE, arguments);
                     }
                 }
-                throw new AssertionError(last.content());
+                throw new AssertionError(resultText(result));
             }
 
             // 确认读取的是刚才选定的文件，从原文提取公式形成回答。
@@ -240,22 +258,22 @@ class AssetConversationIntegrationTest extends PostgresTest {
             assertThat(receipt.propertyNames()).containsExactlyInAnyOrder(PATH, CONTENT, NEXT);
             assertThat(receipt.path(PATH).asString()).isEqualTo(json.readTree(previous.arguments()).path(PATH).asString());
             Matcher expression = EXPRESSION.matcher(receipt.path(CONTENT).asString());
-            assertThat(expression.find()).as(last.content()).isTrue();
-            return new ModelClient.ModelReply(ANSWER + expression.group(1), List.of());
+            assertThat(expression.find()).as(resultText(result)).isTrue();
+            return reply(ANSWER + expression.group(1));
         });
     }
 
-    private static ModelClient.ModelReply toolCall(String name, String arguments) {
-        return new ModelClient.ModelReply(EMPTY, List.of(new Message.ToolCall(UUID.randomUUID().toString(), name, arguments)));
+    private static Flux<ChatResponse> requestTool(String name, String arguments) {
+        return toolReply(EMPTY, toolCall(UUID.randomUUID().toString(), name, arguments));
     }
 
     private static void assertFormula(SessionStore.RunView run, String expected, String other) {
         assertThat(run.status()).as(run.failure()).isEqualTo(SessionStore.SUCCEEDED);
         assertThat(run.messages().getLast().content()).isEqualTo(ANSWER + expected);
         // 历史保留两次目录调用及一次文件读取；只有读取回执含有当前环境的公式。
-        assertThat(run.messages().stream().flatMap(message -> message.calls().stream()).map(Message.ToolCall::name))
+        assertThat(run.messages().stream().flatMap(message -> message.calls().stream()).map(SessionMessage.ToolCall::name))
                 .containsExactly(LIST_DIRECTORY, LIST_DIRECTORY, READ_FILE);
-        List<Message> receipts = run.messages().stream().filter(message -> Message.TOOL.equals(message.role())).toList();
+        List<SessionMessage> receipts = run.messages().stream().filter(message -> SessionMessage.TOOL.equals(message.role())).toList();
         assertThat(receipts).hasSize(3).allSatisfy(message -> {
             assertThat(message.success()).isTrue();
             assertThat(message.content()).doesNotContain(other);

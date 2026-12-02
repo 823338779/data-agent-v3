@@ -1,6 +1,6 @@
 package com.datagent.tool.asset;
 
-import com.datagent.tool.AgentTool.InputError;
+import com.datagent.tool.ToolInputException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -25,7 +25,7 @@ public final class AssetSearchCursors {
                                 Map<String, Object> filters, String localCursor) {
         Entry entry = entries.get(localCursor);
         if (entry == null || !entry.query().equals(new Query(scope.sessionId(), buildId, tool, filters))) {
-            throw new InputError("目录游标已失效。保留当前筛选，删除 cursor 字段后重新请求首页。");
+            throw new ToolInputException("目录游标已失效。保留当前筛选，删除 cursor 字段后重新请求首页。");
         }
         return entry.remoteCursor();
     }

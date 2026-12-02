@@ -1,6 +1,8 @@
 package com.datagent.api;
 
-import com.datagent.agent.*;
+import com.datagent.agent.AgentRunner;
+import com.datagent.api.ChatStream.Frame;
+import com.datagent.persistence.SessionMessage;
 import com.datagent.persistence.SessionStore;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -22,13 +24,13 @@ public class RunStreamService {
 
     public SseEmitter start(String sessionId, String question) {
         // 在返回 SSE 前抢占会话；用户原文随调用直接交给模型图。
-        SessionStore.GraphRun invocation = sessions.openTurn(sessionId, com.datagent.model.Message.user(question));
+        SessionStore.GraphRun invocation = sessions.openTurn(sessionId, SessionMessage.user(question));
         Connection connection = new Connection();
         try {
             workers.execute(connection::drain);
             workers.execute(() -> {
                 try {
-                    runner.execute(invocation, connection::publish);
+                    ChatStream.write(runner, invocation, connection::publish);
                 } finally {
                     connection.endProducer();
                 }
@@ -49,7 +51,7 @@ public class RunStreamService {
     private static class Connection {
         private static final int CAPACITY = 256;
         /** 单条响应独占的有界缓冲，避免网络阻塞模型线程。 */
-        private final BlockingQueue<Optional<RunEvent>> queue = new ArrayBlockingQueue<>(CAPACITY);
+        private final BlockingQueue<Optional<Frame>> queue = new ArrayBlockingQueue<>(CAPACITY);
         /** 模型拥有独立超时，连接在终态、断开或溢出时关闭。 */
         private final SseEmitter emitter = new SseEmitter(0L);
         private boolean detached;
@@ -60,7 +62,7 @@ public class RunStreamService {
             emitter.onError(ignored -> detach());
         }
 
-        synchronized void publish(RunEvent event) {
+        synchronized void publish(Frame event) {
             if (!detached && !queue.offer(Optional.of(event))) detach();
         }
 
@@ -78,9 +80,9 @@ public class RunStreamService {
         void drain() {
             try {
                 while (true) {
-                    Optional<RunEvent> next = queue.take();
+                    Optional<Frame> next = queue.take();
                     if (next.isEmpty()) break;
-                    RunEvent event = next.get();
+                    Frame event = next.get();
                     emitter.send(SseEmitter.event().name(event.type()).id(Long.toString(event.seq())).data(event));
                     if (event.terminal()) break;
                 }

@@ -1,21 +1,25 @@
 package com.datagent.tool;
 
-import com.datagent.model.Message;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.datagent.persistence.MemoryRepository;
 import com.datagent.persistence.MemoryRepository.Snapshot;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.stereotype.Component;
-import tools.jackson.databind.JsonNode;
+import static com.datagent.tool.ToolInvocation.SUMMARY;
 
 /** 长期记忆的读取、追加和精确修改。 */
 @Component
-public final class MemoryTool implements AgentTool {
+public final class MemoryTool {
     /** 统一工具名、操作选择器和模型可选的三个操作值。 */
     public static final String NAME = "memory", ACTION = "action", READ = "read", ADD = "add", EDIT = "edit";
     private static final String TOOL_DESCRIPTION = """
@@ -44,7 +48,7 @@ public final class MemoryTool implements AgentTool {
     private static final Pattern SCOPE_TEXT = Pattern.compile("[\\p{L}\\p{N} _（）()·/-]+");
 
     /** 调用方绑定记忆归属，并在写操作期间持有事务。 */
-    public interface Store extends Context {
+    public interface Store {
         /** 产生这批工具调用的模型请求所看到的记忆版本。 */
         long requestRevision();
         Snapshot read();
@@ -55,52 +59,59 @@ public final class MemoryTool implements AgentTool {
     /** 已应用到行列表的变更及其回执内容。 */
     private record Change(String operation, String entry) {}
 
-    @Override public String name() { return NAME; }
-    @Override public String description() { return TOOL_DESCRIPTION; }
-    @Override public Map<String, String> parameters() { return PARAMETERS; }
-    @Override public Set<String> requiredParameters() { return Set.of(ACTION); }
-
     /** 记忆工具的业务参数名。 */
     public static final String CONTENT = "content", OLD = "old_string", NEW = "new_string";
 
     /** 每种操作对应的参数和必填条件，展示给模型。 */
-    private static final Map<String, String> PARAMETERS = Map.of(
-            ACTION, "read、add 或 edit。",
-            CONTENT, "add 必填，单行偏好。",
-            OLD, "edit 必填。从最新正文逐字复制同一行内唯一的非空片段，保留空格数量、标点及全角半角。",
-            NEW, "edit 必填，替换文本。空字符串删除匹配片段，匹配整行则删除条目。");
+    private static final String ACTION_HELP = "read、add 或 edit。";
+    private static final String CONTENT_HELP = "add 必填，单行偏好。";
+    private static final String OLD_HELP = "edit 必填。从最新正文逐字复制同一行内唯一的非空片段，保留空格数量、标点及全角半角。";
+    private static final String NEW_HELP = "edit 必填，替换文本。空字符串删除匹配片段，匹配整行则删除条目。";
     /** 每个 action 接收的精确字段集合。 */
     private static final Map<String, Set<String>> ACTION_FIELDS = Map.of(
             READ, Set.of(ACTION), ADD, Set.of(ACTION, CONTENT), EDIT, Set.of(ACTION, OLD, NEW));
 
-    @Override public Supplier<Message> prepare(Call call, JsonNode arguments) {
-        if (!(call.context() instanceof Store store)) {
+    @Tool(name = NAME, description = TOOL_DESCRIPTION, resultConverter = ToolInvocation.ReceiptConverter.class)
+    public ToolResultPart memory(@ToolParam(description = ACTION_HELP) String action,
+                          @ToolParam(description = CONTENT_HELP, required = false) String content,
+                          @ToolParam(description = OLD_HELP, required = false) String old_string,
+                          @ToolParam(description = NEW_HELP, required = false) String new_string,
+                          ToolContext context) {
+        // 读写入口来自当前会话，参数校验通过前不发布开始事件。
+        ToolInvocation call = ToolInvocation.from(context);
+        if (!(call.scope() instanceof Store store)) {
             throw new SecurityException("记忆操作缺少记忆读写入口");
         }
-        // 参数有误时在发出工具开始事件前拒绝调用。
-        String action = arguments.get(ACTION).asString();
+        Set<String> supplied = new HashSet<>(Set.of(ACTION));
+        if (content != null) supplied.add(CONTENT);
+        if (old_string != null) supplied.add(OLD);
+        if (new_string != null) supplied.add(NEW);
         Set<String> fields = ACTION_FIELDS.get(action);
-        if (fields == null) throw new InputError("未知记忆操作");
-        AgentTool.requireParameters(arguments.propertyNames(), fields);
-        if (!fields.equals(arguments.propertyNames())) throw new InputError("记忆操作参数与定义不符");
+        if (fields == null) throw new ToolInputException("未知记忆操作");
+        if (!supplied.containsAll(fields)) {
+            Set<String> missing = new TreeSet<>(fields);
+            missing.removeAll(supplied);
+            throw new ToolInputException("缺少必填参数：" + missing);
+        }
+        if (!supplied.equals(fields)) throw new ToolInputException("记忆操作参数与定义不符");
 
-        // Supplier 根据 action 分派读写，记忆归属由调用方绑定。
-        return () -> switch (action) {
+        // 校验后才读取或修改当前会话的记忆。
+        call.started();
+        return switch (action) {
             case READ -> read(call, store);
-            case ADD -> write(call, store, ADD, lines -> add(lines, arguments.get(CONTENT).asString()));
-            case EDIT -> write(call, store, EDIT, lines -> edit(lines,
-                    arguments.get(OLD).asString(), arguments.get(NEW).asString()));
-            default -> throw new InputError("未知记忆操作");
+            case ADD -> write(call, store, ADD, lines -> add(lines, content));
+            case EDIT -> write(call, store, EDIT, lines -> edit(lines, old_string, new_string));
+            default -> throw new ToolInputException("未知记忆操作");
         };
     }
 
-    private Message read(Call call, Store store) {
+    private ToolResultPart read(ToolInvocation call, Store store) {
         Snapshot snapshot = store.read();
         return call.success(Map.of(CONTENT, snapshot.content(),
                 REMAINING, Integer.toString(snapshot.remaining()), SUMMARY, READ_SUMMARY));
     }
 
-    private Message write(Call call, Store store, String action, Function<List<String>, Change> apply) {
+    private ToolResultPart write(ToolInvocation call, Store store, String action, Function<List<String>, Change> apply) {
         // 读取当前版本后计算变更，使用该版本执行有条件更新。
         Snapshot snapshot = store.readForUpdate();
         // 返回最新快照，让模型按最新原文重新选取片段。
@@ -113,7 +124,7 @@ public final class MemoryTool implements AgentTool {
         Change change;
         try {
             change = apply.apply(lines);
-        } catch (InputError invalid) {
+        } catch (ToolInputException invalid) {
             // 将原文交回模型，以便复制准确片段或扩大匹配范围。
             if (NO_MATCH.equals(invalid.getMessage()) || MULTIPLE_MATCHES.equals(invalid.getMessage())) {
                 String hint = NO_MATCH.equals(invalid.getMessage())
@@ -138,23 +149,23 @@ public final class MemoryTool implements AgentTool {
     private static Change add(List<String> lines, String entry) {
         if (lines.contains(entry)) return new Change(UNCHANGED, entry);
         validateEntry(entry);
-        if (conflicts(lines, entry)) throw new InputError(CONFLICT);
+        if (conflicts(lines, entry)) throw new ToolInputException(CONFLICT);
         lines.add(entry);
         return new Change(ADDED, entry);
     }
 
     private static Change edit(List<String> lines, String oldText, String replacement) {
         // 逐行按原文查找；同一行内重叠出现或跨条目重复时均要求扩大匹配片段。
-        if (oldText.isEmpty()) throw new InputError(NO_MATCH);
+        if (oldText.isEmpty()) throw new ToolInputException(NO_MATCH);
         int target = -1;
         for (int index = 0; index < lines.size(); index++) {
             String line = lines.get(index);
             int first = line.indexOf(oldText);
             if (first < 0) continue;
-            if (target >= 0 || first != line.lastIndexOf(oldText)) throw new InputError(MULTIPLE_MATCHES);
+            if (target >= 0 || first != line.lastIndexOf(oldText)) throw new ToolInputException(MULTIPLE_MATCHES);
             target = index;
         }
-        if (target < 0) throw new InputError(NO_MATCH);
+        if (target < 0) throw new ToolInputException(NO_MATCH);
         return replaceLine(lines, target, lines.get(target).replace(oldText, replacement));
     }
 
@@ -165,13 +176,13 @@ public final class MemoryTool implements AgentTool {
         lines.remove(index);
         if (next.isEmpty()) return new Change(DELETED, old);
         validateEntry(next);
-        if (lines.contains(next) || conflicts(lines, next)) throw new InputError(CONFLICT);
+        if (lines.contains(next) || conflicts(lines, next)) throw new ToolInputException(CONFLICT);
         lines.add(index, next);
         return new Change(UPDATED, next);
     }
 
     private static void validateEntry(String entry) {
-        if (entry.isBlank() || UNSAFE_ENTRY.matcher(entry).find()) throw new InputError(INVALID_ENTRY);
+        if (entry.isBlank() || UNSAFE_ENTRY.matcher(entry).find()) throw new ToolInputException(INVALID_ENTRY);
     }
 
     private static String scope(String text) {

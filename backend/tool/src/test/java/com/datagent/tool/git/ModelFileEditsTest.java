@@ -30,7 +30,7 @@ class ModelFileEditsTest extends ModelingGitRepositoryTest {
         for (String path : List.of("models/link.yaml", "models/link.yaml/nested.yml", "models/module/nested.yml")) {
             ModelFileEdits.Change change = new ModelFileEdits.Change("create",path,"version: 2",null,null);
             assertThatThrownBy(() -> ModelFileEdits.prepare(repository.snapshot(binding,current),List.of(change),STAMP,ID))
-                    .isInstanceOf(com.datagent.tool.AgentTool.InputError.class);
+                    .isInstanceOf(com.datagent.tool.ToolInputException.class);
         }
         assertThat(repository.head(binding.taskBranch())).isEqualTo(current);
     }

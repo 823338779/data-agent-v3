@@ -1,64 +1,58 @@
 package com.datagent.agent;
 
-import com.datagent.model.Message;
-import com.datagent.tool.AgentTool;
+import com.datagent.persistence.SessionMessage;
 import com.datagent.tool.CurrentTimeTool;
 import com.datagent.tool.MemoryTool;
-import com.datagent.tool.ToolRegistry;
-import com.datagent.tool.asset.PlatformAssetTool;
-import java.time.Clock;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class ConversationHistoryTest {
-    @Test void historicalSearchKeepsAssetsButCannotSupplyTheNextTurnsCursor() {
+    private final ConversationContextService contexts = new ConversationContextService(new ObjectMapper(), 32768, 2048, 768);
+
+    @ParameterizedTest
+    @CsvSource({"search_assets,'\"assetTypes\":[\"METRIC\"]'", "search_metrics,'\"keyword\":\"sales\"'"})
+    void historicalSearchKeepsAssetsButCannotSupplyTheNextTurnsCursor(String toolName, String filter) {
         // 重放先查指标再查维度时进入下一轮的模型历史，保留原始调用供会话页面展示。
-        var search = new PlatformAssetTool(null, null, PlatformAssetTool.Kind.ASSETS);
-        var call = new Message.ToolCall("page", search.name(), "{\"assetTypes\":[\"METRIC\"],\"cursor\":\"old-token\"}");
-        var receipt = Message.result(call, "{\"items\":[{\"name\":\"sales\"}],\"nextCursor\":\"another-token\"}", true);
-        var source = List.of(Message.assistant("", List.of(call)), receipt);
-        var history = contexts(search).historyMessages(source);
-        assertThat(history.toString()).contains("METRIC", "sales").doesNotContain("old-token", "another-token");
+        var call = new SessionMessage.ToolCall("page", toolName, "{" + filter + ",\"cursor\":\"old-token\"}");
+        var receipt = SessionMessage.result(call, "{\"items\":[{\"name\":\"sales\"}],\"nextCursor\":\"another-token\"}", true);
+        var source = List.of(SessionMessage.assistant("", List.of(call)), receipt);
+        var history = contexts.historyMessages(source);
+        assertThat(history.getFirst().calls().getFirst().arguments()).isEqualTo("{" + filter + "}");
+        assertThat(history.toString()).contains("sales", "hasMore").doesNotContain("old-token", "another-token");
         assertThat(source.toString()).contains("old-token", "another-token");
     }
 
-    private ConversationContextService contexts(AgentTool... tools) {
-        var json = new ObjectMapper();
-        return new ConversationContextService(json, new ToolRegistry(List.of(tools), json), 32768, 2048, 768);
-    }
-
     @Test void retainsHistoricalMemoryCallsAndReceiptsInOriginalOrder() {
-        var user = Message.user("更新偏好");
-        var read = new Message.ToolCall("x", MemoryTool.NAME, "{\"action\":\"read\"}");
-        var edit = new Message.ToolCall("m", MemoryTool.NAME, "{\"action\":\"edit\",\"old_string\":\"私有旧行\"}");
-        var legacy = new Message.ToolCall("l", "edit_memory", "{\"old_string\":\"私有旧行\"}");
-        var legacyResult = Message.result(legacy, "旧工具回执", true);
-        var time = new Message.ToolCall("t", CurrentTimeTool.NAME, "{}");
+        var user = SessionMessage.user("更新偏好");
+        var read = new SessionMessage.ToolCall("x", MemoryTool.NAME, "{\"action\":\"read\"}");
+        var edit = new SessionMessage.ToolCall("m", MemoryTool.NAME, "{\"action\":\"edit\",\"old_string\":\"私有旧行\"}");
+        var legacy = new SessionMessage.ToolCall("l", "edit_memory", "{\"old_string\":\"私有旧行\"}");
+        var legacyResult = SessionMessage.result(legacy, "旧工具回执", true);
+        var time = new SessionMessage.ToolCall("t", CurrentTimeTool.NAME, "{}");
         // 同一批混合工具使用各自回执；下一批非记忆工具还可复用之前的 ID。
-        var reused = new Message.ToolCall("m", CurrentTimeTool.NAME, "{}");
-        var timeResult = Message.result(time, "时间", true);
-        var later = Message.assistant("", List.of(reused));
-        var laterResult = Message.result(reused, "另一次查询", true);
-        var source = List.of(user, Message.assistant("", List.of(read)), Message.result(read, "私有原文", true),
-                Message.assistant("查询中", List.of(time, edit, legacy)), Message.result(edit, "写入失败", false),
-                timeResult, legacyResult, later, laterResult, Message.assistant("完成", List.of(read)), Message.result(read, "私有原文", true));
+        var reused = new SessionMessage.ToolCall("m", CurrentTimeTool.NAME, "{}");
+        var timeResult = SessionMessage.result(time, "时间", true);
+        var later = SessionMessage.assistant("", List.of(reused));
+        var laterResult = SessionMessage.result(reused, "另一次查询", true);
+        var source = List.of(user, SessionMessage.assistant("", List.of(read)), SessionMessage.result(read, "私有原文", true),
+                SessionMessage.assistant("查询中", List.of(time, edit, legacy)), SessionMessage.result(edit, "写入失败", false),
+                timeResult, legacyResult, later, laterResult, SessionMessage.assistant("完成", List.of(read)), SessionMessage.result(read, "私有原文", true));
 
-        var service = contexts(new MemoryTool(), new CurrentTimeTool(Clock.systemUTC()));
-        assertThat(service.historyMessages(source)).containsExactlyElementsOf(source);
+        assertThat(contexts.historyMessages(source)).containsExactlyElementsOf(source);
         assertThat(source.get(1).calls()).containsExactly(read);
     }
 
-    @Test void anotherToolCanExcludeItsHistoryByOverridingOnlyTheOption() {
-        var time = new Message.ToolCall("t", CurrentTimeTool.NAME, "{}");
-        var messages = List.of(Message.assistant("", List.of(time)), Message.result(time, "时间", true));
-        var optedOut = new CurrentTimeTool(Clock.systemUTC()) {
-            @Override public boolean includeResultInHistory() { return false; }
-        };
-        // 同一段历史只随工具的声明改变，原始调用和回执可以再次用于回放。
-        assertThat(contexts(optedOut).historyMessages(messages)).isEmpty();
-        assertThat(contexts(new CurrentTimeTool(Clock.systemUTC())).historyMessages(messages))
-                .containsExactlyElementsOf(messages);
+    @Test void retainsOnlyReceiptsThatMatchAnUnconsumedCallInTheCurrentBatch() {
+        var time = new SessionMessage.ToolCall("t", CurrentTimeTool.NAME, "{}");
+        var assistant = SessionMessage.assistant("", List.of(time));
+        var receipt = SessionMessage.result(time, "时间", true);
+        var other = SessionMessage.result(new SessionMessage.ToolCall("x", CurrentTimeTool.NAME, "{}"), "无对应调用", true);
+        // 忽略调用之前、没有匹配 ID 或已消费 ID 的回执，保留本批成功配对的调用。
+        var messages = List.of(receipt, assistant, other, receipt, receipt);
+        assertThat(contexts.historyMessages(messages)).containsExactly(assistant, receipt);
     }
 }

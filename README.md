@@ -6,9 +6,9 @@
 
 | `backend/` 下的子模块 | 职责与调用入口 | 直接依赖的 产品模块 |
 | --- | --- | --- |
-| `model/` | 定义模型消息、`ModelClient` 和会话异常 `SessionException`，负责 Responses API 请求编码与流式响应解析。 | 无 |
-| `tool/` | 定义 `AgentTool`，由 `ToolRegistry` 发布并分派时间查询、时区换算、记忆读写、技能加载及 Git 目录和文件读取工具。 | `model`、`persistence`、`memory` |
-| `memory/` | 组装长期记忆快照及模型提示词，读取内置技能目录和正文。 | `persistence` |
+| `model/` | 配置 Spring AI 的 `OpenAiResponsesChatModel`、SDK 连接与超时，提供会话异常 `SessionException`。 | 无 |
+| `tool/` | 实现业务工具，按会话模式向框架注册时间、记忆、指标平台和 Git 等工具的 `ToolCallback`。 | `persistence`、`memory` |
+| `memory/` | 组装长期记忆快照及模型提示词，提供随应用打包的 `SKILL.md` 资源。 | `persistence` |
 | `agent-runtime/` | 通过 `AgentRunner` 驱动一次运行，由 Spring AI Alibaba 的 `ReactAgent` 调度业务模型与工具。 | `model`、`tool`、`memory`、`persistence` |
 | `persistence/` | 定义并实现 `SessionStore` 和 `MemoryRepository`，集中维护实体、Mapper、持久化服务、建表脚本和启动恢复。 | `model` |
 | `app/` | 装配 Spring Boot 应用及持久化实现，通过 HTTP 和 SSE 暴露会话与运行入口，并为 Git 工具提供环境部署来源。 | `agent-runtime`、`tool`、`model`、`persistence` |
@@ -19,15 +19,15 @@
 
 Java 生产代码和测试代码中的局部变量都要显式声明类型，增强 `for` 循环和 `try` 资源声明也遵循此约定，禁止使用 `var`。
 
-每个 Run 创建独立的 `ReactAgent`（Spring AI Alibaba 2.1.0.1）。模型节点通过 Spring AI 的 `ChatClient` 调用一次业务模型，正文增量沿用会话 SSE。每次调用前，运行时纳入已收到的补充，再按预算组装模型上下文。同一条助手消息中的工具按顺序交给 `ToolExecution`，写完该批回执后才开始下一次模型调用。提交最终答复时若有新补充，服务在原 Run 内继续。摘要调用独立计数。
+会话 ID 用作 Spring AI Alibaba `ReactAgent` 的 `threadId`。每轮只订阅一次 `ReactAgent.streamEvents(...)`，通过 SSE 将 `MODEL_DELTA` 逐段发送到聊天页。框架工具节点按会话模式选择已注册的 `ToolCallback`，工具回执携带原调用 ID 返回模型。技能由 `ClasspathSkillRegistry` 发现，`SkillsAgentHook` 向模型提供目录和按需读取正文的工具。一次运行处理一个用户问题，模型可在作答前调用多个工具。成功结束时，服务将该轮消息的检查点与答复关联到 PostgreSQL 中的会话。应用重启后，打开原会话即可继续追问。中断轮的已交付内容保留在聊天记录中，后续推理从最近成功的检查点开始。
 
-所有工具都实现 `AgentTool`。每个工具都是 Spring Bean，`ToolRegistry` 按 Spring 注入顺序保存工具列表。注册表统一校验参数并返回待执行操作。运行时校验运行状态并按助手消息位置去重。本地工具在同一事务内执行并保存回执；平台和 Git 读取在事务外执行，写入回执前再次校验运行。记忆工具接收已绑定 Agent 的读写入口，在待执行操作内按 `action` 分派读写。
+时间、记忆和 Git 读取使用 Spring AI 的 `@Tool` 和 `@ToolParam`。Git 编辑与指标平台使用 `FunctionToolCallback`。问答和建模会话分别向 `ReactAgent` 注册允许调用的回调。工具从框架 `ToolContext` 读取本次调用的服务端身份与资源。运行时按助手消息位置去重，本地工具与回执在同一事务内提交，外部读取在事务外执行，保存回执前再次校验运行。
 
 持久化模块在 `com.datagent.persistence` 下按职责分包：`entity` 存放数据库实体，`mapper` 存放 MyBatis Mapper，`service` 存放持久化服务，`mapping` 存放 MapStruct 转换器。检查点和运行视图的映射在编译期生成。后端使用 MyBatis-Plus 3.5.16，长期记忆通过 Mapper 执行带版本条件的更新。在持久化模块内定义 MyBatis Mapper 接口，使用 `@Mapper` 和 `BaseMapper<T>` 获得基本增删改查能力。条件查询优先使用 Lambda Wrapper 引用实体属性。实体按需使用 Lombok 的 `@Getter`、`@Setter`，构造器注入可使用 `@RequiredArgsConstructor`。
 
 单用户会话、运行及完整消息保存在 Docker PostgreSQL 的 `data_agent_v3` 库。业务读写使用 MyBatis-Plus 的 `IService` 与 Lambda Wrapper。后端按单实例启动，接收请求前会释放上次进程中断的运行。
 
-业务实体统一继承 `BaseEntity`。`tenantId` 使用 `Long` 对应数据库列 `tenent_id`，时间字段使用 `Instant` 映射 `timestamptz`。MyBatis-Plus 的实体删除操作会标记逻辑删除；普通更新保留创建时间和所属租户。每张 PostgreSQL 业务表都包含五个审计字段。新记录的 `is_deleted` 默认为 `false`，`tenent_id` 默认为固定租户 `1`。数据库在插入时填写 `create_at` 和 `update_at`，更新时刷新 `update_at`。将 `is_deleted` 改为 `true` 会记录 `delete_at`，恢复时清空。应用启动时自动升级旧表，已有的会话时间、运行起止时间、补充消息收件时间和检查点更新时间用于回填，缺少时间记录的旧行使用迁移时间。
+业务实体统一继承 `BaseEntity`。`tenantId` 使用 `Long` 对应数据库列 `tenent_id`，时间字段使用 `Instant` 映射 `timestamptz`。MyBatis-Plus 的实体删除操作会标记逻辑删除；普通更新保留创建时间和所属租户。每张 PostgreSQL 业务表都包含五个审计字段。新记录的 `is_deleted` 默认为 `false`，`tenent_id` 默认为固定租户 `1`。数据库在插入时填写 `create_at` 和 `update_at`，更新时刷新 `update_at`。将 `is_deleted` 改为 `true` 会记录 `delete_at`，恢复时清空。应用启动时自动升级旧表，已有的会话时间、运行起止时间和检查点更新时间用于回填，缺少时间记录的旧行使用迁移时间。
 
 ## 本地运行
 
@@ -91,13 +91,13 @@ SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash;
 
 同一会话可以跟随其环境的新部署。历史回答继续供用户查看，模型使用其中的资产信息前会用平台复核构建版本。重新部署后，模型保留原问题，并按新版本重新核实口径。Git 分支与部署不一致时，Git 工具会报告原因。业务取数使用独立的查询能力。
 
-回答开始后，只要本轮仍可补充，输入框就显示「补充本轮」。正在生成的文字和已执行的工具不会撤回；补充在下次业务模型调用前纳入同一轮，即使上一段回答已经结束，也不另开会话或 Run。「等待纳入」表示服务端已收件但尚未写入对话；若本轮中断，未纳入的原文显示为「未使用」，可手动复制重发。每 Run 最多 30 次业务模型请求，开始最后一次请求的取件时关闭补充入口。单条补充最多 2 KiB UTF-8，每 Run 最多 8 条且累计最多 8 KiB。
+发送问题后，当前会话等待这一轮结束再接收下一条问题。每轮最多发起 30 次业务模型请求。
 
 ### 远程建模会话
 
 在后端配置 `AGENT_MODELING_GIT_REPOSITORY` 为受信任的 Git HTTPS 或 SSH 仓库，用部署账号的非交互凭据授予创建及更新 `agent/*` 的权限。Git 凭据由部署环境保管。缓存位置由 `AGENT_MODELING_GIT_CACHE` 指定，每个副本可以独立使用临时磁盘。公开仓库的匿名读取与推送权限分别配置。
 
-登录后选「模型编辑」，选择起点分支。系统在当时的提交上创建 `agent/<会话ID>`。模型用 `load_skill` 加载 `dbt-modeling`，通过 `list_directory` 和 `read_file` 按提交读取项目；`edit_model_files` 将同一次修改中的 `models/` YAML 一起推送。回执包含路径和提交号。Git 保存成功后即可在下一轮追问定义，真实查询和部署另行验证。遇到并发提交时需要重读新版本。遇到网络中断，下一次写入会先核对原提交；聊天页显示最近确认的 SHA，并在各次工具调用上保留最终回执。如果发送期间实例退出，远端仍指向原父提交且无法判断传输结果，页面会继续显示待核对；原运行已结束时，网络恢复后可以在原会话重新提出修改。若原发送仍在观察期内，服务先等待；观察期结束后，用户新请求中的实际修改可与原候选基于同一父 SHA 比较推送。服务根据远端接受的提交分别记录两笔结果。环境问答仍选择指标平台环境。
+登录后选「模型编辑」，选择起点分支。系统在当时的提交上创建 `agent/<会话ID>`。模型用 `read_skill` 加载 `dbt-modeling`，通过 `list_directory` 和 `read_file` 按提交读取项目；`edit_model_files` 将同一次修改中的 `models/` YAML 一起推送。回执包含路径和提交号。Git 保存成功后即可在下一轮追问定义，真实查询和部署另行验证。遇到并发提交时需要重读新版本。遇到网络中断，下一次写入会先核对原提交；聊天页显示最近确认的 SHA，并在各次工具调用上保留最终回执。如果发送期间实例退出，远端仍指向原父提交且无法判断传输结果，页面会继续显示待核对；原运行已结束时，网络恢复后可以在原会话重新提出修改。若原发送仍在观察期内，服务先等待；观察期结束后，用户新请求中的实际修改可与原候选基于同一父 SHA 比较推送。服务根据远端接受的提交分别记录两笔结果。环境问答仍选择指标平台环境。
 
 多副本部署统一设置 `AGENT_CLUSTER_ENABLED=true`，各副本连接同一 PostgreSQL。首次从单副本切换时先结束旧版本的活跃 Run。服务通过数据库租约保护活跃运行（10 秒续租，60 秒过期），Spring Session JDBC 保存浏览器登录和 CSRF 会话。它由工程 Boot BOM 管理，使用 Apache-2.0 许可，复用现有 JDBC 驱动与连接池。启动事务串行初始化业务和登录会话表。切换会话存储后原单实例浏览器需重新登录。
 
@@ -106,7 +106,7 @@ SET username = EXCLUDED.username, password_hash = EXCLUDED.password_hash;
 ```powershell
 mvn clean verify
 npm --prefix frontend ci
-node --test frontend/test/account-api.test.mjs frontend/test/chat-api.test.mjs frontend/test/steer-state.test.mjs
+node --test frontend/test/account-api.test.mjs frontend/test/chat-api.test.mjs frontend/test/chat-state.test.mjs
 npm --prefix frontend run build
 ```
 
@@ -116,9 +116,9 @@ npm --prefix frontend run build
 
 近期问答直接进入模型上下文。较早的长工具结果在模型上下文中只保留有界预览。默认保护最近 4 个历史轮次；轮中预算占用达到 75% 时优先保护最新 5 条工具结果，接近硬预算时优先保留最近一批。普通预览最多 1000 个 UTF-16 单元，失败结果使用双倍预览。
 
-工具回执在本轮交给模型续答。所有内置工具均使用 `AgentTool.includeResultInHistory()` 的默认值 `true`，调用参数、成功回执和错误回执都会进入后续轮次的历史和摘要。资产搜索在跨轮回放时保留筛选条件、资产列表及是否还有后续页，省去旧查询的游标值。工具可以覆盖此方法以控制历史回放。跨轮检查点随成功 Run 提交，聊天界面仍展示原始消息。
+工具回执在本轮交给模型续答。调用参数、成功回执和错误回执进入后续轮次的历史和摘要。资产搜索在跨轮回放时保留筛选条件、资产列表及是否还有后续页，省去旧查询的游标值。跨轮检查点随成功 Run 提交，聊天界面展示原始消息。
 
-`agent.context.window`（默认 32768）必须按实际端点配置；`agent.context.answer-tokens`（默认 8192）和 `agent.context.summary-tokens`（默认 4096）分别限制普通回复和摘要的输出。预检用协议 JSON 的 UTF-8 字节数加固定余量做保守估算，不等同于端点的精确 token 计数。若原问题或工具调用参数本身太长，且无法安全压缩，返回明确错误。上下文压缩节省模型输入，不删除原始数据，也不减少数据库保留容量。
+`agent.context.window`（默认 32768）必须按实际端点配置；`agent.context.answer-tokens`（默认 8192）和 `agent.context.summary-tokens`（默认 4096）分别限制普通回复和摘要的输出。预检按指令、原生工具定义、会话消息和本轮推理内容的 UTF-8 字节数加固定余量估算，不等同于端点的精确 token 计数。若原问题或工具调用参数本身太长，且无法安全压缩，返回明确错误。上下文压缩节省模型输入，不删除原始数据，也不减少数据库保留容量。
 
 ### 每轮模型调用统计
 
@@ -143,6 +143,6 @@ npm --prefix frontend run build
 
 `memory.edit` 的 `old_string` 须从最新正文逐字复制，保留标点、空格数量及全角半角。片段须在同一行内，且在整份记忆中只出现一次。`new_string` 替换该片段，空字符串表示删除。匹配失败或快照已过期时，回执会带上当前正文供模型重新复制。
 
-系统提示词通过 `<available_skills>` 平铺各技能的名称、描述及可选标签。模型根据自然语言、`/技能名` 或技能描述中的别名选择技能，通过 `load_skill` 按需获取正文。新增技能只需添加带名称和描述的 `skills/<目录名>/SKILL.md`。
+框架在系统提示词的 `<available_skills>` 中列出当前模式可用的技能名称、描述和支持文件路径。模型根据自然语言、`/技能名` 或技能描述中的别名选择技能，通过 `read_skill` 按需获取正文。新增技能只需添加带名称和描述的 `skills/<目录名>/SKILL.md`。
 
-模型须支持流式工具调用。以真实工具回执为准：若有待处理的补充、容量不足或遇到版本冲突，不能把未发生的变更报告为成功。
+模型须支持流式工具调用。以真实工具回执为准：若容量不足或遇到版本冲突，不能把未发生的变更报告为成功。

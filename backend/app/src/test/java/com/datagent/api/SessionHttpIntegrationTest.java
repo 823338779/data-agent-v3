@@ -12,7 +12,6 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,7 +21,11 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import tools.jackson.databind.*;
-import com.datagent.model.*;
+import static com.datagent.support.ChatModelFixture.*;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 import com.datagent.assets.MetricPlatformClient;
 import com.datagent.session.PostgresTest;
 
@@ -36,7 +39,7 @@ class SessionHttpIntegrationTest extends PostgresTest {
     @Autowired ObjectMapper json;
     /** 只在隔离的 PostgreSQL 中准备登录凭据。 */
     @Autowired JdbcTemplate jdbc;
-    @MockitoBean ModelClient model;
+    @MockitoBean ChatModel model;
     /** 以平台公布的环境目录验证会话创建边界。 */
     @MockitoBean MetricPlatformClient platform;
     private static final String FIXTURE_USERNAME = "db-owner-fixture", FIXTURE_PASSWORD = "isolated-owner-fixture";
@@ -95,6 +98,10 @@ class SessionHttpIntegrationTest extends PostgresTest {
         return "/" + json.readTree(response.body()).get("sessionId").asString();
     }
 
+    @BeforeEach void configureModel() {
+        stubModelOptions(model);
+    }
+
     @Test void anonymousRequestsCannotReadEnvironmentOrSessionData() throws Exception {
         HttpClient anonymous = HttpClient.newHttpClient();
         for (String path : List.of("/api/environments", "/api/sessions", "/api/account/platform-binding")) {
@@ -141,26 +148,21 @@ class SessionHttpIntegrationTest extends PostgresTest {
         String path = session();
         assertThat(send(path + "/runs", "{\"message\":\"  \"}").statusCode()).isEqualTo(400);
         assertThat(send("/" + UUID.randomUUID(), null).statusCode()).isEqualTo(404);
-        // 无效补充由会话模块拒绝，HTTP 入口负责返回 400。
-        assertThat(send(path + "/runs/" + UUID.randomUUID() + "/steers", "{}").statusCode()).isEqualTo(400);
-        when(model.complete(any(), any())).thenAnswer(call -> {
-            call.<Consumer<String>>getArgument(1).accept("OK");
-            return new ModelClient.ModelReply("OK", List.of());
-        });
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(delta("OK")));
         HttpResponse<String> result = send(path + "/runs", "{\"message\":\"hello\"}");
         assertThat(result.statusCode()).isEqualTo(200);
         assertThat(result.body()).containsSubsequence("event:run.started", "event:text.delta", "event:run.completed");
         assertThat(json.readTree(send(path, null).body()).at("/runs/0/messages/1/content").asString()).isEqualTo("OK");
-        doThrow(new IllegalStateException("model unavailable")).when(model).complete(any(), any());
+        doThrow(new IllegalStateException("model unavailable")).when(model).stream(any(Prompt.class));
         assertThat(send(path + "/runs", "{\"message\":\"fail\"}").body()).contains("event:run.failed");
         assertThat(json.readTree(send(path, null).body()).at("/runs/1/status").asString()).isEqualTo("FAILED");
     }
 
     @Test void disconnectDoesNotCancelRun() throws Exception {
         CountDownLatch release = new CountDownLatch(1);
-        when(model.complete(any(), any())).thenAnswer(ignored -> {
+        when(model.stream(any(Prompt.class))).thenAnswer(ignored -> {
             if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
-            return new ModelClient.ModelReply("completed after disconnect", List.of());
+            return reply("completed after disconnect");
         });
         String path = session();
         try (InputStream body = http.send(request(path + "/runs", "{\"message\":\"wait\"}"), HttpResponse.BodyHandlers.ofInputStream()).body();
@@ -182,62 +184,63 @@ class SessionHttpIntegrationTest extends PostgresTest {
         assertThat(snapshot.at("/runs/0/messages/1/content").asString()).isEqualTo("completed after disconnect");
     }
 
-    @Test void steersAfterFirstDeltaWithoutStartingAnotherRun() throws Exception {
+    @Test void aSecondQuestionCanStartOnlyAfterTheFirstAnswerCompletes() throws Exception {
         CountDownLatch firstDelta = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         String path = session();
-        AtomicInteger requestCount = new java.util.concurrent.atomic.AtomicInteger();
-        when(model.complete(any(), any())).thenAnswer(call -> {
-            if (requestCount.incrementAndGet() == 1) {
-                call.<Consumer<String>>getArgument(1).accept("UTC 02:00。");
-                firstDelta.countDown();
-                if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
-                return new ModelClient.ModelReply("UTC 02:00。", List.of());
+        AtomicInteger requests = new AtomicInteger();
+        String firstQuestion = "现在 UTC 几点？", followup = "北京时间呢？";
+        String firstAnswer = "UTC 02:00。", secondAnswer = "北京时间 10:00。";
+        String nextBody = json.writeValueAsString(Map.of("message", followup));
+        when(model.stream(any(Prompt.class))).thenAnswer(call -> {
+            if (requests.incrementAndGet() == 1) {
+                return Flux.just(delta(firstAnswer)).concatWith(Flux.defer(() -> {
+                    firstDelta.countDown();
+                    try {
+                        if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timeout");
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                    return Flux.empty();
+                }));
             }
-            ModelClient.ModelRequest request = call.<ModelClient.ModelRequest>getArgument(0);
-            assertThat(request.messages()).extracting(Message::content)
-                    .containsSubsequence("UTC 02:00。", "[本轮补充] 也给我北京时间");
-            return new ModelClient.ModelReply("北京时间 10:00。", List.of());
+            Prompt request = call.getArgument(0);
+            assertThat(request.getInstructions()).extracting(Message::getText).containsSubsequence(firstQuestion, firstAnswer, followup);
+            return reply(secondAnswer);
         });
-        CompletableFuture<HttpResponse<String>> stream = http.sendAsync(request(path + "/runs", "{\"message\":\"现在 UTC 几点？\"}"),
-                HttpResponse.BodyHandlers.ofString());
-        String steerPath;
-        String supplement = json.writeValueAsString(Map.of("clientMessageId", UUID.randomUUID().toString(),
-                "message", "也给我北京时间"));
+
+        // 首段已生成时，第二个提问必须显式失败，旧接口也无法追加到活动运行。
+        CompletableFuture<HttpResponse<String>> first = http.sendAsync(request(path + "/runs",
+                json.writeValueAsString(Map.of("message", firstQuestion))), HttpResponse.BodyHandlers.ofString());
         try {
             assertThat(firstDelta.await(5, TimeUnit.SECONDS)).isTrue();
-            String id = json.readTree(send(path, null).body()).get("activeRunId").asString();
-            steerPath = path + "/runs/" + id + "/steers";
-            HttpResponse<String> accepted = send(steerPath, supplement);
-            assertThat(accepted.statusCode()).isEqualTo(202);
-            assertThat(json.readTree(accepted.body()).get("messageSeq").isNull()).isTrue();
-            assertThat(send(steerPath, supplement).statusCode()).isEqualTo(200);
-            assertThat(stream.isDone()).isFalse();
+            String runId = json.readTree(send(path, null).body()).get("activeRunId").asString();
+            assertThat(send(path + "/runs", nextBody).statusCode()).isEqualTo(409);
+            assertThat(send(path + "/runs/" + runId + "/steers", nextBody).statusCode()).isEqualTo(404);
         } finally {
             release.countDown();
         }
-        HttpResponse<String> response = stream.get(10, TimeUnit.SECONDS);
-        assertThat(response.body()).containsSubsequence("event:text.delta", "event:run.reply_committed",
-                "event:run.steer_incorporated", "event:run.completed");
-        assertThat(response.body().split("event:run.completed", -1)).hasSize(2);
-        JsonNode snapshot = json.readTree(send(path, null).body()).get("runs");
-        assertThat(snapshot.size()).isEqualTo(1);
-        assertThat(snapshot.at("/0/messages/1/content").asString()).isEqualTo("UTC 02:00。");
-        assertThat(snapshot.at("/0/messages/2/content").asString()).isEqualTo("也给我北京时间");
-        assertThat(snapshot.at("/0/messages/3/content").asString()).isEqualTo("北京时间 10:00。");
-        assertThat(snapshot.at("/0/steers/0/messageSeq").asInt()).isEqualTo(2);
-        HttpResponse<String> receipt = send(steerPath, supplement);
-        assertThat(receipt.statusCode()).isEqualTo(200);
-        assertThat(json.readTree(receipt.body()).get("runStatus").asString()).isEqualTo("SUCCEEDED");
-        assertThat(send(steerPath, json.writeValueAsString(Map.of("clientMessageId", UUID.randomUUID().toString(),
-                "message", "不会开新一轮"))).statusCode()).isEqualTo(409);
-        assertThat(requestCount.get()).isEqualTo(2);
+        assertThat(first.get(10, TimeUnit.SECONDS).body()).containsSubsequence("event:text.delta", "event:run.completed");
+        assertThat(requests.get()).isEqualTo(1);
+
+        // 上一轮已结束，现在才接收第二问；两个运行各保存一问一答。
+        assertThat(send(path + "/runs", nextBody).body()).contains("event:run.completed");
+        JsonNode runs = json.readTree(send(path, null).body()).path("runs");
+        assertThat(runs.size()).isEqualTo(2);
+        assertThat(runs.at("/0/messages").size()).isEqualTo(2);
+        assertThat(runs.at("/1/messages").size()).isEqualTo(2);
+        assertThat(runs.at("/0/messages/0/content").asString()).isEqualTo(firstQuestion);
+        assertThat(runs.at("/0/messages/1/content").asString()).isEqualTo(firstAnswer);
+        assertThat(runs.at("/1/messages/0/content").asString()).isEqualTo(followup);
+        assertThat(runs.at("/1/messages/1/content").asString()).isEqualTo(secondAnswer);
+        assertThat(requests.get()).isEqualTo(2);
     }
 
     @Test void recentSessionsUseFirstQuestionAndLatestActivity() throws Exception {
         // 先建两个有提问的会话和一个空会话，再继续较早的会话。
         String first = session(), second = session(), empty = session();
-        when(model.complete(any(), any())).thenReturn(new ModelClient.ModelReply("OK", List.of()));
+        when(model.stream(any(Prompt.class))).thenReturn(reply("OK"));
         send(first + "/runs", "{\"message\":\"第一条提问\"}");
         send(second + "/runs", "{\"message\":\"另一个会话\"}");
         send(first + "/runs", "{\"message\":\"继续追问\"}");

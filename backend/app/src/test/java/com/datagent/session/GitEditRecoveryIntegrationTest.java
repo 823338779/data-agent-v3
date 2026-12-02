@@ -1,7 +1,7 @@
 package com.datagent.session;
 
 import com.datagent.api.ModelingSessionService;
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
 import com.datagent.persistence.SessionStore;
 import com.datagent.tool.execution.ToolExecution;
 import com.datagent.tool.git.ModelingGitRepository;
@@ -31,7 +31,7 @@ class GitEditRecoveryIntegrationTest extends ModelingTestFixture {
     }
     @Test void networkFailureBeforePreparationLeavesNoWriteAndCanBeRetried() {
         doThrow(new IllegalStateException("远端暂时不可达")).doCallRealMethod().when(git).head(task);
-        Message unavailable = invoke(create("before-read",parent));
+        SessionMessage unavailable = invoke(create("before-read",parent));
         assertThat(unavailable.success()).isFalse();
         assertThat(sessions.snapshot(session).modeling().lastEdit()).isNull();
         assertThat(invoke(create("after-read",parent)).success()).isTrue();
@@ -65,30 +65,30 @@ class GitEditRecoveryIntegrationTest extends ModelingTestFixture {
         assertThat(sessions.snapshot(session).modeling().lastEdit().state()).isEqualTo("NOT_SENT");
     }
     @Test void retryOriginalUnconfirmedCallReconcilesItsCommit() {
-        Message.ToolCall call=create("uncertain",parent);
-        int seq=sessions.append(run,Message.assistant("",List.of(call)));
+        SessionMessage.ToolCall call=create("uncertain",parent);
+        int seq=sessions.append(run,SessionMessage.assistant("",List.of(call)));
         doAnswer(invocation -> {
             invocation.callRealMethod();
             doThrow(new IllegalStateException("offline")).doCallRealMethod().when(git).head(task);
             throw new IllegalStateException("ack lost");
         }).when(git).push(any(Binding.class),anyString(),anyString());
-        assertThat(tools.invoke(run,seq,call,List.of(),0,()->{}).content()).contains("PUSH_UNCONFIRMED");
-        assertThat(tools.invoke(run,seq,call,List.of(),0,()->{}).success()).isTrue();
+        assertThat(invokeEdit(run, seq, call).content()).contains("PUSH_UNCONFIRMED");
+        assertThat(invokeEdit(run, seq, call).success()).isTrue();
         assertThat(sessions.snapshot(session).modeling().lastConfirmedSha()).isEqualTo(git.head(task));
     }
     @Test void staleNoopAndParallelCallsPreserveRemoteHistory() throws Exception {
         // 两个编辑都从相同父提交出发，比较推送只允许其中一个成为远端头。
-        Message.ToolCall first = create("parallel-one",parent);
-        Message.ToolCall second = create("parallel-two",parent);
-        int seq = sessions.append(run,Message.assistant("",List.of(first,second)));
+        SessionMessage.ToolCall first = create("parallel-one",parent);
+        SessionMessage.ToolCall second = create("parallel-two",parent);
+        int seq = sessions.append(run,SessionMessage.assistant("",List.of(first,second)));
         // 生产运行器有序记录工具回执；从第二个作者推进引用以模拟并发。
         command(remote,"switch",task);
         command(remote,"-c","user.name=Test","-c","user.email=t@invalid","commit","--allow-empty","-m","concurrent");
         command(remote,"switch",MAIN);
         String manual = git.head(task);
-        assertThat(tools.invoke(run,seq,first,List.of(),0,()->{}).content()).contains("HEAD_CHANGED",manual);
-        assertThat(tools.invoke(run,seq,second,List.of(),0,()->{}).content()).contains("HEAD_CHANGED",manual);
-        Message.ToolCall noop = new Message.ToolCall("noop",TOOL,json.writeValueAsString(Map.of("expectedSha",parent,
+        assertThat(invokeEdit(run, seq, first).content()).contains("HEAD_CHANGED",manual);
+        assertThat(invokeEdit(run, seq, second).content()).contains("HEAD_CHANGED",manual);
+        SessionMessage.ToolCall noop = new SessionMessage.ToolCall("noop",TOOL,json.writeValueAsString(Map.of("expectedSha",parent,
                 "changes",List.of(Map.of("op","replace","path","models/orders.yml","oldText","version: 2","newText","version: 2")))));
         assertThat(invoke(noop).content()).contains("HEAD_CHANGED",manual);
         assertThat(git.head(task)).isEqualTo(manual);
@@ -105,9 +105,9 @@ class GitEditRecoveryIntegrationTest extends ModelingTestFixture {
         }).when(git).push(any(Binding.class), anyString(), anyString());
         String originalRun = run;
         var first = create("in-flight", parent);
-        int seq = sessions.append(run, Message.assistant("", List.of(first)));
+        int seq = sessions.append(run, SessionMessage.assistant("", List.of(first)));
         var writer = java.util.concurrent.CompletableFuture.runAsync(() ->
-                tools.invoke(originalRun, seq, first, List.of(), 0, () -> {}));
+                invokeEdit(originalRun, seq, first));
         try {
             assertThat(started.await(20, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             sessions.fail(run, OWNER);
@@ -117,7 +117,7 @@ class GitEditRecoveryIntegrationTest extends ModelingTestFixture {
         writer.handle((ignored, closedRun) -> null).join();
         String delivered = git.head(task);
         assertThat(delivered).isNotEqualTo(parent);
-        Message.ToolCall follow = new Message.ToolCall("follow", TOOL, json.writeValueAsString(Map.of(
+        SessionMessage.ToolCall follow = new SessionMessage.ToolCall("follow", TOOL, json.writeValueAsString(Map.of(
                 "expectedSha", delivered, "changes", List.of(Map.of("op","create","path","models/notes.yml","content","version: 2")))));
         assertThat(invoke(follow).success()).isTrue();
         assertThat(json.valueToTree(sessions.snapshot(session).modeling()).path("receipts").toString())

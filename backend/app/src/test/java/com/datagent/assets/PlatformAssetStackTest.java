@@ -1,18 +1,26 @@
 package com.datagent.assets;
 
+import static org.mockito.Mockito.mock;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
 import com.datagent.agent.AgentDefinition;
 import com.datagent.agent.AgentRunner;
-import com.datagent.model.Message;
-import com.datagent.model.ModelClient;
+import static com.datagent.support.ChatModelFixture.*;
+import com.datagent.persistence.SessionMessage;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.prompt.Prompt;
+import reactor.core.publisher.Flux;
 import com.datagent.persistence.SessionStore;
 import com.datagent.session.PostgresTest;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,11 +44,15 @@ class PlatformAssetStackTest extends PostgresTest {
     private static final String QUERY = "请解释销售额、可用维度和源文件";
     private static final String NET = "net_value", GROSS = "gross_value", REGION = "region", CHANNEL = "channel";
 
-    @MockitoBean ModelClient model;
+    @MockitoBean ChatModel model;
     @Autowired SessionStore sessions;
     @Autowired AgentDefinition agent;
     @Autowired AgentRunner runner;
     @Autowired ObjectMapper json;
+
+    @BeforeEach void configureModel() {
+        stubModelOptions(model);
+    }
 
     @Test void queriesTwoDeployedEnvironmentsThroughPlatformMcp() {
         bindings.bind(System.getenv(TOKEN_ENV), 0);
@@ -52,13 +64,14 @@ class PlatformAssetStackTest extends PostgresTest {
         UUID environment = UUID.fromString(System.getenv(environmentVariable));
         String[] resource = new String[1];
         doAnswer(invocation -> {
-            ModelClient.ModelRequest input = invocation.getArgument(0);
-            Message last = input.messages().getLast();
-            if (Message.USER.equals(last.role())) return call(SEARCH, Map.of(KEYWORD, METRIC));
-            assertThat(last.success()).as(last.content()).isTrue();
-            assertThat(last.content()).doesNotContain(environment.toString());
-            JsonNode receipt = json.readTree(last.content());
-            String previous = input.messages().get(input.messages().size() - 2).calls().getFirst().name();
+            Prompt input = invocation.getArgument(0);
+            Message last = input.getInstructions().getLast();
+            if (last instanceof org.springframework.ai.chat.messages.UserMessage) return call(SEARCH, Map.of(KEYWORD, METRIC));
+            var result = lastResult(input);
+            assertThat(result.isError()).as(resultText(result)).isFalse();
+            assertThat(resultText(result)).doesNotContain(environment.toString());
+            JsonNode receipt = json.readTree(resultText(result));
+            String previous = ((AssistantMessage) input.getInstructions().get(input.getInstructions().size() - 2)).getToolCalls().getFirst().name();
             return switch (previous) {
                 case SEARCH -> {
                     resource[0] = receipt.path(ITEMS).get(0).path(ID).asString();
@@ -76,18 +89,18 @@ class PlatformAssetStackTest extends PostgresTest {
                 default -> {
                     String raw = receipt.path("source").path(CONTENT).asString();
                     assertThat(raw).contains(measure, METRIC, "shared_check").doesNotContain(otherMeasure);
-                    yield new ModelClient.ModelReply(measure, List.of());
+                    yield reply(measure);
                 }
             };
-        }).when(model).complete(any(), any());
+        }).when(model).stream(any(Prompt.class));
         String session = sessions.createSession(agent.key(), environment);
-        runner.execute(sessions.openTurn(session, Message.user(QUERY)), event -> {});
+        runner.execute(sessions.openTurn(session, SessionMessage.user(QUERY)), mock(AgentRunner.Listener.class));
         SessionStore.RunView run = sessions.snapshot(session).runs().getLast();
         assertThat(run.status()).as(run.failure()).isEqualTo(SessionStore.SUCCEEDED);
         assertThat(run.messages().getLast().content()).isEqualTo(measure);
     }
 
-    private ModelClient.ModelReply call(String tool, Map<String, Object> arguments) {
-        return new ModelClient.ModelReply("", List.of(new Message.ToolCall(CALL_ID, tool, json.writeValueAsString(arguments))));
+    private Flux<ChatResponse> call(String tool, Map<String, Object> arguments) {
+        return toolReply("", toolCall(CALL_ID, tool, json.writeValueAsString(arguments)));
     }
 }

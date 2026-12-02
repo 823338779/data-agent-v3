@@ -2,7 +2,7 @@ package com.datagent.session;
 
 import com.datagent.DataAgentApplication;
 import com.datagent.persistence.SessionStore;
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
 import java.net.*;
 import java.net.http.*;
 import java.util.UUID;
@@ -61,8 +61,8 @@ class ClusterSessionIntegrationTest extends PostgresTest {
         jdbc.update("UPDATE agent_run SET lease_until=now()-interval '1 minute' WHERE id=?", old);
         store.recover();
         String next = store.beginRun(session, OWNER);
-        assertThatThrownBy(() -> store.append(old, Message.user(OWNER))).isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> store.commitGraphReply(old, Message.assistant(OWNER, java.util.List.of()),
+        assertThatThrownBy(() -> store.append(old, SessionMessage.user(OWNER))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> store.commitGraphReply(old, SessionMessage.assistant(OWNER, java.util.List.of()),
                 null, null, java.util.UUID.randomUUID().toString())).isInstanceOf(IllegalStateException.class);
         assertThat(store.snapshot(session).activeRunId()).isEqualTo(next);
         store.fail(next, OWNER);

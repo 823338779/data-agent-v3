@@ -7,16 +7,14 @@ import com.datagent.persistence.entity.ContextCheckpointEntity;
 import com.datagent.persistence.entity.MessageEntity;
 import com.datagent.persistence.entity.RunEntity;
 import com.datagent.persistence.entity.SessionEntity;
-import com.datagent.persistence.entity.SteerEntity;
 import com.datagent.persistence.convetors.SessionMapping;
 import com.datagent.persistence.mapper.RunMapper;
 
 import com.datagent.exception.SessionException;
 import com.datagent.persistence.SessionStore;
 
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
 import java.time.Instant;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -25,12 +23,11 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
-/** 管理一轮对话的事务、消息、补充收件及读取视图。 */
+/** 管理一轮对话的事务、消息及读取视图。 */
 @Service
 @RequiredArgsConstructor
 public class PostgresSessionStore implements SessionStore {
     private static final String LOCK_RUN = "FOR UPDATE";
-    private static final int MAX_STEER_BYTES = 2048, MAX_STEERS = 8, MAX_RUN_STEER_BYTES = 8192;
     // 第二版资产上下文只含仓库相对路径与文件原文；第一版摘要可能混有 Git 来源。
     private static final int CHECKPOINT_FORMAT = 2;
     /** 展示原工具调用的持久远端结果，包括已结束运行的迟到核对。 */
@@ -47,8 +44,6 @@ public class PostgresSessionStore implements SessionStore {
     private final MessagePersistence messages;
     /** 模型摘要检查点，不参与聊天显示查询。 */
     private final ContextCheckpointPersistence checkpoints;
-    /** 按 Run 持久化的补充收件。 */
-    private final SteerPersistence steers;
     /** 消息 JSON 编解码器。 */
     private final ObjectMapper json;
 
@@ -78,14 +73,14 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public String beginRun(String sessionId, String userText) {
-        GraphRun invocation = openTurn(sessionId, Message.user(userText));
+        GraphRun invocation = openTurn(sessionId, SessionMessage.user(userText));
         recordInput(invocation);
         return invocation.runId();
     }
 
     @Override
     @Transactional
-    public GraphRun openTurn(String sessionId, Message user) {
+    public GraphRun openTurn(String sessionId, SessionMessage user) {
         // 条件更新在数据库内占用会话行，竞争失败时不会写入轮次或消息。
         String id = UUID.randomUUID().toString();
         boolean acquired = sessions.lambdaUpdate().eq(SessionEntity::getAccountId, OWNER).eq(SessionEntity::getId, sessionId)
@@ -115,7 +110,7 @@ public class PostgresSessionStore implements SessionStore {
     public void recordInput(GraphRun invocation) {
         // 图已接收输入时生成界面回放。相同节点重复通知不能重复插入用户消息。
         requireRunningRun(invocation.runId());
-        Message saved = messageAt(invocation.runId(), 0);
+        SessionMessage saved = messageAt(invocation.runId(), 0);
         if (saved == null) appendLocked(invocation.runId(), invocation.user());
         else if (!saved.equals(invocation.user())) throw new IllegalStateException("运行输入不一致");
     }
@@ -136,12 +131,12 @@ public class PostgresSessionStore implements SessionStore {
 
     @Transactional
     @Override
-    public int append(String id, Message message) {
+    public int append(String id, SessionMessage message) {
         if (leases.enabled()) requireRunningRun(id);
         return appendLocked(id, message);
     }
 
-    private int appendLocked(String id, Message message) {
+    private int appendLocked(String id, SessionMessage message) {
         // 同一 Run 只有一个写入者，唯一约束保护消息顺序。
         MessageEntity row = new MessageEntity();
         row.setRunId(id);
@@ -151,74 +146,6 @@ public class PostgresSessionStore implements SessionStore {
         return row.getSeq();
     }
 
-    @Transactional
-    @Override
-    public SteerAcceptance acceptSteer(String sessionId, String runId, UUID clientMessageId, String text) {
-        if (clientMessageId == null || text == null || text.isBlank()) {
-            throw new SessionException(SessionException.Reason.INVALID_STEER, "请输入补充消息和有效的提交 ID");
-        }
-        // 锁内先校验归属并查旧收件；关闭或配额耗尽后仍可查询同一笔提交。
-        requireSession(sessionId);
-        RunEntity run = lockRun(runId);
-        if (run == null || !sessionId.equals(run.getSessionId())) {
-            throw new SessionException(SessionException.Reason.NOT_FOUND, "运行不存在");
-        }
-        List<SteerEntity> received = steers.lambdaQuery().eq(SteerEntity::getRunId, runId).list();
-        String key = clientMessageId.toString();
-        for (SteerEntity row : received) {
-            if (key.equals(row.getClientMessageId())) {
-                if (!text.equals(row.getMessage())) throw new SteerRejected(ID_REUSED, null);
-                return new SteerAcceptance(receipt(run, row), false);
-            }
-        }
-        String reason = closedReason(run);
-        if (reason != null) throw new SteerRejected(STEER_CLOSED, reason);
-        int bytes = utf8Bytes(text);
-        int used = received.stream().mapToInt(row -> utf8Bytes(row.getMessage())).sum();
-        if (bytes > MAX_STEER_BYTES || received.size() >= MAX_STEERS || used + bytes > MAX_RUN_STEER_BYTES) {
-            throw new SteerRejected(STEER_LIMIT, null);
-        }
-        SteerEntity row = new SteerEntity();
-        row.setRunId(runId);
-        row.setClientMessageId(key);
-        row.setMessage(text);
-        if (!steers.save(row)) throw new IllegalStateException("补充未保存");
-        return new SteerAcceptance(receipt(run, row), true);
-    }
-
-    @Transactional
-    @Override
-    public SteerDrain drainSteers(String runId, boolean lastBusinessRequest) {
-        // 取件与最后一次请求关门共用同一行锁和提交点。
-        RunEntity run = requireRunningRun(runId);
-        List<SteerEntity> pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
-                .isNull(SteerEntity::getMessageSeq).orderByAsc(SteerEntity::getId).list();
-        ArrayList<SessionStore.SteerReceipt> incorporated = new ArrayList<SteerReceipt>();
-        for (SteerEntity row : pending) {
-            row.setMessageSeq(append(runId, Message.user(row.getMessage())));
-            if (!steers.updateById(row)) throw new IllegalStateException("补充序号未保存");
-            incorporated.add(receipt(run, row));
-        }
-        boolean closed = lastBusinessRequest && run.getSteerCloseReason() == null;
-        if (closed && !runs.lambdaUpdate().eq(RunEntity::getId, runId)
-                .set(RunEntity::getSteerCloseReason, LIMIT).update()) {
-            throw new IllegalStateException("补充入口未关闭");
-        }
-        return new SteerDrain(List.copyOf(incorporated), closed);
-    }
-
-    @Transactional
-    @Override
-    public ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint) {
-        return commitTextReply(runId, reply, checkpoint, null);
-    }
-
-    @Transactional
-    @Override
-    public ReplyCommit commitTextReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId) {
-        return commitGraphReply(runId, reply, checkpoint, assetBuildId, null);
-    }
-
     @Override
     @Transactional(readOnly = true)
     public GraphRun graphRun(String runId) {
@@ -226,7 +153,7 @@ public class PostgresSessionStore implements SessionStore {
         return graphRun(runs.getById(runId), messageAt(runId, 0));
     }
 
-    private GraphRun graphRun(RunEntity run, Message user) {
+    private GraphRun graphRun(RunEntity run, SessionMessage user) {
         SessionEntity session = requireSession(run.getSessionId());
         return new GraphRun(run.getId(), session.getId(), session.getAccountId(), session.getLoginName(), session.getAgentKey(),
                 session.getMode(), session.getEnvironmentId(), modelingSessions.binding(session.getId()),
@@ -235,35 +162,17 @@ public class PostgresSessionStore implements SessionStore {
 
     @Override
     @Transactional
-    public ReplyCommit prepareGraphReply(String runId, Message reply) {
-        // 原子决定续答或关闭收件。最终回复将在图检查点写完后发布。
-        RunEntity run = requireRunningRun(runId);
-        if (steers.lambdaQuery().eq(SteerEntity::getRunId, runId).isNull(SteerEntity::getMessageSeq).exists()) {
-            return new ReplyCommit(appendLocked(runId, reply), false);
-        }
-        if (run.getSteerCloseReason() == null) {
-            runs.lambdaUpdate().eq(RunEntity::getId, runId).set(RunEntity::getSteerCloseReason, TERMINAL).update();
-        }
-        return new ReplyCommit(-1, true);
-    }
-
-    @Override
-    @Transactional
-    public ReplyCommit commitGraphReply(String runId, Message reply, Checkpoint checkpoint, UUID assetBuildId, String checkpointId) {
-        // 回答、是否续接与最终完成在同一事务内决定，禁止已收件无人消费。
+    public int commitGraphReply(String runId, SessionMessage reply, Checkpoint checkpoint, UUID assetBuildId, String checkpointId) {
+        // 锁定仍归当前实例的运行，将最终消息和成功状态一同提交。
         requireRunningRun(runId);
-        int seq = append(runId, reply);
-        boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
-                .isNull(SteerEntity::getMessageSeq).exists();
-        if (!pending) {
-            // 检查点已独立落库，只有仍占用会话的运行能发布引用。
-            if (checkpointId != null && !sessions.lambdaUpdate().eq(SessionEntity::getActiveRunId, runId)
-                    .set(SessionEntity::getGraphCheckpointId, checkpointId).update()) {
-                throw new IllegalStateException("运行已失去会话归属");
-            }
-            complete(runId, checkpoint, assetBuildId);
+        int seq = appendLocked(runId, reply);
+        // 图数据已经写入，只有持有会话的本轮可以发布新的检查点引用。
+        if (checkpointId != null && !sessions.lambdaUpdate().eq(SessionEntity::getActiveRunId, runId)
+                .set(SessionEntity::getGraphCheckpointId, checkpointId).update()) {
+            throw new IllegalStateException("运行已失去会话归属");
         }
-        return new ReplyCommit(seq, !pending);
+        complete(runId, checkpoint, assetBuildId);
+        return seq;
     }
 
     private RunEntity lockRun(String runId) {
@@ -283,7 +192,7 @@ public class PostgresSessionStore implements SessionStore {
         return requireSession(run.getSessionId()).getAgentKey();
     }
 
-    /** 与补充收件共用行锁，必须在工具执行事务中调用。 */
+    /** 锁定工具所属运行，必须在工具执行事务中调用。 */
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     @Override
     public ToolRunGuard lockToolRun(String runId) {
@@ -291,39 +200,24 @@ public class PostgresSessionStore implements SessionStore {
         if (run == null) throw new IllegalStateException("运行不存在");
         // 工具上下文从已锁运行的持久化会话推导环境。
         SessionEntity session = requireSession(run.getSessionId());
-        boolean pending = steers.lambdaQuery().eq(SteerEntity::getRunId, runId)
-                .isNull(SteerEntity::getMessageSeq).exists();
-        return new ToolRunGuard(run.getSessionId(), session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()) && leases.active(runId), pending);
+        return new ToolRunGuard(run.getSessionId(), session.getAgentKey(), session.getEnvironmentId(), RUNNING.equals(run.getStatus()) && leases.active(runId));
     }
 
     /** 从助手的真实调用序号定位回执；不得将另一次模型请求的同名 ID 当成重放。 */
     @Override
-    public Message recordedToolResult(String runId, int assistantSeq, Message.ToolCall call) {
-        Message assistant = messageAt(runId, assistantSeq);
-        if (assistant == null || !Message.ASSISTANT.equals(assistant.role())) {
+    public SessionMessage recordedToolResult(String runId, int assistantSeq, SessionMessage.ToolCall call) {
+        SessionMessage assistant = messageAt(runId, assistantSeq);
+        if (assistant == null || !SessionMessage.ASSISTANT.equals(assistant.role())) {
             throw new IllegalStateException("找不到工具调用的助手消息");
         }
         int index = assistant.calls().indexOf(call);
         if (index < 0) throw new IllegalStateException("工具调用与落库原文不符");
-        Message result = messageAt(runId, assistantSeq + index + 1);
+        SessionMessage result = messageAt(runId, assistantSeq + index + 1);
         if (result == null) return null;
-        if (!Message.TOOL.equals(result.role()) || !call.id().equals(result.toolCallId())) {
+        if (!SessionMessage.TOOL.equals(result.role()) || !call.id().equals(result.toolCallId())) {
             throw new IllegalStateException("工具结果与调用顺序不符");
         }
         return result;
-    }
-
-    private static String closedReason(RunEntity run) {
-        return RUNNING.equals(run.getStatus()) ? run.getSteerCloseReason() : TERMINAL;
-    }
-
-    private static SteerReceipt receipt(RunEntity run, SteerEntity row) {
-        return new SteerReceipt(run.getId(), UUID.fromString(row.getClientMessageId()), row.getMessage(),
-                run.getStatus(), row.getMessageSeq());
-    }
-
-    private static int utf8Bytes(String text) {
-        return text.getBytes(StandardCharsets.UTF_8).length;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -345,7 +239,7 @@ public class PostgresSessionStore implements SessionStore {
                 .gt(RunEntity::getTurnNo, checkpoint == null ? 0 : checkpoint.throughTurn())
                 .lt(RunEntity::getTurnNo, current.getTurnNo()).eq(RunEntity::getStatus, SUCCEEDED)
                 .orderByAsc(RunEntity::getTurnNo).list();
-        Map<String, List<Message>> grouped = readMessages(previous);
+        Map<String, List<SessionMessage>> grouped = readMessages(previous);
         // 旧工具的回执和衍生回答包含分支、提交号；只向模型回放原用户问题。页面快照继续显示原文。
         Map<Integer, UUID> assetBuilds = new HashMap<>();
         for (RunEntity run : previous) {
@@ -354,34 +248,31 @@ public class PostgresSessionStore implements SessionStore {
                 assetBuilds.put(run.getTurnNo(), run.getAssetBuildId());
             } else {
                 grouped.computeIfPresent(run.getId(), (key, rows) -> rows.stream()
-                        .filter(message -> Message.USER.equals(message.role())).toList());
+                        .filter(message -> SessionMessage.USER.equals(message.role())).toList());
             }
         }
-        List<SessionStore.RunView> history = previous.stream().map(run -> view(run, grouped, List.of())).toList();
+        List<SessionStore.RunView> history = previous.stream().map(run -> mapping.toView(run, grouped.getOrDefault(run.getId(), List.of()))).toList();
         return new ContextInput(current.getTurnNo(), messageAt(id, 0), checkpoint, history,
                 requireSession(current.getSessionId()).getEnvironmentId(), assetBuilds);
     }
 
-    private Message messageAt(String runId, int seq) {
+    private SessionMessage messageAt(String runId, int seq) {
         MessageEntity row = messages.lambdaQuery().eq(MessageEntity::getRunId, runId)
                 .eq(MessageEntity::getSeq, seq).one();
-        return row == null ? null : json.readValue(row.getPayload(), Message.class);
+        return row == null ? null : json.readValue(row.getPayload(), SessionMessage.class);
     }
 
     @Transactional
     @Override
-    public void finish(String id, Message answer) {
+    public void finish(String id, SessionMessage answer) {
         finishWithContext(id, answer, null);
     }
 
     @Transactional
     @Override
-    public void finishWithContext(String id, Message answer, Checkpoint checkpoint) {
+    public void finishWithContext(String id, SessionMessage answer, Checkpoint checkpoint) {
         RunEntity run = lockRun(id);
         if (run == null || !RUNNING.equals(run.getStatus())) return;
-        if (steers.lambdaQuery().eq(SteerEntity::getRunId, id).isNull(SteerEntity::getMessageSeq).exists()) {
-            throw new IllegalStateException("不能结束尚有补充待处理的运行");
-        }
         append(id, answer);
         complete(id, checkpoint, null);
     }
@@ -420,10 +311,10 @@ public class PostgresSessionStore implements SessionStore {
     @Transactional
     @Override
     public void fail(String id, String reason, String partial) {
-        // 先锁定目标 Run，使失败与收件共用提交边界。
+        // 先锁定目标 Run，使失败状态、部分回答和释放会话一起提交。
         if (lockRun(id) != null && close(id, FAILED, reason, null)) {
             if (!partial.isEmpty()) {
-                appendLocked(id, Message.assistant(partial, List.of()));
+                appendLocked(id, SessionMessage.assistant(partial, List.of()));
             }
             release(id);
         }
@@ -460,11 +351,8 @@ public class PostgresSessionStore implements SessionStore {
     public Snapshot snapshot(String sessionId) {
         SessionEntity session = requireSession(sessionId);
         List<RunEntity> history = runs.lambdaQuery().eq(RunEntity::getSessionId, sessionId).orderByAsc(RunEntity::getTurnNo).list();
-        Map<String, List<Message>> grouped = readMessages(history);
-        Map<String, List<SteerEntity>> receipts = history.isEmpty() ? Map.of() : steers.lambdaQuery()
-                .in(SteerEntity::getRunId, history.stream().map(RunEntity::getId).toList())
-                .orderByAsc(SteerEntity::getId).list().stream().collect(Collectors.groupingBy(SteerEntity::getRunId));
-        List<SessionStore.RunView> views = history.stream().map(run -> view(run, grouped, receipts.getOrDefault(run.getId(), List.of()))).toList();
+        Map<String, List<SessionMessage>> grouped = readMessages(history);
+        List<RunView> views = history.stream().map(run -> mapping.toView(run, grouped.getOrDefault(run.getId(), List.of()))).toList();
         Binding binding = modelingSessions.binding(sessionId);
         // 写入核对记录与封存的聊天消息独立保存，后续编辑不能遮蔽较早的回执。
         List<LastEdit> editHistory = binding == null ? List.of() : edits.history(sessionId).stream()
@@ -477,20 +365,14 @@ public class PostgresSessionStore implements SessionStore {
                 binding == null ? QA : MODELING, modeling);
     }
 
-    private RunView view(RunEntity run, Map<String, List<Message>> grouped, List<SteerEntity> rows) {
-        String reason = closedReason(run);
-        return mapping.toView(run, grouped.getOrDefault(run.getId(), List.of()),
-                reason == null, reason, rows.stream().map(row -> receipt(run, row)).toList());
-    }
-
-    private Map<String, List<Message>> readMessages(List<RunEntity> history) {
+    private Map<String, List<SessionMessage>> readMessages(List<RunEntity> history) {
         if (history.isEmpty()) {
             return Map.of();
         }
         // 一次查询多个运行，组内保留消息位置。
         return messages.lambdaQuery().in(MessageEntity::getRunId, history.stream().map(RunEntity::getId).toList())
                 .orderByAsc(MessageEntity::getSeq).list().stream().collect(Collectors.groupingBy(MessageEntity::getRunId,
-                        Collectors.mapping(row -> json.readValue(row.getPayload(), Message.class), Collectors.toList())));
+                        Collectors.mapping(row -> json.readValue(row.getPayload(), SessionMessage.class), Collectors.toList())));
     }
 
     private SessionEntity requireSession(String id) {

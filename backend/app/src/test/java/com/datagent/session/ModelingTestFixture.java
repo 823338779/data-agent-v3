@@ -1,9 +1,10 @@
 package com.datagent.session;
 
 import com.datagent.api.ModelingSessionService;
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
 import com.datagent.persistence.SessionStore;
 import com.datagent.tool.execution.ToolExecution;
+import com.datagent.tool.git.EditModelFilesTool;
 import com.datagent.tool.git.ModelingGitRepository;
 import com.datagent.persistence.SessionStore.Binding;
 import java.nio.file.*;
@@ -24,7 +25,9 @@ public abstract class ModelingTestFixture extends PostgresTest {
     @TempDir protected static Path root;
     @Autowired protected ModelingSessionService modeling;
     @Autowired protected SessionStore sessions;
-    @Autowired protected ToolExecution tools;
+    @Autowired private ToolExecution tools;
+    /** 为建模回放提供与运行时一致的编辑回调。 */
+    @Autowired private EditModelFilesTool editor;
     @Autowired protected ObjectMapper json;
     @MockitoSpyBean protected ModelingGitRepository git;
     protected String session, run, parent, task;
@@ -57,13 +60,18 @@ public abstract class ModelingTestFixture extends PostgresTest {
         assertThat(p.waitFor()).as(log).isZero();
     }
 
-    protected Message.ToolCall create(String id,String sha) {
-        return new Message.ToolCall(id,TOOL,json.writeValueAsString(Map.of("expectedSha",sha,
+    protected SessionMessage.ToolCall create(String id,String sha) {
+        return new SessionMessage.ToolCall(id,TOOL,json.writeValueAsString(Map.of("expectedSha",sha,
                 "changes",List.of(Map.of("path",FILE,"op","create","content","metrics: [{name: rate, type: ratio, numerator: paid, denominator: ordered}]\n")))));
     }
-    protected Message invoke(Message.ToolCall call) {
-        int seq=sessions.append(run,Message.assistant("",List.of(call)));
-        return tools.invoke(run,seq,call,List.of(),0,()->{});
+    protected SessionMessage invoke(SessionMessage.ToolCall call) {
+        int seq=sessions.append(run,SessionMessage.assistant("",List.of(call)));
+        return invokeEdit(run, seq, call);
+    }
+
+    protected SessionMessage invokeEdit(String runId, int seq, SessionMessage.ToolCall call) {
+        // 使用原运行、消息序号和调用参数核对编辑回执。
+        return tools.invoke(editor.callback(), runId, seq, call, List.of(), 0, () -> {});
     }
 
 }

@@ -3,10 +3,9 @@ package com.datagent.persistence.convetors;
 import com.datagent.persistence.entity.ContextCheckpointEntity;
 import com.datagent.persistence.entity.RunEntity;
 
-import com.datagent.model.Message;
+import com.datagent.persistence.SessionMessage;
 import com.datagent.persistence.SessionStore.Checkpoint;
 import com.datagent.persistence.SessionStore.RunView;
-import com.datagent.persistence.SessionStore.SteerReceipt;
 import java.util.List;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
@@ -27,8 +26,6 @@ public interface SessionMapping {
 
     Checkpoint toCheckpoint(ContextCheckpointEntity entity);
 
-    // 运行元数据取自实体，补充入口状态取自当前业务判断。
-    @Mapping(target = "steerCloseReason", source = "steerCloseReason")
-    RunView toView(RunEntity run, List<Message> messages, boolean canSteer, String steerCloseReason,
-                   List<SteerReceipt> steers);
+    // 快照和模型历史按相同的消息序号重建。
+    RunView toView(RunEntity run, List<SessionMessage> messages);
 }

@@ -4,19 +4,21 @@ import com.datagent.persistence.mapper.ModelingSessionMapper;
 import com.datagent.tool.git.ModelingGitRepository;
 import com.datagent.tool.git.GitEditExecution;
 import com.datagent.tool.git.EditModelFilesTool;
-import com.datagent.model.Message;
-import com.datagent.model.Message.ToolCall;
+import com.datagent.persistence.SessionMessage;
+import org.springframework.ai.chat.messages.Message;
+import com.datagent.persistence.SessionMessage.ToolCall;
 import com.datagent.persistence.MemoryRepository;
 import com.datagent.persistence.MemoryRepository.Snapshot;
 import com.datagent.persistence.SessionStore;
 
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import com.datagent.tool.MemoryTool;
-import com.datagent.tool.AgentTool;
-import com.datagent.tool.ToolRegistry;
+import com.datagent.tool.ToolInvocation;
+import java.util.function.Function;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import com.datagent.tool.asset.PlatformAssetClient;
 import com.datagent.tool.asset.PlatformAssetTool;
 import com.datagent.tool.git.GitRepositoryFiles;
@@ -32,11 +34,9 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 @RequiredArgsConstructor
 public class ToolExecution {
-    private static final String CODE = "code", MESSAGE = "message", DEFERRED = "DEFERRED";
     /** 定位运行及调用回执，操作对应 Agent 的记忆，序列化运行时失败回执。 */
     private final SessionStore sessions;
     private final MemoryRepository memory;
-    private final ToolRegistry tools;
     private final ObjectMapper json;
     /** 外部读取前后使用短事务，记忆更新及其回执仍在同一事务内保存。 */
     private final TransactionTemplate transactions;
@@ -48,17 +48,22 @@ public class ToolExecution {
     /** 按指标平台的生效指针核对资产证据。 */
     private final PlatformAssetClient platform;
 
+    /** 只取成功回执的展示摘要，供最终答复为空时使用。 */
+    public String resultSummary(SessionMessage result) {
+        if (!Boolean.TRUE.equals(result.success())) return "";
+        var summary = json.readTree(result.content()).path(ToolInvocation.SUMMARY);
+        return summary.isString() ? summary.asString() : "";
+    }
+
     public UUID verifiedAssetBuild(UUID environmentId) {
         return platform.activeBuild(environmentId);
     }
 
-    public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision, Runnable onStart) {
-        return invoke(runId, assistantSeq, call, messages, memoryRevision, onStart, new BuildVersion());
-    }
-
-    public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
-                          Runnable onStart, BuildVersion version) {
-        return invoke(runId, assistantSeq, call, messages, memoryRevision, onStart, version, null);
+    /** 以明确给出的框架回调执行单次工具调用。 */
+    public SessionMessage invoke(ToolCallback callback, String runId, int assistantSeq, ToolCall call, List<Message> messages,
+                          long memoryRevision, Runnable onStart) {
+        return invoke(callback.getToolDefinition(), runId, assistantSeq, call, messages, memoryRevision, onStart,
+                new BuildVersion(), null, invocation -> callback.call(call.arguments(), invocation.context()));
     }
 
     /** 框架从已认证会话状态传入的工具归属。 */
@@ -71,76 +76,68 @@ public class ToolExecution {
         }
     }
 
-    public Message invoke(String runId, int assistantSeq, ToolCall call, List<Message> messages, long memoryRevision,
-                          Runnable onStart, BuildVersion version, Scope requested) {
-        AgentTool tool = tools.find(call.name());
-        if (tool instanceof EditModelFilesTool || tool instanceof PlatformAssetTool || tool instanceof ListDirectoryTool || tool instanceof ReadFileTool) {
+    public SessionMessage invoke(ToolDefinition definition, String runId, int assistantSeq, ToolCall call, List<Message> messages,
+                          long memoryRevision, Runnable onStart, BuildVersion version, Scope requested,
+                          Function<ToolInvocation, String> nativeCall) {
+        if (!definition.name().equals(call.name())) throw new IllegalArgumentException("工具定义与调用名不一致");
+        boolean editing = EditModelFilesTool.NAME.equals(call.name());
+        boolean asset = PlatformAssetTool.isPlatform(call.name());
+        if (editing || asset || ListDirectoryTool.NAME.equals(call.name()) || ReadFileTool.NAME.equals(call.name())) {
             // 外部读取可安全重复；在取数前和提交回执前各自核对运行和已提交回执。
             ReadGuard guard = transactions.execute(tx -> check(runId, assistantSeq, call));
             Scope binding = Scope.verified(guard, requested);
-            boolean editing = tool instanceof EditModelFilesTool;
             if (guard.result() != null && !(editing && gitEdits.provisional(guard.result()))) return guard.result();
-            AgentTool.Context scope = tool instanceof PlatformAssetTool
+            Object scope = asset
                     ? new PlatformAssetTool.Scope(binding.sessionId(), binding.environmentId(), version)
                     : new GitRepositoryFiles.Scope(binding.environmentId(), version);
-            if (tool instanceof EditModelFilesTool) {
+            if (editing) {
                 scope = new EditModelFilesTool.Scope(modelingSessions.binding(binding.sessionId()),runId,assistantSeq,gitEdits);
-            } else if (binding.environmentId() == null && !(tool instanceof PlatformAssetTool)) {
+            } else if (binding.environmentId() == null && !asset) {
                 scope = new GitRepositoryFiles.ModelingScope(modelingSessions.binding(binding.sessionId()), modelingGit);
             }
-            Message result = tools.prepare(call, scope, messages, onStart).get();
+            ToolInvocation invocation = new ToolInvocation(call, scope, messages, json, onStart);
+            SessionMessage result = invocation.execute(definition, nativeCall);
             return transactions.execute(tx -> {
-                Message existing = check(runId, assistantSeq, call).result();
+                SessionMessage existing = check(runId, assistantSeq, call).result();
                 if (existing != null) return editing && gitEdits.provisional(existing) ? result : existing;
                 sessions.append(runId, result);
                 return result;
             });
         }
-        return transactions.execute(tx -> invokeLocal(runId, assistantSeq, call, messages, memoryRevision, onStart, requested));
+        return transactions.execute(tx -> invokeLocal(definition, runId, assistantSeq, call, messages, memoryRevision, onStart, requested, nativeCall));
     }
 
-    private record ReadGuard(SessionStore.ToolRunGuard run, Message result) {}
+    private record ReadGuard(SessionStore.ToolRunGuard run, SessionMessage result) {}
 
     private ReadGuard check(String runId, int assistantSeq, ToolCall call) {
         SessionStore.ToolRunGuard guard = sessions.lockToolRun(runId);
-        Message existing = sessions.recordedToolResult(runId, assistantSeq, call);
+        SessionMessage existing = sessions.recordedToolResult(runId, assistantSeq, call);
         if (existing == null && !guard.active()) throw new IllegalStateException("运行已结束");
         return new ReadGuard(guard, existing);
     }
 
-    private Message invokeLocal(String runId, int assistantSeq, ToolCall call, List<Message> messages,
-                                long memoryRevision, Runnable onStart, Scope requested) {
+    private SessionMessage invokeLocal(ToolDefinition definition, String runId, int assistantSeq, ToolCall call, List<Message> messages,
+                                long memoryRevision, Runnable onStart, Scope requested, Function<ToolInvocation, String> nativeCall) {
         ReadGuard checked = check(runId, assistantSeq, call);
         Scope binding = Scope.verified(checked, requested);
         if (checked.result() != null) return checked.result();
-        SessionStore.ToolRunGuard guard = checked.run();
 
         // 工具只接收已绑定归属的入口；执行和追加回执在同一事务内完成。
-        Message result;
-        AgentTool.Call invocation = new AgentTool.Call(call, bindMemory(binding.agentKey(), guard.pending(), memoryRevision), messages, json);
-        try {
-            result = tools.prepare(invocation, onStart).get();
-        } catch (MemoryWriteDeferred deferred) {
-            result = invocation.failed(Map.of(CODE, DEFERRED, MESSAGE, "有新补充，取件后再处理记忆。"));
-        }
+        ToolInvocation invocation = new ToolInvocation(call, bindMemory(binding.agentKey(), memoryRevision), messages, json, onStart);
+        SessionMessage result = invocation.execute(definition, nativeCall);
         sessions.append(runId, result);
         return result;
     }
 
-    private MemoryTool.Store bindMemory(String owner, boolean pending, long memoryRevision) {
+    private MemoryTool.Store bindMemory(String owner, long memoryRevision) {
         return new MemoryTool.Store() {
             @Override public long requestRevision() { return memoryRevision; }
             @Override public Snapshot read() { return memory.read(owner); }
-            @Override public Snapshot readForUpdate() {
-                if (pending) throw new MemoryWriteDeferred();
-                return memory.locked(owner);
-            }
+            @Override public Snapshot readForUpdate() { return memory.locked(owner); }
             @Override public boolean update(long revision, String content) {
                 return memory.update(owner, revision, content);
             }
         };
     }
 
-    /** 等待补充消息并入上下文后，再由模型决定是否写入。 */
-    private static final class MemoryWriteDeferred extends RuntimeException {}
 }

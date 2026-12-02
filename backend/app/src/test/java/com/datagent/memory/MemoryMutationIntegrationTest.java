@@ -5,11 +5,12 @@ import com.datagent.tool.MemoryTool;
 import com.datagent.tool.execution.ToolExecution;
 import static org.assertj.core.api.Assertions.*;
 import java.util.*;
-import com.datagent.model.Message;
-import com.datagent.model.Message.ToolCall;
+import com.datagent.persistence.SessionMessage;
+import com.datagent.persistence.SessionMessage.ToolCall;
 import com.datagent.persistence.SessionStore;
 import com.datagent.session.*;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,6 +24,8 @@ class MemoryMutationIntegrationTest extends PostgresTest {
     SessionStore sessions;
     @Autowired MemoryRepository repository;
     @Autowired ToolExecution toolExecution;
+    /** 由框架从实际记忆工具方法生成回调。 */
+    @Autowired MemoryTool memory;
     @Autowired JdbcTemplate jdbc;
     @Autowired tools.jackson.databind.ObjectMapper json;
 
@@ -31,7 +34,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
         String session = sessions.createSession(key, ENVIRONMENT_ID);
         String run = sessions.beginRun(session, TEXT);
         ToolCall call = new ToolCall("memory-test-rollback", MemoryTool.NAME, ADD_ARGUMENTS);
-        int seq = sessions.append(run, Message.assistant("", List.of(call)));
+        int seq = sessions.append(run, SessionMessage.assistant("", List.of(call)));
         // 先让写入成功，再在同事务的回执插入处制造数据库异常。
         jdbc.execute("ALTER TABLE agent_message ADD CONSTRAINT memory_test_block_receipt "
                 + "CHECK (payload ->> 'toolCallId' IS DISTINCT FROM 'memory-test-rollback') NOT VALID");
@@ -43,15 +46,15 @@ class MemoryMutationIntegrationTest extends PostgresTest {
             jdbc.execute("ALTER TABLE agent_message DROP CONSTRAINT memory_test_block_receipt");
         }
         try {
-            Message saved = invoke(run, seq, call);
+            SessionMessage saved = invoke(run, seq, call);
             assertThat(saved.success()).isTrue();
-            Message replay = invoke(run, seq, call);
+            SessionMessage replay = invoke(run, seq, call);
             assertThat(replay).isEqualTo(saved);
             assertThat(sessions.snapshot(session).runs().getFirst().messages()).hasSize(3);
             ToolCall fake = new ToolCall(call.id(), call.name(), argumentsForAdd("另一个条目"));
             assertThatThrownBy(() -> invoke(run, seq, fake)).hasMessageContaining("落库原文");
-            int later = sessions.append(run, Message.assistant("", List.of(call)));
-            Message repeated = invoke(run, later, call);
+            int later = sessions.append(run, SessionMessage.assistant("", List.of(call)));
+            SessionMessage repeated = invoke(run, later, call);
             assertThat(repeated.content()).contains("unchanged");
             assertThat(repository.read(key)).isEqualTo(new MemoryRepository.Snapshot(ENTRY, 1));
         } finally {
@@ -60,25 +63,18 @@ class MemoryMutationIntegrationTest extends PostgresTest {
         }
     }
 
-    @Test void newSteerDefersAndNextCallUsesLatestCommittedBody() {
+    @Test void addUsesLatestCommittedBody() {
         String key = UUID.randomUUID().toString();
         String session = sessions.createSession(key, ENVIRONMENT_ID);
         String run = sessions.beginRun(session, TEXT);
         ToolCall call = new ToolCall("x", MemoryTool.NAME, ADD_ARGUMENTS);
-        sessions.acceptSteer(session, run, UUID.randomUUID(), "不用记住");
-        int seq = sessions.append(run, Message.assistant("", List.of(call)));
-        Message deferred = invoke(run, seq, call);
-        assertThat(deferred.content()).contains("DEFERRED");
-        sessions.drainSteers(run, false);
-
+        int seq = sessions.append(run, SessionMessage.assistant("", List.of(call)));
         try {
-            String other = sessions.beginRun(sessions.createSession(key, ENVIRONMENT_ID), TEXT);
-            int anotherSeq = sessions.append(other, Message.assistant("", List.of(call)));
+            // 其他请求在模型生成工具参数后更新记忆，本次新增应合并最新正文。
             assertThat(repository.update(key, 0, "日报默认用元")).isTrue();
-            Message result = invoke(other, anotherSeq, call);
+            SessionMessage result = invoke(run, seq, call);
             assertThat(result.success()).isTrue();
             assertThat(repository.read(key)).isEqualTo(new MemoryRepository.Snapshot("日报默认用元\n" + ENTRY, 2));
-            sessions.fail(other, "结束测试");
         } finally {
             sessions.fail(run, "结束测试");
             jdbc.update("DELETE FROM agent_memory WHERE agent_key = ?", key);
@@ -95,7 +91,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
             assertThat(invokeNew(run, ADD_ARGUMENTS).success()).isTrue();
             assertThat(invokeNew(run, argumentsForAdd(daily)).success()).isTrue();
             assertThat(invokeNew(run, argumentsForAdd(next)).content()).contains("CONFLICT");
-            Message mismatch = invokeEdit(run, 2, ENTRY + "。", next);
+            SessionMessage mismatch = invokeEdit(run, 2, ENTRY + "。", next);
             assertThat(mismatch.success()).isFalse();
             assertThat(mismatch.content()).contains("NO_MATCH");
             assertThat(json.readTree(mismatch.content()).path(MemoryTool.CONTENT).asString()).isEqualTo(ENTRY + "\n" + daily);
@@ -127,18 +123,18 @@ class MemoryMutationIntegrationTest extends PostgresTest {
             // 新工具拒绝位置参数；相似标点、空格数量、字符宽度和跨行片段均不能代替原文。
             assertThat(invokeNew(run, "{\"action\":\"edit\",\"start\":0,\"end\":1,\"new_string\":\"\"}", 2).success()).isFalse();
             for (String missing : List.of("", "周报:每周", "每周 ２", "每周  2", "２ 份", "。\n📅")) {
-                Message failure = invokeEdit(run, 2, missing, "替换");
+                SessionMessage failure = invokeEdit(run, 2, missing, "替换");
                 assertThat(failure.success()).isFalse();
                 assertThat(failure.content()).contains("NO_MATCH");
                 assertThat(json.readTree(failure.content()).path("content").asString()).isEqualTo(daily + "\n" + weekly);
             }
             // 跨条目重复和同一行重叠匹配都不应任选一处修改。
             for (String repeated : List.of("每周", "11")) {
-                Message failure = invokeEdit(run, 2, repeated, "替换");
+                SessionMessage failure = invokeEdit(run, 2, repeated, "替换");
                 assertThat(failure.success()).isFalse();
                 assertThat(failure.content()).contains("MULTIPLE_MATCHES");
             }
-            Message stale = invokeEdit(run, 1, "周报：", "改");
+            SessionMessage stale = invokeEdit(run, 1, "周报：", "改");
             assertThat(stale.success()).isFalse();
             assertThat(json.readTree(stale.content()).path("code").asString()).isEqualTo("CONFLICT");
             assertThat(json.readTree(stale.content()).has("revision")).isFalse();
@@ -146,7 +142,7 @@ class MemoryMutationIntegrationTest extends PostgresTest {
             assertThat(repository.read(key)).isEqualTo(new MemoryRepository.Snapshot(daily + "\n" + weekly, 2));
 
             // 复制完整标点和空格后唯一命中，替换内容及带正则符号的旧片段都按字面处理。
-            Message edited = invokeEdit(run, 2, "周报：每周  ２　份", "周报：每周 $1\\份");
+            SessionMessage edited = invokeEdit(run, 2, "周报：每周  ２　份", "周报：每周 $1\\份");
             String updated = "📅周报：每周 $1\\份。";
             assertThat(edited.success()).isTrue();
             assertThat(json.readTree(edited.content()).path("entry").asString()).isEqualTo(updated);
@@ -161,25 +157,25 @@ class MemoryMutationIntegrationTest extends PostgresTest {
         }
     }
 
-    private Message invokeNew(String run, String arguments) {
+    private SessionMessage invokeNew(String run, String arguments) {
         return invokeNew(run, arguments, 0);
     }
 
-    private Message invokeNew(String run, String arguments, long requestRevision) {
+    private SessionMessage invokeNew(String run, String arguments, long requestRevision) {
         ToolCall call = new ToolCall(UUID.randomUUID().toString(), MemoryTool.NAME, arguments);
-        int seq = sessions.append(run, Message.assistant("", List.of(call)));
-        return toolExecution.invoke(run, seq, call, List.of(), requestRevision, () -> {});
+        int seq = sessions.append(run, SessionMessage.assistant("", List.of(call)));
+        return toolExecution.invoke(ToolCallbacks.from(memory)[0], run, seq, call, List.of(), requestRevision, () -> {});
     }
 
-    private Message invoke(String run, int seq, ToolCall call) {
-        return toolExecution.invoke(run, seq, call, List.of(), 0, () -> {});
+    private SessionMessage invoke(String run, int seq, ToolCall call) {
+        return toolExecution.invoke(ToolCallbacks.from(memory)[0], run, seq, call, List.of(), 0, () -> {});
     }
 
     private String argumentsForAdd(String entry) {
         return json.writeValueAsString(Map.of(MemoryTool.ACTION, MemoryTool.ADD, MemoryTool.CONTENT, entry));
     }
 
-    private Message invokeEdit(String run, long requestRevision, String oldText, String next) {
+    private SessionMessage invokeEdit(String run, long requestRevision, String oldText, String next) {
         String arguments = json.writeValueAsString(Map.of(MemoryTool.ACTION, MemoryTool.EDIT,
                 MemoryTool.OLD, oldText, MemoryTool.NEW, next));
         return invokeNew(run, arguments, requestRevision);
