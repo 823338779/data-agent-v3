@@ -163,6 +163,9 @@ class ChatTest(unittest.TestCase):
                           headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
             with urlopen(req, timeout=20) as response:
                 self.assertEqual("text/event-stream", response.headers.get_content_type())
+                self.assertEqual("utf-8", response.headers.get_content_charset())
+                self.assertEqual("no-store", response.headers["Cache-Control"])
+                self.assertEqual("no", response.headers["X-Accel-Buffering"])
                 events = []
                 event_type = None
                 data = []

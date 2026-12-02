@@ -2,13 +2,15 @@ package dev.reactchat;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.AsyncTaskExecutor;
 import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.context.request.async.DeferredResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -19,11 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.util.List;
-import java.util.UUID;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -39,6 +41,8 @@ class ChatController {
     private static final String APPLICATION_EXECUTOR = "applicationTaskExecutor";
     /** 沿用此前的请求行为，由上游模型调用决定时限。 */
     private static final long NO_SERVLET_TIMEOUT = 0L;
+    /** 事件流对外声明 UTF-8 编码。 */
+    private static final MediaType SSE_UTF8 = new MediaType(MediaType.TEXT_EVENT_STREAM, StandardCharsets.UTF_8);
     /** 已编码的 JSON 作为 UTF-8 文本写入 data 字段。 */
     private static final MediaType UTF8_TEXT = new MediaType(MediaType.TEXT_PLAIN, StandardCharsets.UTF_8);
     private static final int MAX_QUESTION_LENGTH = 16000;
@@ -81,38 +85,24 @@ class ChatController {
     }
 
     @PostMapping(value = STREAM, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    SseEmitter stream(@PathVariable UUID id, @RequestBody SendRequest request, HttpServletResponse response) {
-        response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader(HttpHeaders.CACHE_CONTROL, NO_CACHE_STORAGE);
-        response.setHeader(DISABLE_BUFFERING, NO_BUFFERING);
-        // Servlet 线程归还容器；Spring MVC 负责消息分帧、刷新和异步请求生命周期。
+    DeferredResult<ResponseEntity<SseEmitter>> stream(@PathVariable UUID id, @RequestBody SendRequest request) {
+        // 首个事件决定 HTTP 状态，SseEmitter 负责后续的消息分帧和刷新。
+        DeferredResult<ResponseEntity<SseEmitter>> response = new DeferredResult<>(NO_SERVLET_TIMEOUT);
         SseEmitter emitter = new SseEmitter(NO_SERVLET_TIMEOUT);
         FutureTask<Void> task = new FutureTask<>(() -> {
             runStream(id, request, response, emitter);
             return null;
         });
+        response.onCompletion(() -> task.cancel(true));
         emitter.onCompletion(() -> task.cancel(true));
         executor.execute(task);
-        return emitter;
+        return response;
     }
 
-    private void runStream(UUID id, SendRequest request, HttpServletResponse response, SseEmitter emitter) {
+    private void runStream(UUID id, SendRequest request, DeferredResult<ResponseEntity<SseEmitter>> response,
+                           SseEmitter emitter) {
         AtomicBoolean writeFailed = new AtomicBoolean();
-        TurnEvents events = new TurnEvents(event -> {
-            String json;
-            try {
-                json = mapper.writeValueAsString(event.data());
-            } catch (JsonProcessingException ex) {
-                throw new IllegalStateException("无法编码对话事件", ex);
-            }
-            try {
-                emitter.send(SseEmitter.event().name(event.type()).data(json, UTF8_TEXT));
-            } catch (IOException ex) {
-                writeFailed.set(true);
-                throw new UncheckedIOException(ex);
-            }
-        });
+        TurnEvents events = new TurnEvents(event -> sendEvent(response, emitter, HttpStatus.OK, event, writeFailed));
         // 事务提交后才发送 done；已开始的响应通过流内终止事件报告错误。
         try {
             ChatService.Turn turn = execute(id, request, events);
@@ -123,21 +113,39 @@ class ChatController {
             if (writeFailed.get() || Thread.currentThread().isInterrupted()) {
                 return;
             }
-            // 首个事件之前还能设置 HTTP 状态，响应体继续使用 SSE 帧。
-            if (!response.isCommitted()) {
-                response.setStatus(failure instanceof ResponseStatusException status
-                        ? status.getStatusCode().value() : HttpStatus.INTERNAL_SERVER_ERROR.value());
-            }
+            // 仅首个事件能决定 HTTP 状态，后续错误用 SSE 事件报告。
+            HttpStatusCode statusCode = failure instanceof ResponseStatusException status
+                    ? status.getStatusCode() : HttpStatus.INTERNAL_SERVER_ERROR;
             String message = failure instanceof ResponseStatusException status ? status.getReason() : "本轮回复中断，请重试";
             try {
-                events.emit(TurnEvents.ERROR, message);
+                sendEvent(response, emitter, statusCode, new TurnEvents.Event(TurnEvents.ERROR, message), writeFailed);
                 emitter.complete();
             } catch (RuntimeException sendFailure) {
                 // 网络 I/O 异常由 Servlet 容器清理，其他发送错误由 MVC 完成异步请求。
-                if (!writeFailed.get()) {
+                if (!writeFailed.get() && !response.setErrorResult(sendFailure)) {
                     emitter.completeWithError(sendFailure);
                 }
             }
+        }
+    }
+
+    private void sendEvent(DeferredResult<ResponseEntity<SseEmitter>> response, SseEmitter emitter,
+                           HttpStatusCode status, TurnEvents.Event event, AtomicBoolean writeFailed) {
+        // 先缓存首帧，再交给 MVC 写入响应，保持 JSON 载荷及既有代理响应头。
+        try {
+            String json = mapper.writeValueAsString(event.data());
+            emitter.send(SseEmitter.event().name(event.type()).data(json, UTF8_TEXT));
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("无法编码对话事件", ex);
+        } catch (IOException ex) {
+            writeFailed.set(true);
+            throw new UncheckedIOException(ex);
+        }
+        if (!response.hasResult()) {
+            response.setResult(ResponseEntity.status(status).contentType(SSE_UTF8)
+                    .header(HttpHeaders.CACHE_CONTROL, NO_CACHE_STORAGE)
+                    .header(DISABLE_BUFFERING, NO_BUFFERING)
+                    .body(emitter));
         }
     }
 
