@@ -1,0 +1,75 @@
+/* 笔记本式会话布局：左侧索引，右侧滚动正文与固定输入区。 */
+:root{font-family:Inter,"Segoe UI","Microsoft YaHei",sans-serif;color:#252d28;background:#fafaf6;font-synthesis:none}
+*{box-sizing:border-box}
+body{margin:0}
+button,textarea{font:inherit}
+button{cursor:pointer;color:inherit}
+button:disabled{cursor:default}
+button:focus-visible,textarea:focus-visible{outline:2px solid #367756;outline-offset:3px}
+.workspace{display:flex;height:100dvh;min-height:360px}
+aside{width:252px;flex:none;background:#eeeeE6;border-right:1px solid #d8dcd1;padding:30px 20px 18px;display:flex;flex-direction:column}
+.brand{font:700 21px Georgia,"SimSun",serif;display:flex;align-items:center;gap:11px;letter-spacing:.09em}
+.brand-mark,.byline span{display:grid;place-items:center;color:#ecf4d2;background:#284b3f;border-radius:8px}
+.brand-mark{width:35px;height:35px;font-size:25px}
+.new{margin:38px 0 32px;border:1px solid #344d3d;border-radius:8px;background:#314d40;color:white;height:43px;text-align:left;padding:0 12px;font-weight:600}
+.new span{margin-right:6px}
+.list-heading,.sidebar-foot,nav small{font-size:12px;color:#647066}
+.list-heading{display:flex;justify-content:space-between;padding:0 8px 12px}
+.list-heading span{font-family:monospace}
+nav{overflow:auto;flex:1}
+nav button{display:flex;align-items:center;gap:9px;width:100%;background:none;border:none;text-align:left;padding:11px 9px;border-radius:6px}
+nav button b{font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px}
+nav button.selected,nav button:hover{background:#dde3d7}
+nav small{display:block;padding:7px}
+.sidebar-foot{border-top:1px solid #d6dace;padding:17px 4px 0;display:flex;align-items:center;gap:8px}
+.sidebar-foot i{width:7px;height:7px;border-radius:50%;background:#64845f}
+main{min-width:0;flex:1;display:flex;flex-direction:column}
+header{height:68px;flex:none;display:flex;align-items:center;gap:14px;padding:0 32px;border-bottom:1px solid #e2e4da;font-size:13px}
+header span,header em{color:#788074}
+header strong{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scroll{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column}
+.intro,.thread,footer{width:min(100% - 64px,760px);margin-inline:auto}
+.intro{margin-block:auto;padding:44px 0 22px}
+.paper-symbol{width:60px;height:62px;position:relative;margin-bottom:24px}
+.paper-symbol i{position:absolute;inset:4px 9px 4px 6px;border:1.5px solid #49644c;border-radius:5px;background:#dce6cd;transform:rotate(-17deg)}
+.paper-symbol i:nth-child(2){transform:rotate(-5deg);background:#edf1e4}
+.paper-symbol i:last-child{transform:rotate(8deg);background:repeating-linear-gradient(to bottom,#f7f9ed 0 9px,#c3cbb4 10px 11px);inset:5px 5px 6px 9px}
+h1{font-family:Georgia,"Songti SC","SimSun",serif;font-size:clamp(30px,4vw,49px);margin:0;letter-spacing:-.04em}
+h1 span{color:#64805f}
+.intro p{color:#677269;margin:16px 0 29px;font-size:15px}
+.examples{display:flex;gap:12px}
+.examples button{width:195px;background:#f3f4eb;border:1px solid #dce0d2;border-radius:10px;padding:15px;text-align:left}
+.examples button:hover{background:#eaf0e1}
+.example-top,.examples strong{display:flex;align-items:center;gap:6px}
+.example-top{color:#52664e;font-size:12px}
+.example-top b{font:20px Georgia}
+.examples strong{font-size:15px;justify-content:space-between;margin-top:12px}
+.examples i{font-style:normal;color:#71816d}
+.thread{padding:0 0 6px}
+.question{background:#e8eedf;border-radius:14px 14px 3px 14px;padding:12px 17px;width:fit-content;max-width:84%;margin:28px 0 22px auto;white-space:pre-wrap;overflow-wrap:anywhere}
+article,.waiting{line-height:1.75;font-size:15px;overflow-wrap:anywhere}
+article pre{background:#edf0e7;overflow:auto;padding:12px;border-radius:8px}
+article a{color:#335a46}
+.byline{font-size:12px;color:#465b4d;display:flex;align-items:center;gap:8px;font-weight:700}
+.byline span{width:24px;height:24px}
+footer{padding:12px 0 18px}
+form{border:1px solid #bdc8b8;background:#fff;border-radius:13px;padding:13px 14px 10px;box-shadow:0 4px 14px #21382108}
+textarea{border:0;background:transparent;width:100%;resize:vertical;min-height:48px;max-height:24vh;font-size:15px;color:inherit}
+.composer-bar{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#607060}
+.send{border:none;border-radius:8px;background:#304e3f;color:white;font-size:22px;width:35px;height:32px}
+.send:disabled{background:#dce4d6;color:#53634e}
+footer small{display:block;color:#737b70;text-align:center;font-size:11px;margin-top:10px}
+footer small span{padding:0 5px}
+.error{padding:10px 12px;border-radius:7px;background:#f9e9e1;color:#783b25;margin-bottom:8px;font-size:14px}
+.error button,.menu{border:0;background:none;text-decoration:underline}
+.menu,.shade{display:none}
+@media(max-width:720px){
+ aside{position:fixed;z-index:3;inset:0 auto 0 0;visibility:hidden;transform:translateX(-100%)}
+ aside.shown{visibility:visible;transform:none}
+ .shade{display:block;position:fixed;inset:0;background:#17271d55;border:none;z-index:2}
+ .menu{display:block;font-size:19px;padding:0;text-decoration:none}
+ header{height:54px;padding:0 18px}
+ .intro,.thread,footer{width:calc(100% - 36px)}
+ .examples button{width:50%;padding:12px}
+ .intro{padding:28px 0 14px}
+}
