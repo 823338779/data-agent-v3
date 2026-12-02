@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import secrets
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "backend/target/react-agent-chat-0.1.0.jar"
 SECRET = "云杉-" + secrets.token_hex(4)
 FIRST_DELTA_READ = threading.Event()
+CLIENT_DISCONNECTED = threading.Event()
 
 
 class ModelHandler(BaseHTTPRequestHandler):
@@ -77,10 +79,11 @@ class ModelHandler(BaseHTTPRequestHandler):
                 if last["content"] == "中途断流":
                     chunk({"content": "一半"})
                     return
-                if last["content"] == "流式验证":
+                if last["content"] in ("流式验证", "客户端断开"):
                     # 1.1.x OpenAI 适配器留一个分片用于合并 usage，先送出第二段。
                     chunk({"content": "到"})
-                    assert FIRST_DELTA_READ.wait(8), "首个文本分片被缓冲"
+                    ready = FIRST_DELTA_READ if last["content"] == "流式验证" else CLIENT_DISCONNECTED
+                    assert ready.wait(8), "首个文本分片被缓冲"
                     chunk({"content": "。"})
                 else:
                     chunk({"content": content[1:]})
@@ -221,6 +224,34 @@ class ChatTest(unittest.TestCase):
         self.assertIn(b"event:error", unavailable.exception.read())
         unavailable.exception.close()
 
+        # 前端读到首段后主动重置 TCP 连接，上游模型随后继续发送剩余内容。
+        disconnected_path = "/" + api(self.port, "", {})["id"] + "/turns"
+        request_id = str(uuid4())
+        question = "客户端断开"
+        payload = json.dumps({"requestId": request_id, "question": question}).encode()
+        CLIENT_DISCONNECTED.clear()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=8) as connection:
+            connection.sendall((
+                f"POST /api/sessions{disconnected_path}/stream HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{self.port}\r\nAccept: text/event-stream\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {len(payload)}\r\n\r\n"
+            ).encode() + payload)
+            received = bytearray()
+            while b"event:delta" not in received:
+                block = connection.recv(4096)
+                self.assertTrue(block, "连接在收到首个 delta 之前关闭")
+                received.extend(block)
+            linger_format = "HH" if os.name == "nt" else "ii"
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack(linger_format, 1, 0))
+        CLIENT_DISCONNECTED.set()
+
+        # 即使流已关闭，成功轮次仍须写入数据库，相同请求标识可以取回最终结果。
+        deadline = time.monotonic() + 6
+        while not (saved := api(self.port, disconnected_path)) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertEqual([{"question": question, "answer": "收到。", "tools": []}], saved)
+        self.assertEqual([{"type": "done", "data": saved[0]}], stream(disconnected_path, question, request_id))
+
         def send(path, question, token=None):
             return api(self.port, path, {"requestId": token or str(uuid4()), "question": question})["answer"]
 
@@ -240,6 +271,7 @@ class ChatTest(unittest.TestCase):
         self.assertTrue((self.workdir / "data/react-chat.mv.db").is_file())
         self.stop(process)
         self.start_backend()
+        self.assertEqual(saved, api(self.port, disconnected_path))
         self.assertEqual("read_skill", api(self.port, stream_path)[-1]["tools"][0]["name"])
         self.assertEqual(SECRET, send(first, "代号是什么"))
         self.assertEqual("未知", send(second, "代号是什么"))

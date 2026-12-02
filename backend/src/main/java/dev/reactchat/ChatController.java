@@ -21,11 +21,9 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @RestController
@@ -88,28 +86,27 @@ class ChatController {
         // 首个事件决定 HTTP 状态，SseEmitter 负责后续的消息分帧和刷新。
         DeferredResult<ResponseEntity<SseEmitter>> response = new DeferredResult<>(NO_SERVLET_TIMEOUT);
         SseEmitter emitter = new SseEmitter(NO_SERVLET_TIMEOUT);
-        FutureTask<Void> task = new FutureTask<>(() -> {
-            runStream(id, request, response, emitter);
-            return null;
-        });
-        response.onCompletion(() -> task.cancel(true));
-        emitter.onCompletion(() -> task.cancel(true));
-        executor.execute(task);
+        // 连接关闭只停止事件投递，Agent 与数据库事务由后台线程继续执行。
+        AtomicBoolean streamClosed = new AtomicBoolean();
+        response.onCompletion(() -> streamClosed.set(true));
+        emitter.onCompletion(() -> streamClosed.set(true));
+        executor.execute(() -> runStream(id, request, response, emitter, streamClosed));
         return response;
     }
 
     private void runStream(UUID id, SendRequest request, DeferredResult<ResponseEntity<SseEmitter>> response,
-                           SseEmitter emitter) {
-        AtomicBoolean writeFailed = new AtomicBoolean();
-        TurnEvents events = new TurnEvents(event -> sendEvent(response, emitter, HttpStatus.OK, event, writeFailed));
+                           SseEmitter emitter, AtomicBoolean streamClosed) {
+        TurnEvents events = new TurnEvents(event -> sendEvent(response, emitter, HttpStatus.OK, event, streamClosed));
         // 事务提交后才发送 done；已开始的响应通过流内终止事件报告错误。
         try {
             ChatService.Turn turn = execute(id, request, events);
             events.emit(TurnEvents.DONE, turn);
-            emitter.complete();
+            if (!streamClosed.get()) {
+                emitter.complete();
+            }
         } catch (Exception failure) {
             // 写入异常由 Servlet 容器结束请求，连接已断开时无需再推送错误事件。
-            if (writeFailed.get() || Thread.currentThread().isInterrupted()) {
+            if (streamClosed.get() || Thread.currentThread().isInterrupted()) {
                 return;
             }
             // 仅首个事件能决定 HTTP 状态，后续错误用 SSE 事件报告。
@@ -117,11 +114,13 @@ class ChatController {
                     ? status.getStatusCode() : HttpStatus.INTERNAL_SERVER_ERROR;
             String message = failure instanceof ResponseStatusException status ? status.getReason() : "本轮回复中断，请重试";
             try {
-                sendEvent(response, emitter, statusCode, new TurnEvents.Event(TurnEvents.ERROR, message), writeFailed);
-                emitter.complete();
+                sendEvent(response, emitter, statusCode, new TurnEvents.Event(TurnEvents.ERROR, message), streamClosed);
+                if (!streamClosed.get()) {
+                    emitter.complete();
+                }
             } catch (RuntimeException sendFailure) {
                 // 网络 I/O 异常由 Servlet 容器清理，其他发送错误由 MVC 完成异步请求。
-                if (!writeFailed.get() && !response.setErrorResult(sendFailure)) {
+                if (!streamClosed.get() && !response.setErrorResult(sendFailure)) {
                     emitter.completeWithError(sendFailure);
                 }
             }
@@ -129,22 +128,30 @@ class ChatController {
     }
 
     private void sendEvent(DeferredResult<ResponseEntity<SseEmitter>> response, SseEmitter emitter,
-                           HttpStatusCode status, TurnEvents.Event event, AtomicBoolean writeFailed) {
-        // 先缓存首帧，再交给 MVC 写入响应，保持 JSON 载荷及既有代理响应头。
+                           HttpStatusCode status, TurnEvents.Event event, AtomicBoolean streamClosed) {
+        if (streamClosed.get()) {
+            return;
+        }
+        String json;
         try {
-            String json = mapper.writeValueAsString(event.data());
-            emitter.send(SseEmitter.event().name(event.type()).data(json, UTF8_TEXT));
+            json = mapper.writeValueAsString(event.data());
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("无法编码对话事件", ex);
-        } catch (IOException ex) {
-            writeFailed.set(true);
-            throw new UncheckedIOException(ex);
         }
-        if (!response.hasResult()) {
-            response.setResult(ResponseEntity.status(status).contentType(SSE_UTF8)
-                    .header(HttpHeaders.CACHE_CONTROL, NO_CACHE_STORAGE)
-                    .header(DISABLE_BUFFERING, NO_BUFFERING)
-                    .body(emitter));
+        // 先缓存首帧，再交给 MVC 写入响应；连接失效不向 Agent 的订阅链传播异常。
+        try {
+            emitter.send(SseEmitter.event().name(event.type()).data(json, UTF8_TEXT));
+            if (!response.hasResult()) {
+                ResponseEntity<SseEmitter> headers = ResponseEntity.status(status).contentType(SSE_UTF8)
+                        .header(HttpHeaders.CACHE_CONTROL, NO_CACHE_STORAGE)
+                        .header(DISABLE_BUFFERING, NO_BUFFERING)
+                        .body(emitter);
+                if (!response.setResult(headers)) {
+                    streamClosed.set(true);
+                }
+            }
+        } catch (IOException | IllegalStateException disconnected) {
+            streamClosed.set(true);
         }
     }
 
