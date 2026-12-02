@@ -1,14 +1,17 @@
 package dev.tool;
 
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 
 /** 按日历计算两个日期相隔的天数。 */
-public final class DaysBetweenTool {
+public final class DaysBetweenTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "days_between";
     /** 为模型说明日期参数格式和负数结果。 */
@@ -20,13 +23,28 @@ public final class DaysBetweenTool {
     /** startDate 与 endDate 是用于计算日期差的起止日期。 */
     private record DateRange(String startDate, String endDate) { }
 
-    private DaysBetweenTool() {
+    /** 复用 Spring AI 的参数解码、工具定义和结果编码。 */
+    private final ToolCallback delegate = FunctionToolCallback.builder(NAME, DaysBetweenTool::execute)
+            .description(DESCRIPTION).inputType(DateRange.class).build();
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return delegate.getToolDefinition();
     }
 
-    /** 提供可直接注册到 Agent 的工具回调。 */
-    public static ToolCallback callback() {
-        return FunctionToolCallback.builder(NAME, DaysBetweenTool::execute)
-                .description(DESCRIPTION).inputType(DateRange.class).build();
+    @Override
+    public ToolMetadata getToolMetadata() {
+        return delegate.getToolMetadata();
+    }
+
+    @Override
+    public String call(String toolInput) {
+        return delegate.call(toolInput);
+    }
+
+    @Override
+    public String call(String toolInput, ToolContext toolContext) {
+        return delegate.call(toolInput, toolContext);
     }
 
     private static String execute(DateRange range) {

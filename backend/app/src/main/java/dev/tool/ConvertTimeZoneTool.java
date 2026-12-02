@@ -1,7 +1,10 @@
 package dev.tool;
 
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
@@ -9,7 +12,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /** 将带偏移的时间换算到目标时区。 */
-public final class ConvertTimeZoneTool {
+public final class ConvertTimeZoneTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "convert_time_zone";
     /** 为模型说明源时间和目标时区的格式。 */
@@ -21,13 +24,28 @@ public final class ConvertTimeZoneTool {
     /** dateTime 为带偏移的原时间，targetZone 为目标 IANA 时区名称。 */
     private record TimeZoneQuery(String dateTime, String targetZone) { }
 
-    private ConvertTimeZoneTool() {
+    /** 复用 Spring AI 的参数解码、工具定义和结果编码。 */
+    private final ToolCallback delegate = FunctionToolCallback.builder(NAME, ConvertTimeZoneTool::execute)
+            .description(DESCRIPTION).inputType(TimeZoneQuery.class).build();
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return delegate.getToolDefinition();
     }
 
-    /** 提供可直接注册到 Agent 的工具回调。 */
-    public static ToolCallback callback() {
-        return FunctionToolCallback.builder(NAME, ConvertTimeZoneTool::execute)
-                .description(DESCRIPTION).inputType(TimeZoneQuery.class).build();
+    @Override
+    public ToolMetadata getToolMetadata() {
+        return delegate.getToolMetadata();
+    }
+
+    @Override
+    public String call(String toolInput) {
+        return delegate.call(toolInput);
+    }
+
+    @Override
+    public String call(String toolInput, ToolContext toolContext) {
+        return delegate.call(toolInput, toolContext);
     }
 
     private static String execute(TimeZoneQuery query) {

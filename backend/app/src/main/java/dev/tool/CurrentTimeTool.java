@@ -1,7 +1,10 @@
 package dev.tool;
 
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -9,7 +12,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 /** 获取指定时区的当前时间。 */
-public final class CurrentTimeTool {
+public final class CurrentTimeTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "current_time";
     /** 为模型说明工具用途和时区参数。 */
@@ -18,13 +21,28 @@ public final class CurrentTimeTool {
     /** zone 为要查询当前时间的 IANA 时区名称。 */
     private record TimeQuery(String zone) { }
 
-    private CurrentTimeTool() {
+    /** 复用 Spring AI 的参数解码、工具定义和结果编码。 */
+    private final ToolCallback delegate = FunctionToolCallback.builder(NAME, CurrentTimeTool::execute)
+            .description(DESCRIPTION).inputType(TimeQuery.class).build();
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return delegate.getToolDefinition();
     }
 
-    /** 提供可直接注册到 Agent 的工具回调。 */
-    public static ToolCallback callback() {
-        return FunctionToolCallback.builder(NAME, CurrentTimeTool::execute)
-                .description(DESCRIPTION).inputType(TimeQuery.class).build();
+    @Override
+    public ToolMetadata getToolMetadata() {
+        return delegate.getToolMetadata();
+    }
+
+    @Override
+    public String call(String toolInput) {
+        return delegate.call(toolInput);
+    }
+
+    @Override
+    public String call(String toolInput, ToolContext toolContext) {
+        return delegate.call(toolInput, toolContext);
     }
 
     private static String execute(TimeQuery query) {

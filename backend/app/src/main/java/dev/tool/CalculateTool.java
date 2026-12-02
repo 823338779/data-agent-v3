@@ -1,13 +1,16 @@
 package dev.tool;
 
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 
 /** 对两个十进制操作数执行四则运算。 */
-public final class CalculateTool {
+public final class CalculateTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "calculate";
     /** 为模型说明操作数与支持的运算。 */
@@ -25,13 +28,28 @@ public final class CalculateTool {
         ADD, SUBTRACT, MULTIPLY, DIVIDE
     }
 
-    private CalculateTool() {
+    /** 复用 Spring AI 的参数解码、工具定义和结果编码。 */
+    private final ToolCallback delegate = FunctionToolCallback.builder(NAME, CalculateTool::execute)
+            .description(DESCRIPTION).inputType(Calculation.class).build();
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return delegate.getToolDefinition();
     }
 
-    /** 提供可直接注册到 Agent 的工具回调。 */
-    public static ToolCallback callback() {
-        return FunctionToolCallback.builder(NAME, CalculateTool::execute)
-                .description(DESCRIPTION).inputType(Calculation.class).build();
+    @Override
+    public ToolMetadata getToolMetadata() {
+        return delegate.getToolMetadata();
+    }
+
+    @Override
+    public String call(String toolInput) {
+        return delegate.call(toolInput);
+    }
+
+    @Override
+    public String call(String toolInput, ToolContext toolContext) {
+        return delegate.call(toolInput, toolContext);
     }
 
     private static String execute(Calculation query) {

@@ -40,21 +40,21 @@ class AgentConfiguration {
     // 每个工具以独立的 ToolCallback 注册，应用层统一注入这些回调。
     @Bean
     ToolCallback currentTimeTool() {
-        return CurrentTimeTool.callback();
+        return new CurrentTimeTool();
     }
 
     @Bean
     ToolCallback convertTimeZoneTool() {
-        return ConvertTimeZoneTool.callback();
+        return new ConvertTimeZoneTool();
     }
 
     @Bean
     ToolCallback daysBetweenTool() {
-        return DaysBetweenTool.callback();
+        return new DaysBetweenTool();
     }
 
     @Bean
     ToolCallback calculateTool() {
-        return CalculateTool.callback();
+        return new CalculateTool();
     }
 }
