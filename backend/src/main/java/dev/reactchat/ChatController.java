@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.task.AsyncTaskExecutor;
-import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -155,10 +154,6 @@ class ChatController {
                 || request.question().length() > MAX_QUESTION_LENGTH) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请提供请求标识及 1 至 16000 字的消息");
         }
-        try {
-            return service.send(id, request.requestId(), request.question().strip(), events);
-        } catch (CannotAcquireLockException ex) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "此会话正在回复，请稍后重试");
-        }
+        return service.send(id, request.requestId(), request.question().strip(), events);
     }
 }

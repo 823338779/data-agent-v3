@@ -1,10 +1,11 @@
-"""运行已打包的后端，使用独立 PostgreSQL 容器及本地模型协议替身。"""
+"""运行已打包的后端，使用临时 H2 文件与本地模型协议替身。"""
 import json
 import os
 from pathlib import Path
 import secrets
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import unittest
@@ -109,7 +110,7 @@ def api(port, path, payload=None):
 
 class ChatTest(unittest.TestCase):
     def start_backend(self):
-        process = subprocess.Popen(["java", "-jar", str(JAR)], env=self.env)
+        process = subprocess.Popen(["java", "-jar", str(JAR)], cwd=self.workdir, env=self.env)
         self.addCleanup(self.stop, process)
         for _ in range(120):
             if process.poll() is not None:
@@ -129,13 +130,10 @@ class ChatTest(unittest.TestCase):
 
     def test_chat_survives_restart_and_dispatches_tools(self):
         self.assertTrue(JAR.exists(), "请先构建可运行的后端 JAR")
-        # 每次验证创建独立容器与随机端口，清理动作只针对这次创建的容器。
-        password = secrets.token_urlsafe(24)
-        container = subprocess.check_output([
-            "docker", "run", "-d", "--rm", "-p", "127.0.0.1::5432",
-            "-e", f"POSTGRES_PASSWORD={password}", "postgres:16-alpine"], text=True).strip()
-        self.addCleanup(subprocess.run, ["docker", "stop", container], check=True)
-        port = subprocess.check_output(["docker", "port", container, "5432/tcp"], text=True).strip().split(":")[-1]
+        # 以临时目录作为工作目录，验证真实默认配置能创建并重新打开 H2 文件。
+        database_dir = tempfile.TemporaryDirectory(prefix="react-chat-h2-")
+        self.addCleanup(database_dir.cleanup)
+        self.workdir = Path(database_dir.name)
         model = ThreadingHTTPServer(("127.0.0.1", 0), ModelHandler)
         self.addCleanup(model.server_close)
         threading.Thread(target=model.serve_forever, daemon=True).start()
@@ -143,15 +141,11 @@ class ChatTest(unittest.TestCase):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             self.port = listener.getsockname()[1]
-        self.env = dict(os.environ, CHAT_DB_URL=f"jdbc:postgresql://127.0.0.1:{port}/postgres",
-                        CHAT_DB_USER="postgres", CHAT_DB_PASSWORD=password, CHAT_MODEL_API_KEY="test",
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("CHAT_DB_", "SPRING_DATASOURCE_"))}
+        self.env = dict(env, CHAT_SKILLS_DIR=str(ROOT / "skills"), CHAT_MODEL_API_KEY="test",
                         CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port),
                         SERVER_TOMCAT_THREADS_MAX="1", SERVER_TOMCAT_THREADS_MIN_SPARE="1")
-        for _ in range(60):
-            if subprocess.run(["docker", "exec", container, "pg_isready", "-h", "127.0.0.1"],
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-                break
-            time.sleep(0.5)
         process = self.start_backend()
         first = "/" + api(self.port, "", {})["id"] + "/turns"
         second = "/" + api(self.port, "", {})["id"] + "/turns"
@@ -180,6 +174,10 @@ class ChatTest(unittest.TestCase):
                         if question == "流式验证" and event_type == "delta" and not FIRST_DELTA_READ.is_set():
                             # 唯一的 Servlet 线程应能读历史，此时模型仍在等客户端继续。
                             self.assertEqual([], api(self.port, path))
+                            with self.assertRaises(HTTPError) as concurrent:
+                                stream(path, "同一会话的并发请求")
+                            self.assertEqual(409, concurrent.exception.code)
+                            concurrent.exception.close()
                             FIRST_DELTA_READ.set()
                         event_type, data = None, []
                 return events
@@ -239,6 +237,7 @@ class ChatTest(unittest.TestCase):
         self.assertEqual(3, len(api(self.port, first)))
 
         # 重新启动 JVM，模型只能从恢复的检查点中获知上次会话的代号。
+        self.assertTrue((self.workdir / "data/react-chat.mv.db").is_file())
         self.stop(process)
         self.start_backend()
         self.assertEqual("read_skill", api(self.port, stream_path)[-1]["tools"][0]["name"])

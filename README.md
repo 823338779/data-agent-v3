@@ -1,16 +1,14 @@
 # 对话手记
 
-基于 Spring AI Alibaba 1.1.2.2 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring Boot 3.5 和 PostgreSQL 16，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
+基于 Spring AI Alibaba 1.1.2.2 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring Boot 3.5 和嵌入式 H2 文件数据库，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
 
 ## 本地启动
 
-需要 Java 21、Maven 3.9、Node.js 22.12 或更新版本、Docker Compose 和 Ollama。默认使用本机 Ollama 上支持工具调用的 `qwen3.5:9b`，无需 API Key。先用 `ollama list` 确认模型已安装。模型缺失时执行 `ollama pull qwen3.5:9b`，服务尚未运行时先启动 Ollama。
+需要 Java 21、Maven 3.9、Node.js 22.12 或更新版本，以及 Ollama。默认使用本机 Ollama 上支持工具调用的 `qwen3.5:9b`，无需 API Key。先用 `ollama list` 确认模型已安装。模型缺失时执行 `ollama pull qwen3.5:9b`，服务尚未运行时先启动 Ollama。
 
-在 **PowerShell 7** 中，从工程根目录执行以下命令。首次设置的数据库密码需要自行保存，后续连接已有数据卷时使用相同密码。
+在 **PowerShell 7** 中，从工程根目录执行以下命令。后端会自动创建 H2 文件，无需另起数据库服务。
 
 ```powershell
-$env:CHAT_DB_PASSWORD = Read-Host '本项目 PostgreSQL 密码' -MaskInput
-docker compose up -d --wait
 mvn -f backend/pom.xml -B package
 java -jar backend/target/react-agent-chat-0.1.0.jar
 ```
@@ -22,7 +20,7 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-打开 [本地聊天页](http://127.0.0.1:5186)。Vite 将 `/api` 转发给本地 8086 端口。停止两个应用可在各自终端按 Ctrl+C，再运行 `docker compose stop` 停止 PostgreSQL。数据库使用命名卷保存会话。
+打开 [本地聊天页](http://127.0.0.1:5186)。Vite 将 `/api` 转发给本地 8086 端口。后端把会话保存到工作目录下的 `data/react-chat.mv.db`。从相同工作目录重启即可继续之前的会话。通过 IDEA 启动时，将后端工作目录设为工程根目录。
 
 ## 试用
 
@@ -39,12 +37,15 @@ npm --prefix frontend run dev
 | `CHAT_MODEL_API_KEY` | 默认值 `ollama` 是本地连接的占位值。切换到需要认证的服务时设置实际密钥。 |
 | `CHAT_MODEL_BASE_URL` | OpenAI 兼容服务地址，默认 `http://127.0.0.1:11434`。客户端追加 `/v1/chat/completions`。 |
 | `CHAT_MODEL_NAME` | 模型标识，默认 `qwen3.5:9b`。切换时选择支持工具调用的模型。 |
-| `CHAT_DB_URL`、`CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 后端数据库配置。默认地址为 `jdbc:postgresql://127.0.0.1:15486/react_chat`，用户为 `react_chat`。 |
+| `CHAT_DB_URL` | H2 JDBC URL。默认 `jdbc:h2:file:./data/react-chat;DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0`。可使用绝对路径固定文件位置。 |
+| `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `sa`，密码为空。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 
 ## 运行与持久化
 
-每个会话的 UUID 是框架的 `threadId`。后端锁定对应的 PostgreSQL 会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量，以 `AGENT_TOOL_FINISHED` 发送工具结果。工具开始事件由工具拦截器发送。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
+每个会话的 UUID 是框架的 `threadId`。后端锁定 H2 中对应的会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量，以 `AGENT_TOOL_FINISHED` 发送工具结果。工具开始事件由工具拦截器发送。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
+
+从 PostgreSQL 版本升级时，已有数据保留在原数据库。首次启动 H2 会创建空的会话库，旧记录需单独迁移。
 
 接口均位于后端的 `/api/sessions` 路径下。
 
@@ -64,7 +65,7 @@ data: "你好"
 
 ```
 
-流内的 `delta` 携带新增正文。每次工具调用通过相同的 `id` 关联两条 `tool` 事件，状态从 `running` 变为 `success` 或 `failed`。`done` 在数据库提交后返回最终的 `question`、`answer` 和 `tools`。已开始发送内容时遇到异常，以 `error` 结束；在 `done` 前断开连接，可使用原请求标识重试。已提交的请求重试时直接返回 `done`，其中包含历史工具记录。旧版本已保存的轮次返回空工具列表。
+流内的 `delta` 携带新增正文。每次工具调用通过相同的 `id` 关联两条 `tool` 事件，状态从 `running` 变为 `success` 或 `failed`。`done` 在数据库提交后返回最终的 `question`、`answer` 和 `tools`。已开始发送内容时遇到异常，以 `error` 结束；在 `done` 前断开连接，可使用原请求标识重试。已提交的请求重试时直接返回 `done`，其中包含历史工具记录。
 
 同一请求标识与相同内容重试会返回已提交的回复。并发写入同一会话或复用标识发送不同内容时返回 409。单次消息上限为 16000 个 Java 字符。服务默认只监听本机回环地址。
 
@@ -76,7 +77,7 @@ data: "你好"
 
 ## 验证
 
-从工程根目录执行以下命令。端到端测试需要 Python 3.10+ 标准库和运行中的 Docker，会临时创建独立 PostgreSQL 容器、启动两次后端 JVM，并使用本地模型协议替身。测试无需真实密钥。
+从工程根目录执行以下命令。端到端测试使用 Python 3.10+ 标准库和本地模型协议替身，在临时目录创建 H2 文件并启动两次后端 JVM。测试无需 Docker 和真实密钥。
 
 ```powershell
 mvn -f backend/pom.xml -B clean package
@@ -86,4 +87,4 @@ node --test frontend/test/turn-stream.test.mjs
 npm --prefix frontend run build
 ```
 
-测试覆盖客户端首段到达时间、工具开始与结束事件、技能加载、流中断回滚、请求幂等、重启恢复和会话隔离。
+测试覆盖客户端首段到达时间、工具开始与结束事件、技能加载、流中断回滚、请求幂等、同一会话并发冲突、H2 文件重启恢复和会话隔离。
