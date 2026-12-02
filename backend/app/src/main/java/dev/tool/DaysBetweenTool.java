@@ -3,8 +3,8 @@ package dev.tool;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.tool.function.FunctionToolCallback;
-import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.ai.util.json.JsonParser;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
@@ -25,28 +25,27 @@ public final class DaysBetweenTool implements ToolCallback {
     /** startDate 与 endDate 是用于计算日期差的起止日期。 */
     private record DateRange(String startDate, String endDate) { }
 
-    /** 复用 Spring AI 的参数解码、工具定义和结果编码。 */
-    private final ToolCallback delegate = FunctionToolCallback.builder(NAME, DaysBetweenTool::execute)
-            .description(DESCRIPTION).inputType(DateRange.class).build();
+    /** 提供给模型的名称、描述和 JSON 入参结构。 */
+    private static final ToolDefinition DEFINITION = ToolDefinition.builder()
+            .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(DateRange.class))
+            .build();
 
     @Override
     public ToolDefinition getToolDefinition() {
-        return delegate.getToolDefinition();
-    }
-
-    @Override
-    public ToolMetadata getToolMetadata() {
-        return delegate.getToolMetadata();
+        return DEFINITION;
     }
 
     @Override
     public String call(String toolInput) {
-        return delegate.call(toolInput);
+        // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
+        DateRange range = JsonParser.fromJson(toolInput, DateRange.class);
+        return JsonParser.toJson(execute(range));
     }
 
     @Override
     public String call(String toolInput, ToolContext toolContext) {
-        return delegate.call(toolInput, toolContext);
+        // 此工具只使用模型传入的参数。
+        return call(toolInput);
     }
 
     private static String execute(DateRange range) {
