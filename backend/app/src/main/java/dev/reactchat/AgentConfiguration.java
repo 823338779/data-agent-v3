@@ -2,22 +2,17 @@ package dev.reactchat;
 
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
 import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegistry;
-import dev.tool.CalculateTool;
-import dev.tool.ConvertTimeZoneTool;
-import dev.tool.CurrentTimeTool;
-import dev.tool.DaysBetweenTool;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import java.nio.file.Path;
 
-/** 统一装配对话模型、Skill Hook 和 Agent 工具。 */
+/** 统一装配对话模型和 Skill Hook。 */
 @Configuration(proxyBeanMethods = false)
 class AgentConfiguration {
     @Bean
@@ -35,26 +30,5 @@ class AgentConfiguration {
         FileSystemSkillRegistry registry = FileSystemSkillRegistry.builder()
                 .projectSkillsDirectory(directory.toAbsolutePath().toString()).build();
         return SkillsAgentHook.builder().skillRegistry(registry).build();
-    }
-
-    // 每个工具以独立的 ToolCallback 注册，应用层统一注入这些回调。
-    @Bean
-    ToolCallback currentTimeTool() {
-        return new CurrentTimeTool();
-    }
-
-    @Bean
-    ToolCallback convertTimeZoneTool() {
-        return new ConvertTimeZoneTool();
-    }
-
-    @Bean
-    ToolCallback daysBetweenTool() {
-        return new DaysBetweenTool();
-    }
-
-    @Bean
-    ToolCallback calculateTool() {
-        return new CalculateTool();
     }
 }

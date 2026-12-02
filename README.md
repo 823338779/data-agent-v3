@@ -83,7 +83,7 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-本地工具各自实现在 `backend/app/src/main/java/dev/tool/` 下。每个工具类直接实现 `ToolCallback`，并负责定义名称、描述和入参类型。`AgentConfiguration` 集中注册工具实例、模型和 Skill Hook 的 Bean。
+本地工具各自实现在 `backend/app/src/main/java/dev/tool/` 下。新增工具时实现 `ToolCallback` 并标注 `@Component`，Spring 会通过组件扫描把工具加入 Agent 的工具列表。`AgentConfiguration` 集中装配模型和 Skill Hook。
 
 项目内置技能位于 `skills/meeting-notes/SKILL.md`。新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 

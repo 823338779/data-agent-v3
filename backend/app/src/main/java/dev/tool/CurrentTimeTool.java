@@ -5,6 +5,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
 import java.time.ZoneId;
@@ -12,6 +13,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 /** 获取指定时区的当前时间。 */
+@Component
 public final class CurrentTimeTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "current_time";

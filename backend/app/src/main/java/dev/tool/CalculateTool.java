@@ -5,11 +5,13 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.MathContext;
 
 /** 对两个十进制操作数执行四则运算。 */
+@Component
 public final class CalculateTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "calculate";

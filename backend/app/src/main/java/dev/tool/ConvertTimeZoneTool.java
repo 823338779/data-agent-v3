@@ -5,6 +5,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.ai.tool.metadata.ToolMetadata;
+import org.springframework.stereotype.Component;
 
 import java.time.DateTimeException;
 import java.time.OffsetDateTime;
@@ -12,6 +13,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
 /** 将带偏移的时间换算到目标时区。 */
+@Component
 public final class ConvertTimeZoneTool implements ToolCallback {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "convert_time_zone";
