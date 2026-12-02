@@ -145,7 +145,8 @@ class ChatTest(unittest.TestCase):
             self.port = listener.getsockname()[1]
         self.env = dict(os.environ, CHAT_DB_URL=f"jdbc:postgresql://127.0.0.1:{port}/postgres",
                         CHAT_DB_USER="postgres", CHAT_DB_PASSWORD=password, CHAT_MODEL_API_KEY="test",
-                        CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port))
+                        CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port),
+                        SERVER_TOMCAT_THREADS_MAX="1", SERVER_TOMCAT_THREADS_MIN_SPARE="1")
         for _ in range(60):
             if subprocess.run(["docker", "exec", container, "pg_isready", "-h", "127.0.0.1"],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
@@ -173,7 +174,9 @@ class ChatTest(unittest.TestCase):
                         data.append(line.removeprefix("data:").removeprefix(" "))
                     elif not line and data:
                         events.append({"type": event_type, "data": json.loads("\n".join(data))})
-                        if question == "流式验证" and event_type == "delta":
+                        if question == "流式验证" and event_type == "delta" and not FIRST_DELTA_READ.is_set():
+                            # 唯一的 Servlet 线程应能读历史，此时模型仍在等客户端继续。
+                            self.assertEqual([], api(self.port, path))
                             FIRST_DELTA_READ.set()
                         event_type, data = None, []
                 return events
@@ -207,6 +210,12 @@ class ChatTest(unittest.TestCase):
             stream("/" + str(uuid4()) + "/turns", "不存在的会话")
         self.assertEqual(404, unknown.exception.code)
         unknown.exception.close()
+        with self.assertRaises(HTTPError) as unavailable:
+            stream(stream_path, "故障")
+        self.assertEqual(502, unavailable.exception.code)
+        self.assertEqual("text/event-stream", unavailable.exception.headers.get_content_type())
+        self.assertIn(b"event:error", unavailable.exception.read())
+        unavailable.exception.close()
 
         def send(path, question, token=None):
             return api(self.port, path, {"requestId": token or str(uuid4()), "question": question})["answer"]
