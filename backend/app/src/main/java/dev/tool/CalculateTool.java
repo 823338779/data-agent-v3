@@ -1,15 +1,17 @@
 package dev.tool;
 
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.function.FunctionToolCallback;
+
 import java.math.BigDecimal;
 import java.math.MathContext;
-import java.util.function.Function;
 
 /** 对两个十进制操作数执行四则运算。 */
-public final class CalculateTool implements Function<CalculateTool.Calculation, String> {
+public final class CalculateTool {
     /** 注册给 Agent 的工具名称。 */
-    public static final String NAME = "calculate";
+    private static final String NAME = "calculate";
     /** 为模型说明操作数与支持的运算。 */
-    public static final String DESCRIPTION = """
+    private static final String DESCRIPTION = """
             对两个十进制数执行四则运算。left 是左操作数，right 是右操作数。
             operation 从 ADD、SUBTRACT、MULTIPLY、DIVIDE 中选择。
             """;
@@ -17,14 +19,22 @@ public final class CalculateTool implements Function<CalculateTool.Calculation, 
     private static final MathContext DECIMAL_PRECISION = MathContext.DECIMAL128;
 
     /** operation 为四则运算类型，left 与 right 分别为左右操作数。 */
-    public record Calculation(Operation operation, BigDecimal left, BigDecimal right) { }
+    private record Calculation(Operation operation, BigDecimal left, BigDecimal right) { }
 
-    public enum Operation {
+    private enum Operation {
         ADD, SUBTRACT, MULTIPLY, DIVIDE
     }
 
-    @Override
-    public String apply(Calculation query) {
+    private CalculateTool() {
+    }
+
+    /** 提供可直接注册到 Agent 的工具回调。 */
+    public static ToolCallback callback() {
+        return FunctionToolCallback.builder(NAME, CalculateTool::execute)
+                .description(DESCRIPTION).inputType(Calculation.class).build();
+    }
+
+    private static String execute(Calculation query) {
         // 预先处理缺少操作数和除数为零，再用十进制数执行四则运算。
         BigDecimal left = query.left();
         BigDecimal right = query.right();

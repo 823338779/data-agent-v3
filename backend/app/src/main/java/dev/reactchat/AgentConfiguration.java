@@ -11,7 +11,6 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,25 +40,21 @@ class AgentConfiguration {
     // 每个工具以独立的 ToolCallback 注册，应用层统一注入这些回调。
     @Bean
     ToolCallback currentTimeTool() {
-        return FunctionToolCallback.builder(CurrentTimeTool.NAME, new CurrentTimeTool())
-                .description(CurrentTimeTool.DESCRIPTION).inputType(CurrentTimeTool.TimeQuery.class).build();
+        return CurrentTimeTool.callback();
     }
 
     @Bean
     ToolCallback convertTimeZoneTool() {
-        return FunctionToolCallback.builder(ConvertTimeZoneTool.NAME, new ConvertTimeZoneTool())
-                .description(ConvertTimeZoneTool.DESCRIPTION).inputType(ConvertTimeZoneTool.TimeZoneQuery.class).build();
+        return ConvertTimeZoneTool.callback();
     }
 
     @Bean
     ToolCallback daysBetweenTool() {
-        return FunctionToolCallback.builder(DaysBetweenTool.NAME, new DaysBetweenTool())
-                .description(DaysBetweenTool.DESCRIPTION).inputType(DaysBetweenTool.DateRange.class).build();
+        return DaysBetweenTool.callback();
     }
 
     @Bean
     ToolCallback calculateTool() {
-        return FunctionToolCallback.builder(CalculateTool.NAME, new CalculateTool())
-                .description(CalculateTool.DESCRIPTION).inputType(CalculateTool.Calculation.class).build();
+        return CalculateTool.callback();
     }
 }
