@@ -4,11 +4,12 @@
 
 ## 本地启动
 
-需要 Java 21、Maven 3.9、Node.js 22.12 或更新版本、Docker Compose，以及支持工具调用的模型。默认模型是阿里云百炼中国内地端点的 `qwen-plus`。在 **PowerShell 7** 中，从工程根目录执行以下命令。首次设置的数据库密码需要自行保存，后续连接已有数据卷时使用相同密码。
+需要 Java 21、Maven 3.9、Node.js 22.12 或更新版本、Docker Compose 和 Ollama。默认使用本机 Ollama 上支持工具调用的 `qwen3.5:9b`，无需 API Key。先用 `ollama list` 确认模型已安装。模型缺失时执行 `ollama pull qwen3.5:9b`，服务尚未运行时先启动 Ollama。
+
+在 **PowerShell 7** 中，从工程根目录执行以下命令。首次设置的数据库密码需要自行保存，后续连接已有数据卷时使用相同密码。
 
 ```powershell
 $env:CHAT_DB_PASSWORD = Read-Host '本项目 PostgreSQL 密码' -MaskInput
-$env:CHAT_MODEL_API_KEY = Read-Host '百炼 API Key' -MaskInput
 docker compose up -d --wait
 mvn -f backend/pom.xml -B package
 java -jar backend/target/react-agent-chat-0.1.0.jar
@@ -35,9 +36,9 @@ npm --prefix frontend run dev
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `CHAT_MODEL_API_KEY` | 模型服务密钥，启动后端前设置。 |
-| `CHAT_MODEL_BASE_URL` | OpenAI 兼容服务地址，默认 `https://dashscope.aliyuncs.com/compatible-mode`。客户端在其后追加 `/v1/chat/completions`。 |
-| `CHAT_MODEL_NAME` | 模型标识，默认 `qwen-plus`。 |
+| `CHAT_MODEL_API_KEY` | 默认值 `ollama` 是本地连接的占位值。切换到需要认证的服务时设置实际密钥。 |
+| `CHAT_MODEL_BASE_URL` | OpenAI 兼容服务地址，默认 `http://127.0.0.1:11434`。客户端追加 `/v1/chat/completions`。 |
+| `CHAT_MODEL_NAME` | 模型标识，默认 `qwen3.5:9b`。切换时选择支持工具调用的模型。 |
 | `CHAT_DB_URL`、`CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 后端数据库配置。默认地址为 `jdbc:postgresql://127.0.0.1:15486/react_chat`，用户为 `react_chat`。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 

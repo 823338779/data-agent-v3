@@ -19,7 +19,7 @@ async function request(path = '', payload, onEvent) {
   })
   if (!response.ok) {
     const messages = { 400: '消息格式有误，请检查后重试。', 404: '会话不存在，请重新选择。',
-      409: '此会话正在回复或存在请求冲突，请稍后重试。', 502: '模型调用失败，请检查后端的模型地址和密钥后重试。' }
+      409: '此会话正在回复或存在请求冲突，请稍后重试。', 502: '模型调用失败，请检查模型服务是否运行以及模型配置是否正确。' }
     throw new Error(messages[response.status] || '服务暂时不可用，请检查连接后重试。')
   }
   if (!onEvent) return response.json()
