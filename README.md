@@ -28,6 +28,9 @@ npm --prefix frontend run dev
 | --- | --- |
 | 在会话 A 发送“这次的项目代号是云杉”，重启后端，再问“项目代号是什么？” | 历史记录可见，模型可从 A 的检查点恢复上下文。在新会话 B 中提问时使用 B 的独立上下文。 |
 | “东京现在几点？” | Agent 可调用 Java 工具 `current_time`，获取 `Asia/Tokyo` 的日期、当地时间和偏移量。 |
+| “2026-12-02 23:30（UTC−05:00）在东京是几点？” | `convert_time_zone` 将同一时间点换算为目标时区的当地时间。 |
+| “2024 年 2 月 28 日到 3 月 1 日相隔几天？” | `days_between` 按日历日期计算天数，包含闰日。 |
+| “计算 0.1 + 0.2。” | `calculate` 使用十进制数执行四则运算。 |
 | “整理会议纪要：周三发布，小林负责回归测试，周二完成。” | Agent 可调用 `read_skill` 读取会议纪要规范，并按决定事项、负责人和待办整理。 |
 
 ## 模型与数据库配置
@@ -71,7 +74,7 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-时间工具在 `backend/src/main/java/dev/reactchat/AgentRuntime.java` 中通过 `FunctionToolCallback` 注册。添加新工具时声明输入类型、工具名与用途，并传给 `ReactAgent.builder().tools(...)`。
+本地工具在 `backend/src/main/java/dev/tool/ChatTools.java` 中通过 `FunctionToolCallback` 注册。添加工具时声明输入类型、工具名及用途，并注册为 `ToolCallback` Bean，Agent 会统一加载。
 
 项目内置技能位于 `skills/meeting-notes/SKILL.md`。新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 

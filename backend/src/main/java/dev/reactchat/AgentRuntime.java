@@ -13,6 +13,7 @@ import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegistry;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
+import dev.tool.ChatTools;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -21,31 +22,26 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.util.StringUtils;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import java.nio.file.Path;
-import java.time.DateTimeException;
-import java.time.ZoneId;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 
 @Configuration
+@Import(ChatTools.class)
 class AgentRuntime {
     private static final String AGENT_NAME = "notebook";
-    private static final String PROMPT = "你是对话助手。用用户的语言作答。涉及当前时间时调用时间工具，整理会议时先读取会议纪要技能。";
-    private static final String TIME_TOOL = "current_time";
-    private static final String TIME_DESCRIPTION = "获取指定 IANA 时区现在的日期和时间。zone 示例：Asia/Tokyo。";
+    private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，"
+            + "调用对应工具。一次调用一个工具，收到结果后再继续。整理会议时先读取会议纪要技能。";
     private static final String MESSAGES = "messages";
     private static final String RESPONSE_CHECK = "require_model_response";
     /** 1.1.2.2 会把上游异常包装成助手消息，只有成功返回的结果携带原始 ChatResponse。 */
@@ -78,8 +74,6 @@ class AgentRuntime {
         }
     };
 
-    /** zone 为用户要查询的 IANA 时区名称。 */
-    public record TimeQuery(String zone) { }
     /** answer 是用户可见的最终回复，checkpoint 用于下一轮恢复。 */
     record Result(String answer, Checkpoint checkpoint) { }
 
@@ -100,24 +94,8 @@ class AgentRuntime {
         return SkillsAgentHook.builder().skillRegistry(registry).build();
     }
 
-    @Bean
-    ToolCallback timeTool() {
-        Function<TimeQuery, String> clock = query -> {
-            if (query.zone() == null || query.zone().isBlank()) {
-                return "请提供 IANA 时区名称。";
-            }
-            try {
-                return ZonedDateTime.now(ZoneId.of(query.zone())).format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
-            } catch (DateTimeException ex) {
-                return "无法识别时区，请使用 IANA 时区名称。";
-            }
-        };
-        return FunctionToolCallback.builder(TIME_TOOL, clock).description(TIME_DESCRIPTION)
-                .inputType(TimeQuery.class).build();
-    }
-
     static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model,
-                      ToolCallback timeTool, SkillsAgentHook skills, TurnEvents events) throws Exception {
+                      List<ToolCallback> tools, SkillsAgentHook skills, TurnEvents events) throws Exception {
         // 每轮使用独立的工作副本，失败轮次的中间状态不能污染已提交的会话。
         RunnableConfig config = RunnableConfig.builder().threadId(sessionId.toString()).build();
         MemorySaver working = new MemorySaver();
@@ -125,7 +103,7 @@ class AgentRuntime {
             working.put(config, previous);
         }
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
-                .saver(working).releaseThread(false).tools(timeTool).hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
+                .saver(working).releaseThread(false).tools(tools).hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。
         String answer;

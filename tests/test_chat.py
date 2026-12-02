@@ -20,6 +20,15 @@ JAR = ROOT / "backend/target/react-agent-chat-0.1.0.jar"
 SECRET = "云杉-" + secrets.token_hex(4)
 FIRST_DELTA_READ = threading.Event()
 CLIENT_DISCONNECTED = threading.Event()
+TOOL_REQUESTS = {
+    "东京时间": ("current_time", {"zone": "Asia/Tokyo"}, "Asia/Tokyo"),
+    "计算小数": ("calculate", {"operation": "ADD", "left": 0.1, "right": 0.2}, r"^0\.3$"),
+    "除以零": ("calculate", {"operation": "DIVIDE", "left": 3, "right": 0}, "除数不能为零"),
+    "时区换算": ("convert_time_zone", {"dateTime": "2026-12-02T23:30:00-05:00", "targetZone": "Asia/Tokyo"},
+                 r'^"2026-12-03T13:30:00\+09:00\[Asia/Tokyo\]"$'),
+    "日期差": ("days_between", {"startDate": "2024-02-28", "endDate": "2024-03-01"}, "^2$"),
+    "整理会议": ("read_skill", {"skill_name": "meeting-notes"}, "决定事项"),
+}
 
 
 class ModelHandler(BaseHTTPRequestHandler):
@@ -41,9 +50,8 @@ class ModelHandler(BaseHTTPRequestHandler):
         reason = "stop"
         if last["role"] == "tool":
             reply["content"] = last["content"]
-        elif last["content"] in ("东京时间", "整理会议"):
-            name, arguments = ("current_time", {"zone": "Asia/Tokyo"}) if last["content"] == "东京时间" else (
-                "read_skill", {"skill_name": "meeting-notes"})
+        elif last["content"] in TOOL_REQUESTS:
+            name, arguments, _ = TOOL_REQUESTS[last["content"]]
             tools = [tool["function"]["name"] for tool in body["tools"]]
             assert name in tools, tools
             if name == "read_skill":
@@ -191,15 +199,15 @@ class ChatTest(unittest.TestCase):
         events = stream(stream_path, "流式验证")
         self.assertEqual(["收", "到", "。"], [e["data"] for e in events if e["type"] == "delta"])
         self.assertEqual("done", events[-1]["type"])
-        for question, name in [("东京时间", "current_time"), ("整理会议", "read_skill")]:
+        for question, (name, arguments, expected) in TOOL_REQUESTS.items():
             request_id = str(uuid4())
             events = stream(stream_path, question, request_id)
             start, finish = [e for e in events if e["type"] == "tool"]
             self.assertEqual(["running", "success"], [e["data"]["status"] for e in (start, finish)])
             self.assertEqual(name, start["data"]["name"])
             self.assertEqual(start["data"]["id"], finish["data"]["id"])
-            self.assertTrue(json.loads(start["data"]["arguments"]))
-            self.assertTrue(finish["data"]["result"])
+            self.assertEqual(arguments, json.loads(start["data"]["arguments"]))
+            self.assertRegex(finish["data"]["result"], expected)
             first_delta = next(e for e in events if e["type"] == "delta")
             self.assertLess(events.index(start), events.index(finish))
             self.assertLess(events.index(finish), events.index(first_delta))
@@ -212,7 +220,7 @@ class ChatTest(unittest.TestCase):
         failed = stream(stream_path, "中途断流")
         self.assertIn("delta", [e["type"] for e in failed])
         self.assertEqual("error", failed[-1]["type"])
-        self.assertEqual(3, len(api(self.port, stream_path)))
+        self.assertEqual(1 + len(TOOL_REQUESTS), len(api(self.port, stream_path)))
         with self.assertRaises(HTTPError) as unknown:
             stream("/" + str(uuid4()) + "/turns", "不存在的会话")
         self.assertEqual(404, unknown.exception.code)

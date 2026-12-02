@@ -53,17 +53,17 @@ class ChatService {
     private final JdbcClient jdbc;
     /** 用于每轮推理的对话模型。 */
     private final ChatModel model;
-    /** 时区时间查询工具。 */
-    private final ToolCallback timeTool;
+    /** 每轮提供给框架的本地业务工具。 */
+    private final List<ToolCallback> tools;
     /** 提供技能发现与正文读取的框架钩子。 */
     private final SkillsAgentHook skills;
     /** 编解码历史轮次的工具调用列表。 */
     private final ObjectMapper mapper;
 
-    ChatService(JdbcClient jdbc, ChatModel model, ToolCallback timeTool, SkillsAgentHook skills, ObjectMapper mapper) {
+    ChatService(JdbcClient jdbc, ChatModel model, List<ToolCallback> tools, SkillsAgentHook skills, ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.model = model;
-        this.timeTool = timeTool;
+        this.tools = List.copyOf(tools);
         this.skills = skills;
         this.mapper = mapper;
     }
@@ -129,7 +129,7 @@ class ChatService {
         Checkpoint restored = saved.restore();
         AgentRuntime.Result result;
         try {
-            result = AgentRuntime.run(sessionId, question, restored, model, timeTool, skills, events);
+            result = AgentRuntime.run(sessionId, question, restored, model, tools, skills, events);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");
