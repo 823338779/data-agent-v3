@@ -16,6 +16,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[1]
 JAR = ROOT / "backend/target/react-agent-chat-0.1.0.jar"
 SECRET = "云杉-" + secrets.token_hex(4)
+FIRST_DELTA_READ = threading.Event()
 
 
 class ModelHandler(BaseHTTPRequestHandler):
@@ -54,6 +55,37 @@ class ModelHandler(BaseHTTPRequestHandler):
             reply["content"] = SECRET if any(SECRET in str(m["content"]) for m in messages[:-1]) else "未知"
         else:
             reply["content"] = "收到"
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+
+            def chunk(delta, finish=None):
+                event = {"id": "test", "object": "chat.completion.chunk", "model": "test",
+                         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}
+                self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                self.wfile.flush()
+
+            # 后半段等客户端收到第一段后再生成，整轮缓冲会触发超时。
+            if "tool_calls" in reply:
+                reply["tool_calls"][0]["index"] = 0
+                chunk(reply)
+            else:
+                content = reply["content"]
+                chunk({"role": "assistant", "content": content[:1]})
+                if last["content"] == "中途断流":
+                    chunk({"content": "一半"})
+                    return
+                if last["content"] == "流式验证":
+                    # 1.1.x OpenAI 适配器留一个分片用于合并 usage，先送出第二段。
+                    chunk({"content": "到"})
+                    assert FIRST_DELTA_READ.wait(8), "首个文本分片被缓冲"
+                    chunk({"content": "。"})
+                else:
+                    chunk({"content": content[1:]})
+            chunk({}, reason)
+            self.wfile.write(b"data: [DONE]\n\n")
+            return
         response = json.dumps({"id": "test", "object": "chat.completion", "model": "test",
                                "choices": [{"index": 0, "message": reply, "finish_reason": reason}],
                                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}}).encode()
@@ -123,6 +155,50 @@ class ChatTest(unittest.TestCase):
         first = "/" + api(self.port, "", {})["id"] + "/turns"
         second = "/" + api(self.port, "", {})["id"] + "/turns"
 
+        def stream(path, question, token=None):
+            payload = {"requestId": token or str(uuid4()), "question": question}
+            req = Request(f"http://127.0.0.1:{self.port}/api/sessions{path}/stream",
+                          data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+            with urlopen(req, timeout=20) as response:
+                self.assertEqual("application/x-ndjson", response.headers.get_content_type())
+                events = []
+                for line in response:
+                    event = json.loads(line)
+                    if question == "流式验证" and event["type"] == "delta":
+                        FIRST_DELTA_READ.set()
+                    events.append(event)
+                return events
+
+        # 分片、工具开始和结束均走真实 HTTP 流，重放同一请求不能重复执行工具。
+        stream_path = "/" + api(self.port, "", {})["id"] + "/turns"
+        FIRST_DELTA_READ.clear()
+        events = stream(stream_path, "流式验证")
+        self.assertEqual(["收", "到", "。"], [e["data"] for e in events if e["type"] == "delta"])
+        self.assertEqual("done", events[-1]["type"])
+        for question, name in [("东京时间", "current_time"), ("整理会议", "read_skill")]:
+            request_id = str(uuid4())
+            events = stream(stream_path, question, request_id)
+            start, finish = [e for e in events if e["type"] == "tool"]
+            self.assertEqual(["running", "success"], [e["data"]["status"] for e in (start, finish)])
+            self.assertEqual(name, start["data"]["name"])
+            self.assertEqual(start["data"]["id"], finish["data"]["id"])
+            self.assertTrue(json.loads(start["data"]["arguments"]))
+            self.assertTrue(finish["data"]["result"])
+            self.assertEqual("done", events[-1]["type"])
+            self.assertEqual([finish["data"]], events[-1]["data"]["tools"])
+            self.assertEqual([events[-1]], stream(stream_path, question, request_id))
+            self.assertEqual(events[-1]["data"], api(self.port, stream_path)[-1])
+
+        # 上游异常断开时，前端应收到中止事件，数据库不能留下伪造的完整轮次。
+        failed = stream(stream_path, "中途断流")
+        self.assertIn("delta", [e["type"] for e in failed])
+        self.assertEqual("error", failed[-1]["type"])
+        self.assertEqual(3, len(api(self.port, stream_path)))
+        with self.assertRaises(HTTPError) as unknown:
+            stream("/" + str(uuid4()) + "/turns", "不存在的会话")
+        self.assertEqual(404, unknown.exception.code)
+        unknown.exception.close()
+
         def send(path, question, token=None):
             return api(self.port, path, {"requestId": token or str(uuid4()), "question": question})["answer"]
 
@@ -141,6 +217,7 @@ class ChatTest(unittest.TestCase):
         # 重新启动 JVM，模型只能从恢复的检查点中获知上次会话的代号。
         self.stop(process)
         self.start_backend()
+        self.assertEqual("read_skill", api(self.port, stream_path)[-1]["tools"][0]["name"])
         self.assertEqual(SECRET, send(first, "代号是什么"))
         self.assertEqual("未知", send(second, "代号是什么"))
         self.assertEqual([SECRET, "东京时间", "整理会议", "代号是什么"],

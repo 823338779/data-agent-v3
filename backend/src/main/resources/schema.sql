@@ -30,3 +30,7 @@ COMMENT ON COLUMN chat_turn.session_id IS '所属会话标识';
 COMMENT ON COLUMN chat_turn.request_id IS '客户端生成的本轮请求标识';
 COMMENT ON COLUMN chat_turn.question IS '用户发送的原始消息';
 COMMENT ON COLUMN chat_turn.answer IS 'Agent 的最终回复';
+
+-- 升级旧会话表，既有轮次以空列表展示工具调用记录。
+ALTER TABLE chat_turn ADD COLUMN IF NOT EXISTS tool_calls JSONB NOT NULL DEFAULT '[]'::jsonb;
+COMMENT ON COLUMN chat_turn.tool_calls IS '按开始顺序保存工具标识、名称、参数、结束状态和返回值';

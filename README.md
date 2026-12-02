@@ -43,7 +43,7 @@ npm --prefix frontend run dev
 
 ## 运行与持久化
 
-每个会话的 UUID 是框架的 `threadId`。后端为每次发送锁定对应的 PostgreSQL 会话行，加载上次成功提交的检查点，在本轮独立的 `MemorySaver` 中执行真实的 `ReactAgent.call`。成功后，将最终检查点、用户问题和回复在同一事务中写入数据库。模型出错或服务中断时，本轮事务回滚；下一次请求从上次完成的轮次开始。界面按整轮显示回复。
+每个会话的 UUID 是框架的 `threadId`。后端锁定对应的 PostgreSQL 会话行，加载上次提交的检查点。聊天页面通过 `ReactAgent.stream` 逐段接收模型正文，工具执行时可展开查看名称、参数、状态和结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
 
 接口均位于后端的 `/api/sessions` 路径下。
 
@@ -53,6 +53,9 @@ npm --prefix frontend run dev
 | `POST /api/sessions` | 创建空会话，返回会话 ID。 |
 | `GET /api/sessions/{id}/turns` | 按提交顺序读取该会话的问答。 |
 | `POST /api/sessions/{id}/turns` | 提交 `{"requestId":"<UUID>","question":"东京现在几点？"}`，成功返回 `question` 与 `answer`。 |
+| `POST /api/sessions/{id}/turns/stream` | 同样的请求体，返回 UTF-8 的 `application/x-ndjson`。每行一条事件，格式为 `{"type":"...","data":...}`。 |
+
+流内的 `delta` 携带新增正文。每次工具调用通过相同的 `id` 关联两条 `tool` 事件，状态从 `running` 变为 `success` 或 `failed`。`done` 在数据库提交后返回最终的 `question`、`answer` 和 `tools`。已开始发送内容时遇到异常，以 `error` 结束；在 `done` 前断开连接，可使用原请求标识重试。已提交的请求重试时直接返回 `done`，其中包含历史工具记录。旧版本已保存的轮次返回空工具列表。
 
 同一请求标识与相同内容重试会返回已提交的回复。并发写入同一会话或复用标识发送不同内容时返回 409。单次消息上限为 16000 个 Java 字符。服务默认只监听本机回环地址。
 
@@ -70,7 +73,8 @@ npm --prefix frontend run dev
 mvn -f backend/pom.xml -B clean package
 python -B tests/test_chat.py
 npm --prefix frontend ci
+node --test frontend/test/turn-stream.test.mjs
 npm --prefix frontend run build
 ```
 
-测试覆盖工具调用、技能加载、失败回滚、请求幂等、重启恢复和会话隔离。
+测试覆盖客户端首段到达时间、工具开始与结束事件、技能加载、流中断回滚、请求幂等、重启恢复和会话隔离。

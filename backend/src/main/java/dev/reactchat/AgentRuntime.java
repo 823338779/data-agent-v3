@@ -10,6 +10,11 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ModelResponse;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegistry;
+import com.alibaba.cloud.ai.graph.streaming.OutputType;
+import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import reactor.core.publisher.Flux;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -19,6 +24,7 @@ import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.util.StringUtils;
 
 import java.nio.file.Path;
 import java.time.DateTimeException;
@@ -26,6 +32,8 @@ import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.UUID;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 @Configuration
@@ -34,7 +42,7 @@ class AgentRuntime {
     private static final String PROMPT = "你是对话助手。用用户的语言作答。涉及当前时间时调用时间工具，整理会议时先读取会议纪要技能。";
     private static final String TIME_TOOL = "current_time";
     private static final String TIME_DESCRIPTION = "获取指定 IANA 时区现在的日期和时间。zone 示例：Asia/Tokyo。";
-    private static final String STREAM_OPTION = "_stream_";
+    private static final String MESSAGES = "messages";
     private static final String RESPONSE_CHECK = "require_model_response";
     /** 1.1.2.2 会把上游异常包装成助手消息，只有成功返回的结果携带原始 ChatResponse。 */
     private static final ModelInterceptor REQUIRE_RESPONSE = new ModelInterceptor() {
@@ -46,6 +54,19 @@ class AgentRuntime {
         @Override
         public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
             ModelResponse result = handler.call(request);
+            if (result.getMessage() instanceof Flux<?> chunks) {
+                // HTTP 正常关闭也可能只送到半条消息；每次模型调用都需收到协议结束原因。
+                AtomicBoolean finished = new AtomicBoolean();
+                return ModelResponse.of(chunks.cast(ChatResponse.class).doOnNext(chunk -> {
+                    if (chunk.getResult() != null && StringUtils.hasText(chunk.getResult().getMetadata().getFinishReason())) {
+                        finished.set(true);
+                    }
+                }).doOnComplete(() -> {
+                    if (!finished.get()) {
+                        throw new IllegalStateException("模型流在结束标志前中断");
+                    }
+                }));
+            }
             if (result.getChatResponse() == null || result.getChatResponse().getResult() == null) {
                 throw new IllegalStateException("模型服务未返回结果");
             }
@@ -92,19 +113,37 @@ class AgentRuntime {
     }
 
     static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model,
-                      ToolCallback timeTool, SkillsAgentHook skills) throws Exception {
+                      ToolCallback timeTool, SkillsAgentHook skills, TurnEvents events) throws Exception {
         // 每轮使用独立的工作副本，失败轮次的中间状态不能污染已提交的会话。
-        RunnableConfig config = RunnableConfig.builder().threadId(sessionId.toString())
-                .addMetadata(STREAM_OPTION, false).build();
+        RunnableConfig config = RunnableConfig.builder().threadId(sessionId.toString()).build();
         MemorySaver working = new MemorySaver();
         if (previous != null) {
             working.put(config, previous);
         }
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
-                .saver(working).releaseThread(false).tools(timeTool).hooks(skills).interceptors(REQUIRE_RESPONSE).build();
+                .saver(working).releaseThread(false).tools(timeTool).hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。
-        String answer = agent.call(question, config).getText();
+        String answer;
+        if (events.streaming()) {
+            // 每轮只订阅一次，只将模型的可见正文增量写给客户端。
+            agent.stream(question, config).doOnNext(output -> {
+                if (output instanceof StreamingOutput<?> part && part.getOutputType() == OutputType.AGENT_MODEL_STREAMING
+                        && part.message() instanceof AssistantMessage message
+                        && message.getText() != null && !message.getText().isEmpty()) {
+                    events.emit(TurnEvents.DELTA, message.getText());
+                }
+            }).blockLast();
+            // 工具调用前的模型文字也可能流出，最终回复以完成检查点中的末条消息为准。
+            Object messages = working.get(config).orElseThrow().getState().get(MESSAGES);
+            if (!(messages instanceof List<?> history) || history.isEmpty()
+                    || !(history.getLast() instanceof AssistantMessage last) || last.hasToolCalls()) {
+                throw new IllegalStateException("模型未返回最终消息");
+            }
+            answer = last.getText();
+        } else {
+            answer = agent.call(question, config).getText();
+        }
         if (answer == null || answer.isBlank()) {
             throw new IllegalStateException("模型未能完成本轮请求");
         }

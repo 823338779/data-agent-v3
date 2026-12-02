@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import Markdown from 'react-markdown'
+import { readTurnStream } from './turn-stream.mjs'
 import './style.css'
 
 const API = '/api/sessions'
@@ -10,7 +11,7 @@ const EXAMPLES = [
   { icon: '≡', title: '整理会议纪要', text: '请帮我整理会议纪要：周三发布新版本，小林负责回归测试，周二前完成。', type: '会议技能' },
 ]
 
-async function request(path = '', payload) {
+async function request(path = '', payload, onEvent) {
   const response = await fetch(API + path, payload === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   })
@@ -19,7 +20,20 @@ async function request(path = '', payload) {
       409: '此会话正在回复或存在请求冲突，请稍后重试。', 502: '模型调用失败，请检查后端的模型地址和密钥后重试。' }
     throw new Error(messages[response.status] || '服务暂时不可用，请检查连接后重试。')
   }
-  return response.json()
+  return onEvent ? readTurnStream(response.body, onEvent) : response.json()
+}
+
+const TOOL_STATUS = { running: '调用中', success: '已完成', failed: '失败' }
+
+function ToolRecords({ tools }) {
+  if (!tools?.length) return null
+  return <section className="tool-records" aria-label="工具调用记录">{tools.map(call =>
+    <details key={call.id}>
+      <summary><code>{call.name}</code><span>{TOOL_STATUS[call.status]}</span></summary>
+      <dl><dt>调用参数</dt><dd><pre>{call.arguments}</pre></dd>
+        {call.result != null && <><dt>返回结果</dt><dd><pre>{call.result}</pre></dd></>}
+      </dl>
+    </details>)}</section>
 }
 
 function App() {
@@ -27,7 +41,7 @@ function App() {
   const [active, setActive] = useState(null)
   const [turns, setTurns] = useState([])
   const [draft, setDraft] = useState('')
-  const [pending, setPending] = useState('')
+  const [pending, setPending] = useState(null)
   const [busy, setBusy] = useState(true)
   const [error, setError] = useState('')
   const [menu, setMenu] = useState(false)
@@ -39,6 +53,7 @@ function App() {
   async function select(session) {
     const history = await request('/' + session.id + '/turns')
     setTurns(history)
+    setPending(null)
     setActive(session)
     setDraft('')
     retry.current = null
@@ -68,6 +83,7 @@ function App() {
     setSessions(list => [session, ...list])
     setActive(session)
     setTurns([])
+    setPending(null)
     setDraft('')
     retry.current = null
     localStorage.setItem(LAST_SESSION, session.id)
@@ -84,17 +100,33 @@ function App() {
       const last = retry.current
       const requestId = last?.session === session.id && last.question === question ? last.id : crypto.randomUUID()
       retry.current = { id: requestId, question, session: session.id }
-      setPending(question)
+      setPending({ question, answer: '', tools: [], failed: false })
       setDraft(question)
       try {
-        const turn = await request('/' + session.id + '/turns', { requestId, question })
+        // 将模型正文追加到当前回复；工具以调用标识匹配开始、结束事件。
+        const turn = await request('/' + session.id + '/turns/stream', { requestId, question }, event => {
+          if (event.type === 'delta') {
+            setPending(current => ({ ...current, answer: current.answer + event.data }))
+          } else if (event.type === 'tool') {
+            setPending(current => {
+              const call = event.data
+              const tools = current.tools.some(item => item.id === call.id)
+                ? current.tools.map(item => item.id === call.id ? call : item) : [...current.tools, call]
+              return { ...current, tools }
+            })
+          }
+        })
         setTurns(items => [...items, turn])
+        setPending(null)
         setDraft('')
         retry.current = null
         const list = await request()
         setSessions(list)
         setActive(list.find(item => item.id === session.id) || session)
-      } finally { setPending('') }
+      } catch (failure) {
+        setPending(current => current && { ...current, failed: true })
+        throw failure
+      }
     })
   }
 
@@ -129,9 +161,15 @@ function App() {
         </div>}
         <div className="thread" aria-live="polite">{turns.map((turn, index) => <React.Fragment key={index}>
           <div className="question">{turn.question}</div>
-          <article><div className="byline"><span>✳</span> 对话助手</div><Markdown>{turn.answer}</Markdown></article>
+          <article><div className="byline"><span>✳</span> 对话助手</div>
+            <ToolRecords tools={turn.tools}/><Markdown>{turn.answer}</Markdown></article>
         </React.Fragment>)}
-          {pending && <><div className="question">{pending}</div><p className="waiting">助手正在回复…</p></>}
+          {pending && <><div className="question">{pending.question}</div>
+            <article><div className="byline"><span>✳</span> 对话助手</div>
+              <ToolRecords tools={pending.tools}/><Markdown>{pending.answer}</Markdown>
+              {pending.failed ? <p className="waiting">本轮回复中断</p>
+                : !pending.answer && <p className="waiting">助手正在回复…</p>}
+            </article></>}
           <div ref={end}/>
         </div>
       </section>

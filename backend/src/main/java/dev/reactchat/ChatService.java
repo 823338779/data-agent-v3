@@ -3,6 +3,8 @@ package dev.reactchat;
 import com.alibaba.cloud.ai.graph.StateGraph;
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -14,6 +16,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -28,12 +32,13 @@ class ChatService {
             """;
     private static final String LIST_SESSIONS = "SELECT id, title, updated_at FROM chat_session ORDER BY updated_at DESC, id";
     private static final String SESSION_EXISTS = "SELECT count(*) FROM chat_session WHERE id = ?";
-    private static final String LIST_TURNS = "SELECT question, answer FROM chat_turn WHERE session_id = ? ORDER BY sequence";
+    private static final String LIST_TURNS = "SELECT question, answer, tool_calls FROM chat_turn WHERE session_id = ? ORDER BY sequence";
     private static final String LOCK_SESSION = """
             SELECT checkpoint_id, node_id, next_node_id, state_data FROM chat_session WHERE id = ? FOR UPDATE NOWAIT
             """;
-    private static final String FIND_TURN = "SELECT question, answer FROM chat_turn WHERE session_id = ? AND request_id = ?";
-    private static final String INSERT_TURN = "INSERT INTO chat_turn(session_id, request_id, question, answer) VALUES(?,?,?,?)";
+    private static final String FIND_TURN = "SELECT question, answer, tool_calls FROM chat_turn WHERE session_id = ? AND request_id = ?";
+    private static final String INSERT_TURN = "INSERT INTO chat_turn(session_id, request_id, question, answer, tool_calls) VALUES(?,?,?,?,?::jsonb)";
+    private static final TypeReference<List<TurnEvents.ToolCall>> CALL_LIST = new TypeReference<>() { };
     private static final String SAVE_SESSION = """
             UPDATE chat_session SET title = CASE WHEN state_data IS NULL THEN ? ELSE title END,
             updated_at = clock_timestamp(), checkpoint_id = ?, node_id = ?, next_node_id = ?, state_data = ? WHERE id = ?
@@ -47,18 +52,21 @@ class ChatService {
     private final ToolCallback timeTool;
     /** 提供技能发现与正文读取的框架钩子。 */
     private final SkillsAgentHook skills;
+    /** 编解码历史轮次的工具调用列表。 */
+    private final ObjectMapper mapper;
 
-    ChatService(JdbcClient jdbc, ChatModel model, ToolCallback timeTool, SkillsAgentHook skills) {
+    ChatService(JdbcClient jdbc, ChatModel model, ToolCallback timeTool, SkillsAgentHook skills, ObjectMapper mapper) {
         this.jdbc = jdbc;
         this.model = model;
         this.timeTool = timeTool;
         this.skills = skills;
+        this.mapper = mapper;
     }
 
     /** id 标识会话，title 与 updatedAt 用于侧栏显示及排序。 */
     record Session(UUID id, String title, OffsetDateTime updatedAt) { }
-    /** question 与 answer 是同一次成功对话的两条可见消息。 */
-    record Turn(String question, String answer) { }
+    /** question 与 answer 是同一轮的可见消息，tools 为该轮实际执行的工具调用记录。 */
+    record Turn(String question, String answer, List<TurnEvents.ToolCall> tools) { }
     /** 数据库中的框架检查点元数据和序列化状态，空状态代表首次对话。 */
     private record Snapshot(String checkpointId, String nodeId, String nextNodeId, byte[] stateData) {
         Checkpoint restore() throws IOException, ClassNotFoundException {
@@ -82,15 +90,23 @@ class ChatService {
         if (jdbc.sql(SESSION_EXISTS).param(sessionId).query(Integer.class).single() == 0) {
             throw missingSession();
         }
-        return jdbc.sql(LIST_TURNS).param(sessionId).query(Turn.class).list();
+        return jdbc.sql(LIST_TURNS).param(sessionId).query(this::readTurn).list();
+    }
+
+    private Turn readTurn(ResultSet row, int index) throws SQLException {
+        try {
+            return new Turn(row.getString(1), row.getString(2), mapper.readValue(row.getString(3), CALL_LIST));
+        } catch (IOException ex) {
+            throw new SQLException("工具调用记录格式错误", ex);
+        }
     }
 
     @Transactional(rollbackFor = Exception.class)
-    public Turn send(UUID sessionId, UUID requestId, String question) throws Exception {
+    public Turn send(UUID sessionId, UUID requestId, String question, TurnEvents events) throws Exception {
         // 同一会话同时只运行一轮。重复送达的请求直接读取已提交的结果。
         Snapshot saved = jdbc.sql(LOCK_SESSION).param(sessionId).query(Snapshot.class).optional()
                 .orElseThrow(ChatService::missingSession);
-        Turn previous = jdbc.sql(FIND_TURN).params(sessionId, requestId).query(Turn.class).optional().orElse(null);
+        Turn previous = jdbc.sql(FIND_TURN).params(sessionId, requestId).query(this::readTurn).optional().orElse(null);
         if (previous != null) {
             if (!previous.question().equals(question)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "同一请求标识已用于其他消息");
@@ -102,7 +118,7 @@ class ChatService {
         Checkpoint restored = saved.restore();
         AgentRuntime.Result result;
         try {
-            result = AgentRuntime.run(sessionId, question, restored, model, timeTool, skills);
+            result = AgentRuntime.run(sessionId, question, restored, model, timeTool, skills, events);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");
@@ -115,8 +131,9 @@ class ChatService {
         byte[] state = StateGraph.DEFAULT_JACKSON_SERIALIZER.dataToBytes(checkpoint.getState());
         jdbc.sql(SAVE_SESSION).params(title, checkpoint.getId(), checkpoint.getNodeId(), checkpoint.getNextNodeId(),
                 state, sessionId).update();
-        jdbc.sql(INSERT_TURN).params(sessionId, requestId, question, result.answer()).update();
-        return new Turn(question, result.answer());
+        Turn turn = new Turn(question, result.answer(), events.tools());
+        jdbc.sql(INSERT_TURN).params(sessionId, requestId, question, turn.answer(), mapper.writeValueAsString(turn.tools())).update();
+        return turn;
     }
 
     private static ResponseStatusException missingSession() {
