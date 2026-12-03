@@ -1,8 +1,8 @@
 package dev.reactchat;
 
-import com.alibaba.cloud.ai.graph.StateGraph;
 import com.alibaba.cloud.ai.graph.agent.hook.Hook;
-import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
+import com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.PostgresSaver;
+import com.alibaba.cloud.ai.graph.store.Store;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.reactchat.persistence.ChatSessionRow;
@@ -47,15 +47,21 @@ class ChatService {
     private final List<Hook> hooks;
     /** 编解码历史轮次的工具调用列表。 */
     private final ObjectMapper mapper;
+    /** 框架检查点使用独立连接，逐节点提交。 */
+    private final PostgresSaver saver;
+    /** 跨会话共享，独立于业务事务的进程内记忆。 */
+    private final Store memoryStore;
 
     ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GiteaClient gitea,
-                List<Hook> hooks, ObjectMapper mapper) {
+                List<Hook> hooks, ObjectMapper mapper, PostgresSaver saver, Store memoryStore) {
         this.store = store;
         this.model = model;
         this.tools = List.copyOf(tools);
         this.gitea = gitea;
         this.hooks = List.copyOf(hooks);
         this.mapper = mapper;
+        this.saver = saver;
+        this.memoryStore = memoryStore;
     }
 
     /** id 标识会话，title 与 updatedAt 用于侧栏显示及排序。 */
@@ -90,22 +96,11 @@ class ChatService {
         }
     }
 
-    private static Checkpoint restoreCheckpoint(ChatSessionRow row) throws IOException, ClassNotFoundException {
-        // 检查点的解码依赖 Agent 框架，由应用层完成。
-        byte[] stateData = row.getStateData();
-        if (stateData == null) {
-            return null;
-        }
-        return Checkpoint.builder().id(row.getCheckpointId()).nodeId(row.getNodeId()).nextNodeId(row.getNextNodeId())
-                .state(StateGraph.DEFAULT_JACKSON_SERIALIZER.dataFromBytes(stateData)).build();
-    }
-
     @Transactional(rollbackFor = Exception.class)
     public Turn send(UUID sessionId, UUID requestId, String question, TurnEvents events) throws Exception {
         // 同一会话同时只运行一轮。重复送达的请求直接读取已提交的结果。
-        ChatSessionRow saved;
         try {
-            saved = store.lockSession(sessionId).orElseThrow(ChatService::missingSession);
+            store.lockSession(sessionId).orElseThrow(ChatService::missingSession);
         } catch (CannotAcquireLockException | QueryTimeoutException ex) {
             // 仅在申请会话锁时将 NOWAIT 冲突转为 HTTP 409。
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此会话正在回复，请稍后重试", ex);
@@ -118,25 +113,21 @@ class ChatService {
             return previous;
         }
 
-        // 从最近成功的轮次恢复，模型或工具失败时回滚本轮。
-        Checkpoint restored = restoreCheckpoint(saved);
-        AgentRuntime.Result result;
+        // 框架恢复最近节点检查点，失败时业务轮次回滚，已经落库的节点检查点保留。
+        String answer;
         Map<String, Object> toolContext = Map.of(GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(gitea));
         try {
-            result = AgentRuntime.run(sessionId, question, restored, model, tools, hooks, events, toolContext);
+            answer = AgentRuntime.run(sessionId, question, saver, memoryStore, model, tools, hooks, events, toolContext);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");
         }
 
-        // 回复与检查点原子提交。标题按 Unicode 码点截断，保留完整字符。
-        Checkpoint checkpoint = result.checkpoint();
+        // 会话摘要与可见轮次原子提交。标题按 Unicode 码点截断，保留完整字符。
         int length = Math.min(TITLE_LENGTH, question.codePointCount(0, question.length()));
         String title = question.substring(0, question.offsetByCodePoints(0, length));
-        byte[] state = StateGraph.DEFAULT_JACKSON_SERIALIZER.dataToBytes(checkpoint.getState());
-        store.saveCheckpoint(sessionId, title, checkpoint.getId(), checkpoint.getNodeId(),
-                checkpoint.getNextNodeId(), state);
-        Turn turn = new Turn(question, result.answer(), events.tools());
+        store.updateSession(sessionId, title);
+        Turn turn = new Turn(question, answer, events.tools());
         store.insertTurn(sessionId, requestId, question, turn.answer(), mapper.writeValueAsString(turn.tools()));
         return turn;
     }

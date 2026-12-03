@@ -39,6 +39,13 @@ final class HistoryCompressionHook extends MessagesModelHook {
         return "history_compression";
     }
 
+    /** 在框架保存问题前校验单条输入预算，失败问题不能留在后续历史中。 */
+    void validateQuestion(String question) {
+        if (MESSAGE_OVERHEAD + estimator.estimate(transcript(new UserMessage(question))) >= budget.compressionThreshold()) {
+            throw new IllegalArgumentException("当前问题超过历史预算");
+        }
+    }
+
     @Override
     public AgentCommand beforeModel(List<Message> messages, RunnableConfig config) {
         int threshold = budget.compressionThreshold();

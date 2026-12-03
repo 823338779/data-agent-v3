@@ -1,6 +1,6 @@
 # 对话手记
 
-基于 Spring AI Alibaba 1.1.2.2 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring Boot 3.5 和 PostgreSQL，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
+基于 Spring AI Alibaba 2.1.0.1 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring AI 2.1.0、Spring Boot 4.2 和 PostgreSQL，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
 
 ## 本地启动
 
@@ -58,7 +58,7 @@ chat.context.max-output-tokens=65536
 chat.context.summary-max-tokens=4096
 ```
 
-切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。达到压缩阈值时，后端将较早的消息分批摘要，保留当前问题和近期工具调用与回执。摘要随成功回复写入检查点；完整聊天记录仍可查看。
+切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。达到压缩阈值时，后端将较早的消息分批摘要，保留当前问题和近期工具调用与回执。摘要随图节点状态写入检查点；完整聊天记录仍可查看。
 
 ## Git 仓库访问
 
@@ -91,11 +91,33 @@ chat.context.summary-max-tokens=4096
 | 子模块 | 职责 |
 | --- | --- |
 | `backend/app` | Spring Boot 启动入口、Agent、Tool、Skill 和 HTTP/SSE 接口。 |
-| `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 PostgreSQL，包含会话、轮次、工具记录及检查点的数据映射和建表脚本。 |
+| `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 PostgreSQL 中的会话、轮次和工具记录，提供业务表及框架检查点表的建表脚本。 |
 
-每个会话的 UUID 是框架的 `threadId`。后端锁定 PostgreSQL 中对应的会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
+每个会话的 UUID 是框架的 `threadId`。后端锁定 PostgreSQL 中对应的会话行，通过 `AgentConfiguration.postgresSessionMemorySaver` 初始化框架自带的 `PostgresSaver`，沿用 `spring.datasource.*` 的 JDBC 地址、用户名和密码。该 Bean 在 `schema.sql` 执行后初始化，使用 `CREATE_IF_NOT_EXISTS` 升级已有检查点表，并通过 `maxCachedThreads(0)` 禁用内存缓存，后续轮次直接读取数据库最新状态。框架逐节点在独立连接中向 `GraphThread`、`GraphCheckpoint` 提交状态，检查点连接不占用业务连接池，服务重启后可继续恢复。
 
-旧版 H2 数据需要一次性导入 `chat_session`、`chat_turn` 和 `chat_memory`。导入时保留原有 UUID、检查点字节和轮次编号，并将 PostgreSQL 的轮次序列推进到已导入编号之后。
+后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，用户问题、回复、工具记录和会话摘要在同一业务事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，业务事务回滚，已经提交的节点检查点仍保留；重试可能再次执行工具。
+
+启动脚本会将旧版 `chat_session` 中的检查点迁移到框架表；已有框架检查点时保留较新的状态。旧列保留用于升级兼容，新轮次不再向旧列写入检查点。
+
+中断后尚未获得回执的工具调用，由框架 `PatchToolCallsInterceptor` 在模型请求中补充取消回执，不自动重放工具。启用历史预算时，超预算的单条问题会在图写入之前拒绝。
+
+旧版 H2 数据需要一次性导入 `chat_session` 和 `chat_turn`。导入时保留原有 UUID、检查点字节和轮次编号，并将 PostgreSQL 的轮次序列推进到已导入编号之后。
+
+## 跨会话记忆
+
+所有会话共享框架 `MemoryStore` 的同一个进程内实例。会话历史仍按各自的 `threadId` 隔离，用户明确保存的偏好通过 Store 在会话间共享。例如在会话 A 说“请记住：回答优先使用简洁中文”，再在会话 B 问“我保存了哪些回答偏好？”，助手可调用工具读取同一份记忆。
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `saveMemory` | `key`、JSON 对象 `value` | 保存一条偏好；相同 key 整条替换，不合并字段。 |
+| `getMemory` | 可选 `key`、可选 `offset` | 按 key 查询；省略 key 时按 key 升序每页读取 20 条，用 `nextOffset` 继续直到 null。 |
+| `deleteMemory` | `key` | 遗忘指定条目；不存在时返回未找到。 |
+
+后端固定用户标识为 `local-user`，命名空间为 `["users", "local-user", "memories"]`。模型无需填写命名空间。助手按需查询，在用户明确要求保存、更正或遗忘后才修改；更正或删除前先读取当前条目。总结和整理技能只生成候选或建议。
+
+**后端重启后 Store 清空**，也不在不同部署实例之间同步；PostgreSQL 中的会话、聊天历史和工具回执仍会保留。旧回执不代表当前仍有记忆，需要重新查询 Store。本功能不读写旧 `chat_memory` 表，不迁移旧记忆，也不删除旧表。
+
+工具写入立即生效，不随聊天业务事务回滚。如果保存成功后模型失败，记忆仍在，但该轮可见聊天记录可能未提交。重试使用相同 key 会覆盖该条；并发写入相同 key 时以最后一次完成的保存为准。
 
 接口均位于后端的 `/api/sessions` 路径下。
 

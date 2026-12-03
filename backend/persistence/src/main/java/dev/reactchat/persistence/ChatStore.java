@@ -10,11 +10,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-/** 使用 MyBatis-Plus 读写会话、已完成轮次与图检查点。 */
+/** 使用 MyBatis-Plus 读写会话与已完成轮次。 */
 @Repository
 public class ChatStore {
     private static final String LOCK_NOWAIT = "FOR UPDATE NOWAIT";
-    private static final String TITLE_IF_FIRST = "title = CASE WHEN state_data IS NULL THEN {0} ELSE title END";
+    private static final String TITLE_IF_FIRST = "title = CASE WHEN NOT EXISTS "
+            + "(SELECT 1 FROM chat_turn WHERE session_id = {0}) THEN {1} ELSE title END";
 
     /** 会话表访问入口。 */
     private final ChatSessionMapper sessions;
@@ -57,8 +58,7 @@ public class ChatStore {
     /** 在调用者的事务中获取指定会话的行锁。已有执行占用时立即报错。 */
     public Optional<ChatSessionRow> lockSession(UUID sessionId) {
         return Optional.ofNullable(sessions.selectOne(Wrappers.lambdaQuery(ChatSessionRow.class)
-                .select(ChatSessionRow::getId, ChatSessionRow::getCheckpointId, ChatSessionRow::getNodeId,
-                        ChatSessionRow::getNextNodeId, ChatSessionRow::getStateData)
+                .select(ChatSessionRow::getId)
                 .eq(ChatSessionRow::getId, sessionId)
                 .last(LOCK_NOWAIT)));
     }
@@ -69,17 +69,12 @@ public class ChatStore {
                 .eq(ChatTurnRow::getRequestId, requestId)));
     }
 
-    public void saveCheckpoint(UUID sessionId, String firstTitle, String checkpointId, String nodeId,
-                               String nextNodeId, byte[] stateData) {
+    public void updateSession(UUID sessionId, String firstTitle) {
         // 标题只在首次保存时生成；参数由 MyBatis-Plus 绑定到更新语句。
         sessions.update(Wrappers.lambdaUpdate(ChatSessionRow.class)
                 .eq(ChatSessionRow::getId, sessionId)
-                .setSql(TITLE_IF_FIRST, firstTitle)
-                .set(ChatSessionRow::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC))
-                .set(ChatSessionRow::getCheckpointId, checkpointId)
-                .set(ChatSessionRow::getNodeId, nodeId)
-                .set(ChatSessionRow::getNextNodeId, nextNodeId)
-                .set(ChatSessionRow::getStateData, stateData));
+                .setSql(TITLE_IF_FIRST, sessionId, firstTitle)
+                .set(ChatSessionRow::getUpdatedAt, OffsetDateTime.now(ZoneOffset.UTC)));
     }
 
     public void insertTurn(UUID sessionId, UUID requestId, String question, String answer, String toolCalls) {

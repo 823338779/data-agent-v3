@@ -2,7 +2,6 @@ package dev.tool.git;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
@@ -10,7 +9,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.util.json.JsonParser;
+import org.springframework.ai.util.JsonHelper;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 
 import java.util.LinkedHashMap;
@@ -19,6 +18,7 @@ import java.util.List;
 /** Gitea 工具共享 JSON 输入与错误回执格式。 */
 public abstract class GiteaTool implements ToolCallback {
     public static final String REPOSITORY_CONTEXT_KEY = GitRepository.class.getName();
+    private static final JsonHelper OUTPUTS = new JsonHelper();
     private static final ObjectMapper INPUTS = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
@@ -79,13 +79,13 @@ public abstract class GiteaTool implements ToolCallback {
             result.put("branch", snapshot.target.branch());
             result.put("commitSha", snapshot.sha);
         }
-        return JsonParser.toJson(result);
+        return OUTPUTS.toJson(result);
     }
 
     public static boolean failed(String name, String result) {
         return switch (name) {
             case GitListTool.NAME, GitReadTool.NAME, GitSearchTool.NAME, GitBranchesTool.NAME ->
-                    JsonParser.fromJson(result, JsonNode.class).has("code");
+                    OUTPUTS.fromJsonToMap(result).containsKey("code");
             default -> false;
         };
     }

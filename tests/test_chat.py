@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -57,6 +58,20 @@ class ModelHandler(BaseHTTPRequestHandler):
         else:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = body["messages"]
+        # 模拟上游对工具调用与回执配对的校验，拒绝中断后直接追加用户消息。
+        pending = set()
+        for message in messages:
+            if pending:
+                response_id = message.get("tool_call_id")
+                if message["role"] != "tool" or response_id not in pending:
+                    self.send_error(400, "unanswered tool call")
+                    return
+                pending.remove(response_id)
+            if message["role"] == "assistant":
+                pending.update(call["id"] for call in message.get("tool_calls", []))
+        if pending:
+            self.send_error(400, "unanswered tool call")
+            return
         if hasattr(self.server, "requests"):
             self.server.requests.append(body)
         last = messages[-1]
@@ -196,8 +211,10 @@ class BackendTest(unittest.TestCase):
         work_dir = tempfile.TemporaryDirectory(prefix="react-chat-test-")
         self.addCleanup(work_dir.cleanup)
         self.workdir = Path(work_dir.name)
-        (self.workdir / "application.properties").write_text("chat.model.name=test\n", encoding="utf-8")
+        (self.workdir / "application.properties").write_text(
+            "chat.model.name=test\nchat.model.base-url=${CHAT_MODEL_BASE_URL}\n", encoding="utf-8")
         postgres = f"react-chat-test-{uuid4().hex}"
+        self.postgres = postgres
         password = secrets.token_hex(16)
         container = subprocess.run(["docker", "run", "--rm", "--detach", "--name", postgres,
                                     "-e", "POSTGRES_DB=react_chat", "-e", "POSTGRES_USER=react_chat",
@@ -228,11 +245,141 @@ class BackendTest(unittest.TestCase):
                         CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port),
                         SERVER_TOMCAT_THREADS_MAX="1", SERVER_TOMCAT_THREADS_MIN_SPARE="1")
 
+    def sql(self, statement):
+        result = subprocess.run(["docker", "exec", self.postgres, "psql", "-U", "react_chat", "-d", "react_chat",
+                                 "-v", "ON_ERROR_STOP=1", "-At", "-c", statement], capture_output=True)
+        self.assertEqual(0, result.returncode, result.stderr.decode("utf-8"))
+        return result.stdout.decode("utf-8").strip()
+
 
 class ChatTest(BackendTest):
+    def test_postgres_saver_persists_nodes_and_migrates_legacy_checkpoint(self):
+        with (self.workdir / "application.properties").open("a", encoding="utf-8") as config:
+            config.write("spring.datasource.hikari.maximum-pool-size=1\n"
+                         "spring.datasource.hikari.connection-timeout=1000\n")
+        process = self.start_backend()
+        session = api(self.port, "", {})["id"]
+        path = "/" + session + "/turns"
+        self.assertEqual("1", self.sql("SELECT count(*) FROM information_schema.columns "
+                                      "WHERE table_schema = current_schema() AND table_name = 'graphcheckpoint' "
+                                      "AND column_name = 'checkpoint_seq'"))
+        checkpoints = ("SELECT count(*) FROM GraphCheckpoint c JOIN GraphThread t USING (thread_id) "
+                       f"WHERE t.thread_name = '{session}' AND NOT t.is_released")
+        first_delta = threading.Event()
+        FIRST_DELTA_READ.clear()
+
+        def consume():
+            events = []
+            for event in self.stream_events(path, "流式验证"):
+                events.append(event)
+                if event["type"] == "delta":
+                    first_delta.set()
+            return events
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            pending = executor.submit(consume)
+            try:
+                self.assertTrue(first_delta.wait(8), "模型没有开始流式回复")
+                # 本轮尚未完成，框架节点检查点已经在独立事务中落库。
+                self.assertGreater(int(self.sql(checkpoints)), 0)
+                self.assertEqual("0", self.sql(f"SELECT count(*) FROM chat_turn WHERE session_id = '{session}'"))
+            finally:
+                FIRST_DELTA_READ.set()
+            self.assertEqual("done", pending.result(timeout=15)[-1]["type"])
+
+        before_failure = int(self.sql(checkpoints))
+        self.assertGreater(before_failure, 1)
+        with self.assertRaises(HTTPError) as failure:
+            api(self.port, path, {"requestId": str(uuid4()), "question": "故障"})
+        self.assertEqual(502, failure.exception.code)
+        failure.exception.close()
+        self.assertGreater(int(self.sql(checkpoints)), before_failure)
+        self.assertEqual(1, len(api(self.port, path)))
+        api(self.port, path, {"requestId": str(uuid4()), "question": SECRET})
+        self.stop(process)
+        # 模拟 1.1.x 已有非空检查点表，验证新版能补齐序列列并保留历史顺序。
+        self.sql("ALTER TABLE GraphCheckpoint DROP COLUMN checkpoint_seq CASCADE")
+        process = self.start_backend()
+        self.assertEqual(SECRET, api(self.port, path, {"requestId": str(uuid4()), "question": "代号是什么"})["answer"])
+
+        # 将同一份框架状态放回旧表，验证升级时能恢复已有会话。
+        self.stop(process)
+        self.sql(f"""
+            UPDATE chat_session s SET checkpoint_id = c.checkpoint_id::text,
+                node_id = c.node_id, next_node_id = c.next_node_id,
+                state_data = decode(c.state_data->>'binaryPayload', 'base64')
+            FROM GraphCheckpoint c JOIN GraphThread t USING (thread_id)
+            WHERE s.id = '{session}' AND t.thread_name = s.id::text
+                AND c.checkpoint_id = (SELECT checkpoint_id FROM GraphCheckpoint
+                    WHERE thread_id = t.thread_id ORDER BY saved_at DESC LIMIT 1);
+            DELETE FROM GraphThread WHERE thread_name = '{session}';
+        """)
+        self.assertEqual("0", self.sql(checkpoints))
+        self.start_backend()
+        self.assertEqual("1", self.sql(checkpoints))
+        self.assertEqual("application/json", self.sql("SELECT DISTINCT state_content_type FROM GraphCheckpoint"))
+        self.assertEqual(SECRET, api(self.port, path, {"requestId": str(uuid4()), "question": "代号是什么"})["answer"])
+
+    def test_restart_with_unanswered_tool_call_accepts_next_question(self):
+        process = self.start_backend()
+        session = api(self.port, "", {})["id"]
+        path = "/" + session + "/turns"
+        self.assertEqual("0.3", api(self.port, path, {"requestId": str(uuid4()), "question": "计算小数"})["answer"])
+        self.stop(process)
+        # 回到模型已提交工具调用、工具回执尚未保存的节点，模拟该时刻 JVM 中断。
+        pending = ("SELECT c.checkpoint_id FROM GraphCheckpoint c JOIN GraphThread t USING (thread_id) "
+                   f"WHERE t.thread_name = '{session}' AND c.next_node_id ILIKE '%tool%' "
+                   "ORDER BY c.saved_at DESC LIMIT 1")
+        checkpoint = self.sql(pending)
+        self.assertTrue(checkpoint, "没有找到工具执行前的模型检查点")
+        self.sql(f"""DELETE FROM GraphCheckpoint WHERE thread_id =
+            (SELECT thread_id FROM GraphThread WHERE thread_name = '{session}')
+            AND saved_at > (SELECT saved_at FROM GraphCheckpoint WHERE checkpoint_id = '{checkpoint}')""")
+        self.start_backend()
+        turn = api(self.port, path, {"requestId": str(uuid4()), "question": "继续"})
+        self.assertEqual("收到", turn["answer"])
+        self.assertEqual([], turn["tools"])
+
+    def test_imports_1_1_2_2_checkpoint_with_tool_history(self):
+        self.model.requests = []
+        self.model.fail_summary = False
+        process = self.start_backend()
+        session = api(self.port, "", {})["id"]
+        self.stop(process)
+        # 固定样本由真实 1.1.2.2 的 DEFAULT_JACKSON_SERIALIZER 生成，包含完整工具往返。
+        encoded = (ROOT / "tests/fixtures/checkpoint-1.1.2.2.b64").read_text(encoding="utf-8").strip()
+        self.sql(f"""UPDATE chat_session SET checkpoint_id = '{uuid4()}', node_id = 'legacy_model',
+            next_node_id = '__END__', state_data = decode('{encoded}', 'base64') WHERE id = '{session}'""")
+        self.start_backend()
+        turn = api(self.port, "/" + session + "/turns", {"requestId": str(uuid4()), "question": "继续"})
+        self.assertEqual("收到", turn["answer"])
+        self.assertEqual([], turn["tools"])
+        prompt = self.model.requests[-1]["messages"]
+        self.assertTrue(any(m["role"] == "user" and m["content"] == "legacy-checkpoint-1.1.2.2" for m in prompt))
+        tool = next(m for m in prompt if m["role"] == "tool")
+        self.assertEqual("legacy-tool-call", tool["tool_call_id"])
+        self.assertEqual("0.3", tool["content"])
+        assistant = next(m for m in prompt if m.get("tool_calls"))
+        self.assertEqual("legacy-tool-call", assistant["tool_calls"][0]["id"])
+
+    def test_budget_rejection_does_not_persist_question(self):
+        with (self.workdir / "application.properties").open("a", encoding="utf-8") as config:
+            config.write("chat.context.window=8192\nchat.context.compression-threshold=2048\n"
+                         "chat.context.max-output-tokens=1024\nchat.context.summary-max-tokens=128\n")
+        self.start_backend()
+        session = api(self.port, "", {})["id"]
+        path = "/" + session + "/turns"
+        with self.assertRaises(HTTPError) as failure:
+            api(self.port, path, {"requestId": str(uuid4()), "question": "word " * 3000})
+        self.assertEqual(502, failure.exception.code)
+        failure.exception.close()
+        self.assertEqual("0", self.sql("SELECT count(*) FROM GraphCheckpoint"))
+        self.assertEqual("收到", api(self.port, path, {"requestId": str(uuid4()), "question": "继续"})["answer"])
+
     def test_configured_budget_compacts_history_and_keeps_tool_calls(self):
         (self.workdir / "application.properties").write_text(
             "chat.model.name=test/budget-model\n"
+            "chat.model.base-url=${CHAT_MODEL_BASE_URL}\n"
             "chat.context.window=8192\n"
             "chat.context.compression-threshold=2048\n"
             "chat.context.max-output-tokens=1024\n"

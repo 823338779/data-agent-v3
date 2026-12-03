@@ -1,32 +1,53 @@
 package dev.reactchat;
 
+import com.alibaba.cloud.ai.graph.StateGraph;
+import com.alibaba.cloud.ai.graph.store.Store;
+import com.alibaba.cloud.ai.graph.store.stores.MemoryStore;
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
+import com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.CreateOption;
+import com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.PostgresSaver;
 import com.alibaba.cloud.ai.graph.skills.registry.filesystem.FileSystemSkillRegistry;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import javax.sql.DataSource;
 import java.nio.file.Path;
 import java.util.Optional;
 
-/** 统一装配对话模型和 Skill Hook。 */
+/** 统一装配对话模型、Skill Hook 和检查点保存器。 */
 @Configuration(proxyBeanMethods = false)
 class AgentConfiguration {
+    /** 全部会话共享进程内记忆，服务重启后清空。 */
+    @Bean
+    Store longTermMemoryStore() {
+        return new MemoryStore();
+    }
+
     @Bean
     ChatModel model(@Value("${chat.model.base-url}") String url, @Value("${chat.model.api-key}") String key,
                     @Value("${chat.model.name}") String name, Optional<ContextBudget> budget) {
         // 模型服务使用 OpenAI Chat Completions 兼容协议。
-        OpenAiApi api = OpenAiApi.builder().baseUrl(url).apiKey(key).build();
-        var options = OpenAiChatOptions.builder().model(name);
+        var options = OpenAiChatOptions.builder().model(name).apiKey(key)
+                .baseUrl(url + (url.endsWith("/") ? "v1" : "/v1"));
         budget.ifPresent(context -> options.maxTokens(context.maxOutputTokens()));
-        return OpenAiChatModel.builder().openAiApi(api).defaultOptions(options.build()).build();
+        return OpenAiChatModel.builder().options(options.build()).build();
+    }
+
+    /** 业务工具记录沿用 Jackson 2，HTTP 转换器由 Spring Boot 配置。 */
+    @Bean
+    ObjectMapper toolRecordMapper() {
+        return new ObjectMapper();
     }
 
     @ConfigurationProperties("chat.context")
@@ -57,5 +78,18 @@ class AgentConfiguration {
         FileSystemSkillRegistry registry = FileSystemSkillRegistry.builder()
                 .projectSkillsDirectory(directory.toAbsolutePath().toString()).build();
         return SkillsAgentHook.builder().skillRegistry(registry).build();
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    PostgresSaver postgresSessionMemorySaver(DataSourceProperties properties) {
+        // 检查点独立获取连接，避免业务事务占满连接池后等待自身提交；沿用现有 JDBC 配置。
+        DataSource dataSource = new DriverManagerDataSource(properties.determineUrl(),
+                properties.determineUsername(), properties.determinePassword());
+        // 框架负责升级已有检查点表，保留原有检查点和会话数据。
+        return PostgresSaver.builder().datasource(dataSource)
+                .stateSerializer(StateGraph.DEFAULT_JACKSON_SERIALIZER)
+                .maxCachedThreads(0)
+                .createOption(CreateOption.CREATE_IF_NOT_EXISTS).build();
     }
 }
