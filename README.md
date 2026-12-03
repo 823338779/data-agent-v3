@@ -4,7 +4,7 @@
 
 ## 本地启动
 
-需要 Java 21、Maven 3.9、Node.js 22.12 或更新版本，以及 Ollama。默认使用本机 Ollama 上支持工具调用的 `qwen3.5:9b`，无需 API Key。先用 `ollama list` 确认模型已安装。模型缺失时执行 `ollama pull qwen3.5:9b`，服务尚未运行时先启动 Ollama。
+需要 Java 21、Maven 3.9 和 Node.js 22.12 或更新版本。启动前，在工程根目录的 `config/application.properties` 中设置 `chat.model.name`，或通过环境变量 `CHAT_MODEL_NAME` 指定支持工具调用的模型。使用远程服务时，一并配置服务地址和密钥。
 
 在 **PowerShell 7** 中，从工程根目录执行以下命令。后端会自动创建 H2 文件，无需另起数据库服务。
 
@@ -39,40 +39,62 @@ npm --prefix frontend run dev
 | --- | --- |
 | `CHAT_MODEL_API_KEY` | 默认值 `ollama` 是本地连接的占位值。切换到需要认证的服务时设置实际密钥。 |
 | `CHAT_MODEL_BASE_URL` | OpenAI 兼容服务地址，默认 `http://127.0.0.1:11434`。客户端追加 `/v1/chat/completions`。 |
-| `CHAT_MODEL_NAME` | 模型标识，默认 `qwen3.5:9b`。切换时选择支持工具调用的模型。 |
+| `CHAT_MODEL_NAME` | 指定支持工具调用的模型。也可在本机配置文件中设置 `chat.model.name`。 |
+| `CHAT_CONTEXT_WINDOW` | 模型的总上下文窗口，单位为 token。设置后启用历史压缩和输出预算。 |
+| `CHAT_CONTEXT_COMPRESSION_THRESHOLD` | 开始压缩工作历史的估算 token 数，默认 196608。 |
+| `CHAT_CONTEXT_MAX_OUTPUT_TOKENS` | 单次模型请求的输出上限，默认 32768 token，包含推理。 |
+| `CHAT_CONTEXT_SUMMARY_MAX_TOKENS` | 单次摘要请求的输出上限，默认 4096 token，同时受单次模型输出上限约束。 |
 | `CHAT_DB_URL` | H2 JDBC URL。默认 `jdbc:h2:file:./data/react-chat;DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0`。可使用绝对路径固定文件位置。 |
 | `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `sa`，密码为空。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 
+从工程根目录启动时，可在 `config/application.properties` 中把模型名和预算一起配置。例如：
+
+```properties
+chat.model.name=nvidia/nemotron-3-ultra-550b-a55b:free
+chat.context.window=1000000
+chat.context.compression-threshold=750000
+chat.context.max-output-tokens=65536
+chat.context.summary-max-tokens=4096
+```
+
+切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。达到压缩阈值时，后端将较早的消息分批摘要，保留当前问题和近期工具调用与回执。摘要随成功回复写入检查点；完整聊天记录仍可查看。
+
+## 在沙箱中生成 Word 和 PPT
+
+在运行后端的机器上启动 Docker（Linux 容器模式），从 `react-agent-chat` 根目录构建文档镜像。后端进程需要能执行 `docker run`。普通聊天可以独立运行。
+
+```powershell
+docker build -t react-chat-office:1 ./sandbox
+```
+
+在聊天页输入“把这段讨论整理成可下载的 Word 会议纪要：周三发布，小林负责周二完成回归测试”，或“生成一份项目启动会 PPT，含封面、目标、分工和计划”。回复完成后点击文件名下载。Word 包含可编辑的标题和正文，PPT 包含封面，每个章节生成一张可编辑的内容页。
+
+`generate_office` 将模型整理的标题、章节和段落交给一次性容器。容器使用非特权用户、只读文件系统，关闭网络，没有宿主目录挂载。生成成功后，后端将文件与本轮回复在同一个 H2 事务中保存。从历史会话也能下载。API 客户端可从成功工具记录的 `result` 中解析 `filename` 和 `url`，用 GET 下载。设计参考 [Spring AI Alibaba 执行型 Sandbox](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/advanced/sandbox)。
+
 ## Git 仓库访问
 
-所有会话使用启动时配置的 GitHub 仓库和分支。后端通过 Java HTTP 客户端读取分支头，按提交 SHA 下载并缓存源码 ZIP。同一轮的目录、文本搜索和按行读取共用该快照。下一轮再次查询远端分支头，相同提交复用缓存。普通对话无需配置仓库。
+在对话中指定 Gitea 仓库地址和分支名，例如“查看 `agent-admin/metrics` 的 `main` 分支，列出根目录”。模型在每次目录、搜索或读取工具调用中传入 `repository` 和 `branch`。仓库支持 `owner/repo`、该实例的 HTTP(S) 地址及 `git@主机:owner/repo.git`。缺少仓库或分支时，工具返回 `MISSING_REMOTE_INFO` 和 `missingFields`，模型据此向用户追问。
 
-工具的目录浏览、文本搜索和按行读取参考了 [Code Explorer MCP](https://github.com/matpb/code-explorer-mcp)。首次使用某个提交时需要下载完整源码归档。压缩包上限为 64 MiB，展开内容合计上限为 256 MiB，条目上限为 50,000。内容查询支持 UTF-8 普通文件。
+同一轮可查询多个仓库或分支，每个仓库与分支组合独立固定到首次查询的提交。目录元数据在本轮内复用，文件正文仅在内存中处理。会话历史照常保存工具返回的片段。
+
+列目录和按文件名搜索通过 Gitea 的 Git Trees API 查询目录；按行读取通过 raw API 按提交 SHA 获取目标文件并提取所需行。内容搜索逐个检查指定范围内的文件，支持 UTF-8 普通文本和字面匹配。大仓库建议用 `path` 限定目录或文件，减少请求数。工具的接口设计参考了 [Code Explorer MCP](https://github.com/matpb/code-explorer-mcp)。
 
 | 环境变量 | 用途 |
 | --- | --- |
-| `CHAT_GIT_REPOSITORY` | GitHub 仓库地址，例如 `https://github.com/823338779/metric_store.git`。 |
-| `CHAT_GIT_BRANCH` | 已有分支的短名称，例如 `master`。 |
-| `CHAT_GIT_CACHE` | 按仓库和提交存放源码归档的本地目录，默认为 `./data/git-cache`。 |
-| `CHAT_GITHUB_TOKEN` | 可选的只读访问令牌。公共仓库可匿名读取；私有仓库使用有 Contents 读取权限的令牌。 |
-| `CHAT_GITHUB_API_URL` | GitHub REST API 的根地址，默认 `https://api.github.com`。 |
+| `CHAT_GITEA_TOKEN` | 可选的只读访问令牌。公共仓库可匿名读取；私有仓库使用有 read:repository 权限的令牌。 |
+| `CHAT_GITEA_API_URL` | Gitea REST API 的根地址，默认 `http://127.0.0.1:3000/api/v1`。 |
 
-在 PowerShell 中从产品根目录启动后端，例如：
+问“`agent-admin/metrics` 有哪些分支？”时，助手调用 `git_branches`，只需 `repository`。浏览目录、搜索和读取文件时再指定 `branch`。
 
-```powershell
-$env:CHAT_GIT_REPOSITORY = 'https://github.com/823338779/metric_store.git'
-$env:CHAT_GIT_BRANCH = 'master'
-java -jar backend/app/target/react-agent-chat-0.1.0.jar
-```
-
-| 工具 | 输入 | 用法 |
+| 工具 | 其他输入 | 用法 |
 | --- | --- | --- |
+| `git_branches` | 可选 `page` | 返回 `data.branches` 中的分支名。默认第 1 页，存在 `data.nextPage` 时按其续查。 |
 | `git_list` | 可选 `path`、`offset` | 省略路径列根目录。列出直接子项，根据回执继续翻页。 |
 | `git_search` | `query`，可选 `target`、`path`、`offset` | 默认搜索文本内容；用 `target=path` 按路径片段定位文件。 |
 | `git_read` | `path`，可选 `startLine`、`endLine` | 按行读取文本，两端均包含。`lines` 的每项包含从 1 开始的原始行号 `line` 和该行原文 `text`。 |
 
-路径相对于仓库根目录。成功回执包含 `branch`、`commitSha` 和 `data`。搜索无命中时返回空的 `matches`；目录和搜索分页使用 `nextOffset`。文件读取返回原文、实际行范围、`totalLines` 和下一行 `nextLine`。失败回执带 `code` 和 `message`。例如问“这个仓库中支付客单价如何计算？请给出文件和行号”，即可在前端展开工具记录，核对模型实际引用的版本和源码。
+路径相对于仓库根目录。目录、搜索和文件读取的成功回执包含 `repository`、`branch`、`commitSha` 和 `data`。搜索无命中时返回空的 `matches`；目录和搜索分页使用 `nextOffset`。文件读取返回原文、实际行范围、`totalLines` 和下一行 `nextLine`。失败回执带 `code` 和 `message`。例如问“这个仓库中支付客单价如何计算？请给出文件和行号”，即可在前端展开工具记录，核对模型实际引用的版本和源码。
 
 ## 运行与持久化
 
@@ -113,7 +135,7 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-本地工具位于 `backend/app/src/main/java/dev/tool/`。无状态工具实现 `ToolCallback` 并用 `@Component` 注册。三个 Git 回调在每轮 `ChatService.send` 中创建，共享该轮的快照。`AgentConfiguration` 装配模型和 Skill Hook。
+本地工具位于 `backend/app/src/main/java/dev/tool/`。无状态工具实现 `ToolCallback` 并用 `@Component` 注册。三个 Git 回调在每轮 `ChatService.send` 中创建，按仓库和分支共享快照。`AgentConfiguration` 装配模型和 Skill Hook。
 
 同一会话可以使用以下项目技能。核对 dbt 源码时，建模技能指导 Agent 验证模型粒度、依赖和指标口径。
 
@@ -125,7 +147,7 @@ data: "你好"
 | `memory-organization` | “检查已保存的偏好，列出重复或冲突的条目。” |
 | `meeting-notes` | “把这段讨论整理为会议纪要。” |
 
-总结和整理记忆时先给出候选或建议，由用户指定要保存或修改的条目。Git 工具的启动参数见上文「Git 仓库访问」。
+总结和整理记忆时先给出候选或建议，由用户指定要保存或修改的条目。Git 工具的调用参数见上文「Git 仓库访问」。
 
 新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 
@@ -142,3 +164,10 @@ npm --prefix frontend run build
 ```
 
 测试覆盖客户端首段到达时间、每次工具调用只推送一条最终记录、技能加载、上游断流回滚、客户端断开后入库、请求幂等、同一会话并发冲突、H2 文件重启恢复和会话隔离。
+
+构建上述 Office 镜像后，可以单独验证真实容器生成、下载、会话隔离和重启恢复。
+
+```powershell
+$env:CHAT_TEST_SANDBOX = '1'
+python -B -m unittest discover -s tests -p test_office_sandbox.py
+```

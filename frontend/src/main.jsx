@@ -21,6 +21,7 @@ const TOOL_NAMES = {
   list_directory: '浏览目录', read_file: '读取文件', edit_model_files: '修改模型文件',
   current_time: '查询当地时间', convert_time_zone: '换算时区', days_between: '计算日期差',
   calculate: '计算表达式', memory: '长期记忆', read_skill: '读取技能',
+  generate_office: '生成 Office 文件',
 }
 
 async function request(path = '', payload, onEvent) {
@@ -60,11 +61,24 @@ function ToolRecords({ tools }) {
     </details>)}</section>
 }
 
+function Downloads({ tools }) {
+  return tools?.filter(call => call.name === 'generate_office' && call.status === 'success').map(call => {
+    try {
+      const file = JSON.parse(call.result)
+      if (/^\/api\/sessions\/[a-f0-9-]{36}\/artifacts\/[a-f0-9-]{36}$/.test(file.url)) {
+        return <p key={call.id}><a href={file.url} download>{file.filename}</a></p>
+      }
+    } catch { /* 历史记录可能只包含文本回执。 */ }
+    return null
+  })
+}
+
 const Turn = memo(function Turn({ turn, streaming = false }) {
   return <section className="turn">
     <div className="question">{turn.question}</div>
     <article><div className="byline"><span className="mini-mark"><Icon name="notebook" size={15}/></span>对话助手</div>
       <ToolRecords tools={turn.tools}/><div className="markdown"><Markdown>{turn.answer}</Markdown></div>
+      {!streaming && !turn.failed && <Downloads tools={turn.tools}/>}
       {turn.failed ? <p className="interrupted">本轮回复中断</p>
         : streaming && <p className="waiting"><i/>{turn.answer ? '正在生成' : '正在回复…'}</p>}
     </article>

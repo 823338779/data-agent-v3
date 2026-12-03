@@ -1,15 +1,17 @@
 package dev.reactchat;
 
 import com.alibaba.cloud.ai.graph.StateGraph;
-import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
+import com.alibaba.cloud.ai.graph.agent.hook.Hook;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.reactchat.persistence.ArtifactMapper;
 import dev.reactchat.persistence.ChatSessionRow;
 import dev.reactchat.persistence.ChatStore;
 import dev.reactchat.persistence.ChatTurnRow;
 import dev.tool.git.GitRepository;
-import dev.tool.git.GitTools;
+import dev.tool.ToolTurn;
+import dev.tool.git.GiteaClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -24,7 +26,6 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -37,23 +38,25 @@ class ChatService {
 
     /** 数据库会话和消息入口。 */
     private final ChatStore store;
+    private final ArtifactMapper artifactMapper;
     /** 用于每轮推理的对话模型。 */
     private final ChatModel model;
     /** 每轮提供给框架的本地业务工具。 */
     private final List<ToolCallback> tools;
-    private final GitRepository git;
-    /** 提供技能发现与正文读取的框架钩子。 */
-    private final SkillsAgentHook skills;
+    private final GiteaClient gitea;
+    /** 技能发现及当前模型启用的历史压缩钩子。 */
+    private final List<Hook> hooks;
     /** 编解码历史轮次的工具调用列表。 */
     private final ObjectMapper mapper;
 
-    ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GitRepository git,
-                SkillsAgentHook skills, ObjectMapper mapper) {
+    ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GiteaClient gitea,
+                List<Hook> hooks, ObjectMapper mapper, ArtifactMapper artifactMapper) {
         this.store = store;
+        this.artifactMapper = artifactMapper;
         this.model = model;
         this.tools = List.copyOf(tools);
-        this.git = git;
-        this.skills = skills;
+        this.gitea = gitea;
+        this.hooks = List.copyOf(hooks);
         this.mapper = mapper;
     }
 
@@ -120,10 +123,9 @@ class ChatService {
         // 从最近成功的轮次恢复，模型或工具失败时回滚本轮。
         Checkpoint restored = restoreCheckpoint(saved);
         AgentRuntime.Result result;
+        ToolTurn toolTurn = new ToolTurn(sessionId, new GitRepository(gitea));
         try {
-            List<ToolCallback> turnTools = new ArrayList<>(tools);
-            turnTools.addAll(new GitTools(git).callbacks());
-            result = AgentRuntime.run(sessionId, question, restored, model, turnTools, skills, events);
+            result = AgentRuntime.run(toolTurn, question, restored, model, tools, hooks, events);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");
@@ -138,6 +140,9 @@ class ChatService {
                 checkpoint.getNextNodeId(), state);
         Turn turn = new Turn(question, result.answer(), events.tools());
         store.insertTurn(sessionId, requestId, question, turn.answer(), mapper.writeValueAsString(turn.tools()));
+        for (ToolTurn.Artifact file : toolTurn.artifacts()) {
+            artifactMapper.insert(file.id(), sessionId, file.filename(), file.content());
+        }
         return turn;
     }
 

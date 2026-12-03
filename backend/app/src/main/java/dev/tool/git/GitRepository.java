@@ -3,63 +3,90 @@ package dev.tool.git;
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
-import java.util.zip.ZipFile;
+import dev.tool.git.GiteaClient.Entry;
 import java.util.*;
-import org.springframework.stereotype.Component;
 
 /** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
-@Component
 public final class GitRepository {
-    private final GitHubClient github;
-    private Snapshot latest;
+    private final GiteaClient gitea;
+    private final Map<Target, Snapshot> snapshots = new HashMap<>();
 
-    GitRepository(GitHubClient github) { this.github = github; }
+    public GitRepository(GiteaClient gitea) { this.gitea = gitea; }
 
-    synchronized Snapshot open() {
-        var remote = github.fetch();
-        if (latest == null || !latest.sha.equals(remote.sha())) {
-            try {
-                latest = new Snapshot(new GitArchive(remote.file(), false), remote.sha(), remote.branch());
-            } catch (IOException failure) {
-                throw unavailable();
-            }
-        }
-        return latest;
-    }
+    record Target(String repository, String branch) { }
 
-    static void inspectArchive(Path file) throws IOException {
-        new GitArchive(file, true);
+    synchronized Snapshot snapshot(String repository, String branch) {
+        List<String> missing = new ArrayList<>(2);
+        if (repository == null || repository.isBlank()) missing.add("repository");
+        if (branch == null || branch.isBlank()) missing.add("branch");
+        if (!missing.isEmpty()) throw new Failure(missing);
+        Target target = new Target(gitea.repositoryName(repository), branch.strip());
+        return snapshots.computeIfAbsent(target, key -> new Snapshot(gitea, key, gitea.head(key)));
     }
 
     static final class Failure extends RuntimeException {
         final String code;
-        Failure(String code, String message) { super(message); this.code = code; }
+        final List<String> missingFields;
+        Failure(String code, String message) {
+            super(message);
+            this.code = code;
+            this.missingFields = List.of();
+        }
+        Failure(List<String> missing) {
+            super("请向用户询问以下缺失信息：" + String.join("、", missing) + "。获得信息后再调用工具。");
+            this.code = "MISSING_REMOTE_INFO";
+            this.missingFields = List.copyOf(missing);
+        }
     }
 
     static final class Snapshot {
-        final String sha, branch;
-        private final GitArchive archive;
+        final String sha;
+        final Target target;
+        private final GiteaClient gitea;
+        private final Entry root;
+        // 仅在本轮复用目录元数据；文件正文按需读取。
+        private final Map<String, List<Entry>> directories = new java.util.concurrent.ConcurrentHashMap<>();
 
-        private Snapshot(GitArchive archive, String sha, String branch) {
-            this.archive = archive;
-            this.sha = sha;
-            this.branch = branch;
+        Snapshot(GiteaClient gitea, Target target, String commit) {
+            this.gitea = gitea;
+            sha = commit;
+            this.target = target;
+            root = new Entry("", "directory", commit);
+        }
+
+        private List<Entry> children(Entry directory, long deadline) {
+            return directories.computeIfAbsent(directory.path(), path -> gitea.children(target.repository(), directory, deadline));
+        }
+
+        private Entry resolve(String path, String required, long deadline) {
+            Entry current = root;
+            if (!path.isEmpty()) {
+                String prefix = "";
+                for (String part : path.split("/")) {
+                    String child = prefix + part;
+                    if (!current.directory()) throw missing();
+                    current = children(current, deadline).stream().filter(entry -> entry.path().equals(child))
+                            .findFirst().orElseThrow(Snapshot::missing);
+                    prefix = child + "/";
+                }
+            }
+            if ("unsupported".equals(current.type()) || required != null && !required.equals(current.type())) {
+                throw new Failure("WRONG_TYPE", "git_list 用于目录，git_read 用于普通文件。");
+            }
+            return current;
+        }
+
+        private static Failure missing() {
+            return new Failure("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
         }
 
         Map<String, Object> list(String path, int offset) {
-            String scope = scope(path);
-            if (!scope.isEmpty()) requireType(scope, "directory");
-            String prefix = scope.isEmpty() ? "" : scope + "/";
             Page page = new Page(offset, 50);
-            for (var entry : archive.types.tailMap(prefix, true).entrySet()) {
-                String name = entry.getKey();
-                if (!name.startsWith(prefix) || page.more) break;
-                if (name.equals(prefix)) continue;
-                if ("directory".equals(entry.getValue())) name = name.substring(0, name.length() - 1);
-                if (name.indexOf('/', prefix.length()) < 0 && !entry.getValue().equals("unsupported")) {
-                    page.add(Map.of("path", name, "type", entry.getValue()));
-                }
+            long deadline = GiteaClient.deadline();
+            Entry directory = resolve(scope(path), "directory", deadline);
+            for (Entry entry : children(directory, deadline)) {
+                if (!"unsupported".equals(entry.type())) page.add(Map.of("path", entry.path(), "type", entry.type()));
+                if (page.more) break;
             }
             return result(page.data("entries"));
         }
@@ -69,33 +96,35 @@ public final class GitRepository {
                 throw invalid("query 必须是 1 到 256 个字符的单行字面文本");
             }
             String scope = scope(path);
-            if (!scope.isEmpty()) requireType(scope, null);
             boolean paths = "path".equals(target);
             if (!paths && target != null && !"content".equals(target)) throw invalid("target 必须为 path 或 content");
             Page page = new Page(offset, 20);
-            boolean oneFile = "file".equals(archive.types.get(scope));
-            String prefix = scope.isEmpty() || oneFile ? scope : scope + "/";
+            long deadline = GiteaClient.deadline();
+            Deque<Entry> pending = new ArrayDeque<>();
+            pending.push(resolve(scope, null, deadline));
             String suggestedPath = null;
-            try (ZipFile zip = paths ? null : new ZipFile(archive.path.toFile())) {
-                for (var entry : archive.types.tailMap(prefix, true).entrySet()) {
-                    String name = entry.getKey();
-                    if (!name.startsWith(prefix) || oneFile && !name.equals(scope) || page.more) break;
-                    if (!"file".equals(entry.getValue())) continue;
-                    if (!paths && suggestedPath == null && (name.equals(query) || name.endsWith("/" + query))) {
-                        suggestedPath = name;
+            while (!pending.isEmpty() && !page.more) {
+                Entry entry = pending.pop();
+                if (entry.directory()) {
+                    for (Entry child : children(entry, deadline).reversed()) pending.push(child);
+                } else if ("file".equals(entry.type())) {
+                    String name = entry.path();
+                    if (paths) {
+                        if (name.contains(query)) page.add(Map.of("path", name));
+                    } else {
+                        if (suggestedPath == null && (name.equals(query) || name.endsWith("/" + query))) {
+                            suggestedPath = name;
+                        }
+                        searchFile(entry, query, page, deadline);
                     }
-                    if (!paths) searchFile(zip, name, query, page);
-                    else if (name.contains(query)) page.add(Map.of("path", name));
                 }
-            } catch (IOException failure) {
-                throw unavailable();
             }
             var data = page.data("matches");
             if (suggestedPath != null && page.seen == 0) data.put("suggestedPath", suggestedPath);
             return result(data);
         }
 
-        private void searchFile(ZipFile zip, String name, String query, Page page) throws IOException {
+        private void searchFile(Entry entry, String query, Page page, long deadline) {
             // 全文件通过 UTF-8 校验后才提交命中行及相邻上下文。
             Page candidate = new Page(page);
             class Context {
@@ -104,7 +133,7 @@ public final class GitRepository {
                 void accept(GitText.Line line) {
                     if (previous != null && previous.match() != null && !candidate.more) {
                         Map<String, Object> hit = new LinkedHashMap<>();
-                        hit.put("path", name);
+                        hit.put("path", entry.path());
                         hit.put("line", previous.number());
                         hit.put("text", previous.match());
                         if (before != null) hit.put("before", before);
@@ -116,10 +145,12 @@ public final class GitRepository {
                 }
             }
             Context context = new Context();
-            try (InputStream input = archive.stream(zip, name)) {
+            try (InputStream input = gitea.file(target.repository(), sha, entry.path(), deadline)) {
                 GitText.scan(input, query, context::accept);
                 context.accept(null);
                 page.copyFrom(candidate);
+            } catch (IOException failure) {
+                throw unavailable();
             } catch (Failure failure) {
                 if (!"NOT_TEXT".equals(failure.code)) throw failure;
             }
@@ -128,7 +159,8 @@ public final class GitRepository {
         Map<String, Object> read(String path, int startLine, Integer endLine) {
             if (scope(path).isEmpty()) throw new Failure("INVALID_PATH", "请指定仓库相对文件路径");
             if (startLine < 1 || endLine != null && endLine < startLine) throw invalid("行号从 1 开始，结束行须大于等于起始行");
-            requireType(path, "file");
+            long deadline = GiteaClient.deadline();
+            Entry file = resolve(path, "file", deadline);
             long last = Math.min((long) startLine + 199, endLine == null ? Integer.MAX_VALUE : endLine);
             class Range {
                 final List<Map<String, Object>> lines = new ArrayList<>();
@@ -148,7 +180,7 @@ public final class GitRepository {
                 }
             }
             Range range = new Range();
-            try (ZipFile zip = new ZipFile(archive.path.toFile()); InputStream input = archive.stream(zip, path)) {
+            try (InputStream input = gitea.file(target.repository(), sha, file.path(), deadline)) {
                 GitText.scan(input, null, range::accept);
             } catch (IOException failure) {
                 throw unavailable();
@@ -164,16 +196,8 @@ public final class GitRepository {
             return result(data);
         }
 
-        private void requireType(String path, String required) {
-            String type = archive.typeOf(path);
-            if (type == null) throw new Failure("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
-            if ("unsupported".equals(type) || required != null && !required.equals(type)) {
-                throw new Failure("WRONG_TYPE", "所选路径类型不适用。git_list 用于目录，git_read 用于普通文件。");
-            }
-        }
-
         private Map<String, Object> result(Map<String, Object> data) {
-            return Map.of("commitSha", sha, "branch", branch, "data", data);
+            return Map.of("repository", target.repository(), "commitSha", sha, "branch", target.branch(), "data", data);
         }
     }
 
@@ -238,7 +262,7 @@ public final class GitRepository {
         return true;
     }
 
-    private static Failure unavailable() { return new Failure("REPOSITORY_UNAVAILABLE", "无法读取 GitHub 提交归档"); }
+    private static Failure unavailable() { return new Failure("REPOSITORY_UNAVAILABLE", "无法读取 Gitea 文件内容"); }
 
     private static Failure invalid(String message) { return new Failure("INVALID_ARGUMENT", message); }
 }

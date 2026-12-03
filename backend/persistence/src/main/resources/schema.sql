@@ -34,6 +34,13 @@ COMMENT ON COLUMN chat_turn.answer IS 'Agent 的最终回复';
 
 COMMENT ON COLUMN chat_turn.tool_calls IS '按完成顺序保存工具标识、名称、参数、结束状态和返回值';
 
+CREATE TABLE IF NOT EXISTS chat_artifact (
+    id UUID PRIMARY KEY,
+    session_id UUID NOT NULL REFERENCES chat_session(id),
+    filename VARCHAR NOT NULL,
+    content BLOB NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS chat_memory (
     id INT PRIMARY KEY CHECK (id = 1),
     content VARCHAR NOT NULL,

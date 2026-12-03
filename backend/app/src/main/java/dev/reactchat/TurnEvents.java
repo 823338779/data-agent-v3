@@ -4,7 +4,9 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
-import dev.tool.git.GitTools;
+import dev.tool.git.GiteaTool;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.springframework.ai.util.json.JsonParser;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -62,7 +64,8 @@ final class TurnEvents extends ToolInterceptor {
             recordCall(request, FAILED, "工具执行失败");
             throw failure;
         }
-        boolean failed = response.isError() || GitTools.failed(request.getToolName(), response.getResult());
+        boolean failed = response.isError() || GiteaTool.failed(request.getToolName(), response.getResult())
+                || (OfficeTool.NAME.equals(request.getToolName()) && JsonParser.fromJson(response.getResult(), JsonNode.class).has("error"));
         recordCall(request, failed ? FAILED : SUCCESS, response.getResult());
         return response;
     }

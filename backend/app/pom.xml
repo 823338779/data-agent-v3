@@ -10,11 +10,6 @@
 
     <dependencies>
         <dependency>
-            <groupId>org.apache.commons</groupId>
-            <artifactId>commons-compress</artifactId>
-            <version>1.28.0</version>
-        </dependency>
-        <dependency>
             <groupId>dev.reactchat</groupId>
             <artifactId>react-agent-chat-persistence</artifactId>
             <version>${project.version}</version>

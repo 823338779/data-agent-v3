@@ -7,4 +7,5 @@ frontend/dist/
 .idea/
 *.iml
 .env
+/config/application.properties
 *.log

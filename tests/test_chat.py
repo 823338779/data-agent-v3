@@ -57,6 +57,8 @@ class ModelHandler(BaseHTTPRequestHandler):
         else:
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         messages = body["messages"]
+        if hasattr(self.server, "requests"):
+            self.server.requests.append(body)
         last = messages[-1]
         reply = {"role": "assistant"}
         reason = "stop"
@@ -64,7 +66,14 @@ class ModelHandler(BaseHTTPRequestHandler):
         if tool_request:
             name, arguments = tool_request
             tools = [tool["function"]["name"] for tool in body["tools"]]
+            assert len(tools) == len(set(tools)), tools
             assert name in tools, tools
+            if name in ("git_list", "git_search", "git_read"):
+                definition = next(t["function"] for t in body["tools"] if t["function"]["name"] == name)
+                assert {"repository", "branch"} <= set(definition["parameters"]["required"])
+            if name == "git_branches":
+                definition = next(t["function"] for t in body["tools"] if t["function"]["name"] == name)
+                assert set(definition["parameters"]["required"]) == {"repository"}
             if name == "read_skill":
                 catalog = "\n".join(message["content"] for message in messages if message["role"] == "system")
                 assert arguments["skill_name"] in catalog
@@ -72,6 +81,11 @@ class ModelHandler(BaseHTTPRequestHandler):
             reason = "tool_calls"
             reply["tool_calls"] = [{"id": "call_" + uuid4().hex, "type": "function",
                                     "function": {"name": name, "arguments": json.dumps(arguments)}}]
+        elif not body.get("tools") and hasattr(self.server, "requests"):
+            if self.server.fail_summary:
+                self.send_error(400, "summary unavailable")
+                return
+            reply["content"] = "摘要：" + (SECRET if SECRET in last["content"] else "无代号")
         elif last["content"] == "故障":
             self.send_error(400, "model failure")
             return
@@ -183,6 +197,7 @@ class BackendTest(unittest.TestCase):
         database_dir = tempfile.TemporaryDirectory(prefix="react-chat-h2-")
         self.addCleanup(database_dir.cleanup)
         self.workdir = Path(database_dir.name)
+        (self.workdir / "application.properties").write_text("chat.model.name=test\n", encoding="utf-8")
         self.model = model = ThreadingHTTPServer(("127.0.0.1", 0), self.model_handler)
         self.addCleanup(model.server_close)
         threading.Thread(target=model.serve_forever, daemon=True).start()
@@ -198,6 +213,49 @@ class BackendTest(unittest.TestCase):
 
 
 class ChatTest(BackendTest):
+    def test_configured_budget_compacts_history_and_keeps_tool_calls(self):
+        (self.workdir / "application.properties").write_text(
+            "chat.model.name=test/budget-model\n"
+            "chat.context.window=8192\n"
+            "chat.context.compression-threshold=2048\n"
+            "chat.context.max-output-tokens=1024\n"
+            "chat.context.summary-max-tokens=128\n", encoding="utf-8")
+        self.model.requests = []
+        self.model.fail_summary = True
+        process = self.start_backend()
+        path = "/" + api(self.port, "", {})["id"] + "/turns"
+        first = SECRET + " " + secrets.token_hex(450)
+        api(self.port, path, {"requestId": str(uuid4()), "question": first})
+        self.assertEqual(1, len(self.model.requests))
+        self.assertEqual("test/budget-model", self.model.requests[0]["model"])
+        self.assertEqual(1024, self.model.requests[0]["max_tokens"])
+        for _ in range(8):
+            payload = {"requestId": str(uuid4()), "question": secrets.token_hex(450)}
+            try:
+                api(self.port, path, payload)
+            except HTTPError as error:
+                self.assertEqual(502, error.code)
+                error.close()
+                break
+        else:
+            self.fail("长会话没有触发摘要")
+        self.assertNotIn(payload["question"], [turn["question"] for turn in api(self.port, path)])
+        self.model.fail_summary = False
+        api(self.port, path, payload)
+        summaries = [req for req in self.model.requests if not req.get("tools")]
+        self.assertTrue(any(SECRET in req["messages"][-1]["content"] for req in summaries))
+        self.assertTrue(all(req["max_tokens"] == 128 for req in summaries))
+        self.stop(process)
+        self.start_backend()
+        events = list(self.stream_events(path, "计算小数"))
+        self.assertEqual(["tool", "done"], [e["type"] for e in events if e["type"] != "delta"])
+        prompt = self.model.requests[-1]["messages"]
+        self.assertEqual("tool", prompt[-1]["role"])
+        self.assertEqual(prompt[-2]["tool_calls"][0]["id"], prompt[-1]["tool_call_id"])
+        self.assertFalse(any(first in (m["content"] or "") for m in prompt if "content" in m))
+        self.assertEqual(SECRET, api(self.port, path, {"requestId": str(uuid4()), "question": "代号是什么"})["answer"])
+        self.assertEqual(first, api(self.port, path)[0]["question"])
+
     def test_chat_survives_restart_and_dispatches_tools(self):
         process = self.start_backend()
         first = "/" + api(self.port, "", {})["id"] + "/turns"
