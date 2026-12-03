@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.reactchat.persistence.ChatSessionRow;
 import dev.reactchat.persistence.ChatStore;
 import dev.reactchat.persistence.ChatTurnRow;
+import dev.tool.git.GitRepository;
+import dev.tool.git.GitTools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -22,6 +24,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -38,15 +41,18 @@ class ChatService {
     private final ChatModel model;
     /** 每轮提供给框架的本地业务工具。 */
     private final List<ToolCallback> tools;
+    private final GitRepository git;
     /** 提供技能发现与正文读取的框架钩子。 */
     private final SkillsAgentHook skills;
     /** 编解码历史轮次的工具调用列表。 */
     private final ObjectMapper mapper;
 
-    ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, SkillsAgentHook skills, ObjectMapper mapper) {
+    ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GitRepository git,
+                SkillsAgentHook skills, ObjectMapper mapper) {
         this.store = store;
         this.model = model;
         this.tools = List.copyOf(tools);
+        this.git = git;
         this.skills = skills;
         this.mapper = mapper;
     }
@@ -115,7 +121,9 @@ class ChatService {
         Checkpoint restored = restoreCheckpoint(saved);
         AgentRuntime.Result result;
         try {
-            result = AgentRuntime.run(sessionId, question, restored, model, tools, skills, events);
+            List<ToolCallback> turnTools = new ArrayList<>(tools);
+            turnTools.addAll(new GitTools(git).callbacks());
+            result = AgentRuntime.run(sessionId, question, restored, model, turnTools, skills, events);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");

@@ -1,14 +1,13 @@
 ---
 name: dbt-modeling
-description: 从启动时配置的专用 Git 分支读取 dbt 指标、维度、实体、模型和引用，并按要求修改 YAML。
+description: 阅读 Git 仓库中的 dbt 项目，核对模型分层、SQL 依赖、粒度、指标口径和增量逻辑。
 ---
 
-先用 list_directory 浏览 models 目录，read_file 读取相关 YAML；问题给出路径时直接读取。首个回执返回 commitSha。读取同一批依据的其他文件时传同一 commitSha；续读同一目录或文件时，另将上一页的 nextOffset 传给 offset。每次新任务、追问当前定义或编辑后的核对，从专用分支当前头重新读取，历史只帮助定位文件。
+已知路径就用 git_read；已知模型名、指标名或宏名，用 git_search 搜这个标识。按文件名找 SQL 用 target=path。了解项目布局时用 git_list。每轮工具共享一个提交，所有路径都相对于仓库根目录。需要更多上下文时读取命中行的前后区间。
 
-从 models、columns、semantic_model、derived_semantics、metrics 查指标、维度和实体，必要时读对应 SQL 的 ref/source、字段和粒度。顶层派生指标可引用多个模型。沿用仓库已有的写法和协议扩展，解释分子分母及时间粒度时给出有依据的路径和 SHA。缺少定义时继续查找或明确范围。
+- 分层和物化：读 dbt_project.yml，检查模型 SQL 是否用 config 覆盖默认值。
+- 模型粒度和血缘：读取 SQL，沿 FROM、JOIN 中实际出现的 ref/source 追溯。分别判断每层的 unique_key、实体、GROUP BY；区分聚合时间维度与一行数据的粒度。
+- 指标：从 YAML 定位定义。ratio 的 numerator、denominator 分别搜同名基础指标，读取所属模型的 agg、expr、agg_time_dimension，再从相应 SQL 核对字段、条件和除零规则。跨事实表时说明各自粒度以及按同一查询维度聚合的方法。
+- 增量或测试：读取调用点和对应宏或测试 SQL，核对日期字段、比较符、默认条件和传入变量后的行为。遇到边界问题，把等于边界的值代入源码条件求真值，再给出是否纳入的结论。
 
-解释 ratio 时，先从派生定义记录 numerator 和 denominator，再分别按指标 name 在同一提交的模型 YAML（例如 models/schema.yml）定位所属模型、agg、expr 和聚合时间维度。沿 expr 到相应 SQL 核对字段含义，用 unique_key、实体和数据测试判断明细粒度。查询结果按哪些维度分组取决于查询本身。只有引用名或 SQL 片段时，只报告已读到的内容；相似的列名不足以确定映射。
-
-用户要求修改时调用 edit_model_files，expectedSha 填读到的完整 commitSha。一次逻辑变更中的所有 YAML 放入同一个 changes 数组。新建项使用 op=create、path、content；替换项使用 op=replace、path、oldText、newText，oldText 必须逐字且唯一。保持已有定义和注释。若工具提示分支已变化，从最新提交重读，再重新计算修改。若提示推送未确认，先重新读取专用分支核对改动，再向用户报告结果。
-
-只根据工具回执报告变更状态、路径和提交号。源码已保存、引擎验证通过和已部署分别需要相应证据。
+答案给出支持关键结论的仓库路径和行号。SQL 表达式按源码引用。未查到定义时可以换关键词或目录继续查找；如果最终证据不足，说明已核对的范围。

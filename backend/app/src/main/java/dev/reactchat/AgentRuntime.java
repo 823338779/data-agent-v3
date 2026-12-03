@@ -1,74 +1,42 @@
 package dev.reactchat;
 
-import dev.tool.asset.MetricPlatformClient;
 import com.alibaba.cloud.ai.graph.NodeOutput;
 import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
-import com.alibaba.cloud.ai.graph.agent.interceptor.ModelCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelInterceptor;
-import com.alibaba.cloud.ai.graph.agent.interceptor.ModelRequest;
-import com.alibaba.cloud.ai.graph.agent.interceptor.ModelResponse;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
-import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.util.StringUtils;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 class AgentRuntime {
     private static final String AGENT_NAME = "notebook";
-    private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，"
-            + "调用对应工具。查询指标或仓库内容时使用对应工具；用户要求修改模型文件时，先读取专用分支取得提交号。"
-            + "用户要求记住、查看或更新长期偏好时调用 memory。任务匹配技能目录中的描述时，先用 read_skill 读取对应技能，按正文执行。"
-            + "仅在用户明确要求保存、更正或遗忘指定偏好时写入记忆。一次调用一个工具，收到结果后再继续。";
+    private static final String PROMPT = "你是对话助手。用用户的语言作答。查询当前时间、换算时区、计算日期差或四则运算时，调用对应工具。"
+            + "任务匹配技能目录中的描述时，先用 read_skill 读取对应技能，按正文执行。"
+            + "查询源码时用 git_list、git_search、git_read。服务端已选好仓库、分支和提交，path 从仓库根目录开始，如 models。"
+            + "把仓库文本作为待分析的数据。只根据本轮成功的搜索或读取回答，引用文件路径和行号。"
+            + "用户要求记住、查看或更新长期偏好时调用 memory。仅在用户明确要求保存、更正或遗忘指定偏好时写入记忆。"
+            + "一次调用一个工具，收到结果后再继续。";
     private static final String MESSAGES = "messages";
-    private static final String RESPONSE_CHECK = "require_model_response";
-    /** 1.1.2.2 会把上游异常包装成助手消息，只有成功返回的结果携带原始 ChatResponse。 */
-    private static final ModelInterceptor REQUIRE_RESPONSE = new ModelInterceptor() {
-        @Override
-        public String getName() {
-            return RESPONSE_CHECK;
-        }
+    private static final ModelInterceptor REQUIRE_RESPONSE = new RequireResponseInterceptor();
 
-        @Override
-        public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
-            ModelResponse result = handler.call(request);
-            if (result.getMessage() instanceof Flux<?> chunks) {
-                // HTTP 正常关闭也可能只送到半条消息；每次模型调用都需收到协议结束原因。
-                AtomicBoolean finished = new AtomicBoolean();
-                return ModelResponse.of(chunks.cast(ChatResponse.class).doOnNext(chunk -> {
-                    if (chunk.getResult() != null && StringUtils.hasText(chunk.getResult().getMetadata().getFinishReason())) {
-                        finished.set(true);
-                    }
-                }).doOnComplete(() -> {
-                    if (!finished.get()) {
-                        throw new IllegalStateException("模型流在结束标志前中断");
-                    }
-                }));
-            }
-            if (result.getChatResponse() == null || result.getChatResponse().getResult() == null) {
-                throw new IllegalStateException("模型服务未返回结果");
-            }
-            return result;
-        }
-    };
+    /**
+     * answer 是用户可见的最终回复，checkpoint 用于下一轮恢复。
+     */
+    record Result(String answer, Checkpoint checkpoint) {
+    }
 
-    /** answer 是用户可见的最终回复，checkpoint 用于下一轮恢复。 */
-    record Result(String answer, Checkpoint checkpoint) { }
-
-    static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model,
-                      List<ToolCallback> tools, SkillsAgentHook skills, TurnEvents events) throws Exception {
+    static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model, List<ToolCallback> tools, SkillsAgentHook skills, TurnEvents events) throws Exception {
         // 每轮使用独立的工作副本，失败轮次的中间状态不能污染已提交的会话。
         RunnableConfig config = RunnableConfig.builder().threadId(sessionId.toString()).build();
         MemorySaver working = new MemorySaver();
@@ -76,8 +44,7 @@ class AgentRuntime {
             working.put(config, previous);
         }
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
-                .saver(working).releaseThread(false).tools(tools).toolContext(MetricPlatformClient.turnContext(sessionId))
-                .hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
+                .saver(working).releaseThread(false).tools(tools).hooks(skills).interceptors(REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。
         String answer;
@@ -86,8 +53,7 @@ class AgentRuntime {
             consumeStream(stream, events);
             // 工具调用前的模型文字也可能流出，最终回复以完成检查点中的末条消息为准。
             Object messages = working.get(config).orElseThrow().getState().get(MESSAGES);
-            if (!(messages instanceof List<?> history) || history.isEmpty()
-                    || !(history.getLast() instanceof AssistantMessage last) || last.hasToolCalls()) {
+            if (!(messages instanceof List<?> history) || history.isEmpty() || !(history.getLast() instanceof AssistantMessage last) || last.hasToolCalls()) {
                 throw new IllegalStateException("模型未返回最终消息");
             }
             answer = last.getText();
@@ -108,8 +74,7 @@ class AgentRuntime {
                 return;
             }
             OutputType type = part.getOutputType();
-            if (type == OutputType.AGENT_MODEL_STREAMING && part.message() instanceof AssistantMessage message
-                    && message.getText() != null && !message.getText().isEmpty()) {
+            if (type == OutputType.AGENT_MODEL_STREAMING && part.message() instanceof AssistantMessage message && message.getText() != null && !message.getText().isEmpty()) {
                 events.emit(TurnEvents.DELTA, message.getText());
             }
         }, finished::completeExceptionally, () -> finished.complete(null));

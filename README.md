@@ -44,37 +44,35 @@ npm --prefix frontend run dev
 | `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `sa`，密码为空。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 
-## 数据工具的启动配置
+## Git 仓库访问
 
-所有聊天会话使用同一组后端配置。平台查询读取指定环境的生效构建，Git 工具读写指定仓库中已经存在的专用分支。长期偏好保存在本机 H2 中，所有会话共享。
+所有会话使用启动时配置的 GitHub 仓库和分支。后端通过 Java HTTP 客户端读取分支头，按提交 SHA 下载并缓存源码 ZIP。同一轮的目录、文本搜索和按行读取共用该快照。下一轮再次查询远端分支头，相同提交复用缓存。普通对话无需配置仓库。
 
-| 环境变量 | Spring Boot 启动参数 | 用途 |
-| --- | --- | --- |
-| `CHAT_PLATFORM_URL` | `--chat.platform.url` | 指标平台根地址，默认 `http://127.0.0.1:8090`。 |
-| `CHAT_PLATFORM_ENVIRONMENT_ID` | `--chat.platform.environment-id` | 平台环境 UUID。 |
-| `CHAT_PLATFORM_TOKEN` | `--chat.platform.token` | 该环境可用的只读 Bearer 令牌。建议通过环境变量传入。 |
-| `CHAT_GIT_REPOSITORY` | `--chat.git.repository` | Git 远端地址或本地裸仓库的绝对路径。使用服务进程的 Git 凭据。 |
-| `CHAT_GIT_BRANCH` | `--chat.git.branch` | 专用分支的短名称，服务进程须有该分支的推送权限。 |
-| `CHAT_GIT_CACHE` | `--chat.git.cache` | 裸对象缓存路径，默认 `./data/git-cache`。 |
+工具的目录浏览、文本搜索和按行读取参考了 [Code Explorer MCP](https://github.com/matpb/code-explorer-mcp)。首次使用某个提交时需要下载完整源码归档。压缩包上限为 64 MiB，展开内容合计上限为 256 MiB，条目上限为 50,000。内容查询支持 UTF-8 普通文件。
 
-例如，在 PowerShell 中设置 `CHAT_PLATFORM_TOKEN` 后，从工程目录启动，替换示例环境、仓库和分支即可。未配置平台或 Git 时，聊天和长期记忆仍可使用，调用相应数据工具时会提示缺少配置。
+| 环境变量 | 用途 |
+| --- | --- |
+| `CHAT_GIT_REPOSITORY` | GitHub 仓库地址，例如 `https://github.com/823338779/metric_store.git`。 |
+| `CHAT_GIT_BRANCH` | 已有分支的短名称，例如 `master`。 |
+| `CHAT_GIT_CACHE` | 按仓库和提交存放源码归档的本地目录，默认为 `./data/git-cache`。 |
+| `CHAT_GITHUB_TOKEN` | 可选的只读访问令牌。公共仓库可匿名读取；私有仓库使用有 Contents 读取权限的令牌。 |
+| `CHAT_GITHUB_API_URL` | GitHub REST API 的根地址，默认 `https://api.github.com`。 |
+
+在 PowerShell 中从产品根目录启动后端，例如：
 
 ```powershell
-java -jar backend/app/target/react-agent-chat-0.1.0.jar `
-  --chat.platform.url=http://127.0.0.1:8090 `
-  --chat.platform.environment-id=00000000-0000-4000-8000-000000000001 `
-  --chat.git.repository=https://git.example.org/analytics/models.git `
-  --chat.git.branch=chat-modeling
+$env:CHAT_GIT_REPOSITORY = 'https://github.com/823338779/metric_store.git'
+$env:CHAT_GIT_BRANCH = 'master'
+java -jar backend/app/target/react-agent-chat-0.1.0.jar
 ```
 
-| 对话请求 | 可调用的工具 |
-| --- | --- |
-| “记住我习惯用人民币”，之后在另一会话问“我保存了哪些偏好？” | `memory` 支持读取、追加、精确替换和删除。 |
-| “我有哪些可用指标？销售额的定义、可用维度和源码是什么？” | `search_assets`、`search_metrics`、`get_metric_definition`、`list_metric_dimensions`、`read_resource_source`。 |
-| “列出 models 目录，读出 orders.yml” | `list_directory`、`read_file` 返回专用分支的提交号，续页可读取同一版本。 |
-| “把 orders.yml 里的订单模型描述改为‘已支付订单’” | `edit_model_files` 使用读取时的提交号，在 `models/` 下创建或精确替换 YAML，校验整批内容后推送一次。 |
+| 工具 | 输入 | 用法 |
+| --- | --- | --- |
+| `git_list` | 可选 `path`、`offset` | 省略路径列根目录。列出直接子项，根据回执继续翻页。 |
+| `git_search` | `query`，可选 `target`、`path`、`offset` | 默认搜索文本内容；用 `target=path` 按路径片段定位文件。 |
+| `git_read` | `path`，可选 `startLine`、`endLine` | 按行读取文本，两端均包含。`lines` 的每项包含从 1 开始的原始行号 `line` 和该行原文 `text`。 |
 
-Git 推送独立于本地聊天事务。推送后若聊天中断，可重新读取专用分支确认结果。
+路径相对于仓库根目录。成功回执包含 `branch`、`commitSha` 和 `data`。搜索无命中时返回空的 `matches`；目录和搜索分页使用 `nextOffset`。文件读取返回原文、实际行范围、`totalLines` 和下一行 `nextLine`。失败回执带 `code` 和 `message`。例如问“这个仓库中支付客单价如何计算？请给出文件和行号”，即可在前端展开工具记录，核对模型实际引用的版本和源码。
 
 ## 运行与持久化
 
@@ -115,20 +113,19 @@ data: "你好"
 
 ## 扩展 Tool 和 Skill
 
-本地工具各自实现在 `backend/app/src/main/java/dev/tool/` 下。新增工具时实现 `ToolCallback` 并标注 `@Component`。工具在 `getToolDefinition()` 返回名称、描述和入参结构，在 `call(...)` 解析 JSON 并执行。Spring 通过组件扫描把工具加入 Agent 的工具列表。`AgentConfiguration` 集中装配模型和 Skill Hook。
+本地工具位于 `backend/app/src/main/java/dev/tool/`。无状态工具实现 `ToolCallback` 并用 `@Component` 注册。三个 Git 回调在每轮 `ChatService.send` 中创建，共享该轮的快照。`AgentConfiguration` 装配模型和 Skill Hook。
 
-同一会话可以使用以下项目技能。查询已部署指标时读取平台资产技能；核对或修改专用 Git 分支上的模型源文件时读取 dbt 建模技能。
+同一会话可以使用以下项目技能。核对 dbt 源码时，建模技能指导 Agent 验证模型粒度、依赖和指标口径。
 
 | 技能 | 示例请求 |
 | --- | --- |
-| `asset-discovery` | “我有哪些可用指标？销售额的口径是什么？” |
 | `dbt-modeling` | “从专用分支的 dbt 模型里核对销售额的计算逻辑。” |
 | `session-summarize` | “总结本次对话里值得长期保留的偏好，列出候选。” |
 | `storage-classify` | “帮我区分这些内容里哪些是个人偏好，哪些是业务规则。” |
 | `memory-organization` | “检查已保存的偏好，列出重复或冲突的条目。” |
 | `meeting-notes` | “把这段讨论整理为会议纪要。” |
 
-总结和整理记忆时先给出候选或建议，由用户指定要保存或修改的条目。技能使用项目已有工具，平台和 Git 的启动参数见上文「数据工具的启动配置」。
+总结和整理记忆时先给出候选或建议，由用户指定要保存或修改的条目。Git 工具的启动参数见上文「Git 仓库访问」。
 
 新增技能时创建 `skills/<技能名>/SKILL.md`，在 YAML 文件头填写 `name`、`description`，正文编写操作规范。重启服务后，`FileSystemSkillRegistry` 发现技能，`SkillsAgentHook` 将技能摘要提供给模型，模型按需读取完整正文。[框架 Agents 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/agents/) · [Skills 教程](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/tutorials/skills/)
 

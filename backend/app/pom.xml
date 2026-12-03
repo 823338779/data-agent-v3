@@ -10,6 +10,11 @@
 
     <dependencies>
         <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-compress</artifactId>
+            <version>1.28.0</version>
+        </dependency>
+        <dependency>
             <groupId>dev.reactchat</groupId>
             <artifactId>react-agent-chat-persistence</artifactId>
             <version>${project.version}</version>
@@ -27,11 +32,6 @@
             <groupId>org.springframework.ai</groupId>
             <artifactId>spring-ai-openai</artifactId>
             <version>1.1.2</version>
-        </dependency>
-        <dependency>
-            <groupId>io.modelcontextprotocol.sdk</groupId>
-            <artifactId>mcp</artifactId>
-            <version>0.14.0</version>
         </dependency>
     </dependencies>
     <build>

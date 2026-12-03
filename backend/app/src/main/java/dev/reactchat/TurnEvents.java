@@ -4,6 +4,7 @@ import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallHandler;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallRequest;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolCallResponse;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ToolInterceptor;
+import dev.tool.git.GitTools;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -61,7 +62,8 @@ final class TurnEvents extends ToolInterceptor {
             recordCall(request, FAILED, "工具执行失败");
             throw failure;
         }
-        recordCall(request, response.isError() ? FAILED : SUCCESS, response.getResult());
+        boolean failed = response.isError() || GitTools.failed(request.getToolName(), response.getResult());
+        recordCall(request, failed ? FAILED : SUCCESS, response.getResult());
         return response;
     }
 

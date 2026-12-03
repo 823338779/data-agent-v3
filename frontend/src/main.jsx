@@ -9,12 +9,13 @@ const API = '/api/sessions'
 const LAST_SESSION = 'react-chat.session'
 const SSE = 'text/event-stream'
 const EXAMPLES = [
-  { icon: 'chart', title: '查询指标', text: '当前环境里，我有哪些可用指标？' },
-  { icon: 'folder', title: '浏览模型文件', text: '列出专用分支 models 目录下的文件。' },
+  { icon: 'chart', title: '理解指标', text: '从当前 Git 仓库查找支付客单价的定义，并解释它的计算口径。' },
+  { icon: 'folder', title: '浏览仓库', text: '列出当前 Git 仓库的根目录。' },
   { icon: 'notes', title: '整理会议纪要', text: '整理会议纪要：周三发布新版本，小林负责回归测试，周二前完成。' },
   { icon: 'clock', title: '查询当地时间', text: '东京现在几点？' },
 ]
 const TOOL_NAMES = {
+  git_list: '浏览 Git 目录', git_search: '搜索 Git 仓库', git_read: '读取 Git 文件',
   search_assets: '检索数据资产', search_metrics: '搜索指标', get_metric_definition: '读取指标定义',
   list_metric_dimensions: '查询指标维度', read_resource_source: '读取资源源码',
   list_directory: '浏览目录', read_file: '读取文件', edit_model_files: '修改模型文件',
