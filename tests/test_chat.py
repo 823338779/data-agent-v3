@@ -1,4 +1,4 @@
-"""运行已打包的后端，使用临时 H2 文件与本地模型协议替身。"""
+"""运行已打包的后端，使用独立 PostgreSQL 实例与本地模型协议替身。"""
 import json
 import os
 from pathlib import Path
@@ -193,11 +193,26 @@ class BackendTest(unittest.TestCase):
 
     def setUp(self):
         self.assertTrue(JAR.exists(), "请先构建可运行的后端 JAR")
-        # 以临时目录作为工作目录，验证真实默认配置能创建并重新打开 H2 文件。
-        database_dir = tempfile.TemporaryDirectory(prefix="react-chat-h2-")
-        self.addCleanup(database_dir.cleanup)
-        self.workdir = Path(database_dir.name)
+        work_dir = tempfile.TemporaryDirectory(prefix="react-chat-test-")
+        self.addCleanup(work_dir.cleanup)
+        self.workdir = Path(work_dir.name)
         (self.workdir / "application.properties").write_text("chat.model.name=test\n", encoding="utf-8")
+        postgres = f"react-chat-test-{uuid4().hex}"
+        password = secrets.token_hex(16)
+        container = subprocess.run(["docker", "run", "--rm", "--detach", "--name", postgres,
+                                    "-e", "POSTGRES_DB=react_chat", "-e", "POSTGRES_USER=react_chat",
+                                    "-e", "POSTGRES_PASSWORD", "-p", "127.0.0.1::5432", "postgres:16-alpine"],
+                                   env=dict(os.environ, POSTGRES_PASSWORD=password),
+                                   capture_output=True, text=True)
+        self.assertEqual(0, container.returncode, container.stderr)
+        self.addCleanup(subprocess.run, ["docker", "rm", "-f", postgres], capture_output=True)
+        deadline = time.monotonic() + 30
+        while subprocess.run(["docker", "exec", postgres, "pg_isready", "-h", "127.0.0.1",
+                              "-U", "react_chat", "-d", "react_chat"], capture_output=True).returncode:
+            if time.monotonic() >= deadline:
+                self.fail("测试用 PostgreSQL 启动超时")
+            time.sleep(0.25)
+        address = subprocess.check_output(["docker", "port", postgres, "5432/tcp"], text=True).strip()
         self.model = model = ThreadingHTTPServer(("127.0.0.1", 0), self.model_handler)
         self.addCleanup(model.server_close)
         threading.Thread(target=model.serve_forever, daemon=True).start()
@@ -208,6 +223,8 @@ class BackendTest(unittest.TestCase):
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("CHAT_DB_", "SPRING_DATASOURCE_"))}
         self.env = dict(env, CHAT_SKILLS_DIR=str(ROOT / "skills"), CHAT_MODEL_API_KEY="test",
+                        CHAT_DB_URL=f"jdbc:postgresql://{address}/react_chat", CHAT_DB_USER="react_chat",
+                        CHAT_DB_PASSWORD=password,
                         CHAT_MODEL_BASE_URL=f"http://127.0.0.1:{model.server_port}", SERVER_PORT=str(self.port),
                         SERVER_TOMCAT_THREADS_MAX="1", SERVER_TOMCAT_THREADS_MIN_SPARE="1")
 
@@ -363,7 +380,6 @@ class ChatTest(BackendTest):
         self.assertEqual(3, len(api(self.port, first)))
 
         # 重新启动 JVM，模型只能从恢复的检查点中获知上次会话的代号。
-        self.assertTrue((self.workdir / "data/react-chat.mv.db").is_file())
         self.stop(process)
         self.start_backend()
         self.assertEqual(saved, api(self.port, disconnected_path))

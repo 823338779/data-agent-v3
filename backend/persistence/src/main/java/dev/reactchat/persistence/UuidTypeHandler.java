@@ -11,7 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.UUID;
 
-/** 在 JDBC 层使用 H2 的原生 UUID 类型，兼容现有数据库文件。 */
+/** 在 JDBC 层使用 PostgreSQL 的原生 UUID 类型。 */
 @Component
 @MappedTypes(UUID.class)
 public class UuidTypeHandler extends BaseTypeHandler<UUID> {

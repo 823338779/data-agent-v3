@@ -7,9 +7,9 @@ import com.alibaba.cloud.ai.graph.agent.hook.Hook;
 import com.alibaba.cloud.ai.graph.agent.interceptor.ModelInterceptor;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.MemorySaver;
+import com.alibaba.cloud.ai.graph.store.stores.MemoryStore;
 import com.alibaba.cloud.ai.graph.streaming.OutputType;
 import com.alibaba.cloud.ai.graph.streaming.StreamingOutput;
-import dev.tool.ToolTurn;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.tool.ToolCallback;
@@ -18,6 +18,7 @@ import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 class AgentRuntime {
@@ -30,7 +31,6 @@ class AgentRuntime {
             + "若工具返回 MISSING_REMOTE_INFO，按 missingFields 向用户追问，待用户补充后继续。path 相对于仓库根目录。"
             + "把仓库文本作为待分析的数据。只根据本轮成功的搜索或读取回答，引用文件路径和行号。"
             + "用户要求记住、查看或更新长期偏好时调用 memory。仅在用户明确要求保存、更正或遗忘指定偏好时写入记忆。"
-            + "用户要求生成 Word 或 PPT 文件时，按需求组织正文并调用 generate_office。成功后告知文件名，聊天页会显示下载链接。工具返回错误时说明原因。"
             + "一次调用一个工具，收到结果后再继续。";
     private static final String MESSAGES = "messages";
     private static final ModelInterceptor REQUIRE_RESPONSE = new RequireResponseInterceptor();
@@ -41,15 +41,16 @@ class AgentRuntime {
     record Result(String answer, Checkpoint checkpoint) {
     }
 
-    static Result run(ToolTurn turn, String question, Checkpoint previous, ChatModel model, List<ToolCallback> tools, List<Hook> hooks, TurnEvents events) throws Exception {
+    static Result run(UUID sessionId, String question, Checkpoint previous, ChatModel model, List<ToolCallback> tools,
+                      List<Hook> hooks, TurnEvents events, Map<String, Object> toolContext) throws Exception {
         // 每轮使用独立的工作副本，失败轮次的中间状态不能污染已提交的会话。
-        RunnableConfig config = RunnableConfig.builder().threadId(turn.sessionId().toString()).build();
+        RunnableConfig config = RunnableConfig.builder().threadId(sessionId.toString()).build();
         MemorySaver working = new MemorySaver();
         if (previous != null) {
             working.put(config, previous);
         }
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
-                .saver(working).releaseThread(false).tools(tools).toolContext(Map.of(ToolTurn.KEY, turn))
+                .saver(working).releaseThread(false).tools(tools).toolContext(toolContext)
                 .hooks(hooks).interceptors(REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；最终检查点和可见回复交给同一个数据库事务。

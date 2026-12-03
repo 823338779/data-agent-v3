@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.json.JsonParser;
@@ -17,6 +18,7 @@ import java.util.List;
 
 /** Gitea 工具共享 JSON 输入与错误回执格式。 */
 public abstract class GiteaTool implements ToolCallback {
+    public static final String REPOSITORY_CONTEXT_KEY = GitRepository.class.getName();
     private static final ObjectMapper INPUTS = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
@@ -43,7 +45,18 @@ public abstract class GiteaTool implements ToolCallback {
 
     @Override
     public String call(String input) {
-        return error(new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。"), null);
+        return error(missingToolContext(), null);
+    }
+
+    static GitRepository repository(ToolContext context) {
+        if (context != null && context.getContext().get(REPOSITORY_CONTEXT_KEY) instanceof GitRepository repository) {
+            return repository;
+        }
+        throw missingToolContext();
+    }
+
+    private static GitRepository.Failure missingToolContext() {
+        return new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }
 
     <T> T parse(String json, Class<T> type) {

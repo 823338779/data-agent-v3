@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS chat_session (
     checkpoint_id VARCHAR,
     node_id VARCHAR,
     next_node_id VARCHAR,
-    state_data BLOB
+    state_data BYTEA
 );
 COMMENT ON COLUMN chat_session.id IS '会话标识，也用作框架 threadId';
 COMMENT ON COLUMN chat_session.title IS '侧栏显示的会话标题';
@@ -21,9 +21,9 @@ CREATE TABLE IF NOT EXISTS chat_turn (
     sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     session_id UUID NOT NULL REFERENCES chat_session(id),
     request_id UUID NOT NULL,
-    question CLOB NOT NULL,
-    answer CLOB NOT NULL,
-    tool_calls CLOB NOT NULL,
+    question TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    tool_calls TEXT NOT NULL,
     UNIQUE(session_id, request_id)
 );
 COMMENT ON COLUMN chat_turn.sequence IS '展示对话轮次的稳定顺序';
@@ -34,17 +34,10 @@ COMMENT ON COLUMN chat_turn.answer IS 'Agent 的最终回复';
 
 COMMENT ON COLUMN chat_turn.tool_calls IS '按完成顺序保存工具标识、名称、参数、结束状态和返回值';
 
-CREATE TABLE IF NOT EXISTS chat_artifact (
-    id UUID PRIMARY KEY,
-    session_id UUID NOT NULL REFERENCES chat_session(id),
-    filename VARCHAR NOT NULL,
-    content BLOB NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS chat_memory (
     id INT PRIMARY KEY CHECK (id = 1),
     content VARCHAR NOT NULL,
     revision BIGINT NOT NULL
 );
 INSERT INTO chat_memory (id, content, revision)
-SELECT 1, '', 0 WHERE NOT EXISTS (SELECT 1 FROM chat_memory WHERE id = 1);
+VALUES (1, '', 0) ON CONFLICT (id) DO NOTHING;

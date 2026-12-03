@@ -1,12 +1,12 @@
 # 对话手记
 
-基于 Spring AI Alibaba 1.1.2.2 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring Boot 3.5 和嵌入式 H2 文件数据库，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
+基于 Spring AI Alibaba 1.1.2.2 的单用户、多会话 ReactAgent 工程。后端使用 Java 21、Spring Boot 3.5 和 PostgreSQL，前端使用 React 19 与 Vite。页面支持新建会话、切换历史、发送消息和显示 Markdown 回复。
 
 ## 本地启动
 
 需要 Java 21、Maven 3.9 和 Node.js 22.12 或更新版本。启动前，在工程根目录的 `config/application.properties` 中设置 `chat.model.name`，或通过环境变量 `CHAT_MODEL_NAME` 指定支持工具调用的模型。使用远程服务时，一并配置服务地址和密钥。
 
-在 **PowerShell 7** 中，从工程根目录执行以下命令。后端会自动创建 H2 文件，无需另起数据库服务。
+启动 PostgreSQL，创建 `react_chat` 数据库，并配置下文的 `CHAT_DB_*`。数据库用户需要有建表权限，后端启动时会初始化表。在 **PowerShell 7** 中，从工程根目录执行：
 
 ```powershell
 mvn -f backend/pom.xml -B package
@@ -20,7 +20,7 @@ npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-打开 [本地聊天页](http://127.0.0.1:5186)。Vite 将 `/api` 转发给本地 8086 端口。后端把会话保存到工作目录下的 `data/react-chat.mv.db`。从相同工作目录重启即可继续之前的会话。通过 IDEA 启动时，将后端工作目录设为工程根目录。
+打开 [本地聊天页](http://127.0.0.1:5186)。Vite 将 `/api` 转发给本地 8086 端口。重启时连接同一个 PostgreSQL 数据库即可继续之前的会话。通过 IDEA 启动时，将后端工作目录设为工程根目录。
 
 ## 试用
 
@@ -44,8 +44,8 @@ npm --prefix frontend run dev
 | `CHAT_CONTEXT_COMPRESSION_THRESHOLD` | 开始压缩工作历史的估算 token 数，默认 196608。 |
 | `CHAT_CONTEXT_MAX_OUTPUT_TOKENS` | 单次模型请求的输出上限，默认 32768 token，包含推理。 |
 | `CHAT_CONTEXT_SUMMARY_MAX_TOKENS` | 单次摘要请求的输出上限，默认 4096 token，同时受单次模型输出上限约束。 |
-| `CHAT_DB_URL` | H2 JDBC URL。默认 `jdbc:h2:file:./data/react-chat;DB_CLOSE_ON_EXIT=FALSE;WRITE_DELAY=0`。可使用绝对路径固定文件位置。 |
-| `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `sa`，密码为空。 |
+| `CHAT_DB_URL` | PostgreSQL JDBC URL，默认 `jdbc:postgresql://127.0.0.1:5432/react_chat`。 |
+| `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `react_chat`，密码按实际数据库配置。也可以在本机 `config/application.properties` 中用 `spring.datasource.*` 配置。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
 
 从工程根目录启动时，可在 `config/application.properties` 中把模型名和预算一起配置。例如：
@@ -59,18 +59,6 @@ chat.context.summary-max-tokens=4096
 ```
 
 切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。达到压缩阈值时，后端将较早的消息分批摘要，保留当前问题和近期工具调用与回执。摘要随成功回复写入检查点；完整聊天记录仍可查看。
-
-## 在沙箱中生成 Word 和 PPT
-
-在运行后端的机器上启动 Docker（Linux 容器模式），从 `react-agent-chat` 根目录构建文档镜像。后端进程需要能执行 `docker run`。普通聊天可以独立运行。
-
-```powershell
-docker build -t react-chat-office:1 ./sandbox
-```
-
-在聊天页输入“把这段讨论整理成可下载的 Word 会议纪要：周三发布，小林负责周二完成回归测试”，或“生成一份项目启动会 PPT，含封面、目标、分工和计划”。回复完成后点击文件名下载。Word 包含可编辑的标题和正文，PPT 包含封面，每个章节生成一张可编辑的内容页。
-
-`generate_office` 将模型整理的标题、章节和段落交给一次性容器。容器使用非特权用户、只读文件系统，关闭网络，没有宿主目录挂载。生成成功后，后端将文件与本轮回复在同一个 H2 事务中保存。从历史会话也能下载。API 客户端可从成功工具记录的 `result` 中解析 `filename` 和 `url`，用 GET 下载。设计参考 [Spring AI Alibaba 执行型 Sandbox](https://www.java2ai.com/docs/1.x/frameworks/agent-framework/advanced/sandbox)。
 
 ## Git 仓库访问
 
@@ -103,13 +91,11 @@ docker build -t react-chat-office:1 ./sandbox
 | 子模块 | 职责 |
 | --- | --- |
 | `backend/app` | Spring Boot 启动入口、Agent、Tool、Skill 和 HTTP/SSE 接口。 |
-| `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 H2，包含会话、轮次、工具记录及检查点的数据映射和建表脚本。 |
+| `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 PostgreSQL，包含会话、轮次、工具记录及检查点的数据映射和建表脚本。 |
 
-现有 H2 文件可以直接打开。数据库结构和检查点编码沿用原有格式。
+每个会话的 UUID 是框架的 `threadId`。后端锁定 PostgreSQL 中对应的会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
 
-每个会话的 UUID 是框架的 `threadId`。后端锁定 H2 中对应的会话行，加载上次提交的检查点。后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，最终检查点、用户问题、回复和工具记录在同一事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，本轮事务回滚。
-
-从 PostgreSQL 版本升级时，已有数据保留在原数据库。首次启动 H2 会创建空的会话库，旧记录需单独迁移。
+旧版 H2 数据需要一次性导入 `chat_session`、`chat_turn` 和 `chat_memory`。导入时保留原有 UUID、检查点字节和轮次编号，并将 PostgreSQL 的轮次序列推进到已导入编号之后。
 
 接口均位于后端的 `/api/sessions` 路径下。
 
@@ -153,7 +139,7 @@ data: "你好"
 
 ## 验证
 
-从工程根目录执行以下命令。端到端测试使用 Python 3.10+ 标准库和本地模型协议替身，在临时目录创建 H2 文件并启动两次后端 JVM。测试无需 Docker 和真实密钥。
+从工程根目录执行以下命令。端到端测试使用 Python 3.10+ 标准库、本地模型协议替身和 Docker。每项测试使用单独的临时 PostgreSQL 16 容器，测试结束后自动清理。测试无需真实密钥。
 
 ```powershell
 mvn -f backend/pom.xml -B clean package
@@ -163,11 +149,4 @@ node --test frontend/test/turn-stream.test.mjs
 npm --prefix frontend run build
 ```
 
-测试覆盖客户端首段到达时间、每次工具调用只推送一条最终记录、技能加载、上游断流回滚、客户端断开后入库、请求幂等、同一会话并发冲突、H2 文件重启恢复和会话隔离。
-
-构建上述 Office 镜像后，可以单独验证真实容器生成、下载、会话隔离和重启恢复。
-
-```powershell
-$env:CHAT_TEST_SANDBOX = '1'
-python -B -m unittest discover -s tests -p test_office_sandbox.py
-```
+测试覆盖客户端首段到达时间、每次工具调用只推送一条最终记录、技能加载、上游断流回滚、客户端断开后入库、请求幂等、同一会话并发冲突、后端重启后的历史恢复和会话隔离。

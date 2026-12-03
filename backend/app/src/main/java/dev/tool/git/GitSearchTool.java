@@ -1,6 +1,5 @@
 package dev.tool.git;
 
-import dev.tool.ToolTurn;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -28,7 +27,7 @@ public final class GitSearchTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = ToolTurn.from(context).repository().snapshot(input.repository(), input.branch());
+            snapshot = repository(context).snapshot(input.repository(), input.branch());
             return JsonParser.toJson(snapshot.search(input.query(), input.target(), input.path(),
                     Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.Failure failure) {

@@ -5,13 +5,12 @@ import com.alibaba.cloud.ai.graph.agent.hook.Hook;
 import com.alibaba.cloud.ai.graph.checkpoint.Checkpoint;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import dev.reactchat.persistence.ArtifactMapper;
 import dev.reactchat.persistence.ChatSessionRow;
 import dev.reactchat.persistence.ChatStore;
 import dev.reactchat.persistence.ChatTurnRow;
 import dev.tool.git.GitRepository;
-import dev.tool.ToolTurn;
 import dev.tool.git.GiteaClient;
+import dev.tool.git.GiteaTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -27,6 +26,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
@@ -38,7 +38,6 @@ class ChatService {
 
     /** 数据库会话和消息入口。 */
     private final ChatStore store;
-    private final ArtifactMapper artifactMapper;
     /** 用于每轮推理的对话模型。 */
     private final ChatModel model;
     /** 每轮提供给框架的本地业务工具。 */
@@ -50,9 +49,8 @@ class ChatService {
     private final ObjectMapper mapper;
 
     ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GiteaClient gitea,
-                List<Hook> hooks, ObjectMapper mapper, ArtifactMapper artifactMapper) {
+                List<Hook> hooks, ObjectMapper mapper) {
         this.store = store;
-        this.artifactMapper = artifactMapper;
         this.model = model;
         this.tools = List.copyOf(tools);
         this.gitea = gitea;
@@ -109,7 +107,7 @@ class ChatService {
         try {
             saved = store.lockSession(sessionId).orElseThrow(ChatService::missingSession);
         } catch (CannotAcquireLockException | QueryTimeoutException ex) {
-            // H2 通过 JDBC 超时异常报告 NOWAIT 冲突，仅在申请会话锁时转为 HTTP 409。
+            // 仅在申请会话锁时将 NOWAIT 冲突转为 HTTP 409。
             throw new ResponseStatusException(HttpStatus.CONFLICT, "此会话正在回复，请稍后重试", ex);
         }
         Turn previous = store.findTurn(sessionId, requestId).map(this::readTurn).orElse(null);
@@ -123,9 +121,9 @@ class ChatService {
         // 从最近成功的轮次恢复，模型或工具失败时回滚本轮。
         Checkpoint restored = restoreCheckpoint(saved);
         AgentRuntime.Result result;
-        ToolTurn toolTurn = new ToolTurn(sessionId, new GitRepository(gitea));
+        Map<String, Object> toolContext = Map.of(GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(gitea));
         try {
-            result = AgentRuntime.run(toolTurn, question, restored, model, tools, hooks, events);
+            result = AgentRuntime.run(sessionId, question, restored, model, tools, hooks, events, toolContext);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");
@@ -140,9 +138,6 @@ class ChatService {
                 checkpoint.getNextNodeId(), state);
         Turn turn = new Turn(question, result.answer(), events.tools());
         store.insertTurn(sessionId, requestId, question, turn.answer(), mapper.writeValueAsString(turn.tools()));
-        for (ToolTurn.Artifact file : toolTurn.artifacts()) {
-            artifactMapper.insert(file.id(), sessionId, file.filename(), file.content());
-        }
         return turn;
     }
 

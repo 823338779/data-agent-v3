@@ -1,6 +1,5 @@
 package dev.tool.git;
 
-import dev.tool.ToolTurn;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -28,7 +27,7 @@ public final class GitReadTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = ToolTurn.from(context).repository().snapshot(input.repository(), input.branch());
+            snapshot = repository(context).snapshot(input.repository(), input.branch());
             return JsonParser.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
         } catch (GitRepository.Failure failure) {
             return error(failure, snapshot);

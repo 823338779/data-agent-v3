@@ -15,7 +15,7 @@ import java.util.UUID;
 public class ChatTurnRow {
     static final String TABLE_NAME = "chat_turn";
 
-    /** H2 生成的轮次顺序号。 */
+    /** 数据库生成的轮次顺序号。 */
     @TableId(type = IdType.AUTO)
     private Long sequence;
 

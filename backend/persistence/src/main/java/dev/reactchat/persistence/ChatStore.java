@@ -27,7 +27,7 @@ public class ChatStore {
     }
 
     public ChatSessionRow createSession(String title) {
-        // 以 H2 的微秒精度写入创建时间，使创建接口与后续查询返回一致的时间。
+        // 以数据库的微秒精度写入创建时间，使创建接口与后续查询返回一致的时间。
         ChatSessionRow session = new ChatSessionRow();
         session.setId(UUID.randomUUID());
         session.setTitle(title);
@@ -83,7 +83,7 @@ public class ChatStore {
     }
 
     public void insertTurn(UUID sessionId, UUID requestId, String question, String answer, String toolCalls) {
-        // 顺序号由 H2 生成，数据库唯一约束保护请求幂等。
+        // 顺序号由数据库生成，数据库唯一约束保护请求幂等。
         ChatTurnRow row = new ChatTurnRow();
         row.setSessionId(sessionId);
         row.setRequestId(requestId);
