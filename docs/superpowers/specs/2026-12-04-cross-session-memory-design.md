@@ -1,5 +1,9 @@
 # 基于 MemoryStore 的跨会话记忆设计
 
+> 最新存储调整（2026-12-04）：按用户后续要求，Store 实现改为框架 `DatabaseStore`，使用现有 PostgreSQL 配置和默认 `spring_ai_store` 表。重启后记忆保留。独立 JDBC 连接保持记忆工具即时提交的语义，`RunnableConfig.store(...)` 及示例的两个工具接口不变；不使用旧 `chat_memory` 表。下文有关 MemoryStore 和重启清空的内容为先前方案记录，以本段为准。
+
+> 执行调整（2026-12-04）：用户在实施中要求“按示例代码实现”，并将工具改为官方示例的两个独立类。最终采用 `saveMemory(namespace,key,value)` 和 `getMemory(namespace,key)`，不再实施下文原提案中的分页、独立删除工具及后端固定命名空间。个人偏好由提示和技能约定放在 `users/local-user/memories` 命名空间、`preferences` key 的 `value.rules` 中；遗忘通过读取、移除规则并保存完整 value 实现。共享 MemoryStore、重启清空、保留聊天历史及不使用旧表的目标不变。另按用户后续要求在应用模块引入 Lombok。以下正文保留为原批准设计记录，冲突处以本段和当前实现为准。
+
 日期：2026-12-04
 
 状态：待用户审阅；本文件只记录设计，不表示实现已经获得批准。

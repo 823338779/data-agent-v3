@@ -1,5 +1,9 @@
 # MemoryStore Cross-Session Memory Implementation Plan
 
+> 最新存储调整（2026-12-04）：用户要求通过框架 `DatabaseStore` 持久化到 PostgreSQL。`AgentConfiguration.memoryStore(DataSourceProperties)` 使用 `DatabaseStore.fromJdbcUrl(...)`，默认表为 `spring_ai_store`；`ChatService` 注入 Store 并传给 `RunnableConfig`。重启测试改为验证记忆与聊天历史均保留，同时验证业务连接池只有一个连接时也能保存和读取。下文 MemoryStore/重启清空的步骤及旧验证结果为历史记录，不代表当前存储语义。
+
+> 执行调整（2026-12-04）：以用户后续“按示例代码实现”为准，沿用其新增的 `dev.tool.memory.GetLongTermMemory` 和 `SaveLongTermMemory`。最终接口为显式 namespace/key/value 的保存、读取两个工具；下文分页、deleteMemory、相关测试及 MemoryTools 类的步骤不再适用，已由示例接口测试替代。原有重启持久化测试改为验证 Store 清空而聊天历史保留。另按用户要求增加应用模块的 provided Lombok 依赖，并用 RequiredArgsConstructor 生成 ChatService 构造器。未将混有其他工作区修改的实现整体提交。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 为当前单用户聊天应用接通共享 MemoryStore，使不同会话可以保存、读取、分页查看和删除用户明确指定的记忆。
@@ -149,3 +153,19 @@ self.assertEqual({"one", "two"}, {item["key"] for item in listed["items"]})
 - 不测试或承诺真实模型永远正确选择工具；应用层保证共享实例、Store 操作语义和可验证的工具链路，提示/技能负责引导。
 - 执行前需审阅本计划并选择执行方式：由当前 agent 按顺序实施，或逐任务使用子 agent 和独立审查。建议当前 agent 顺序实施：三个任务共享测试 fixture 和工具接口，改动集中。
 - 当前交付范围为实施计划；没有实施业务代码或执行本计划中的构建、集成测试。
+
+## 最终验证记录（2026-12-04）
+
+- 以文首执行调整后的官方示例接口完成；应用模块通过 provided Lombok 依赖与 RequiredArgsConstructor 生成构造器。
+- `mvn -f backend/pom.xml -B clean package`：成功。
+- `python -B -m unittest discover -s tests`：13 项全部通过，146.113 秒。
+- `node --test frontend/test/turn-stream.test.mjs`：3 项全部通过。
+- 独立审查发现的两个 Store Bean 已修正；实际 Spring BeanFactory 类型注入测试先复现 NoUniqueBeanDefinitionException，再验证唯一共享实例。
+- 工作区改动未提交，保留用户现有暂存与其他修改。真实模型对偏好整理的自然语言判断未验证；用户示例类原有的未使用导入未清理。
+
+## PostgreSQL Store 验证记录（2026-12-04）
+
+- 重启持久化测试先在原内存 Store 上失败：预期找到，实际未找到。
+- 改为框架 DatabaseStore.fromJdbcUrl，默认 spring_ai_store 表，独立 JDBC 连接，ChatService 直接注入 Store。
+- 干净构建通过；后端全量 13 项通过（150.977 秒）。
+- 最终直接注入版本重新干净构建，并通过 5 项记忆专项复验（43.119 秒），包括重启恢复、单连接业务池、失败后保存效果保留、SSE 和唯一持久化 Store 注入。

@@ -1,6 +1,6 @@
 # 框架 PostgresSaver 接入
 
-使用者选择框架自带 `com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.PostgresSaver`，逐节点持久化，失败轮次保留中间检查点。按后续新增的占位 Bean，在 `AgentConfiguration.postgresSessionMemorySaver` 内初始化，AgentRuntime 接收框架实例。
+使用者选择框架自带 `com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.PostgresSaver`，逐节点持久化，失败轮次保留中间检查点。按后续新增的占位 Bean，在 `AgentConfiguration.postgresCheckpointerSaver` 内初始化，AgentRuntime 接收框架实例。
 
 ## 方案
 

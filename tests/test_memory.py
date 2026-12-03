@@ -1,26 +1,59 @@
-"""使用真实 Agent 工具节点验证进程内跨会话记忆。"""
+"""按官方示例的 namespace/key/value 接口验证 PostgreSQL Store。"""
 import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from urllib.error import HTTPError
 from uuid import uuid4
 
-from test_chat import BackendTest, ModelHandler, SECRET, api
+from test_chat import BackendTest, JAR, SECRET, api
+
+NAMESPACE = ["users", "local-user", "memories"]
 
 
-class MemoryModelHandler(ModelHandler):
-    def next_tool(self, messages):
-        user_index = max(i for i, message in enumerate(messages) if message["role"] == "user")
-        question = messages[user_index]["content"]
-        if question in ("记忆候选检查", "记忆整理检查"):
-            skill = "session-summarize" if question == "记忆候选检查" else "memory-organization"
-            calls = [("read_skill", {"skill_name": skill}), ("getMemory", {}), ("getMemory", {"offset": 20})]
-            step = sum(m["role"] == "tool" for m in messages[user_index + 1:])
-            return calls[step] if step < len(calls) else None
-        return super().next_tool(messages)
+class StoreWiringTest(BackendTest):
+    def test_single_store_can_be_resolved_without_a_bean_name(self):
+        # 使用实际打包依赖和 Spring Bean 解析器，验证按 Store 类型注入不存在歧义。
+        with tempfile.TemporaryDirectory(prefix="store-wiring-") as directory:
+            root = Path(directory)
+            with zipfile.ZipFile(JAR) as jar:
+                for name in jar.namelist():
+                    if name.startswith(("BOOT-INF/classes/", "BOOT-INF/lib/")):
+                        jar.extract(name, root)
+            source = root / "StoreWiringCheck.java"
+            source.write_text('''
+import com.alibaba.cloud.ai.graph.store.Store;
+import com.alibaba.cloud.ai.graph.store.stores.DatabaseStore;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.context.annotation.AnnotatedBeanDefinitionReader;
+import org.springframework.context.annotation.ConfigurationClassPostProcessor;
+class StoreWiringCheck {
+    public static void main(String[] args) throws Exception {
+        var factory = new DefaultListableBeanFactory();
+        var properties = new DataSourceProperties();
+        properties.setUrl(System.getenv("CHAT_DB_URL"));
+        properties.setUsername(System.getenv("CHAT_DB_USER"));
+        properties.setPassword(System.getenv("CHAT_DB_PASSWORD"));
+        factory.registerSingleton("dataSourceProperties", properties);
+        new AnnotatedBeanDefinitionReader(factory).register(Class.forName("dev.reactchat.AgentConfiguration"));
+        new ConfigurationClassPostProcessor().postProcessBeanDefinitionRegistry(factory);
+        Store store = factory.getBean(Store.class);
+        if (!(store instanceof DatabaseStore)) throw new AssertionError("Store is not persistent");
+        if (store != factory.getBean(Store.class)) throw new AssertionError("Store is not shared");
+    }
+}
+''', encoding="utf-8")
+            classpath = os.pathsep.join([str(root / "BOOT-INF/classes"), str(root / "BOOT-INF/lib/*")])
+            result = subprocess.run(["java", "--class-path", classpath, str(source)],
+                                    capture_output=True, text=True, timeout=30, env=self.env)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
 
 class MemoryTest(BackendTest):
-    model_handler = MemoryModelHandler
-
     def setUp(self):
         super().setUp()
         self.model.requests = []
@@ -30,101 +63,72 @@ class MemoryTest(BackendTest):
     def session(self):
         return "/" + api(self.port, "", {})["id"] + "/turns"
 
-    def call(self, path, name, args, request_id=None):
-        question = "tool-fixture " + json.dumps([name, args])
-        turn = api(self.port, path, {"requestId": request_id or str(uuid4()), "question": question})
-        self.assertEqual([name], [tool["name"] for tool in turn["tools"]])
-        return turn
+    def question(self, name, args):
+        return "tool-fixture " + json.dumps([name, {"namespace": NAMESPACE, **args}])
 
-    def result(self, turn):
+    def call(self, path, name, args):
+        turn = api(self.port, path, {"requestId": str(uuid4()), "question": self.question(name, args)})
+        self.assertEqual([name], [tool["name"] for tool in turn["tools"]])
         self.assertEqual("success", turn["tools"][0]["status"], turn["tools"])
         return json.loads(turn["tools"][0]["result"])
 
-    def test_save_get_replace_and_delete_across_sessions(self):
+    def test_example_tools_share_store_across_sessions(self):
         self.start_backend()
         first, second = self.session(), self.session()
         api(self.port, first, {"requestId": str(uuid4()), "question": SECRET})
-        functions = [tool["function"] for tool in self.model.requests[-1]["tools"]]
-        names = [tool["name"] for tool in functions]
-        self.assertTrue({"saveMemory", "getMemory", "deleteMemory"} <= set(names), names)
+        names = [tool["function"]["name"] for tool in self.model.requests[-1]["tools"]]
+        self.assertTrue({"saveMemory", "getMemory"} <= set(names), names)
         self.assertEqual(len(names), len(set(names)))
-        for tool in functions:
-            if tool["name"] in {"saveMemory", "getMemory", "deleteMemory"}:
-                self.assertFalse({"namespace", "user_id"} & tool["parameters"]["properties"].keys())
-            if tool["name"] == "getMemory":
-                self.assertFalse({"key", "offset"} & set(tool["parameters"].get("required", [])))
         value = {"text": "简洁中文", "scope": "default"}
-        self.assertEqual("saved", self.result(self.call(first, "saveMemory", {"key": "reply-style", "value": value}))["operation"])
-        self.assertEqual(value, self.result(self.call(second, "getMemory", {"key": "reply-style"}))["value"])
-        new_value = {"text": "详细中文"}
-        self.call(second, "saveMemory", {"key": "reply-style", "value": new_value})
-        self.assertEqual(new_value, self.result(self.call(first, "getMemory", {"key": "reply-style"}))["value"])
-        self.assertEqual("deleted", self.result(self.call(first, "deleteMemory", {"key": "reply-style"}))["operation"])
-        self.assertEqual("not_found", self.result(self.call(second, "getMemory", {"key": "reply-style"}))["operation"])
-        self.assertEqual("not_found", self.result(self.call(second, "deleteMemory", {"key": "reply-style"}))["operation"])
+        self.assertEqual("已保存", self.call(first, "saveMemory", {"key": "reply-style", "value": value})["message"])
+        self.assertEqual(value, self.call(second, "getMemory", {"key": "reply-style"})["value"])
+        self.call(second, "saveMemory", {"key": "reply-style", "value": {"text": "详细中文"}})
+        self.assertEqual({"text": "详细中文"}, self.call(first, "getMemory", {"key": "reply-style"})["value"])
+        self.assertEqual({"message": "未找到", "value": {}},
+                         self.call(second, "getMemory", {"namespace": ["other"], "key": "reply-style"}))
         self.assertEqual("未知", api(self.port, second, {"requestId": str(uuid4()), "question": "代号是什么"})["answer"])
-
-    def test_list_pages_and_invalid_arguments(self):
-        self.start_backend()
-        path = self.session()
-        for index in range(21):
-            self.call(path, "saveMemory", {"key": f"k{index:02}", "value": {"text": str(index)}})
-        first = self.result(self.call(path, "getMemory", {}))
-        second = self.result(self.call(path, "getMemory", {"offset": first["nextOffset"]}))
-        self.assertEqual([f"k{i:02}" for i in range(20)], [item["key"] for item in first["items"]])
-        self.assertEqual(20, first["nextOffset"])
-        self.assertEqual(["k20"], [item["key"] for item in second["items"]])
-        self.assertIsNone(second["nextOffset"])
-        for name, args in [("getMemory", {"key": ""}), ("deleteMemory", {"key": " "}),
-                           ("getMemory", {"offset": -1}), ("saveMemory", {"key": "bad"}),
-                           ("saveMemory", {"key": "bad", "value": "plain text"})]:
-            with self.subTest(name=name, args=args):
-                turn = self.call(self.session(), name, args)
-                self.assertEqual("failed", turn["tools"][0]["status"])
-                if not isinstance(args.get("value"), str):
-                    self.assertEqual("INVALID_ARGUMENT", json.loads(turn["tools"][0]["result"])["code"])
-        self.assertEqual(first, self.result(self.call(path, "getMemory", {})))
-        self.assertEqual(second, self.result(self.call(path, "getMemory", {"offset": 20})))
-        empty = self.result(self.call(path, "getMemory", {"offset": 200}))
-        self.assertEqual([], empty["items"])
-        self.assertIsNone(empty["nextOffset"])
-
-    def test_distinct_keys_from_concurrent_sessions(self):
-        self.start_backend()
-        first, second = self.session(), self.session()
         with ThreadPoolExecutor(max_workers=2) as executor:
             calls = [executor.submit(self.call, path, "saveMemory", {"key": key, "value": {"text": key}})
                      for path, key in [(first, "one"), (second, "two")]]
             for call in calls:
-                self.assertEqual("saved", self.result(call.result(timeout=30))["operation"])
-        listed = self.result(self.call(first, "getMemory", {}))
-        self.assertEqual({"one", "two"}, {item["key"] for item in listed["items"]})
+                self.assertEqual("已保存", call.result(timeout=30)["message"])
+        for key in ("one", "two"):
+            self.assertEqual({"text": key}, self.call(first, "getMemory", {"key": key})["value"])
 
-    def test_prompt_and_skills_use_store_tools(self):
+    def test_failed_turn_keeps_memory_and_committed_retry_is_idempotent(self):
+        self.start_backend()
+        first, second = self.session(), self.session()
+        payload = {"requestId": str(uuid4()), "question": self.question("saveMemory", {
+            "key": "reply-style", "value": {"text": "简洁中文"}})}
+        self.model.fail_after_memory_save = True
+        try:
+            with self.assertRaises(HTTPError) as failure:
+                api(self.port, first, payload)
+            self.assertEqual(502, failure.exception.code)
+            failure.exception.close()
+        finally:
+            self.model.fail_after_memory_save = False
+        self.assertEqual([], api(self.port, first))
+        self.assertEqual({"text": "简洁中文"}, self.call(second, "getMemory", {"key": "reply-style"})["value"])
+        committed = api(self.port, first, payload)
+        requests = len(self.model.requests)
+        self.assertEqual(committed, api(self.port, first, payload))
+        self.assertEqual(requests, len(self.model.requests))
+        self.assertEqual(1, len(api(self.port, first)))
+
+    def test_streamed_tools_are_recorded_once(self):
         self.start_backend()
         path = self.session()
-        for skill in ("session-summarize", "memory-organization"):
-            turn = self.call(path, "read_skill", {"skill_name": skill})
-            text = turn["tools"][0]["result"]
-            self.assertIn("getMemory", text)
-            self.assertIn("nextOffset", text)
-            self.assertNotIn('`memory`', text)
-        prompt = "\n".join(m["content"] for m in self.model.requests[-1]["messages"] if m["role"] == "system")
-        for name in ("saveMemory", "getMemory", "deleteMemory"):
-            self.assertIn(name, prompt)
-        self.assertIn("明确要求", prompt)
-
-    def test_candidates_and_organization_do_not_write_memory(self):
-        self.start_backend()
-        path = self.session()
-        for index in range(21):
-            self.call(path, "saveMemory", {"key": f"k{index:02}", "value": {"text": str(index)}})
-        before = [self.result(self.call(path, "getMemory", {"offset": offset})) for offset in (0, 20)]
-        for question in ("记忆候选检查", "记忆整理检查"):
-            turn = api(self.port, path, {"requestId": str(uuid4()), "question": question})
-            self.assertEqual(["read_skill", "getMemory", "getMemory"], [tool["name"] for tool in turn["tools"]])
-        ordinary = api(self.port, path, {"requestId": str(uuid4()), "question": "你好"})
-        self.assertEqual("收到", ordinary["answer"])
-        self.assertEqual([], ordinary["tools"])
-        after = [self.result(self.call(path, "getMemory", {"offset": offset})) for offset in (0, 20)]
-        self.assertEqual(before, after)
+        for name, args in [("saveMemory", {"key": "reply-style", "value": {"text": "简洁中文"}}),
+                           ("getMemory", {"key": "reply-style"})]:
+            events = list(self.stream_events(path, self.question(name, args)))
+            tools = [event["data"] for event in events if event["type"] == "tool"]
+            done = [event["data"] for event in events if event["type"] == "done"]
+            self.assertEqual(1, len(tools))
+            self.assertEqual(1, len(done))
+            self.assertEqual(name, tools[0]["name"])
+            self.assertEqual("success", tools[0]["status"])
+            self.assertEqual({"namespace": NAMESPACE, **args}, json.loads(tools[0]["arguments"]))
+            self.assertEqual(tools, done[0]["tools"])
+            self.assertEqual(tools, api(self.port, path)[-1]["tools"])
+            self.assertEqual({"text": "简洁中文"}, json.loads(tools[0]["result"])["value"])

@@ -269,15 +269,26 @@ class DataToolTest(BackendTest):
         unavailable = self.git(first, "git_search", {"query": "entry"}, "failed")
         self.assertEqual("REPOSITORY_UNAVAILABLE", unavailable["code"])
 
-    def test_memory_survives_restart(self):
+    def test_memory_persists_on_restart_and_preserves_chat_history(self):
+        with (self.workdir / "application.properties").open("a", encoding="utf-8") as config:
+            config.write("spring.datasource.hikari.maximum-pool-size=1\n"
+                         "spring.datasource.hikari.connection-timeout=1000\n")
         process = self.start_backend()
         first, second = self.session(), self.session()
-        self.assertEqual("added", self.call(first, "memory", {"action": "add", "content": "使用公制"})["operation"])
-        self.assertEqual("updated", self.call(second, "memory", {"action": "edit", "old_string": "公制",
-                                                                  "new_string": "米制"})["operation"])
+        namespace = ["users", "local-user", "memories"]
+        self.call(first, "saveMemory", {"namespace": namespace, "key": "units", "value": {"text": "使用公制"}})
+        self.assertEqual({"text": "使用公制"}, self.call(second, "getMemory", {"namespace": namespace, "key": "units"})["value"])
+        self.call(second, "saveMemory", {"namespace": namespace, "key": "units", "value": {"text": "使用米制"}})
+        history = api(self.port, first)
+        self.sql("UPDATE chat_memory SET content = 'legacy-memory-must-not-load', revision = revision + 1 WHERE id = 1")
         self.stop(process)
         self.start_backend()
-        self.assertEqual("使用米制", self.call(first, "memory", {"action": "read"})["content"])
+        self.assertEqual(history, api(self.port, first))
+        self.assertEqual({"message": "找到", "value": {"text": "使用米制"}},
+                         self.call(first, "getMemory", {"namespace": namespace, "key": "units"}))
+        third = self.session()
+        self.assertEqual({"text": "使用米制"}, self.call(third, "getMemory", {"namespace": namespace, "key": "units"})["value"])
+        self.assertEqual("使用米制", self.sql("SELECT value_json::jsonb->>'text' FROM spring_ai_store WHERE key_name = 'units'"))
 
 
 if __name__ == "__main__":

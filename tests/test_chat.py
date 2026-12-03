@@ -75,6 +75,11 @@ class ModelHandler(BaseHTTPRequestHandler):
         if hasattr(self.server, "requests"):
             self.server.requests.append(body)
         last = messages[-1]
+        if (getattr(self.server, "fail_after_memory_save", False) and last["role"] == "tool"
+                and any(call["id"] == last.get("tool_call_id") and call["function"]["name"] == "saveMemory"
+                        for message in messages for call in message.get("tool_calls", []))):
+            self.send_error(400, "model failure after memory save")
+            return
         reply = {"role": "assistant"}
         reason = "stop"
         tool_request = self.next_tool(messages)

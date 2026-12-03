@@ -11,6 +11,7 @@ import dev.reactchat.persistence.ChatTurnRow;
 import dev.tool.git.GitRepository;
 import dev.tool.git.GiteaClient;
 import dev.tool.git.GiteaTool;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Service
+@RequiredArgsConstructor
 class ChatService {
     private static final Logger LOG = LoggerFactory.getLogger(ChatService.class);
     private static final String NEW_TITLE = "新对话";
@@ -49,20 +51,8 @@ class ChatService {
     private final ObjectMapper mapper;
     /** 框架检查点使用独立连接，逐节点提交。 */
     private final PostgresSaver saver;
-    /** 跨会话共享，独立于业务事务的进程内记忆。 */
+    /** 跨会话共享的 PostgreSQL 持久化 Store。 */
     private final Store memoryStore;
-
-    ChatService(ChatStore store, ChatModel model, List<ToolCallback> tools, GiteaClient gitea,
-                List<Hook> hooks, ObjectMapper mapper, PostgresSaver saver, Store memoryStore) {
-        this.store = store;
-        this.model = model;
-        this.tools = List.copyOf(tools);
-        this.gitea = gitea;
-        this.hooks = List.copyOf(hooks);
-        this.mapper = mapper;
-        this.saver = saver;
-        this.memoryStore = memoryStore;
-    }
 
     /** id 标识会话，title 与 updatedAt 用于侧栏显示及排序。 */
     record Session(UUID id, String title, OffsetDateTime updatedAt) { }

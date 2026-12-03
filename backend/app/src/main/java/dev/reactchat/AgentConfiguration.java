@@ -1,8 +1,7 @@
 package dev.reactchat;
 
 import com.alibaba.cloud.ai.graph.StateGraph;
-import com.alibaba.cloud.ai.graph.store.Store;
-import com.alibaba.cloud.ai.graph.store.stores.MemoryStore;
+import com.alibaba.cloud.ai.graph.store.stores.DatabaseStore;
 import com.alibaba.cloud.ai.graph.agent.hook.skills.SkillsAgentHook;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.CreateOption;
 import com.alibaba.cloud.ai.graph.checkpoint.savers.postgresql.PostgresSaver;
@@ -28,12 +27,6 @@ import java.util.Optional;
 /** 统一装配对话模型、Skill Hook 和检查点保存器。 */
 @Configuration(proxyBeanMethods = false)
 class AgentConfiguration {
-    /** 全部会话共享进程内记忆，服务重启后清空。 */
-    @Bean
-    Store longTermMemoryStore() {
-        return new MemoryStore();
-    }
-
     @Bean
     ChatModel model(@Value("${chat.model.base-url}") String url, @Value("${chat.model.api-key}") String key,
                     @Value("${chat.model.name}") String name, Optional<ContextBudget> budget) {
@@ -82,7 +75,7 @@ class AgentConfiguration {
 
     @Bean
     @DependsOnDatabaseInitialization
-    PostgresSaver postgresSessionMemorySaver(DataSourceProperties properties) {
+    PostgresSaver postgresCheckpointerSaver(DataSourceProperties properties) {
         // 检查点独立获取连接，避免业务事务占满连接池后等待自身提交；沿用现有 JDBC 配置。
         DataSource dataSource = new DriverManagerDataSource(properties.determineUrl(),
                 properties.determineUsername(), properties.determinePassword());
@@ -91,5 +84,13 @@ class AgentConfiguration {
                 .stateSerializer(StateGraph.DEFAULT_JACKSON_SERIALIZER)
                 .maxCachedThreads(0)
                 .createOption(CreateOption.CREATE_IF_NOT_EXISTS).build();
+    }
+
+    /** 全部会话共享 PostgreSQL 记忆，独立连接保证工具写入不受业务事务回滚影响。 */
+    @Bean
+    @DependsOnDatabaseInitialization
+    DatabaseStore memoryStore(DataSourceProperties properties) {
+        return DatabaseStore.fromJdbcUrl(properties.determineUrl(),
+                properties.determineUsername(), properties.determinePassword());
     }
 }

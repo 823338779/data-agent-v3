@@ -93,7 +93,7 @@ chat.context.summary-max-tokens=4096
 | `backend/app` | Spring Boot 启动入口、Agent、Tool、Skill 和 HTTP/SSE 接口。 |
 | `backend/persistence` | 使用 MyBatis-Plus Mapper 和 Lambda Wrapper 读写 PostgreSQL 中的会话、轮次和工具记录，提供业务表及框架检查点表的建表脚本。 |
 
-每个会话的 UUID 是框架的 `threadId`。后端锁定 PostgreSQL 中对应的会话行，通过 `AgentConfiguration.postgresSessionMemorySaver` 初始化框架自带的 `PostgresSaver`，沿用 `spring.datasource.*` 的 JDBC 地址、用户名和密码。该 Bean 在 `schema.sql` 执行后初始化，使用 `CREATE_IF_NOT_EXISTS` 升级已有检查点表，并通过 `maxCachedThreads(0)` 禁用内存缓存，后续轮次直接读取数据库最新状态。框架逐节点在独立连接中向 `GraphThread`、`GraphCheckpoint` 提交状态，检查点连接不占用业务连接池，服务重启后可继续恢复。
+每个会话的 UUID 是框架的 `threadId`。后端锁定 PostgreSQL 中对应的会话行，通过 `AgentConfiguration.postgresCheckpointerSaver` 初始化框架自带的 `PostgresSaver`，沿用 `spring.datasource.*` 的 JDBC 地址、用户名和密码。该 Bean 在 `schema.sql` 执行后初始化，使用 `CREATE_IF_NOT_EXISTS` 升级已有检查点表，并通过 `maxCachedThreads(0)` 禁用内存缓存，后续轮次直接读取数据库最新状态。框架逐节点在独立连接中向 `GraphThread`、`GraphCheckpoint` 提交状态，检查点连接不占用业务连接池，服务重启后可继续恢复。
 
 后端通过 `ReactAgent.stream(...).subscribe(...)` 订阅图输出，以 `AGENT_MODEL_STREAMING` 发送正文增量。工具拦截器在每次调用结束后记录并发送结果。成功后，用户问题、回复、工具记录和会话摘要在同一业务事务中写入数据库。刷新后仍可查看成功轮次的工具记录。模型出错或服务中断时，业务事务回滚，已经提交的节点检查点仍保留；重试可能再次执行工具。
 
@@ -105,19 +105,20 @@ chat.context.summary-max-tokens=4096
 
 ## 跨会话记忆
 
-所有会话共享框架 `MemoryStore` 的同一个进程内实例。会话历史仍按各自的 `threadId` 隔离，用户明确保存的偏好通过 Store 在会话间共享。例如在会话 A 说“请记住：回答优先使用简洁中文”，再在会话 B 问“我保存了哪些回答偏好？”，助手可调用工具读取同一份记忆。
+所有会话共享框架 `DatabaseStore`，沿用现有 `spring.datasource.*` 配置，将记忆持久化到 PostgreSQL 的 `spring_ai_store` 表。表由框架初始化。会话历史仍按各自的 `threadId` 隔离，用户明确保存的偏好通过 Store 在会话间共享。例如在会话 A 说“请记住：回答优先使用简洁中文”，再在会话 B 问“我保存了哪些回答偏好？”，助手可调用工具读取同一份记忆。
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
-| `saveMemory` | `key`、JSON 对象 `value` | 保存一条偏好；相同 key 整条替换，不合并字段。 |
-| `getMemory` | 可选 `key`、可选 `offset` | 按 key 查询；省略 key 时按 key 升序每页读取 20 条，用 `nextOffset` 继续直到 null。 |
-| `deleteMemory` | `key` | 遗忘指定条目；不存在时返回未找到。 |
+| `saveMemory` | `namespace` 字符串列表、`key`、JSON 对象 `value` | 保存记忆；相同 namespace 和 key 整条替换，不合并字段。 |
+| `getMemory` | `namespace` 字符串列表、`key` | 按指定位置查询，返回 message 和 value；不存在时 value 为空对象。 |
 
-后端固定用户标识为 `local-user`，命名空间为 `["users", "local-user", "memories"]`。模型无需填写命名空间。助手按需查询，在用户明确要求保存、更正或遗忘后才修改；更正或删除前先读取当前条目。总结和整理技能只生成候选或建议。
+工具实现沿用官方示例的 `FunctionToolCallback` 和 `RunnableConfig.store()` 读写方式。后端传入用户标识 `local-user`；提示和技能约定个人偏好默认放在 namespace `["users", "local-user", "memories"]`、key `preferences` 的 value.rules 列表中，让新会话也能按已知位置读取。用户可明确指定其他 namespace 和 key。工具本身不自动附加用户范围。
 
-**后端重启后 Store 清空**，也不在不同部署实例之间同步；PostgreSQL 中的会话、聊天历史和工具回执仍会保留。旧回执不代表当前仍有记忆，需要重新查询 Store。本功能不读写旧 `chat_memory` 表，不迁移旧记忆，也不删除旧表。
+助手按需查询，在用户明确要求保存、更正或遗忘后才修改；先读取原值，再保存完整 value，遗忘通过移除对应规则后保存实现。总结和整理技能只生成候选或建议。本次按示例提供保存、读取两个工具。
 
-工具写入立即生效，不随聊天业务事务回滚。如果保存成功后模型失败，记忆仍在，但该轮可见聊天记录可能未提交。重试使用相同 key 会覆盖该条；并发写入相同 key 时以最后一次完成的保存为准。
+**后端重启后记忆仍会保留**，连接同一数据库和表的部署实例可读取相同记忆。当前内容以 Store 查询结果为准，旧回执可能已被后续保存覆盖。本功能不读写旧 `chat_memory` 表，不迁移旧记忆，也不删除旧表。
+
+Store 使用独立 JDBC 连接，工具写入立即提交，不占用聊天业务事务持有的连接，也不随其回滚。如果保存成功后模型失败，记忆仍在，但该轮可见聊天记录可能未提交。重试使用相同 key 会覆盖该条；并发写入相同 key 时以最后一次完成的保存为准。
 
 接口均位于后端的 `/api/sessions` 路径下。
 
