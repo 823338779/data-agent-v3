@@ -1,0 +1,70 @@
+import type { AgentEvent, AssistantMessage, Conversation, MessagePart } from './types';
+
+function setRoundText(parts: MessagePart[], iteration: number, text: string, append = false): MessagePart[] {
+  const index = parts.findIndex(part => part.kind === 'text' && part.iteration === iteration);
+  if (index < 0) return text ? [...parts, { kind: 'text', iteration, text }] : parts;
+  return parts.map((part, position) => position === index && part.kind === 'text'
+    ? { ...part, text: append ? part.text + text : text } : part);
+}
+
+export function finishResponse(
+  message: AssistantMessage,
+  state: Exclude<AssistantMessage['state'], 'streaming'>,
+  note: string | null,
+): AssistantMessage {
+  if (message.state !== 'streaming') return message;
+  return {
+    ...message, state, note,
+    parts: message.parts.map(part => part.kind === 'tool' && part.state === 'running'
+      ? { ...part, state: 'stopped' } : part),
+  };
+}
+
+export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): AssistantMessage {
+  if (message.state !== 'streaming') return message;
+  switch (event.type) {
+    case 'STARTED': return message;
+    case 'MODEL_STARTED': return { ...message, phase: 'model' };
+    case 'TEXT_DELTA':
+      return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '', true) };
+    case 'MODEL_COMPLETED':
+      return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '') };
+    case 'TOOL_STARTED':
+    case 'TOOL_COMPLETED': {
+      if (!event.tool) return message;
+      const tool = event.tool;
+      const state = event.type === 'TOOL_STARTED' ? 'running' : tool.error ? 'error' : 'success';
+      const part: MessagePart = { kind: 'tool', iteration: event.iteration, tool, state };
+      const matches = (item: MessagePart) => item.kind === 'tool'
+        && item.iteration === event.iteration && item.tool.id === tool.id;
+      const exists = message.parts.some(matches);
+      return {
+        ...message, phase: 'tool',
+        parts: exists ? message.parts.map(item => matches(item) ? part : item)
+          : [...message.parts, part],
+      };
+    }
+    case 'ERROR': return finishResponse(message, 'failed', event.text ?? '模型请求失败，请重试。');
+    case 'COMPLETED':
+      if (event.status === 'ITERATION_LIMIT') return finishResponse(message, 'limit', '已达到最大执行轮次，未生成最终回答。可以简化问题后重试。');
+      if (event.status === 'CANCELLED') return finishResponse(message, 'stopped', '已停止，已保留收到的内容。');
+      if (event.status === 'FAILED') return finishResponse(message, 'failed', event.text ?? '请求失败，请重试。');
+      return finishResponse({
+        ...message,
+        parts: event.text === null ? message.parts : setRoundText(message.parts, event.iteration, event.text),
+      }, 'completed', null);
+  }
+}
+
+export function updateResponse(
+  conversations: Conversation[],
+  threadId: string,
+  messageId: string,
+  update: (message: AssistantMessage) => AssistantMessage,
+): Conversation[] {
+  return conversations.map(conversation => conversation.id === threadId ? {
+    ...conversation,
+    messages: conversation.messages.map(message => message.id === messageId && message.role === 'assistant'
+      ? update(message) : message),
+  } : conversation);
+}

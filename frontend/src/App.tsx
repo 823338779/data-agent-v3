@@ -1,0 +1,309 @@
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { FormEvent, KeyboardEvent } from 'react';
+import Markdown from 'react-markdown';
+import { parseAgentConfig } from './config';
+import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
+import { AgentMark, Icon } from './Icons';
+import { readAgentStream } from './stream';
+import type { AgentConfig, AssistantMessage, Conversation, MessagePart } from './types';
+
+type Connection =
+  | { state: 'checking' }
+  | { state: 'ready' | 'unconfigured'; config: AgentConfig }
+  | { state: 'offline'; message: string };
+type RequestRun = { messageId: string; controller: AbortController };
+
+function newConversation(): Conversation {
+  return { id: crypto.randomUUID(), title: '新对话', messages: [] };
+}
+
+function pretty(value: string): string {
+  try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+}
+
+function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
+  const { tool, state } = part;
+  const name = tool.name === 'calculate' ? '计算' : tool.name === 'currentTime' ? '查询时间' : tool.name;
+  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', stopped: '已中断' }[state];
+  return <details className={`tool-call tool-${state}`}>
+    <summary>
+      <Icon name="tool" />
+      <span className="tool-name">{name}</span>
+      <span className="tool-state">{state === 'running' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : state === 'error' ? 'alert' : 'stop'} />}{stateLabel}</span>
+      {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
+      <Icon name="chevron" className="tool-chevron" />
+    </summary>
+    <div className="tool-details">
+      <span className="tool-method">{tool.name}</span>
+      <h3>调用参数</h3>
+      <pre>{pretty(tool.arguments)}</pre>
+      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' ? '正在等待工具返回结果…' : '本次调用未返回结果。'}</p>}
+    </div>
+  </details>;
+}
+
+const markdownComponents = {
+  a: ({ href, children }: React.ComponentProps<'a'>) => href
+    ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+  img: ({ alt }: React.ComponentProps<'img'>) => <span className="image-description">{alt ? `[图片：${alt}]` : '[图片]'}</span>,
+};
+
+const AssistantReply = memo(function AssistantReply({ message }: { message: AssistantMessage }) {
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const text = message.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n\n');
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopyState('copied');
+    } catch { setCopyState('failed'); }
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyState('idle'), 2500);
+  }
+  const waitingLabel = message.phase === 'tool' ? '正在处理工具结果' : message.phase === 'model' ? '正在生成回答' : '正在连接模型';
+  return <article className="assistant-message" aria-label="Agent 回复">
+    <div className="message-heading"><span className="message-agent-icon"><AgentMark /></span><span>Agent</span></div>
+    <div className="assistant-content">
+      {message.parts.map((part, index) => part.kind === 'tool'
+        ? <ToolCall key={`tool-${part.iteration}-${part.tool.id}`} part={part} />
+        : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml components={markdownComponents}>{part.text}</Markdown></div>)}
+      {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}<span className="sr-only">，可以停止生成</span></div> : null}
+      {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
+      {text && message.state !== 'streaming' ? <div className="message-actions"><button type="button" className="text-button copy-button" onClick={() => void copy()} aria-label={copyState === 'copied' ? '回复已复制' : '复制回复'}><Icon name={copyState === 'copied' ? 'check' : 'copy'} />{copyState === 'copied' ? '已复制' : '复制'}</button><span className="copy-feedback" role="status">{copyState === 'failed' ? '复制失败，请选择文本手动复制。' : ''}</span></div> : null}
+    </div>
+  </article>;
+});
+
+function ConnectionNotice({ connection, retry }: { connection: Connection; retry: () => void }) {
+  if (connection.state === 'ready') return null;
+  if (connection.state === 'checking') return <div className="connection-check" role="status"><span className="activity-dot" />正在检查模型连接…</div>;
+  return <section className="connection-notice" aria-labelledby="connection-title">
+    <div className="connection-notice-heading"><Icon name={connection.state === 'offline' ? 'alert' : 'tool'} /><h2 id="connection-title">{connection.state === 'offline' ? '暂时无法连接后端服务' : '连接模型后，即可开始对话'}</h2></div>
+    {connection.state === 'offline' ? <p>{connection.message}启动后端服务后，重新检查连接。</p> : <><p>请在后端运行环境中配置以下变量，然后重启服务。</p><div className="missing-variables">{(connection.config.missing.length ? connection.config.missing : ['AI_API_KEY', 'AI_MODEL']).map(variable => <code key={variable}>{variable}</code>)}</div><p className="connection-help">密钥仅在服务端配置，不会在浏览器中保存。</p></>}
+    <button type="button" className="text-button retry-button" onClick={retry}><Icon name="refresh" />重新检查连接</button>
+  </section>;
+}
+
+export default function App() {
+  const [workspace, setWorkspace] = useState(() => {
+    const first = newConversation();
+    return { conversations: [first], selectedId: first.id };
+  });
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [connection, setConnection] = useState<Connection>({ state: 'checking' });
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  const [showJump, setShowJump] = useState(false);
+  const requests = useRef(new Map<string, RequestRun>());
+  const configRequest = useRef<AbortController | null>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const followBottom = useRef(true);
+  const composing = useRef(false);
+
+  const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
+  const draft = drafts[selected.id] ?? '';
+  const lastMessage = selected.messages.at(-1);
+  const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
+  const ready = connection.state === 'ready';
+  const canSend = ready && !running && draft.trim().length > 0 && draft.length <= 16000;
+  const history = workspace.conversations.filter(item => item.messages.length > 0);
+
+  const loadConfig = useCallback(async () => {
+    configRequest.current?.abort();
+    const controller = new AbortController();
+    configRequest.current = controller;
+    setConnection({ state: 'checking' });
+    try {
+      const response = await fetch('/api/config', { signal: controller.signal, headers: { Accept: 'application/json' } });
+      if (!response.ok) throw new Error('无法读取模型配置。');
+      const config = parseAgentConfig(await response.json());
+      if (!controller.signal.aborted) setConnection({ state: config.configured ? 'ready' : 'unconfigured', config });
+    } catch (error) {
+      if (!controller.signal.aborted) setConnection({ state: 'offline', message: error instanceof TypeError ? '请确认本地后端已启动。' : error instanceof Error ? error.message : '无法读取模型配置。' });
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadConfig();
+    const activeRequests = requests.current;
+    return () => {
+      configRequest.current?.abort();
+      activeRequests.forEach(run => run.controller.abort());
+    };
+  }, [loadConfig]);
+
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 760px)');
+    const change = () => { setIsMobile(query.matches); if (!query.matches) setSidebarOpen(false); };
+    query.addEventListener('change', change);
+    return () => query.removeEventListener('change', change);
+  }, []);
+
+  useEffect(() => {
+    if (isMobile && sidebarOpen) closeButton.current?.focus();
+  }, [isMobile, sidebarOpen]);
+
+  useLayoutEffect(() => {
+    if (followBottom.current && scrollArea.current) {
+      scrollArea.current.scrollTop = scrollArea.current.scrollHeight;
+      setShowJump(false);
+    }
+  }, [selected.id, selected.messages, connection.state]);
+
+  useLayoutEffect(() => {
+    if (!textarea.current) return;
+    textarea.current.style.height = 'auto';
+    textarea.current.style.height = `${Math.min(textarea.current.scrollHeight, 160)}px`;
+  }, [draft]);
+
+  function closeSidebar() {
+    setSidebarOpen(false);
+    requestAnimationFrame(() => menuButton.current?.focus());
+  }
+
+  function sidebarKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (!isMobile || !sidebarOpen) return;
+    if (event.key === 'Escape') { event.preventDefault(); closeSidebar(); }
+    if (event.key !== 'Tab') return;
+    const buttons = sidebar.current?.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)');
+    if (!buttons?.length) return;
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
+
+  function selectConversation(id: string) {
+    followBottom.current = true;
+    setShowJump(false);
+    setWorkspace(current => ({ ...current, selectedId: id }));
+    setSidebarOpen(false);
+    if (!isMobile) textarea.current?.focus();
+  }
+
+  function startConversation() {
+    const empty = workspace.conversations.find(item => item.messages.length === 0);
+    if (empty) selectConversation(empty.id);
+    else {
+      const conversation = newConversation();
+      followBottom.current = true;
+      setWorkspace(current => ({ conversations: [conversation, ...current.conversations], selectedId: conversation.id }));
+      setSidebarOpen(false);
+    }
+    textarea.current?.focus();
+  }
+
+  function updateMessage(threadId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage) {
+    setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, threadId, messageId, update) }));
+  }
+
+  async function send(event?: FormEvent) {
+    event?.preventDefault();
+    if (!canSend || requests.current.has(selected.id)) return;
+    const threadId = selected.id;
+    const message = draft.trim();
+    const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
+    const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
+    const run = { messageId: answer.id, controller: new AbortController() };
+    requests.current.set(threadId, run);
+    followBottom.current = true;
+    setDrafts(current => ({ ...current, [threadId]: '' }));
+    setWorkspace(current => ({ ...current, conversations: current.conversations.map(item => item.id === threadId
+      ? { ...item, title: item.messages.length ? item.title : message.replace(/\s+/g, ' ').slice(0, 28), messages: [...item.messages, userMessage, answer] }
+      : item) }));
+    try {
+      const response = await fetch('/api/chat/stream', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({ threadId, message }), signal: run.controller.signal,
+      });
+      if (response.status === 503) void loadConfig();
+      await readAgentStream(response, threadId, agentEvent => {
+        if (requests.current.get(threadId) === run) updateMessage(threadId, answer.id, current => applyAgentEvent(current, agentEvent));
+      }, run.controller.signal);
+    } catch (error) {
+      if (requests.current.get(threadId) === run) {
+        const stopped = run.controller.signal.aborted;
+        const note = stopped ? '已停止，已保留收到的内容。' : error instanceof TypeError
+          ? '连接中断，已保留收到的内容。请检查后端服务后重新发送。'
+          : error instanceof Error ? error.message : '请求失败，请重新发送。';
+        updateMessage(threadId, answer.id, current => finishResponse(current, stopped ? 'stopped' : 'failed', note));
+      }
+    } finally {
+      if (requests.current.get(threadId) === run) requests.current.delete(threadId);
+    }
+  }
+
+  function stop() {
+    const run = requests.current.get(selected.id);
+    if (!run) return;
+    run.controller.abort();
+    requests.current.delete(selected.id);
+    updateMessage(selected.id, run.messageId, message => finishResponse(message, 'stopped', '已停止，已保留收到的内容。'));
+    textarea.current?.focus();
+  }
+
+  function inputKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !composing.current && event.keyCode !== 229) {
+      event.preventDefault();
+      void send();
+    }
+  }
+
+  function fillExample(value: string) {
+    setDrafts(current => ({ ...current, [selected.id]: value }));
+    textarea.current?.focus();
+  }
+
+  const statusText = connection.state === 'ready' ? connection.config.model || '模型已配置' : connection.state === 'checking' ? '正在检查连接' : connection.state === 'unconfigured' ? '模型未配置' : '服务未连接';
+
+  return <div className="workbench">
+    {isMobile && sidebarOpen ? <button className="sidebar-scrim" type="button" aria-label="关闭会话列表" tabIndex={-1} onClick={closeSidebar} /> : null}
+    <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} ref={sidebar} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile && sidebarOpen ? true : undefined} aria-label="会话列表" aria-hidden={isMobile && !sidebarOpen ? true : undefined} inert={isMobile && !sidebarOpen} onKeyDown={sidebarKeyDown}>
+      <div className="sidebar-brand"><a className="brand" href="#" onClick={event => { event.preventDefault(); startConversation(); }} aria-label="ReAct，新建对话"><AgentMark /><span>ReAct<span className="brand-dot">.</span></span></a><button className="icon-button sidebar-close" type="button" aria-label="关闭会话列表" ref={closeButton} onClick={closeSidebar}><Icon name="close" /></button></div>
+      <button className="new-conversation" type="button" onClick={startConversation}><Icon name="plus" />新建对话<span className="new-shortcut" aria-hidden="true"><Icon name="message" /></span></button>
+      <nav className="conversation-nav" aria-label="本次会话">
+        <h2>对话记录</h2>
+        {history.length ? <ul>{history.map(item => {
+          const itemLast = item.messages.at(-1);
+          const itemRunning = itemLast?.role === 'assistant' && itemLast.state === 'streaming';
+          return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
+        })}</ul> : <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
+      </nav>
+      <div className="sidebar-footer"><span className="local-indicator" />本次会话仅保留在当前页面</div>
+    </aside>
+
+    <main className="main-panel" inert={isMobile && sidebarOpen}>
+      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><h1>{selected.messages.length ? selected.title : '新对话'}</h1></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
+
+      <div className="chat-stage">
+        <div className="chat-scroll" ref={scrollArea} onScroll={() => {
+          const area = scrollArea.current;
+          if (!area) return;
+          followBottom.current = area.scrollHeight - area.clientHeight - area.scrollTop < 90;
+          setShowJump(!followBottom.current);
+        }}>
+          <div className={`conversation-body ${selected.messages.length ? '' : 'is-empty'}`}>
+            {selected.messages.length ? <>
+              <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
+              <div className="messages" aria-label="对话消息">{selected.messages.map(message => message.role === 'user'
+                ? <article className="user-message" aria-label="你的消息" key={message.id}><div className="user-content">{message.content}</div></article>
+                : <AssistantReply key={message.id} message={message} />)}</div>
+            </> : <div className="welcome">
+              <div className="welcome-heading"><AgentMark /><h2>从一个问题开始</h2><p>流式阅读回答，按需展开工具调用。<br className="desktop-break" />可以从一次计算或时间查询开始。</p></div>
+              <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
+              <div className="examples"><p>{ready ? '试着问问' : '连接后，可以试试'}</p><button type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}><span>帮我计算 128 × 36</span><Icon name="chevron" /></button><button type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}><span>上海现在是几点？</span><Icon name="chevron" /></button></div>
+            </div>}
+          </div>
+        </div>
+        {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
+      </div>
+
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+    </main>
+  </div>;
+}

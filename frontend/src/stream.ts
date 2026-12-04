@@ -1,0 +1,110 @@
+import type { AgentEvent } from './types';
+
+const eventTypes = new Set(['STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COMPLETED',
+  'TOOL_STARTED', 'TOOL_COMPLETED', 'COMPLETED', 'ERROR']);
+const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
+
+function parseEvent(data: string, eventName: string, threadId: string): AgentEvent {
+  let value: unknown;
+  try {
+    value = JSON.parse(data);
+  } catch {
+    throw new Error('服务端响应格式错误，请重试。');
+  }
+  if (typeof value !== 'object' || value === null) throw new Error('服务端响应格式错误，请重试。');
+  const event = value as AgentEvent;
+  if (!eventTypes.has(event.type) || eventName !== event.type
+    || !Number.isInteger(event.iteration) || event.iteration < 0
+    || (event.text !== null && typeof event.text !== 'string')
+    || !statuses.has(event.status)
+    || (event.tool !== null && (typeof event.tool !== 'object'
+      || typeof event.tool.id !== 'string' || typeof event.tool.name !== 'string'
+      || typeof event.tool.arguments !== 'string' || typeof event.tool.error !== 'boolean'
+      || (event.tool.result !== null && typeof event.tool.result !== 'string')
+      || (event.tool.durationMs !== null && typeof event.tool.durationMs !== 'number')))) {
+    throw new Error('服务端响应格式错误，请重试。');
+  }
+  if (event.threadId !== threadId) throw new Error('响应会话不匹配，请重新发送。');
+  return event;
+}
+
+export async function readAgentStream(
+  response: Response,
+  threadId: string,
+  onEvent: (event: AgentEvent) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (!response.ok) {
+    let message = `请求失败（HTTP ${response.status}），请稍后重试。`;
+    try {
+      const body: unknown = await response.json();
+      if (typeof body === 'object' && body !== null && 'message' in body && typeof body.message === 'string') {
+        message = body.message;
+      }
+    } catch { /* Non-JSON HTTP errors keep the status-based message. */ }
+    throw new Error(message);
+  }
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    throw new Error('服务端没有返回流式响应，请检查后端服务。');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let buffer = '';
+  let eventName = '';
+  let data: string[] = [];
+  let terminal = false;
+
+  function line(value: string) {
+    if (value === '') {
+      if (data.length && !terminal) {
+        const event = parseEvent(data.join('\n'), eventName, threadId);
+        terminal = event.type === 'COMPLETED' || event.type === 'ERROR';
+        onEvent(event);
+      }
+      eventName = '';
+      data = [];
+      return;
+    }
+    if (value.startsWith(':')) return;
+    const colon = value.indexOf(':');
+    const field = colon < 0 ? value : value.slice(0, colon);
+    const content = colon < 0 ? '' : value.slice(colon + 1).replace(/^ /, '');
+    if (field === 'event') eventName = content;
+    if (field === 'data') data.push(content);
+  }
+
+  function feed(chunk: string, end = false) {
+    buffer += chunk;
+    let start = 0;
+    for (let index = 0; index < buffer.length; index++) {
+      const character = buffer[index];
+      if (character !== '\r' && character !== '\n') continue;
+      if (character === '\r' && index === buffer.length - 1 && !end) break;
+      line(buffer.slice(start, index));
+      if (character === '\r' && buffer[index + 1] === '\n') index++;
+      start = index + 1;
+    }
+    buffer = buffer.slice(start);
+  }
+
+  const cancelRead = () => { void reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', cancelRead, { once: true });
+  try {
+    signal?.throwIfAborted();
+    while (!terminal) {
+      const chunk = await reader.read();
+      signal?.throwIfAborted();
+      if (chunk.done) {
+        feed(decoder.decode(), true);
+        break;
+      }
+      feed(decoder.decode(chunk.value, { stream: true }));
+    }
+    if (!terminal) throw new Error('连接中断，已保留收到的内容。请重新发送。');
+  } finally {
+    signal?.removeEventListener('abort', cancelRead);
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
