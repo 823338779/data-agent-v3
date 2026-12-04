@@ -20,7 +20,7 @@ public abstract class PostgresSupport {
 
     private static EmbeddedPostgres start() {
         try {
-            return EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "''").start();
+            return EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "").start();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

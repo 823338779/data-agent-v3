@@ -12,15 +12,17 @@ import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
 import com.metricplatform.runtimeimpl.persistence.service.ChatMessageService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
+import org.springframework.context.annotation.Fallback;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 跨表事务的入口；不在模型或工具调用期间持有数据库事务。 */
 @Service
+@Profile("!memory")
+@Fallback
 class PostgresConversationStore implements ConversationStore {
-    private static final String RESTART_NOTE = "服务重启，本轮已中断。";
-
     private final ChatSessionService sessions;
     private final ChatRunService runs;
     private final ChatMessageService messages;
@@ -34,9 +36,7 @@ class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public Start begin(String threadId, String question) {
-        String title = question.strip().replaceAll("\\s+", " ");
-        int end = title.offsetByCodePoints(0, Math.min(title.codePointCount(0, title.length()), 28));
-        sessions.createIfAbsent(threadId, title.substring(0, end));
+        sessions.createIfAbsent(threadId, Summary.titleFrom(question));
         sessions.lock(threadId);
         if (runs.hasActive(threadId)) throw new Conflict();
         List<Run> history = readRuns(threadId);
@@ -87,7 +87,7 @@ class PostgresConversationStore implements ConversationStore {
     @Override
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
-        runs.interruptActive(RESTART_NOTE);
+        runs.interruptActive(Run.RESTART_NOTE);
     }
 
     private List<Run> readRuns(String threadId) {

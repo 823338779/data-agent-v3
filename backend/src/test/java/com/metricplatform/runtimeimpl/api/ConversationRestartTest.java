@@ -12,6 +12,9 @@ import java.util.function.Function;
 import com.metricplatform.runtimeimpl.RuntimeImplApplication;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Entry;
+import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
+import com.metricplatform.runtimeimpl.persistence.MemorySaver;
+import com.metricplatform.runtimeimpl.persistence.Saver;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -39,8 +42,44 @@ class ConversationRestartTest {
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
+    void servesMemoryConversationsWithoutADatabase() throws Exception {
+        try (var app = application(prompt -> new AssistantMessage("内存答复")).profiles("memory")
+                .run("--server.port=0", "--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/unused")) {
+            var server = (ServletWebServerApplicationContext) app;
+            assertThat(app.getBeansOfType(javax.sql.DataSource.class)).isEmpty();
+            assertThat(call(server, "POST", STREAM, Map.of("threadId", THREAD, "message", "内存提问")).body())
+                    .contains("event:COMPLETED");
+            assertThat(call(server, "GET", HISTORY, null).body()).contains(THREAD);
+            assertThat(call(server, "GET", HISTORY + "/" + THREAD, null).body()).contains("内存提问", "内存答复");
+            assertThat(call(server, "DELETE", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(204);
+            assertThat(call(server, "GET", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void usesTheProvidedSaverForStartupStreamingAndHistory() throws Exception {
+        Saver provided = new MemorySaver();
+        provided.begin(ABANDONED, "遗留提问");
+        try (var app = (ServletWebServerApplicationContext) application(prompt -> new AssistantMessage("已接入"))
+                .profiles("memory")
+                .initializers(context -> ((GenericApplicationContext) context)
+                        .registerBean("providedSaver", Saver.class, () -> provided))
+                .run("--server.port=0")) {
+            assertThat(provided.snapshot(ABANDONED).orElseThrow().runs().get(0).status()).isEqualTo(Status.INTERRUPTED);
+            assertThat(call(app, "GET", HISTORY, null).body()).contains(ABANDONED);
+            assertThat(call(app, "POST", STREAM, Map.of("threadId", THREAD, "message", "新提问")).body())
+                    .contains("event:COMPLETED");
+            assertThat(provided.snapshot(THREAD).orElseThrow().runs().get(0).entries()).extracting(Entry::text)
+                    .containsExactly("新提问", "已接入");
+            assertThat(call(app, "GET", HISTORY + "/" + THREAD, null).body()).contains("已接入");
+            assertThat(call(app, "DELETE", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(204);
+            assertThat(provided.snapshot(THREAD)).isEmpty();
+        }
+    }
+
+    @Test
     void restoresOriginalSessionAcrossApplicationRestartWithoutReplayingTools() throws Exception {
-        try (var db = EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "''").start()) {
+        try (var db = EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "").start()) {
             AtomicInteger calls = new AtomicInteger();
             try (var first = boot(db, prompt -> {
                 if (calls.getAndIncrement() == 0) {
@@ -107,7 +146,13 @@ class ConversationRestartTest {
     }
 
     private static ServletWebServerApplicationContext boot(EmbeddedPostgres db, Function<Prompt, AssistantMessage> respond) {
-        return (ServletWebServerApplicationContext) new SpringApplicationBuilder(RuntimeImplApplication.class)
+        return (ServletWebServerApplicationContext) application(respond)
+                .run("--server.port=0", "--spring.datasource.url=" + db.getJdbcUrl("postgres", "postgres"),
+                        "--spring.datasource.username=postgres", "--spring.datasource.password=");
+    }
+
+    private static SpringApplicationBuilder application(Function<Prompt, AssistantMessage> respond) {
+        return new SpringApplicationBuilder(RuntimeImplApplication.class)
                 .initializers(context -> ((GenericApplicationContext) context).registerBean("testModel", ChatModel.class,
                         () -> new ChatModel() {
                             @Override public ChatResponse call(Prompt prompt) {
@@ -117,9 +162,7 @@ class ConversationRestartTest {
                             @Override public Flux<ChatResponse> stream(Prompt prompt) {
                                 return Flux.defer(() -> Flux.just(new ChatResponse(List.of(new Generation(respond.apply(prompt))))));
                             }
-                        }))
-                .run("--server.port=0", "--spring.datasource.url=" + db.getJdbcUrl("postgres", "postgres"),
-                        "--spring.datasource.username=postgres", "--spring.datasource.password=");
+                        }));
     }
 
     private HttpResponse<String> call(ServletWebServerApplicationContext app, String method, String path,

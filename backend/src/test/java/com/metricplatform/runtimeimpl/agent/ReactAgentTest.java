@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import com.metricplatform.runtimeimpl.persistence.ConversationStore;
+import com.metricplatform.runtimeimpl.persistence.MemorySaver;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -50,7 +51,7 @@ class ReactAgentTest {
             assertThat(prompt.getUserMessage().getText()).isEqualTo("你好");
             return new AssistantMessage("你好，我是助手");
         });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).name("assistant").model(model)
+        ReactAgent agent = ReactAgent.builder().store(new MemorySaver()).name("assistant").model(model)
                 .systemPrompt("请简洁回答").build();
 
         List<AgentEvent> events = collect(agent, "你好", DEFAULT_THREAD);
@@ -87,7 +88,7 @@ class ReactAgentTest {
                     assertThat(lastObservation(prompt).getResponses().get(0).responseData()).isEqualTo("25");
                     return new AssistantMessage("计算结果是 25");
                 });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(new CalculatorTools()).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(new CalculatorTools()).build();
 
         List<AgentEvent> events = collect(agent, "计算 (2 + 3) + (4 × 5)", DEFAULT_THREAD);
         AgentEvent result = events.get(events.size() - 1);
@@ -108,7 +109,7 @@ class ReactAgentTest {
                     return new AssistantMessage("该工具不可用，我会说明限制");
                 });
 
-        assertThat(answer(ReactAgent.builder().store(new TestConversationStore()).model(model).build(), "使用工具", DEFAULT_THREAD))
+        assertThat(answer(ReactAgent.builder().saver(new MemorySaver()).model(model).build(), "使用工具", DEFAULT_THREAD))
                 .isEqualTo("该工具不可用，我会说明限制");
     }
 
@@ -125,7 +126,7 @@ class ReactAgentTest {
                     return new AssistantMessage("15");
                 });
 
-        assertThat(answer(ReactAgent.builder().store(new TestConversationStore()).model(model).tools(new CalculatorTools()).build(), "7 + 8", DEFAULT_THREAD))
+        assertThat(answer(ReactAgent.builder().saver(new MemorySaver()).model(model).tools(new CalculatorTools()).build(), "7 + 8", DEFAULT_THREAD))
                 .isEqualTo("15");
     }
 
@@ -141,7 +142,7 @@ class ReactAgentTest {
                     return new AssistantMessage("工具失败，无法完成查询");
                 });
 
-        assertThat(answer(ReactAgent.builder().store(new TestConversationStore()).model(model).tools(failingTool).build(), "查询", DEFAULT_THREAD))
+        assertThat(answer(ReactAgent.builder().saver(new MemorySaver()).model(model).tools(failingTool).build(), "查询", DEFAULT_THREAD))
                 .isEqualTo("工具失败，无法完成查询");
     }
 
@@ -160,7 +161,7 @@ class ReactAgentTest {
         });
         ToolCallback tick = FunctionToolCallback.builder("tick", toolCalls::incrementAndGet)
                 .description("计数一次").build();
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tick).maxIterations(2).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).maxIterations(2).build();
 
         AgentEvent result = terminal(agent, "重复调用", DEFAULT_THREAD);
         assertThat(result.type()).isEqualTo(AgentEventTypeEnum.COMPLETED);
@@ -186,11 +187,14 @@ class ReactAgentTest {
                             .containsExactly("你是助手", "我叫什么？");
                     return new AssistantMessage("你还没有告诉我");
                 });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).systemPrompt("你是助手").build();
+        MemorySaver saver = new MemorySaver();
+        ReactAgent agent = ReactAgent.builder().saver(saver).model(model).systemPrompt("你是助手").build();
 
         answer(agent, "我叫张三", "alice");
-        assertThat(answer(agent, "我叫什么？", "alice")).isEqualTo("张三");
+        ReactAgent next = ReactAgent.builder().saver(saver).model(model).systemPrompt("你是助手").build();
+        assertThat(answer(next, "我叫什么？", "alice")).isEqualTo("张三");
         assertThat(answer(agent, "我叫什么？", "bob")).isEqualTo("你还没有告诉我");
+        assertThat(new MemorySaver().snapshot("alice")).isEmpty();
     }
 
     @Test
@@ -201,7 +205,7 @@ class ReactAgentTest {
                     assertThat(prompt.getInstructions()).extracting(Message::getText).doesNotContain("旧内容", "旧回复");
                     return new AssistantMessage("新回复");
                 });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
         answer(agent, "旧内容", "thread");
 
         agent.clearMemory("thread");
@@ -219,7 +223,7 @@ class ReactAgentTest {
                 prompt -> toolCalls(call("identity-call", "identity", "{\"left\":0,\"right\":0}")),
                 prompt -> new AssistantMessage(lastObservation(prompt).getResponses().get(0).responseData()));
 
-        assertThat(answer(ReactAgent.builder().store(new TestConversationStore()).name("demo").model(model).tools(identity).build(),
+        assertThat(answer(ReactAgent.builder().saver(new MemorySaver()).name("demo").model(model).tools(identity).build(),
                 "读取标识", "session")).contains("demo:session");
     }
 
@@ -234,7 +238,7 @@ class ReactAgentTest {
                             .hasSize(1);
                     return new AssistantMessage("上次工具已经得到 3");
                 });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(new CalculatorTools()).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(new CalculatorTools()).build();
 
         List<AgentEvent> events = collect(agent, "计算", "session");
         AgentEvent last = events.get(events.size() - 1);
@@ -249,7 +253,7 @@ class ReactAgentTest {
 
     @Test
     void emptyModelResponsesFailWithAnExplicitExecutionState() {
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(streaming(prompt -> new ChatResponse(List.of()))).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(streaming(prompt -> new ChatResponse(List.of()))).build();
         AgentEvent result = terminal(agent, "你好", DEFAULT_THREAD);
         assertThat(result.type()).isEqualTo(AgentEventTypeEnum.ERROR);
         assertThat(result.status()).isEqualTo(AgentStatusEnum.FAILED);
@@ -261,7 +265,7 @@ class ReactAgentTest {
     void rejectsInterruptedTextResponsesInsteadOfReturningPartialAnswers(FinishReasonCategory category) {
         ChatModel model = streaming(prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("尚未完成的文本"),
                 ChatGenerationMetadata.builder().finishReasonCategory(category).build()))));
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
 
         List<AgentEvent> events = collect(agent, "完整回答", DEFAULT_THREAD);
         assertThat(events).noneMatch(event -> event.type() == AgentEventTypeEnum.COMPLETED);
@@ -276,7 +280,7 @@ class ReactAgentTest {
                 .description("执行一次").build();
         ChatModel model = streaming(prompt -> new ChatResponse(List.of(new Generation(toolCalls(call("tick-1", "tick", "{}")),
                 ChatGenerationMetadata.builder().finishReasonCategory(category).build()))));
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tick).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build();
 
         AgentEvent result = terminal(agent, "执行", DEFAULT_THREAD);
         assertThat(result.type()).isEqualTo(AgentEventTypeEnum.ERROR);
@@ -296,7 +300,7 @@ class ReactAgentTest {
                             message instanceof AssistantMessage assistant && assistant.hasToolCalls());
                     return new AssistantMessage("重试成功");
                 });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tick).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build();
 
         assertThat(terminal(agent, "执行", DEFAULT_THREAD).status()).isEqualTo(AgentStatusEnum.FAILED);
         assertThat(executions.get()).isZero();
@@ -306,13 +310,13 @@ class ReactAgentTest {
     @Test
     void rejectsInvalidConfigurationAndBlankInputs() {
         ChatModel model = streaming(prompt -> response(new AssistantMessage("你好")));
-        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().store(new TestConversationStore()).build());
+        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().saver(new MemorySaver()).build());
         assertThatIllegalArgumentException().isThrownBy(() ->
-                ReactAgent.builder().store(new TestConversationStore()).model(model).maxIterations(0).build());
-        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().store(new TestConversationStore()).model(model).name(" ").build());
-        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().store(new TestConversationStore()).model(model)
+                ReactAgent.builder().saver(new MemorySaver()).model(model).maxIterations(0).build());
+        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().saver(new MemorySaver()).model(model).name(" ").build());
+        assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().saver(new MemorySaver()).model(model)
                 .tools(new CalculatorTools(), new CalculatorTools()).build());
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
         assertThatIllegalArgumentException().isThrownBy(() -> agent.stream(" ", DEFAULT_THREAD));
         assertThatIllegalArgumentException().isThrownBy(() -> agent.stream("你好", " "));
         assertThatIllegalArgumentException().isThrownBy(() -> agent.stream("你好", null));
@@ -326,7 +330,7 @@ class ReactAgentTest {
             ToolCallback tool = FunctionToolCallback.builder("special", () -> "result")
                     .description("特殊工具").toolMetadata(metadata).build();
             assertThatIllegalArgumentException().isThrownBy(() ->
-                    ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tool).build());
+                    ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tool).build());
         }
     }
 
@@ -343,14 +347,18 @@ class ReactAgentTest {
             assertThat(prompt.getInstructions()).extracting(Message::getText).contains("第一条", "第一条回复", "第二条");
             return response(new AssistantMessage("第二条回复"));
         });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        MemorySaver saver = new MemorySaver();
+        ReactAgent agent = ReactAgent.builder().saver(saver).model(model).build();
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<String> first = executor.submit(() -> answer(agent, "第一条", "same-thread"));
             assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            var inProgress = saver.snapshot("same-thread").orElseThrow().runs().get(0);
             assertThatThrownBy(() -> agent.stream("第二条", "same-thread")).isInstanceOf(ConversationStore.Conflict.class);
+            assertThatThrownBy(() -> agent.clearMemory("same-thread")).isInstanceOf(ConversationStore.Conflict.class);
             releaseFirst.countDown();
             assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("第一条回复");
+            assertThat(inProgress.entries()).containsExactly(ConversationStore.Entry.user("第一条"));
             assertThat(answer(agent, "第二条", "same-thread")).isEqualTo("第二条回复");
         } finally {
             releaseFirst.countDown();
@@ -366,7 +374,7 @@ class ReactAgentTest {
             await(bothEntered);
             return response(new AssistantMessage(prompt.getUserMessage().getText()));
         });
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<String> first = executor.submit(() -> answer(agent, "甲", "thread-a"));

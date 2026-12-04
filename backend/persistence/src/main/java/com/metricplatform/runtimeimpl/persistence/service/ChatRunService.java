@@ -6,10 +6,12 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatRunEntity;
 import com.metricplatform.runtimeimpl.persistence.mapper.ChatRunMapper;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 /** Run 表的状态转换与历史顺序。 */
 @Service
+@Profile("!memory")
 public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
 

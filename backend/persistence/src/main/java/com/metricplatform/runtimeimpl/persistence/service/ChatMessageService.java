@@ -7,10 +7,12 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Entry;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatMessageEntity;
 import com.metricplatform.runtimeimpl.persistence.mapper.ChatMessageMapper;
+import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 /** 消息行与存储接口之间的映射，以及固定会话的批量读取。 */
 @Service
+@Profile("!memory")
 public class ChatMessageService extends ServiceImpl<ChatMessageMapper, ChatMessageEntity> {
     private static final String BY_THREAD =
             "SELECT 1 FROM chat_run WHERE chat_run.run_id = chat_message.run_id AND chat_run.thread_id = {0}";

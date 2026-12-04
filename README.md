@@ -99,23 +99,27 @@ SSE 事件包括 `STARTED`、`MODEL_STARTED`、`TEXT_DELTA`、`MODEL_COMPLETED`�
 ## ReAct 运行时
 
 ```java
+Saver saver = new MemorySaver();
 ReactAgent agent = ReactAgent.builder()
         .name("assistant")
         .model(chatModel)
-        .store(conversationStore)
+        .saver(saver)
         .tools(yourTools)
         .maxIterations(10)
         .build();
 
 Flux<AgentEvent> events = agent.stream("你的问题", "session-1");
-agent.clearMemory("session-1");
 ```
+
+`Saver` 和 `MemorySaver` 位于 `com.metricplatform.runtimeimpl.persistence`。复用同一 Saver 和 `threadId` 即可续聊，即使重新构建 Agent 也能读取历史。每个 `MemorySaver` 实例有独立的历史，进程退出后数据消失。`agent.clearMemory(threadId)` 可删除指定会话。原有的 `.store(conversationStore)` 入口仍可使用。
+
+Web 应用默认使用 PostgreSQL Saver，沿用原有会话表。需要内存模式时，设置 `SPRING_PROFILES_ACTIVE=memory` 启动后端即可，无需运行 PostgreSQL。也可以在 Spring 中注册自己的 `Saver` Bean，流式执行、历史列表、详情、删除和启动恢复都会使用它。自定义 Saver 无需数据库时，可同时启用 `memory` profile。
 
 运行时类型位于 `com.metricplatform.runtimeimpl.agent`。工具支持 Spring AI `ToolCallback` 和带 `@Tool` 方法的对象。`stream()` 是唯一对话入口，发布正文增量、工具事件和最终状态。
 
 每次模型调用计一轮。工具请求只有在整轮聚合、调用协议和模型停止原因校验后才执行；截断、过滤或无效响应不会执行工具。工具执行错误回填给模型，由模型决定恢复方式。达到上限时以 `ITERATION_LIMIT` 终止，不伪造答案。
 
-对话历史由 `backend/persistence` 模块读写 PostgreSQL。重启后，侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
+使用默认 PostgreSQL Saver 时，重启后侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
 
 ### 持久化分层
 

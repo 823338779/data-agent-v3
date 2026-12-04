@@ -2,10 +2,9 @@ package com.metricplatform.runtimeimpl.persistence;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Optional;
 
-/** 框架无关的对话存储契约；不接收 Spring AI 对象或浏览器事件。 */
-public interface ConversationStore {
+/** 保留既有存储实现及其消息、快照类型的公共入口。 */
+public interface ConversationStore extends Saver {
     enum Status { RUNNING, COMPLETED, FAILED, CANCELLED, ITERATION_LIMIT, INTERRUPTED }
 
     /** 助手请求放 callsJson，工具回执用助手序号与调用 ID 关联。 */
@@ -25,18 +24,18 @@ public interface ConversationStore {
         }
     }
 
-    record Summary(String threadId, String title, Instant updatedAt) {}
-    record Run(String id, Status status, String note, List<Entry> entries) {}
+    record Summary(String threadId, String title, Instant updatedAt) {
+        static String titleFrom(String question) {
+            String title = question.strip().replaceAll("\\s+", " ");
+            int end = title.offsetByCodePoints(0, Math.min(title.codePointCount(0, title.length()), 28));
+            return title.substring(0, end);
+        }
+    }
+    record Run(String id, Status status, String note, List<Entry> entries) {
+        static final String RESTART_NOTE = "服务重启，本轮已中断。";
+    }
     record Snapshot(Summary session, List<Run> runs) {}
     record Start(String id, List<Run> history) {}
-
-    Start begin(String threadId, String question);
-    void append(String runId, Entry entry);
-    void finish(String runId, Status status, String note, Entry finalEntry);
-    List<Summary> recent();
-    Optional<Snapshot> snapshot(String threadId);
-    void clear(String threadId);
-    void interruptActive();
 
     final class Conflict extends RuntimeException {
         public Conflict() {

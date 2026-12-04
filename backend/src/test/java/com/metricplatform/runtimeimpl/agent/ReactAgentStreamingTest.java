@@ -10,6 +10,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
+import com.metricplatform.runtimeimpl.persistence.MemorySaver;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -30,6 +32,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 class ReactAgentStreamingTest {
 
@@ -44,7 +47,7 @@ class ReactAgentStreamingTest {
             upstream.set(sink);
             subscribed.countDown();
         }));
-        ReactAgent agent = ReactAgent.builder().store(new TestConversationStore()).model(model).build();
+        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
         Disposable subscription = agent.stream("你好", "stream-thread").subscribe(event -> {
             events.add(event);
             if (event.type() == AgentEventTypeEnum.TEXT_DELTA) {
@@ -83,7 +86,7 @@ class ReactAgentStreamingTest {
         ToolCallback add = FunctionToolCallback.builder("add", (Numbers value) -> value.left() + value.right())
                 .description("相加").inputType(Numbers.class).build();
 
-        List<AgentEvent> events = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(add).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(add).build()
                 .stream("5 + 7", "thread").collectList().block(Duration.ofSeconds(5));
 
         assertThat(events).extracting(AgentEvent::type).containsExactly(AgentEventTypeEnum.STARTED,
@@ -113,7 +116,7 @@ class ReactAgentStreamingTest {
         }) : Flux.just(response(new AssistantMessage("完成"))));
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("计数一次").build();
-        Disposable subscription = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tick).build().stream("执行", "partial")
+        Disposable subscription = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build().stream("执行", "partial")
                 .subscribe(event -> { }, failure -> finished.countDown(), finished::countDown);
         try {
             assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
@@ -142,7 +145,7 @@ class ReactAgentStreamingTest {
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("计数一次").build();
 
-        List<AgentEvent> events = ReactAgent.builder().store(new TestConversationStore()).model(model).tools(tick).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build()
                 .stream("执行", "truncated").collectList().block(Duration.ofSeconds(5));
 
         assertThat(executions.get()).isZero();
@@ -156,7 +159,7 @@ class ReactAgentStreamingTest {
         ChatModel model = model(prompt -> Flux.concat(Flux.just(response(new AssistantMessage("部分内容"))),
                 Flux.error(new IllegalStateException("SECRET-provider-error"))));
 
-        List<AgentEvent> events = ReactAgent.builder().store(new TestConversationStore()).model(model).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).build()
                 .stream("你好", "failed").collectList().block(Duration.ofSeconds(5));
 
         assertThat(events.get(events.size() - 1).type()).isEqualTo(AgentEventTypeEnum.ERROR);
@@ -168,7 +171,7 @@ class ReactAgentStreamingTest {
     void streamingIterationLimitDoesNotInventAFinalAnswer() {
         ChatModel model = model(prompt -> Flux.just(response(toolCall("missing-1", "missing", "{}"))));
 
-        List<AgentEvent> events = ReactAgent.builder().store(new TestConversationStore()).model(model).maxIterations(1).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).maxIterations(1).build()
                 .stream("执行", "limit").collectList().block(Duration.ofSeconds(5));
 
         AgentEvent terminal = events.get(events.size() - 1);
@@ -190,15 +193,16 @@ class ReactAgentStreamingTest {
             return Flux.<ChatResponse>never().doOnSubscribe(subscription -> entered.countDown())
                     .doOnCancel(cancelled::countDown);
         });
-        TestConversationStore store = new TestConversationStore();
-        ReactAgent agent = ReactAgent.builder().store(store).model(model).build();
+        MemorySaver saver = new MemorySaver();
+        ReactAgent agent = ReactAgent.builder().saver(saver).model(model).build();
         Disposable subscription = agent.stream("等待", "cancelled").subscribe();
         assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
 
         subscription.dispose();
 
         assertThat(cancelled.await(5, TimeUnit.SECONDS)).isTrue();
-        store.awaitEnd("cancelled");
+        await().atMost(Duration.ofSeconds(5)).until(() ->
+                saver.snapshot("cancelled").orElseThrow().runs().get(0).status() == Status.CANCELLED);
         List<AgentEvent> next = agent.stream("新问题", "cancelled").collectList().block(Duration.ofSeconds(5));
         assertThat(next.get(next.size() - 1).text()).isEqualTo("新的回答");
     }
@@ -210,7 +214,7 @@ class ReactAgentStreamingTest {
                     .content("SECRET-hidden-thought").properties(Map.of("isThought", marker)).build()),
                     response(new AssistantMessage("公开回答"))));
 
-            List<AgentEvent> events = ReactAgent.builder().store(new TestConversationStore()).model(model).build()
+            List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).build()
                     .stream("你好", "thought").collectList().block(Duration.ofSeconds(5));
 
             assertThat(events).extracting(AgentEvent::text).doesNotContain("SECRET-hidden-thought");

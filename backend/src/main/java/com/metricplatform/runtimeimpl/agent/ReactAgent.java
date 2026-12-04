@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Start;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
+import com.metricplatform.runtimeimpl.persistence.Saver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,14 +73,14 @@ public final class ReactAgent {
 
     private final int maxIterations;
 
-    private final ConversationStore store;
+    private final Saver saver;
 
     private ReactAgent(Builder builder) {
         Assert.hasText(builder.name, "Agent 名称不能为空");
         Assert.notNull(builder.model, "必须提供 ChatModel");
         Assert.isTrue(builder.maxIterations > 0, "最大迭代次数必须大于 0");
-        Assert.notNull(builder.store, "必须提供对话存储");
-        this.store = builder.store;
+        Assert.notNull(builder.saver, "必须提供对话存储");
+        this.saver = builder.saver;
         this.name = builder.name;
         this.model = builder.model;
         this.systemPrompt = builder.systemPrompt;
@@ -107,8 +108,8 @@ public final class ReactAgent {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(threadId, "会话标识不能为空");
         // 入场在 HTTP 返回 SSE 前完成，重复提交同一活动会话立即返回冲突。
-        Start run = this.store.begin(threadId, input);
-        RunJournal journal = new RunJournal(this.store, run.id());
+        Start run = this.saver.begin(threadId, input);
+        RunJournal journal = new RunJournal(this.saver, run.id());
         AtomicBoolean owned = new AtomicBoolean();
         return Flux.<AgentEvent>create(sink -> {
             if (!owned.compareAndSet(false, true)) {
@@ -125,7 +126,7 @@ public final class ReactAgent {
 
     public void clearMemory(String threadId) {
         Assert.hasText(threadId, "会话标识不能为空");
-        this.store.clear(threadId);
+        this.saver.clear(threadId);
     }
 
     private void execute(String input, String threadId, Start run, RunJournal journal, FluxSink<AgentEvent> sink) {
@@ -337,7 +338,7 @@ public final class ReactAgent {
 
         private ChatModel model;
 
-        private ConversationStore store;
+        private Saver saver;
 
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
@@ -358,9 +359,16 @@ public final class ReactAgent {
             return this;
         }
 
-        public Builder store(ConversationStore store) {
-            this.store = store;
+        /** 注入会话与执行状态的 Saver；复用同一实例及 threadId 可延续对话。 */
+        public Builder saver(Saver saver) {
+            this.saver = saver;
             return this;
+        }
+
+        /** @deprecated 请使用 {@link #saver(Saver)}。 */
+        @Deprecated
+        public Builder store(ConversationStore store) {
+            return saver(store);
         }
 
         public Builder systemPrompt(String systemPrompt) {
