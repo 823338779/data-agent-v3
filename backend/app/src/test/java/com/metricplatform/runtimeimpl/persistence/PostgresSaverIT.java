@@ -165,7 +165,7 @@ class PostgresSaverIT {
             });
             AtomicInteger count = new AtomicInteger();
             SummarizationHook hook = new SummarizationHook(prompt -> new ChatResponse(List.of(
-                    new Generation(new AssistantMessage("摘要" + count.incrementAndGet())))), 1, 1);
+                    new Generation(new AssistantMessage("{\"进度\":\"摘要" + count.incrementAndGet() + "\"}")))), 1, 1);
             try (ConfigurableApplicationContext app = startApp(db)) {
                 ReactAgent.Builder agent = new ReactAgent.Builder().saver(app.getBean(PostgresSaver.class)).model(model)
                         .systemPrompt("固定指令").agentHooks(List.of(hook, (state, config) -> CompletableFuture.completedFuture(
@@ -191,12 +191,13 @@ class PostgresSaverIT {
                         .agentHooks(List.of(restoredState));
                 agent.build().stream("问题5", "history").blockLast(Duration.ofSeconds(10));
                 assertThat(requests.get(4).getInstructions()).extracting(Message::getText)
-                        .containsExactly("固定指令", "历史摘要\n摘要3", "问题4", "问题4" + "的原始回答".repeat(15), "问题5");
+                        .containsSubsequence("固定指令", "历史摘要\n{\"进度\":\"摘要3\"}", "问题4", "问题4" + "的原始回答".repeat(15), "问题5");
+                assertThat(requests.get(4).getInstructions()).hasSize(6);
                 assertThat(SummarizationHelper.isSummary(requests.get(4).getInstructions().get(1))).isTrue();
 
                 agent.build().stream("问题6", "history").blockLast(Duration.ofSeconds(10));
                 assertThat(requests.get(5).getInstructions()).extracting(Message::getText)
-                        .containsExactly("固定指令", "历史摘要\n摘要3", "问题4", "问题4" + "的原始回答".repeat(15),
+                        .containsSubsequence("固定指令", "历史摘要\n{\"进度\":\"摘要3\"}", "问题4", "问题4" + "的原始回答".repeat(15),
                                 "问题5", "问题5" + "的原始回答".repeat(15), "问题6");
                 List<ConversationRun> original = saver.snapshot("history").orElseThrow().getRuns();
                 assertThat(original).hasSize(6);

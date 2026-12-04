@@ -42,6 +42,8 @@ class MemoryStoreIT {
             String query = """
                     {"namespace":["users","a/b"],"key":"prefs"}""";
             try (ConfigurableApplicationContext app = startApp(db)) {
+                assertThat(jdbc.queryForObject("SELECT to_regclass('agent_memory') IS NOT NULL", Boolean.class)).isTrue();
+                assertThat(jdbc.queryForObject("SELECT to_regclass('spring_ai_store') IS NULL", Boolean.class)).isTrue();
                 ToolCallback get = app.getBean("getMemory", ToolCallback.class);
                 assertThat(get.call(query)).contains("找到", "旧偏好");
                 assertThat(get.call("""
@@ -54,7 +56,7 @@ class MemoryStoreIT {
                 assertThat(app.getBean("getMemory", ToolCallback.class).call(query)).contains("简洁", "nested").doesNotContain("old");
                 assertThat(app.getBean(MemoryStoreService.class).find(List.of("users", "a/b"), "prefs").orElseThrow().getValue())
                         .isEqualTo(Map.of("rules", List.of("简洁"), "nested", Map.of("on", true)));
-                assertThat(jdbc.queryForObject("SELECT created_at = TIMESTAMP '2025-01-01' FROM spring_ai_store", Boolean.class)).isTrue();
+                assertThat(jdbc.queryForObject("SELECT created_at = TIMESTAMP '2025-01-01' FROM agent_memory", Boolean.class)).isTrue();
             }
         }
     }
@@ -72,10 +74,10 @@ class MemoryStoreIT {
                 writes.forEach(CompletableFuture::join);
                 Map<String, Object> value = store.find(root, "并发").orElseThrow().getValue();
                 assertThat(value.get("items")).isEqualTo(List.of(value.get("writer")));
-                assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM spring_ai_store", Integer.class)).isOne();
+                assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM agent_memory", Integer.class)).isOne();
                 store.put(root, "并发", null);
                 assertThat(store.find(root, "并发").orElseThrow().getValue()).isNull();
-                assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT value_json FROM spring_ai_store", String.class))
+                assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT value_json FROM agent_memory", String.class))
                         .isEqualTo("null");
             }
         }

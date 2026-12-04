@@ -9,7 +9,7 @@ import org.apache.ibatis.annotations.Mapper;
 public interface MemoryItemMapper extends BaseMapper<MemoryItemEntity> {
     /** 同一个键并发写入时，由数据库原子替换完整的值，保留首次创建时间。 */
     @Insert("""
-            INSERT INTO spring_ai_store (id, id_hash, namespace, key_name, value_json, created_at, updated_at)
+            INSERT INTO agent_memory (id, id_hash, namespace, key_name, value_json, created_at, updated_at)
             VALUES (#{id}, #{idHash}, #{namespace,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
                     #{keyName}, COALESCE(#{value,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler}, 'null'),
                     CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)

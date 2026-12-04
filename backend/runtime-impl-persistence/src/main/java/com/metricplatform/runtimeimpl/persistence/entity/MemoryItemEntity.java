@@ -14,7 +14,7 @@ import lombok.Setter;
 /** 一个命名空间下的长期记忆。 */
 @Getter
 @Setter
-@TableName(value = "spring_ai_store", autoResultMap = true)
+@TableName(value = "agent_memory", autoResultMap = true)
 public class MemoryItemEntity {
     @TableId(type = IdType.AUTO)
     private Long pkId;

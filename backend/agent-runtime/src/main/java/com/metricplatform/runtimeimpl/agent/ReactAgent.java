@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.metricplatform.runtimeimpl.agent.OverAllState.ReplaceAllWith;
 import com.metricplatform.runtimeimpl.helper.AgentRunHelper;
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
+import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.Saver;
@@ -223,7 +224,7 @@ public final class ReactAgent {
 
     private ChatResponse streamModel(Prompt prompt, String sessionId, FluxSink<AgentEvent> sink) {
         AtomicReference<ChatResponse> response = new AtomicReference<>();
-        Flux<ChatResponse> chunks = this.model.stream(prompt).map(this::separateLegacyReasoning).doOnNext(chunk -> {
+        Flux<ChatResponse> chunks = this.model.stream(SummarizationHelper.forInference(prompt)).map(this::separateLegacyReasoning).doOnNext(chunk -> {
             if (chunk.getResult() == null) {
                 return;
             }

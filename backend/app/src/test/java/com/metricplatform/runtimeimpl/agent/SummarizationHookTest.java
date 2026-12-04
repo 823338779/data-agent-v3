@@ -61,7 +61,7 @@ class SummarizationHookTest {
             calls.incrementAndGet();
             assertThat(input.getUserMessage().getText()).contains("旧问题", "search", "很长的参数", "call-1", "数据库超时")
                     .doesNotContain("系统指令", "当前问题");
-            return answer("旧查询超时");
+            return answer("{\"旧查询\":\"超时\"}");
         };
 
         assertThat(beforeModel(new SummarizationHook(model, threshold + 1, 1), prompt)).isEmpty();
@@ -73,7 +73,7 @@ class SummarizationHookTest {
         assertThat(compressed.get(0)).isSameAs(system);
         assertThat(compressed.get(1)).isInstanceOf(SystemMessage.class);
         assertThat(compressed.get(1).getMetadata()).containsEntry("contextSummary", true);
-        assertThat(compressed.get(1).getText()).contains("旧查询超时");
+        assertThat(compressed.get(1).getText()).contains("旧查询", "超时");
         assertThat(compressed.get(2)).isSameAs(question);
         assertThat(calls.get()).isOne();
         assertThat(prompt.getInstructions()).hasSize(5);
@@ -92,13 +92,40 @@ class SummarizationHookTest {
         AtomicInteger summaries = new AtomicInteger();
         SummarizationHook hook = new SummarizationHook(input -> {
             summaries.incrementAndGet();
-            return answer("早期摘要");
+            return answer("{\"历史\":\"早期摘要\"}");
         }, 1, 1);
 
         List<Message> compressed = replacement(beforeModel(hook, prompt));
         assertThat(compressed.subList(1, compressed.size())).containsExactly(question, calls, first, second);
         assertThat(beforeModel(hook, new Prompt(compressed))).isEmpty();
         assertThat(summaries.get()).isOne();
+    }
+
+    @Test
+    void keepsUnmentionedFactsAndUpdatesCorrectedFactsAcrossCompressions() {
+        UserMessage question = new UserMessage("继续");
+        ChatModel model = input -> answer(input.getUserMessage().getText().contains("最新修正")
+                ? "```json\n{\"负责人\":\"李工\"}\n```"
+                : "{\"验收代号\":\"墨竹-319\",\"备用分支\":\"release/old\",\"首次错误\":\"BAD_PATH\",\"负责人\":\"张工\"}");
+        SummarizationHook hook = new SummarizationHook(model, 1, 1);
+        List<Message> first = replacement(beforeModel(hook, new Prompt(List.of(
+                new UserMessage("请在当前会话记住验收代号墨竹-319"), new AssistantMessage("工程回执".repeat(200)), question))));
+        List<Message> second = replacement(beforeModel(hook, new Prompt(List.of(first.get(0), question,
+                new AssistantMessage("最新修正：负责人改为李工。" + "工程回执".repeat(200)), new UserMessage("交接")))));
+
+        assertThat(second).hasSize(2);
+        assertThat(second.get(0).getText()).contains("墨竹-319", "release/old", "BAD_PATH", "李工").doesNotContain("张工");
+    }
+
+    @Test
+    void keepsTheTextOfALegacyCheckpointWhenNewFactsAreAdded() {
+        SystemMessage legacy = SystemMessage.builder().text("历史摘要\n旧版记录：第一次调用返回 OUT_OF_RANGE")
+                .metadata(Map.of("contextSummary", true)).build();
+        SummarizationHook hook = new SummarizationHook(input -> answer("{\"仓库\":\"sample\"}"), 1, 1);
+        List<Message> messages = replacement(beforeModel(hook, new Prompt(List.of(legacy,
+                new AssistantMessage("读取仓库".repeat(100)), new UserMessage("继续")))));
+
+        assertThat(messages.get(0).getText()).contains("OUT_OF_RANGE", "sample");
     }
 
     @Test
@@ -113,7 +140,7 @@ class SummarizationHookTest {
     void keepsOriginalMessagesWhenSummaryIsEmptyLongerOrUnavailable() {
         Prompt prompt = new Prompt(List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答"),
                 new UserMessage("当前问题")));
-        for (ChatModel model : List.<ChatModel>of(input -> answer(" "), input -> answer("冗长的摘要".repeat(30)),
+        for (ChatModel model : List.<ChatModel>of(input -> answer(" "), input -> answer("{\"事实\":\"" + "冗长的摘要".repeat(30) + "\"}"), input -> answer("无效格式"),
                 input -> { throw new IllegalStateException(); })) {
             assertThat(beforeModel(new SummarizationHook(model, 1, 1), prompt)).isEmpty();
         }
