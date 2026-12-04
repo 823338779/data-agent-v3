@@ -22,13 +22,6 @@
         </dependency>
         <dependency>
             <groupId>com.metricplatform</groupId>
-            <artifactId>model</artifactId>
-            <version>${project.version}</version>
-            <type>test-jar</type>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>com.metricplatform</groupId>
             <artifactId>agent-runtime</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -38,10 +31,8 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>io.zonky.test</groupId>
-            <artifactId>embedded-postgres</artifactId>
-            <version>2.2.2</version>
-            <scope>test</scope>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-micrometer-observation</artifactId>
         </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>

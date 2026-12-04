@@ -2,20 +2,15 @@ package com.metricplatform.runtimeimpl.agent;
 
 import java.util.ArrayList;
 import java.time.Duration;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.Saver;
-import lombok.AccessLevel;
 import lombok.Setter;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
@@ -35,13 +30,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.Prompt;
-import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.support.ToolCallbacks;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.resolution.StaticToolCallbackResolver;
-import org.springframework.ai.tool.support.ToolUtils;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -78,14 +67,13 @@ public final class ReactAgent {
     /** 负责本轮推理和流式输出的模型客户端。 */
     private final ChatModel model;
 
+    private final BeforeModelHook beforeModelHook;
+
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     private final String systemPrompt;
 
-    /** 按注册顺序向模型声明的工具回调。 */
-    private final List<ToolCallback> toolCallbacks;
-
-    /** 按模型返回的工具名称查找同一清单中的回调。 */
-    private final StaticToolCallbackResolver toolResolver;
+    /** 声明和执行工具，管理整批工具回执的生命周期。 */
+    private final AgentToolCallingManager agentToolCallingManager;
 
     /** 一次用户提问允许的最大模型调用次数。 */
     private final int maxIterations;
@@ -109,10 +97,11 @@ public final class ReactAgent {
         this.saver = builder.saver;
         this.name = builder.name;
         this.model = builder.model;
+        this.beforeModelHook = builder.beforeModelHook;
         this.systemPrompt = builder.systemPrompt;
         this.maxIterations = builder.maxIterations;
-        this.toolCallbacks = builder.toolCallbacks;
-        this.toolResolver = builder.toolResolver;
+        Assert.notNull(builder.agentToolCallingManager, "必须提供工具管理器");
+        this.agentToolCallingManager = builder.agentToolCallingManager;
     }
 
     public static Builder builder() {
@@ -157,22 +146,23 @@ public final class ReactAgent {
             if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
             messages.addAll(ConversationTranscript.replay(runStart.getPreviousRuns()));
             messages.add(question);
-            ToolContext context = new ToolContext(Map.of("agentName", this.name, "sessionId", sessionId));
             publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             while (modelIteration < this.maxIterations && !isCancelled(sink)) {
                 modelIteration++;
-                ToolCallingChatOptions.Builder<?> optionsBuilder = this.model.getOptions()
-                        instanceof ToolCallingChatOptions modelOptions ? modelOptions.mutate()
-                        : ToolCallingChatOptions.builder();
-                ToolCallingChatOptions options = optionsBuilder.toolCallbacks(this.toolCallbacks).build();
-                Prompt prompt = new Prompt(copyMessages(messages), options);
+                Prompt prompt = new Prompt(copyMessages(messages),
+                        agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId));
+                if (beforeModelHook != null) {
+                    messages = new ArrayList<>(beforeModelHook.beforeModel(prompt));
+                    prompt = new Prompt(copyMessages(messages), prompt.getOptions());
+                }
+                if (isCancelled(sink)) break;
                 publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
                 ChatResponse response = streamModel(prompt, sessionId, sink);
                 if (isCancelled(sink)) {
                     break;
                 }
                 AssistantMessage reply = requireAssistant(response);
-                validateToolCalls(reply.getToolCalls());
+                agentToolCallingManager.validateToolCalls(reply);
                 if (!reply.hasToolCalls()) {
                     finish(ConversationRunStatus.COMPLETED, null, reply);
                     publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
@@ -181,9 +171,10 @@ public final class ReactAgent {
                     return;
                 }
                 int assistantMessageSequence = appendAssistant(reply);
-                messages.add(reply);
                 publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
-                messages.add(executeTools(reply.getToolCalls(), context, sessionId, assistantMessageSequence, sink));
+                Prompt execution = agentToolCallingManager.prepareToolExecution(prompt, sessionId, runId, modelIteration,
+                        assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(assistantMessageSequence, receipt, durationMs));
+                messages = agentToolCallingManager.executeToolCalls(execution, response).conversationHistory();
             }
             if (isCancelled(sink)) {
                 finishStopped();
@@ -270,7 +261,7 @@ public final class ReactAgent {
         return sink.isCancelled() || Thread.currentThread().isInterrupted();
     }
 
-    private static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String sessionId, int modelIteration,
+    static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String sessionId, int modelIteration,
             String text, AgentToolCall tool, AgentTerminalStatus status) {
         if (!sink.isCancelled()) {
             sink.next(new AgentEvent(type, sessionId, modelIteration, text, tool, status));
@@ -290,52 +281,6 @@ public final class ReactAgent {
             throw new IllegalStateException("模型既未返回最终文本，也未请求工具调用");
         }
         return assistant;
-    }
-
-    private void validateToolCalls(List<AssistantMessage.ToolCall> calls) {
-        Set<String> ids = new HashSet<>();
-        for (AssistantMessage.ToolCall call : calls) {
-            Assert.hasText(call.id(), "工具调用 ID 不能为空");
-            Assert.hasText(call.name(), "工具调用名称不能为空");
-            Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
-            Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
-        }
-    }
-
-    private ToolResponseMessage executeTools(List<AssistantMessage.ToolCall> calls, ToolContext context,
-            String sessionId, int assistantMessageSequence, FluxSink<AgentEvent> sink) {
-        List<ToolResultPart> observations = new ArrayList<>(calls.size());
-        for (AssistantMessage.ToolCall call : calls) {
-            long started = System.nanoTime();
-            ToolCallback tool = this.toolResolver.resolve(call.name());
-            String text;
-            boolean error;
-            if (isCancelled(sink)) break;
-            if (tool == null) {
-                publish(sink, AgentEventTypeEnum.TOOL_STARTED, sessionId, modelIteration, null,
-                        new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
-                text = "工具未注册：" + call.name();
-                error = true;
-            } else {
-                publish(sink, AgentEventTypeEnum.TOOL_STARTED, sessionId, modelIteration, null,
-                        new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
-                try {
-                    text = Objects.toString(tool.call(call.arguments(), context), "");
-                    error = false;
-                } catch (RuntimeException exception) {
-                    text = "工具执行失败：" + exception.getMessage();
-                    error = true;
-                }
-            }
-            ToolResultPart receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(text)),
-                    error, null, Map.of());
-            observations.add(receipt);
-            AgentToolCall result = new AgentToolCall(call.id(), call.name(), call.arguments(), text, error,
-                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
-            appendTool(assistantMessageSequence, receipt, result.getDurationMs());
-            publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, sessionId, modelIteration, null, result, null);
-        }
-        return ToolResponseMessage.builder().results(observations).build();
     }
 
     private static List<Message> copyMessages(List<Message> messages) {
@@ -387,7 +332,7 @@ public final class ReactAgent {
     }
 
     /**
-     * Agent 构建器；工具支持 ToolCallback 或包含 @Tool 方法的对象。
+     * 配置单轮 Agent 使用的模型、存储和工具管理器。
      */
     @Setter
     @Accessors(fluent = true)
@@ -399,18 +344,17 @@ public final class ReactAgent {
         /** 供新建 Agent 共用的模型客户端。 */
         private ChatModel model;
 
+        /** 每轮模型调用前检查并按需压缩工作消息。 */
+        private BeforeModelHook beforeModelHook;
+
         /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
         private Saver saver;
 
         /** 应用于新建 Agent 的系统指令。 */
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
-        /** 新建 Agent 共用的有序回调快照。更改工具清单后，已有 Agent 继续使用原快照。 */
-        private List<ToolCallback> toolCallbacks = List.of();
-
-        /** 同一份工具清单只在首次构建时校验并创建解析器。 */
-        @Setter(AccessLevel.NONE)
-        private StaticToolCallbackResolver toolResolver;
+        /** 本 Agent 使用的工具管理器。默认没有注册工具。 */
+        private AgentToolCallingManager agentToolCallingManager = AgentToolCallingManager.builder().build();
 
         /** 新建 Agent 在单次提问中允许的模型调用次数。 */
         private int maxIterations = DEFAULT_MAX_ITERATIONS;
@@ -424,39 +368,7 @@ public final class ReactAgent {
             return this;
         }
 
-        public synchronized Builder tools(Object... tools) {
-            Assert.notNull(tools, "工具集合不能为空");
-            List<ToolCallback> callbacks = new ArrayList<>(this.toolCallbacks);
-            for (Object tool : tools) {
-                Assert.notNull(tool, "工具不能为空");
-                if (tool instanceof ToolCallback callback) {
-                    callbacks.add(callback);
-                } else {
-                    callbacks.addAll(List.of(ToolCallbacks.from(tool)));
-                }
-            }
-            return toolCallbacks(callbacks);
-        }
-
-        /** 设置完整的工具清单，保留调用方的声明顺序。 */
-        public synchronized Builder toolCallbacks(List<ToolCallback> callbacks) {
-            this.toolCallbacks = List.copyOf(callbacks);
-            this.toolResolver = null;
-            return this;
-        }
-
-        public synchronized ReactAgent build() {
-            if (this.toolResolver == null) {
-                for (ToolCallback tool : this.toolCallbacks) {
-                    String name = tool.getToolDefinition().name();
-                    Assert.hasText(name, "工具名称不能为空");
-                    Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + name);
-                    Assert.isTrue(!tool.getToolMetadata().requiresConfirmation(), "当前版本不支持需要确认的工具：" + name);
-                }
-                List<String> duplicates = ToolUtils.getDuplicateToolNames(this.toolCallbacks);
-                Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
-                this.toolResolver = new StaticToolCallbackResolver(this.toolCallbacks);
-            }
+        public ReactAgent build() {
             return new ReactAgent(this);
         }
     }
