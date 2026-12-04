@@ -4,21 +4,21 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <parent>
-        <groupId>com.metricplatform</groupId>
-        <artifactId>runtime-impl</artifactId>
+        <groupId>com.data-agent</groupId>
+        <artifactId>agent</artifactId>
         <version>0.0.1-SNAPSHOT</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
-    <artifactId>runtime-impl-persistence</artifactId>
+    <artifactId>persistence</artifactId>
     <dependencies>
         <dependency>
-            <groupId>com.metricplatform</groupId>
+            <groupId>com.data-agent</groupId>
             <artifactId>model</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>com.metricplatform</groupId>
-            <artifactId>agent-runtime</artifactId>
+            <groupId>com.data-agent</groupId>
+            <artifactId>runtime</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>

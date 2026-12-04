@@ -11,18 +11,15 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.metricplatform</groupId>
-    <artifactId>runtime-impl</artifactId>
+    <groupId>com.data-agent</groupId>
+    <artifactId>agent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
     <name>runtime-impl</name>
     <description>React 对话前端与 Spring AI Agent 服务端聚合工程</description>
 
     <modules>
-        <module>backend/model</module>
-        <module>backend/agent-runtime</module>
-        <module>backend/runtime-impl-persistence</module>
-        <module>backend/app</module>
+        <module>backend</module>
     </modules>
 
     <properties>
