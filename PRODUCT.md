@@ -8,7 +8,7 @@ web
 
 ## Stack
 
-用户指定：Maven、Spring Boot、Spring AI 后端独立放入 backend 模块；React 前端独立放入 frontend。前端采用 TypeScript 与 Vite。
+后端使用 Maven、Spring Boot 和 Spring AI，应用入口位于 `backend/app`。React 前端位于 `frontend`，采用 TypeScript 与 Vite。
 
 ## Product Purpose
 

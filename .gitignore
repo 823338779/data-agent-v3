@@ -1,7 +1,7 @@
 .gradle/
 /target/
 /backend/agent-runtime/target/
-backend/target/
+/backend/app/target/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/

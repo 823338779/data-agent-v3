@@ -21,7 +21,7 @@
     <modules>
         <module>backend/agent-runtime</module>
         <module>backend/persistence</module>
-        <module>backend</module>
+        <module>backend/app</module>
     </modules>
 
     <properties>

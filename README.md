@@ -9,14 +9,9 @@ runtime-impl/
 ├── pom.xml                 # Maven 聚合工程与依赖版本管理
 ├── mvnw / mvnw.cmd          # Maven Wrapper 3.9.16
 ├── backend/
-│   ├── pom.xml              # Spring Boot 4.2.0 / Spring AI 2.1.0
+│   ├── app/                 # Spring Boot 4.2.0 / Spring AI 2.1.0 应用、SSE API 及集成测试
 │   ├── agent-runtime/       # ReAct 执行循环、事件、会话状态、Saver 和运行时单测
-│   ├── persistence/         # PostgreSQL Saver、MyBatis-Plus 和 Flyway 迁移
-│   └── src/
-│       ├── main/java/com/metricplatform/runtimeimpl/
-│       │   ├── api/         # SSE API、输入校验与基础工具
-│       │   └── config/      # 服务端真实模型配置
-│       └── test/            # 应用、HTTP 协议及数据库集成测试
+│   └── persistence/         # PostgreSQL Saver、MyBatis-Plus 和 Flyway 迁移
 ├── frontend/
 │   ├── package.json         # React 19 / TypeScript / Vite
 │   └── src/                 # 对话 UI、SSE 客户端和状态测试
@@ -25,7 +20,7 @@ runtime-impl/
 
 ## 本地启动
 
-需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml` 即可加载三个 Maven 子模块。`backend` 应用组装运行时和持久化适配器，`backend/persistence` 依赖 `agent-runtime` 提供的 Saver 契约。
+需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml` 即可加载三个 Maven 子模块。`backend/app` 组装运行时和持久化适配器，`backend/persistence` 依赖 `agent-runtime` 提供的 Saver 契约。
 
 终端一，准备本机 PostgreSQL 数据库 `runtime_impl` 及可在该库建表的账号。后端启动时由 Flyway 创建会话表。配置数据库和模型后，从工程根目录启动：
 
@@ -37,8 +32,8 @@ $env:AI_API_KEY = "你的真实模型密钥"
 $env:AI_MODEL = "模型服务提供的模型名称"
 # 可选：Responses API 根地址，不带 /responses。
 $env:AI_BASE_URL = "https://api.openai.com/v1"
-.\mvnw.cmd -pl backend -am -DskipTests package
-java -jar backend/target/runtime-impl-backend-0.0.1-SNAPSHOT.jar
+.\mvnw.cmd -pl backend/app -am -DskipTests package
+java -jar backend/app/target/app-0.0.1-SNAPSHOT.jar
 ```
 
 终端二，从根目录启动前端：
@@ -134,7 +129,7 @@ Web 应用默认使用 PostgreSQL Saver，沿用原有会话表。需要内存�
 # 只构建运行时 JAR 并执行其单测
 .\mvnw.cmd -pl backend/agent-runtime clean verify
 
-# 根目录：构建所有 Maven 模块，输出 backend/target/runtime-impl-backend-0.0.1-SNAPSHOT.jar
+# 根目录：构建所有 Maven 模块，输出 backend/app/target/app-0.0.1-SNAPSHOT.jar
 .\mvnw.cmd clean verify
 
 # frontend 目录：前端测试与生产构建

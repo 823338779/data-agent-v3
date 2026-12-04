@@ -8,11 +8,10 @@
         <groupId>com.metricplatform</groupId>
         <artifactId>runtime-impl</artifactId>
         <version>0.0.1-SNAPSHOT</version>
-        <relativePath>../pom.xml</relativePath>
+        <relativePath>../../pom.xml</relativePath>
     </parent>
 
-    <artifactId>runtime-impl-backend</artifactId>
-    <name>runtime-impl-backend</name>
+    <artifactId>app</artifactId>
     <description>ReAct Agent 与对话 API 服务端</description>
 
     <dependencies>
