@@ -66,16 +66,38 @@ public final class ConversationTranscript {
     public static List<Message> copyMessages(List<Message> messages) {
         List<Message> copies = new ArrayList<>(messages.size());
         for (Message message : messages) {
+            var metadata = copyValues(message.getMetadata());
             // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
             copies.add(switch (message.getMessageType()) {
-                case USER -> ((UserMessage) message).copy();
-                case SYSTEM -> ((SystemMessage) message).copy();
-                case ASSISTANT -> ((AssistantMessage) message).copy();
+                case USER -> UserMessage.builder().parts(((UserMessage) message).getParts()).metadata(metadata).build();
+                case SYSTEM -> ((SystemMessage) message).mutate().metadata(metadata).build();
+                case ASSISTANT -> ((AssistantMessage) message).mutate().properties(metadata).build();
                 case TOOL -> ((ToolResponseMessage) message).mutate()
-                        .metadata(new LinkedHashMap<>(message.getMetadata())).build();
+                        .metadata(metadata).build();
             });
         }
         return copies;
+    }
+
+    /** 复制状态与消息元数据中的 JSON 对象、数组，保留空值。 */
+    public static Map<String, Object> copyValues(Map<String, Object> values) {
+        var copy = new LinkedHashMap<String, Object>();
+        values.forEach((key, value) -> copy.put(key, copyValue(value)));
+        return copy;
+    }
+
+    private static Object copyValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            var copy = new LinkedHashMap<String, Object>();
+            map.forEach((key, item) -> copy.put((String) key, copyValue(item)));
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            var copy = new ArrayList<>();
+            list.forEach(item -> copy.add(copyValue(item)));
+            return copy;
+        }
+        return value;
     }
 
     public static List<Message> replay(List<ConversationRun> runs) {

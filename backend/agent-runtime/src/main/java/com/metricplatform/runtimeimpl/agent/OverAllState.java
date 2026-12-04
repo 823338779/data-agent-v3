@@ -8,13 +8,31 @@ import java.util.Optional;
 
 import org.springframework.ai.chat.messages.Message;
 
+import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
+
 /** 一次 Agent 运行的工作消息和 Hook 状态，在模型和工具轮次间共享。 */
 public final class OverAllState {
-    private final Map<String, Object> values = new HashMap<>();
+    private final Map<String, Object> values;
     private List<Message> messages;
 
     public OverAllState(List<Message> messages) {
+        values = new HashMap<>();
         this.messages = List.copyOf(messages);
+    }
+
+    public OverAllState(Map<String, Object> state) {
+        values = ConversationTranscript.copyValues(state);
+        values.remove(AgentHook.MESSAGES);
+        var restoredMessages = (List<?>) state.getOrDefault(AgentHook.MESSAGES, List.of());
+        messages = List.copyOf(ConversationTranscript.copyMessages(
+                restoredMessages.stream().map(Message.class::cast).toList()));
+    }
+
+    /** 导出消息与业务状态的独立副本，后续运行修改不会改变本次快照。 */
+    public Map<String, Object> data() {
+        var snapshot = ConversationTranscript.copyValues(values);
+        snapshot.put(AgentHook.MESSAGES, ConversationTranscript.copyMessages(messages));
+        return snapshot;
     }
 
     public List<Message> messages() {
