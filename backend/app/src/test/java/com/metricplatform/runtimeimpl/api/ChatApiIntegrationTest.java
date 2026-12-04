@@ -46,27 +46,38 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ChatApiIntegrationTest extends PostgresSupport {
 
+    /** 本地模型替身接收 Responses 请求的路径。 */
     private static final String RESPONSES_PATH = "/v1/responses";
 
+    /** 关联模型工具请求和下一轮工具回执的 ID。 */
     private static final String CALL_ID = "calculate-1";
 
+    /** 由模型替身分块返回的加法参数。 */
     private static final String ARGUMENTS = "{\"operation\":\"ADD\",\"left\":5,\"right\":7}";
 
+    /** 读取模型请求并编码 Responses 事件。 */
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /** 按到达顺序捕获的上游请求，用于核对历史和工具回执。 */
     private static final List<JsonNode> REQUESTS = new CopyOnWriteArrayList<>();
 
+    /** 模拟模型提供方的本地 HTTP 服务。 */
     private static final HttpServer PROVIDER = startProvider();
 
+    /** 暂停上游完成事件，让客户端验证先收到正文增量。 */
     private static CountDownLatch upstreamGate = new CountDownLatch(1);
 
+    /** 记录上游是否已发送完成事件。 */
     private static final AtomicBoolean UPSTREAM_FINISHED = new AtomicBoolean();
 
+    /** 通过真实 HTTP 连接读取聊天端点的 SSE。 */
     private final HttpClient client = HttpClient.newHttpClient();
 
+    /** 用于模拟终态提交失败并核对数据库内容。 */
     @Autowired
     private JdbcTemplate jdbc;
 
+    /** 本次测试应用监听的 HTTP 端口。 */
     @LocalServerPort
     private int port;
 
@@ -103,7 +114,7 @@ class ChatApiIntegrationTest extends PostgresSupport {
     void failedTerminalCommitDoesNotPublishSuccessAndRetainsVisiblePartialText() throws Exception {
         jdbc.execute("""
                 ALTER TABLE chat_run ADD CONSTRAINT reject_fixture_success
-                CHECK (thread_id <> 'db-failure-fixture' OR status <> 'COMPLETED') NOT VALID
+                CHECK (session_id <> 'db-failure-fixture' OR status <> 'COMPLETED') NOT VALID
                 """);
         try {
             var response = post("/api/chat/stream", "db-failure-fixture", "测试最终提交失败");
@@ -114,7 +125,7 @@ class ChatApiIntegrationTest extends PostgresSupport {
             assertThat(history.body()).contains("\"state\":\"failed\"", "已收到你的消息。");
             assertThat(jdbc.queryForObject("""
                     SELECT count(*) FROM chat_message m JOIN chat_run r ON m.run_id=r.run_id
-                    WHERE r.thread_id='db-failure-fixture' AND m.role='assistant' AND m.partial
+                    WHERE r.session_id='db-failure-fixture' AND m.role='assistant' AND m.partial
                     """, Integer.class)).isEqualTo(1);
         } finally {
             jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_fixture_success");
@@ -130,24 +141,24 @@ class ChatApiIntegrationTest extends PostgresSupport {
 
     @Test
     void streamingChatUsesTheConfiguredModelAndMaintainsConversationHistory() throws Exception {
-        HttpResponse<String> first = post("/api/chat/stream", "memory-thread", "记住名字张三");
-        HttpResponse<String> second = post("/api/chat/stream", "memory-thread", "我叫什么名字？");
+        HttpResponse<String> first = post("/api/chat/stream", "memory-session", "记住名字张三");
+        HttpResponse<String> second = post("/api/chat/stream", "memory-session", "我叫什么名字？");
 
         assertThat(first.statusCode()).isEqualTo(200);
         assertThat(second.statusCode()).isEqualTo(200);
         assertThat(second.body()).contains("event:COMPLETED", "\"text\":\"已收到你的消息。\"");
         assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).contains("记住名字张三");
 
-        HttpResponse<String> deletion = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/memory-thread"))
+        HttpResponse<String> deletion = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/memory-session"))
                 .DELETE().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(deletion.statusCode()).isEqualTo(204);
-        post("/api/chat/stream", "memory-thread", "新问题");
+        post("/api/chat/stream", "memory-session", "新问题");
         assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).doesNotContain("记住名字张三");
     }
 
     @Test
     void streamingChatAggregatesProviderToolArgumentsAndPublishesActualToolResults() throws Exception {
-        HttpResponse<String> response = post("/api/chat/stream", "tool-thread", "计算 5 + 7");
+        HttpResponse<String> response = post("/api/chat/stream", "tool-session", "计算 5 + 7");
 
         assertThat(response.statusCode()).isEqualTo(200);
         assertThat(response.headers().firstValue("content-type").orElse("")).contains("text/event-stream");
@@ -164,7 +175,16 @@ class ChatApiIntegrationTest extends PostgresSupport {
         assertThat(result.path("call_id").asString()).isEqualTo(CALL_ID);
         assertThat(result.path("output").asString()).isEqualTo("12");
         assertThat(input.toString()).contains("function_call", CALL_ID);
-        assertThat(REQUESTS.get(0).path("tools").get(0).path("type").asString()).isEqualTo("function");
+        JsonNode modelTools = REQUESTS.get(0).path("tools");
+        assertThat(modelTools.get(0).path("type").asString()).isEqualTo("function");
+        var config = this.client.send(HttpRequest.newBuilder(uri("/api/config")).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        JsonNode displayedTools = JSON.readTree(config.body()).get("tools");
+        assertThat(displayedTools.size()).isEqualTo(modelTools.size());
+        for (int index = 0; index < modelTools.size(); index++) {
+            assertThat(displayedTools.get(index).get("name")).isEqualTo(modelTools.get(index).get("name"));
+            assertThat(displayedTools.get(index).get("description")).isEqualTo(modelTools.get(index).get("description"));
+        }
         assertThat(REQUESTS).allSatisfy(body -> {
             assertThat(body.has("messages")).isFalse();
             assertThat(body.path("store").asBoolean(true)).isFalse();
@@ -189,7 +209,7 @@ class ChatApiIntegrationTest extends PostgresSupport {
         HttpRequest request = HttpRequest.newBuilder(uri("/api/chat/stream"))
                 .header("Content-Type", "application/json").header("Accept", "text/event-stream")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
-                        Map.of("threadId", "incremental", "message", "incremental-gate")))).build();
+                        Map.of("sessionId", "incremental", "message", "incremental-gate")))).build();
         try {
             HttpResponse<InputStream> response = this.client.send(request, HttpResponse.BodyHandlers.ofInputStream());
             assertThat(response.statusCode()).isEqualTo(200);
@@ -212,10 +232,10 @@ class ChatApiIntegrationTest extends PostgresSupport {
         }
     }
 
-    private HttpResponse<String> post(String path, String threadId, String message) throws Exception {
+    private HttpResponse<String> post(String path, String sessionId, String message) throws Exception {
         return this.client.send(HttpRequest.newBuilder(uri(path)).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(
-                        Map.of("threadId", threadId, "message", message)))).build(), HttpResponse.BodyHandlers.ofString());
+                        Map.of("sessionId", sessionId, "message", message)))).build(), HttpResponse.BodyHandlers.ofString());
     }
 
     private URI uri(String path) {

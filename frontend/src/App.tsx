@@ -12,7 +12,13 @@ type Connection =
   | { state: 'checking' }
   | { state: 'ready' | 'unconfigured'; config: AgentConfig }
   | { state: 'offline'; message: string };
-type RequestRun = { messageId: string; controller: AbortController };
+/** 一个会话在本页面发起、仍可接收 SSE 的提问。 */
+type ActiveChatRequest = {
+  /** 接收增量正文与工具回执的助手回复。 */
+  assistantMessageId: string;
+  /** 用户停止或页面卸载时取消该请求。 */
+  controller: AbortController;
+};
 
 function newConversation(): Conversation {
   return { id: crypto.randomUUID(), title: '新对话', messages: [] };
@@ -25,12 +31,12 @@ function pretty(value: string): string {
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
   const name = tool.name === 'calculate' ? '计算' : tool.name === 'currentTime' ? '查询时间' : tool.name;
-  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', stopped: '已中断', unknown: '结果未确认', pending: '等待结果' }[state];
+  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', pending: '等待结果' }[state];
   return <details className={`tool-call tool-${state}`}>
     <summary>
       <Icon name="tool" />
       <span className="tool-name">{name}</span>
-      <span className="tool-state">{state === 'running' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : state === 'error' ? 'alert' : 'stop'} />}{stateLabel}</span>
+      <span className="tool-state">{state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : 'alert'} />}{stateLabel}</span>
       {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
       <Icon name="chevron" className="tool-chevron" />
     </summary>
@@ -38,7 +44,7 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
       <span className="tool-method">{tool.name}</span>
       <h3>调用参数</h3>
       <pre>{pretty(tool.arguments)}</pre>
-      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '没有已保存的工具结果，系统不会自动重跑。' : '本次调用未返回结果。'}</p>}
+      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
     </div>
   </details>;
 }
@@ -99,7 +105,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
   const [showJump, setShowJump] = useState(false);
-  const requests = useRef(new Map<string, RequestRun>());
+  // 按会话管理请求，切换当前会话后，事件仍写回发起请求的回复。
+  const activeRequestsBySession = useRef(new Map<string, ActiveChatRequest>());
   const configRequest = useRef<AbortController | null>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const scrollArea = useRef<HTMLDivElement>(null);
@@ -134,7 +141,7 @@ export default function App() {
 
   useEffect(() => {
     void loadConfig();
-    const activeRequests = requests.current;
+    const activeRequests = activeRequestsBySession.current;
     return () => {
       configRequest.current?.abort();
       activeRequests.forEach(run => run.controller.abort());
@@ -155,15 +162,15 @@ export default function App() {
   useEffect(() => {
     const id = selected.id;
     setHistoryError(undefined);
-    if (!selected.unloaded && (!running || requests.current.has(id))) return;
+    if (!selected.unloaded && (!running || activeRequestsBySession.current.has(id))) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function load() {
       try {
         const snapshot = await fetchHistory(id, controller.signal);
-        if (controller.signal.aborted || requests.current.has(id)) return;
+        if (controller.signal.aborted || activeRequestsBySession.current.has(id)) return;
         setWorkspace(current => ({
-          ...current, conversations: mergeHistory(current.conversations, snapshot, requests.current.has(id)),
+          ...current, conversations: mergeHistory(current.conversations, snapshot, activeRequestsBySession.current.has(id)),
         }));
         const last = snapshot.messages.at(-1);
         if (last?.role === 'assistant' && last.state === 'streaming') timer = setTimeout(() => void load(), 1000);
@@ -236,52 +243,52 @@ export default function App() {
     textarea.current?.focus();
   }
 
-  function updateMessage(threadId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage) {
-    setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, threadId, messageId, update) }));
+  function updateMessage(sessionId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage) {
+    setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update) }));
   }
 
   async function send(event?: FormEvent) {
     event?.preventDefault();
-    if (!canSend || requests.current.has(selected.id)) return;
-    const threadId = selected.id;
+    if (!canSend || activeRequestsBySession.current.has(selected.id)) return;
+    const sessionId = selected.id;
     const message = draft.trim();
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
-    const run = { messageId: answer.id, controller: new AbortController() };
-    requests.current.set(threadId, run);
+    const run = { assistantMessageId: answer.id, controller: new AbortController() };
+    activeRequestsBySession.current.set(sessionId, run);
     followBottom.current = true;
-    setDrafts(current => ({ ...current, [threadId]: '' }));
-    setWorkspace(current => ({ ...current, conversations: current.conversations.map(item => item.id === threadId
+    setDrafts(current => ({ ...current, [sessionId]: '' }));
+    setWorkspace(current => ({ ...current, conversations: current.conversations.map(item => item.id === sessionId
       ? { ...item, title: item.messages.length ? item.title : message.replace(/\s+/g, ' ').slice(0, 28), messages: [...item.messages, userMessage, answer] }
       : item) }));
     try {
       const response = await fetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ threadId, message }), signal: run.controller.signal,
+        body: JSON.stringify({ sessionId, message }), signal: run.controller.signal,
       });
       if (response.status === 503) void loadConfig();
-      await readAgentStream(response, threadId, agentEvent => {
-        if (requests.current.get(threadId) === run) updateMessage(threadId, answer.id, current => applyAgentEvent(current, agentEvent));
+      await readAgentStream(response, sessionId, agentEvent => {
+        if (activeRequestsBySession.current.get(sessionId) === run) updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent));
       }, run.controller.signal);
     } catch (error) {
-      if (requests.current.get(threadId) === run) {
+      if (activeRequestsBySession.current.get(sessionId) === run) {
         const stopped = run.controller.signal.aborted;
         const note = stopped ? '已停止，已保留收到的内容。' : error instanceof TypeError
           ? '连接中断，已保留收到的内容。请检查后端服务后重新发送。'
           : error instanceof Error ? error.message : '请求失败，请重新发送。';
-        updateMessage(threadId, answer.id, current => finishResponse(current, stopped ? 'stopped' : 'failed', note));
+        updateMessage(sessionId, answer.id, current => finishResponse(current, stopped ? 'stopped' : 'failed', note));
       }
     } finally {
-      if (requests.current.get(threadId) === run) requests.current.delete(threadId);
+      if (activeRequestsBySession.current.get(sessionId) === run) activeRequestsBySession.current.delete(sessionId);
     }
   }
 
   function stop() {
-    const run = requests.current.get(selected.id);
+    const run = activeRequestsBySession.current.get(selected.id);
     if (!run) return;
     run.controller.abort();
-    requests.current.delete(selected.id);
-    updateMessage(selected.id, run.messageId, message => finishResponse(message, 'stopped', '已停止，已保留收到的内容。'));
+    activeRequestsBySession.current.delete(selected.id);
+    updateMessage(selected.id, run.assistantMessageId, message => finishResponse(message, 'stopped', '已停止，已保留收到的内容。'));
     textarea.current?.focus();
   }
 
@@ -343,7 +350,7 @@ export default function App() {
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running && requests.current.has(selected.id) ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running && activeRequestsBySession.current.has(selected.id) ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
   </div>;
 }

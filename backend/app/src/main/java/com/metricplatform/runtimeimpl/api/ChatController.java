@@ -3,7 +3,7 @@ package com.metricplatform.runtimeimpl.api;
 import java.util.List;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore;
+import com.metricplatform.runtimeimpl.persistence.ConversationSummary;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * SSE 对话 API，流式事件由本地 Agent 生成。
@@ -30,38 +31,39 @@ import reactor.core.publisher.Flux;
 @RequiredArgsConstructor
 public class ChatController {
 
+    /** 处理配置查询、提问和会话历史的应用服务。 */
     private final ChatService service;
 
     @GetMapping("/config")
-    public ChatService.Configuration configuration() {
+    public ChatConfigResponse configuration() {
         return this.service.configuration();
     }
 
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@Valid @RequestBody ChatRequest request) {
         Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(request)
-                .map(event -> ServerSentEvent.builder(event).event(event.type().name()).build());
+                .map(event -> ServerSentEvent.builder(event).event(event.getType().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
     }
 
     @GetMapping("/conversations")
-    public ResponseEntity<List<ConversationStore.Summary>> recent() {
+    public ResponseEntity<List<ConversationSummary>> recent() {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent());
     }
 
-    @GetMapping("/conversations/{threadId}")
-    public ResponseEntity<ConversationView> history(
-            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String threadId) {
-        return this.service.history(threadId).map(body -> ResponseEntity.ok()
+    @GetMapping("/conversations/{sessionId}")
+    public ResponseEntity<ObjectNode> history(
+            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
+        return this.service.history(sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
-    @DeleteMapping("/conversations/{threadId}")
+    @DeleteMapping("/conversations/{sessionId}")
     public ResponseEntity<Void> clearMemory(
-            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String threadId) {
-        this.service.clearMemory(threadId);
+            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
+        this.service.clearMemory(sessionId);
         return ResponseEntity.noContent().build();
     }
 }

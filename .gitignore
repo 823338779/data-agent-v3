@@ -1,6 +1,7 @@
 .gradle/
 /target/
 /backend/agent-runtime/target/
+/backend/model/target/
 /backend/app/target/
 frontend/node_modules/
 frontend/dist/

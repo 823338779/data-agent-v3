@@ -10,16 +10,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 import com.metricplatform.runtimeimpl.RuntimeImplApplication;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Entry;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
-import com.metricplatform.runtimeimpl.persistence.MemorySaver;
-import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -27,53 +25,51 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 使用同一 PostgreSQL 实例启动两次应用，验证迁移、恢复和工具回执回放。 */
 class ConversationRestartTest {
-    private static final String THREAD = "restart-fixture";
+    /** 跨应用重启继续提问的会话 ID。 */
+    private static final String SESSION_ID = "restart-fixture";
+    /** 模拟退出时仍缺少工具回执的会话 ID。 */
     private static final String ABANDONED = "abandoned-fixture";
+    /** 提交提问并读取 SSE 的入口。 */
     private static final String STREAM = "/api/chat/stream";
+    /** 获取、查看和删除已保存会话的入口。 */
     private static final String HISTORY = "/api/conversations";
+    /** 解析历史详情并编码测试请求。 */
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    /** 访问每次启动后分配的本地 HTTP 端口。 */
     private final HttpClient http = HttpClient.newHttpClient();
 
     @Test
-    void servesMemoryConversationsWithoutADatabase() throws Exception {
-        try (var app = application(prompt -> new AssistantMessage("内存答复")).profiles("memory")
-                .run("--server.port=0", "--spring.datasource.url=jdbc:postgresql://127.0.0.1:1/unused")) {
-            var server = (ServletWebServerApplicationContext) app;
-            assertThat(app.getBeansOfType(javax.sql.DataSource.class)).isEmpty();
-            assertThat(call(server, "POST", STREAM, Map.of("threadId", THREAD, "message", "内存提问")).body())
-                    .contains("event:COMPLETED");
-            assertThat(call(server, "GET", HISTORY, null).body()).contains(THREAD);
-            assertThat(call(server, "GET", HISTORY + "/" + THREAD, null).body()).contains("内存提问", "内存答复");
-            assertThat(call(server, "DELETE", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(204);
-            assertThat(call(server, "GET", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(404);
-        }
-    }
+    void continuesASessionSavedBeforeTheColumnRename() throws Exception {
+        try (var db = EmbeddedPostgres.builder().setServerConfig("unix_socket_directories", "").start()) {
+            var dataSource = db.getPostgresDatabase();
+            Flyway.configure().dataSource(dataSource).target("1").load().migrate();
+            var jdbc = new JdbcTemplate(dataSource);
+            jdbc.update("INSERT INTO chat_session (thread_id, title) VALUES (?, ?)", SESSION_ID, "旧提问");
+            jdbc.update("INSERT INTO chat_run (run_id, thread_id, status) VALUES ('run-1', ?, 'COMPLETED')", SESSION_ID);
+            jdbc.update("""
+                    INSERT INTO chat_message (id, run_id, message_seq, role, content, iteration) VALUES
+                    ('m1', 'run-1', 0, 'user', '旧提问', 0), ('m2', 'run-1', 1, 'assistant', '旧答复', 1)
+                    """);
 
-    @Test
-    void usesTheProvidedSaverForStartupStreamingAndHistory() throws Exception {
-        Saver provided = new MemorySaver();
-        provided.begin(ABANDONED, "遗留提问");
-        try (var app = (ServletWebServerApplicationContext) application(prompt -> new AssistantMessage("已接入"))
-                .profiles("memory")
-                .initializers(context -> ((GenericApplicationContext) context)
-                        .registerBean("providedSaver", Saver.class, () -> provided))
-                .run("--server.port=0")) {
-            assertThat(provided.snapshot(ABANDONED).orElseThrow().runs().get(0).status()).isEqualTo(Status.INTERRUPTED);
-            assertThat(call(app, "GET", HISTORY, null).body()).contains(ABANDONED);
-            assertThat(call(app, "POST", STREAM, Map.of("threadId", THREAD, "message", "新提问")).body())
-                    .contains("event:COMPLETED");
-            assertThat(provided.snapshot(THREAD).orElseThrow().runs().get(0).entries()).extracting(Entry::text)
-                    .containsExactly("新提问", "已接入");
-            assertThat(call(app, "GET", HISTORY + "/" + THREAD, null).body()).contains("已接入");
-            assertThat(call(app, "DELETE", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(204);
-            assertThat(provided.snapshot(THREAD)).isEmpty();
+            try (var app = boot(db, prompt -> {
+                assertThat(prompt.getInstructions()).extracting(Message::getText)
+                        .containsSubsequence("旧提问", "旧答复", "继续");
+                return new AssistantMessage("新答复");
+            })) {
+                var recent = JSON.readTree(call(app, "GET", HISTORY, null).body());
+                assertThat(recent.get(0).path("sessionId").asString()).isEqualTo(SESSION_ID);
+                var answer = call(app, "POST", STREAM, Map.of("sessionId", SESSION_ID, "message", "继续"));
+                assertThat(answer.body()).contains("event:COMPLETED", "\"sessionId\":\"" + SESSION_ID + "\"", "新答复");
+            }
         }
     }
 
@@ -94,19 +90,28 @@ class ConversationRestartTest {
                         .containsExactly("12", "15");
                 return new AssistantMessage("两项结果为 12 和 15");
             })) {
-                var result = call(first, "POST", STREAM, Map.of("threadId", THREAD, "message", "请算两组"));
+                var result = call(first, "POST", STREAM, Map.of("sessionId", SESSION_ID, "message", "请算两组"));
                 assertThat(result.statusCode()).isEqualTo(200);
                 assertThat(result.body()).contains("event:COMPLETED", "两项结果为 12 和 15");
                 assertThat(calls).hasValue(2);
 
                 // 模拟进程退出时已保存助手调用，但工具结果尚未写入。
-                ConversationStore store = first.getBean(ConversationStore.class);
-                var incomplete = store.begin(ABANDONED, "未完成的订单");
-                store.append(incomplete.id(), Entry.assistant(1, 1, "准备调用",
-                        "[{\"id\":\"uncertain\",\"name\":\"calculate\",\"arguments\":\"{}\"}]", false));
-                assertThat(call(first, "POST", STREAM, Map.of("threadId", ABANDONED, "message", "重复提交")).statusCode())
-                        .isEqualTo(409);
-                assertThat(call(first, "DELETE", HISTORY + "/" + ABANDONED, null).statusCode()).isEqualTo(409);
+                PostgresSaver store = first.getBean(PostgresSaver.class);
+                var incomplete = store.begin(ABANDONED, new UserMessage("未完成的订单"));
+                store.appendAssistant(incomplete.getRunId(), 1, 1, AssistantMessage.builder().content("准备调用")
+                        .toolCalls(List.of(new AssistantMessage.ToolCall("uncertain", "function", "calculate", "{}"))).build());
+                var storedCalls = new JdbcTemplate(db.getPostgresDatabase()).queryForObject(
+                        "SELECT calls_json FROM chat_message WHERE run_id = ? AND message_seq = 1",
+                        String.class, incomplete.getRunId());
+                assertThat(JSON.readTree(storedCalls)).isEqualTo(JSON.readTree("""
+                        [{"id":"uncertain","name":"calculate","arguments":"{}"}]
+                        """));
+                var duplicateQuestion = call(first, "POST", STREAM, Map.of("sessionId", ABANDONED, "message", "重复提交"));
+                var deleteActiveSession = call(first, "DELETE", HISTORY + "/" + ABANDONED, null);
+                for (var conflict : List.of(duplicateQuestion, deleteActiveSession)) {
+                    assertThat(conflict.statusCode()).isEqualTo(409);
+                    assertThat(JSON.readTree(conflict.body()).path("code").asString()).isEqualTo("ACTIVE_RUN");
+                }
                 assertThat(call(first, "GET", HISTORY + "/" + ABANDONED, null).body())
                         .contains("\"state\":\"pending\"", "\"state\":\"streaming\"");
             }
@@ -124,22 +129,22 @@ class ConversationRestartTest {
                 }
                 return new AssistantMessage("恢复后的回答");
             })) {
-                assertThat(call(restarted, "GET", HISTORY, null).body()).contains(THREAD, ABANDONED);
-                var history = call(restarted, "GET", HISTORY + "/" + THREAD, null);
+                assertThat(call(restarted, "GET", HISTORY, null).body()).contains(SESSION_ID, ABANDONED);
+                var history = call(restarted, "GET", HISTORY + "/" + SESSION_ID, null);
                 assertThat(history.statusCode()).isEqualTo(200);
                 assertThat(history.body()).contains("先计算两次", "两项结果为 12 和 15",
                         "\"result\":\"12\"", "\"result\":\"15\"");
                 assertThat(call(restarted, "GET", HISTORY + "/" + ABANDONED, null).body())
                         .contains("服务重启，本轮已中断", "\"state\":\"unknown\"");
 
-                for (var request : List.of(Map.of("threadId", THREAD, "message", "刚才的两个数？"),
-                        Map.of("threadId", ABANDONED, "message", "重新问"))) {
+                for (var request : List.of(Map.of("sessionId", SESSION_ID, "message", "刚才的两个数？"),
+                        Map.of("sessionId", ABANDONED, "message", "重新问"))) {
                     var answer = call(restarted, "POST", STREAM, request);
                     assertThat(answer.body()).contains("恢复后的回答", "event:COMPLETED").doesNotContain("event:TOOL_STARTED");
                 }
-                assertThat(call(restarted, "DELETE", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(204);
-                assertThat(call(restarted, "GET", HISTORY + "/" + THREAD, null).statusCode()).isEqualTo(404);
-                assertThat(call(restarted, "POST", STREAM, Map.of("threadId", THREAD, "message", "清空后再问")).body())
+                assertThat(call(restarted, "DELETE", HISTORY + "/" + SESSION_ID, null).statusCode()).isEqualTo(204);
+                assertThat(call(restarted, "GET", HISTORY + "/" + SESSION_ID, null).statusCode()).isEqualTo(404);
+                assertThat(call(restarted, "POST", STREAM, Map.of("sessionId", SESSION_ID, "message", "清空后再问")).body())
                         .contains("恢复后的回答", "event:COMPLETED");
             }
         }

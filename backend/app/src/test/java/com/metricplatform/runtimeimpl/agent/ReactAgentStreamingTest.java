@@ -10,8 +10,9 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
-import com.metricplatform.runtimeimpl.persistence.MemorySaver;
+import com.metricplatform.runtimeimpl.PostgresSupport;
+import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
+import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import org.junit.jupiter.api.Test;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -27,6 +28,9 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
@@ -34,7 +38,12 @@ import reactor.core.publisher.FluxSink;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-class ReactAgentStreamingTest {
+/** 验证分块输出、工具参数聚合和取消后的持久化结果。 */
+@SpringBootTest
+class ReactAgentStreamingTest extends PostgresSupport {
+
+    /** 保存真实流式运行的历史，供取消和续问断言读取。 */
+    @Autowired private PostgresSaver saver;
 
     @Test
     void sendsTextDeltasBeforeTheUpstreamModelCompletes() throws Exception {
@@ -47,10 +56,10 @@ class ReactAgentStreamingTest {
             upstream.set(sink);
             subscribed.countDown();
         }));
-        ReactAgent agent = ReactAgent.builder().saver(new MemorySaver()).model(model).build();
-        Disposable subscription = agent.stream("你好", "stream-thread").subscribe(event -> {
+        ReactAgent agent = ReactAgent.builder().saver(saver).model(model).build();
+        Disposable subscription = agent.stream("你好", "stream-session").subscribe(event -> {
             events.add(event);
-            if (event.type() == AgentEventTypeEnum.TEXT_DELTA) {
+            if (event.getType() == AgentEventTypeEnum.TEXT_DELTA) {
                 deltaReceived.countDown();
             }
         }, failure -> completed.countDown(), completed::countDown);
@@ -62,10 +71,10 @@ class ReactAgentStreamingTest {
             upstream.get().next(response(new AssistantMessage("好")));
             upstream.get().complete();
             assertThat(completed.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(events).filteredOn(event -> event.type() == AgentEventTypeEnum.TEXT_DELTA)
-                    .extracting(AgentEvent::text).containsExactly("你", "好");
-            assertThat(events.get(events.size() - 1).text()).isEqualTo("你好");
-            assertThat(events.get(events.size() - 1).status()).isEqualTo(AgentStatusEnum.COMPLETED);
+            assertThat(events).filteredOn(event -> event.getType() == AgentEventTypeEnum.TEXT_DELTA)
+                    .extracting(AgentEvent::getText).containsExactly("你", "好");
+            assertThat(events.get(events.size() - 1).getText()).isEqualTo("你好");
+            assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         } finally {
             subscription.dispose();
         }
@@ -83,24 +92,24 @@ class ReactAgentStreamingTest {
             assertThat(observation.getResponses().get(0).responseData()).isEqualTo("12");
             return Flux.just(response(new AssistantMessage("结果是 ")), response(new AssistantMessage("12")));
         });
-        ToolCallback add = FunctionToolCallback.builder("add", (Numbers value) -> value.left() + value.right())
-                .description("相加").inputType(Numbers.class).build();
+        ToolCallback add = FunctionToolCallback.builder("add", (ArithmeticOperands value) -> value.getLeft() + value.getRight())
+                .description("相加").inputType(ArithmeticOperands.class).build();
 
-        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(add).build()
-                .stream("5 + 7", "thread").collectList().block(Duration.ofSeconds(5));
+        List<AgentEvent> events = ReactAgent.builder().saver(saver).model(model).tools(add).build()
+                .stream("5 + 7", "streaming-tools").collectList().block(Duration.ofSeconds(5));
 
-        assertThat(events).extracting(AgentEvent::type).containsExactly(AgentEventTypeEnum.STARTED,
+        assertThat(events).extracting(AgentEvent::getType).containsExactly(AgentEventTypeEnum.STARTED,
                 AgentEventTypeEnum.MODEL_STARTED, AgentEventTypeEnum.MODEL_COMPLETED,
                 AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED,
                 AgentEventTypeEnum.MODEL_STARTED, AgentEventTypeEnum.TEXT_DELTA,
                 AgentEventTypeEnum.TEXT_DELTA, AgentEventTypeEnum.MODEL_COMPLETED, AgentEventTypeEnum.COMPLETED);
-        AgentToolCall tool = events.stream().filter(event -> event.type() == AgentEventTypeEnum.TOOL_COMPLETED)
-                .findFirst().orElseThrow().tool();
-        assertThat(tool.id()).isEqualTo("add-1");
-        assertThat(tool.result()).isEqualTo("12");
-        assertThat(tool.error()).isFalse();
-        assertThat(tool.durationMs()).isNotNegative();
-        assertThat(events.get(events.size() - 1).text()).isEqualTo("结果是 12");
+        AgentToolCall tool = events.stream().filter(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED)
+                .findFirst().orElseThrow().getToolCall();
+        assertThat(tool.getToolCallId()).isEqualTo("add-1");
+        assertThat(tool.getResult()).isEqualTo("12");
+        assertThat(tool.isError()).isFalse();
+        assertThat(tool.getDurationMs()).isNotNegative();
+        assertThat(events.get(events.size() - 1).getText()).isEqualTo("结果是 12");
     }
 
     @Test
@@ -116,7 +125,7 @@ class ReactAgentStreamingTest {
         }) : Flux.just(response(new AssistantMessage("完成"))));
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("计数一次").build();
-        Disposable subscription = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build().stream("执行", "partial")
+        Disposable subscription = ReactAgent.builder().saver(saver).model(model).tools(tick).build().stream("执行", "partial")
                 .subscribe(event -> { }, failure -> finished.countDown(), finished::countDown);
         try {
             assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
@@ -145,13 +154,13 @@ class ReactAgentStreamingTest {
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("计数一次").build();
 
-        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).tools(tick).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(saver).model(model).tools(tick).build()
                 .stream("执行", "truncated").collectList().block(Duration.ofSeconds(5));
 
         assertThat(executions.get()).isZero();
-        assertThat(events).noneMatch(event -> event.type() == AgentEventTypeEnum.TOOL_STARTED);
-        assertThat(events.get(events.size() - 1).type()).isEqualTo(AgentEventTypeEnum.ERROR);
-        assertThat(events.get(events.size() - 1).status()).isEqualTo(AgentStatusEnum.FAILED);
+        assertThat(events).noneMatch(event -> event.getType() == AgentEventTypeEnum.TOOL_STARTED);
+        assertThat(events.get(events.size() - 1).getType()).isEqualTo(AgentEventTypeEnum.ERROR);
+        assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
     }
 
     @Test
@@ -159,26 +168,26 @@ class ReactAgentStreamingTest {
         ChatModel model = model(prompt -> Flux.concat(Flux.just(response(new AssistantMessage("部分内容"))),
                 Flux.error(new IllegalStateException("SECRET-provider-error"))));
 
-        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(saver).model(model).build()
                 .stream("你好", "failed").collectList().block(Duration.ofSeconds(5));
 
-        assertThat(events.get(events.size() - 1).type()).isEqualTo(AgentEventTypeEnum.ERROR);
-        assertThat(events.get(events.size() - 1).text()).doesNotContain("SECRET-provider-error");
-        assertThat(events).noneMatch(event -> event.type() == AgentEventTypeEnum.COMPLETED);
+        assertThat(events.get(events.size() - 1).getType()).isEqualTo(AgentEventTypeEnum.ERROR);
+        assertThat(events.get(events.size() - 1).getText()).doesNotContain("SECRET-provider-error");
+        assertThat(events).noneMatch(event -> event.getType() == AgentEventTypeEnum.COMPLETED);
     }
 
     @Test
     void streamingIterationLimitDoesNotInventAFinalAnswer() {
         ChatModel model = model(prompt -> Flux.just(response(toolCall("missing-1", "missing", "{}"))));
 
-        List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).maxIterations(1).build()
+        List<AgentEvent> events = ReactAgent.builder().saver(saver).model(model).maxIterations(1).build()
                 .stream("执行", "limit").collectList().block(Duration.ofSeconds(5));
 
         AgentEvent terminal = events.get(events.size() - 1);
-        assertThat(terminal.type()).isEqualTo(AgentEventTypeEnum.COMPLETED);
-        assertThat(terminal.status()).isEqualTo(AgentStatusEnum.ITERATION_LIMIT);
-        assertThat(terminal.text()).isNull();
-        assertThat(events).anyMatch(event -> event.type() == AgentEventTypeEnum.TOOL_COMPLETED && event.tool().error());
+        assertThat(terminal.getType()).isEqualTo(AgentEventTypeEnum.COMPLETED);
+        assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.ITERATION_LIMIT);
+        assertThat(terminal.getText()).isNull();
+        assertThat(events).anyMatch(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED && event.getToolCall().isError());
     }
 
     @Test
@@ -193,18 +202,17 @@ class ReactAgentStreamingTest {
             return Flux.<ChatResponse>never().doOnSubscribe(subscription -> entered.countDown())
                     .doOnCancel(cancelled::countDown);
         });
-        MemorySaver saver = new MemorySaver();
-        ReactAgent agent = ReactAgent.builder().saver(saver).model(model).build();
-        Disposable subscription = agent.stream("等待", "cancelled").subscribe();
+        ReactAgent.Builder agents = ReactAgent.builder().saver(saver).model(model);
+        Disposable subscription = agents.build().stream("等待", "cancelled").subscribe();
         assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
 
         subscription.dispose();
 
         assertThat(cancelled.await(5, TimeUnit.SECONDS)).isTrue();
         await().atMost(Duration.ofSeconds(5)).until(() ->
-                saver.snapshot("cancelled").orElseThrow().runs().get(0).status() == Status.CANCELLED);
-        List<AgentEvent> next = agent.stream("新问题", "cancelled").collectList().block(Duration.ofSeconds(5));
-        assertThat(next.get(next.size() - 1).text()).isEqualTo("新的回答");
+                saver.snapshot("cancelled").orElseThrow().getRuns().get(0).getRunStatus() == ConversationRunStatus.CANCELLED);
+        List<AgentEvent> next = agents.build().stream("新问题", "cancelled").collectList().block(Duration.ofSeconds(5));
+        assertThat(next.get(next.size() - 1).getText()).isEqualTo("新的回答");
     }
 
     @Test
@@ -214,12 +222,12 @@ class ReactAgentStreamingTest {
                     .content("SECRET-hidden-thought").properties(Map.of("isThought", marker)).build()),
                     response(new AssistantMessage("公开回答"))));
 
-            List<AgentEvent> events = ReactAgent.builder().saver(new MemorySaver()).model(model).build()
+            List<AgentEvent> events = ReactAgent.builder().saver(saver).model(model).build()
                     .stream("你好", "thought").collectList().block(Duration.ofSeconds(5));
 
-            assertThat(events).extracting(AgentEvent::text).doesNotContain("SECRET-hidden-thought");
-            assertThat(events.get(events.size() - 1).text()).isEqualTo("公开回答");
-            assertThat(events).allMatch(event -> event.text() == null || !event.text().contains("SECRET"));
+            assertThat(events).extracting(AgentEvent::getText).doesNotContain("SECRET-hidden-thought");
+            assertThat(events.get(events.size() - 1).getText()).isEqualTo("公开回答");
+            assertThat(events).allMatch(event -> event.getText() == null || !event.getText().contains("SECRET"));
         }
     }
 
@@ -244,8 +252,5 @@ class ReactAgentStreamingTest {
     private static AssistantMessage toolCall(String id, String name, String arguments) {
         return AssistantMessage.builder()
                 .toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", name, arguments))).build();
-    }
-
-    public record Numbers(int left, int right) {
     }
 }

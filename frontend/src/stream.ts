@@ -4,7 +4,7 @@ const eventTypes = new Set(['STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COM
   'TOOL_STARTED', 'TOOL_COMPLETED', 'COMPLETED', 'ERROR']);
 const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
 
-function parseEvent(data: string, eventName: string, threadId: string): AgentEvent {
+function parseEvent(data: string, eventName: string, sessionId: string): AgentEvent {
   let value: unknown;
   try {
     value = JSON.parse(data);
@@ -24,13 +24,13 @@ function parseEvent(data: string, eventName: string, threadId: string): AgentEve
       || (event.tool.durationMs !== null && typeof event.tool.durationMs !== 'number')))) {
     throw new Error('服务端响应格式错误，请重试。');
   }
-  if (event.threadId !== threadId) throw new Error('响应会话不匹配，请重新发送。');
+  if (event.sessionId !== sessionId) throw new Error('响应会话不匹配，请重新发送。');
   return event;
 }
 
 export async function readAgentStream(
   response: Response,
-  threadId: string,
+  sessionId: string,
   onEvent: (event: AgentEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -58,7 +58,7 @@ export async function readAgentStream(
   function line(value: string) {
     if (value === '') {
       if (data.length && !terminal) {
-        const event = parseEvent(data.join('\n'), eventName, threadId);
+        const event = parseEvent(data.join('\n'), eventName, sessionId);
         terminal = event.type === 'COMPLETED' || event.type === 'ERROR';
         onEvent(event);
       }
@@ -74,6 +74,7 @@ export async function readAgentStream(
     if (field === 'data') data.push(content);
   }
 
+  // 网络分块可能正好切在 CR 和 LF 之间，末尾的 CR 要留到下一个分块再判定。
   function feed(chunk: string, end = false) {
     buffer += chunk;
     let start = 0;
@@ -101,6 +102,7 @@ export async function readAgentStream(
       }
       feed(decoder.decode(chunk.value, { stream: true }));
     }
+    // 收到业务终态才算结束。传输层提前关闭时交由调用方收尾已显示的部分回复。
     if (!terminal) throw new Error('连接中断，已保留收到的内容。请重新发送。');
   } finally {
     signal?.removeEventListener('abort', cancelRead);

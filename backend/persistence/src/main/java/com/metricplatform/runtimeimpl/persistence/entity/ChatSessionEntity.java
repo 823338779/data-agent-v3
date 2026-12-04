@@ -17,7 +17,7 @@ import lombok.Setter;
 public class ChatSessionEntity {
     /** 会话标识，由客户端分配。 */
     @TableId(type = IdType.INPUT)
-    private String threadId;
+    private String sessionId;
 
     /** 从第一条提问生成的会话标题。 */
     private String title;
@@ -26,7 +26,7 @@ public class ChatSessionEntity {
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant createdAt;
 
-    /** 最近一次提交对话的时间。 */
+    /** 最近一次受理提问或提交运行终态的时间。 */
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant updatedAt;
 }

@@ -3,28 +3,27 @@ package com.metricplatform.runtimeimpl.persistence.service;
 import java.util.List;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
+import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatRunEntity;
 import com.metricplatform.runtimeimpl.persistence.mapper.ChatRunMapper;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
 /** Run 表的状态转换与历史顺序。 */
 @Service
-@Profile("!memory")
 public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
+    /** 结束运行时由数据库写入的时间。 */
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
 
-    public boolean hasActive(String threadId) {
-        return lambdaQuery().eq(ChatRunEntity::getThreadId, threadId)
-                .eq(ChatRunEntity::getStatus, Status.RUNNING.name()).exists();
+    public boolean hasActive(String sessionId) {
+        return lambdaQuery().eq(ChatRunEntity::getSessionId, sessionId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name()).exists();
     }
 
-    public void create(String runId, String threadId) {
+    public void create(String runId, String sessionId) {
         ChatRunEntity row = new ChatRunEntity();
         row.setRunId(runId);
-        row.setThreadId(threadId);
-        row.setStatus(Status.RUNNING.name());
+        row.setSessionId(sessionId);
+        row.setRunStatus(ConversationRunStatus.RUNNING.name());
         if (!save(row)) throw new IllegalStateException("运行未保存");
     }
 
@@ -32,19 +31,19 @@ public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
         return getBaseMapper().lockActive(runId);
     }
 
-    public boolean finish(String runId, Status status, String note) {
-        return lambdaUpdate().eq(ChatRunEntity::getRunId, runId).eq(ChatRunEntity::getStatus, Status.RUNNING.name())
-                .set(ChatRunEntity::getStatus, status.name()).set(ChatRunEntity::getNote, note)
+    public boolean finish(String runId, ConversationRunStatus status, String note) {
+        return lambdaUpdate().eq(ChatRunEntity::getRunId, runId).eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .set(ChatRunEntity::getRunStatus, status.name()).set(ChatRunEntity::getStatusNote, note)
                 .setSql(FINISH_TIMESTAMP).update();
     }
 
-    public List<ChatRunEntity> forThread(String threadId) {
-        return lambdaQuery().eq(ChatRunEntity::getThreadId, threadId).orderByAsc(ChatRunEntity::getRunNo).list();
+    public List<ChatRunEntity> forSession(String sessionId) {
+        return lambdaQuery().eq(ChatRunEntity::getSessionId, sessionId).orderByAsc(ChatRunEntity::getRunSequence).list();
     }
 
     public void interruptActive(String note) {
-        lambdaUpdate().eq(ChatRunEntity::getStatus, Status.RUNNING.name())
-                .set(ChatRunEntity::getStatus, Status.INTERRUPTED.name())
-                .set(ChatRunEntity::getNote, note).setSql(FINISH_TIMESTAMP).update();
+        lambdaUpdate().eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .set(ChatRunEntity::getRunStatus, ConversationRunStatus.INTERRUPTED.name())
+                .set(ChatRunEntity::getStatusNote, note).setSql(FINISH_TIMESTAMP).update();
     }
 }

@@ -1,6 +1,6 @@
 package com.metricplatform.runtimeimpl.api;
 
-import com.metricplatform.runtimeimpl.persistence.ConversationStore;
+import com.metricplatform.runtimeimpl.persistence.ActiveConversationRunException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionException;
@@ -33,18 +33,15 @@ public class ChatExceptionHandler {
                 "尚未配置模型，请在服务端设置 AI_API_KEY 和 AI_MODEL 后重启。"));
     }
 
-    @ExceptionHandler(ConversationStore.Conflict.class)
-    public ResponseEntity<ApiError> activeConversation() {
+    @ExceptionHandler(ActiveConversationRunException.class)
+    public ResponseEntity<ApiError> activeConversation(ActiveConversationRunException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("ACTIVE_RUN", "该会话正在运行，请等本轮结束。"));
+                .body(new ApiError("ACTIVE_RUN", exception.getMessage()));
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})
     public ResponseEntity<ApiError> historyUnavailable() {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("HISTORY_UNAVAILABLE", "对话存储暂时不可用。"));
-    }
-
-    public record ApiError(String code, String message) {
     }
 }

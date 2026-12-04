@@ -5,66 +5,80 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Entry;
-import com.metricplatform.runtimeimpl.persistence.ConversationStore.Run;
+import com.metricplatform.runtimeimpl.persistence.ConversationRun;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import tools.jackson.databind.json.JsonMapper;
 
-/** 以稳定的存储格式保留工具调用；恢复时只把完整配对送给模型。 */
+/** 用 Spring AI 消息保存运行记录，并按模型的工具协议回放已确认的历史。 */
 public final class ConversationTranscript {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** 消息在一次运行中的写入序号，0 留给用户提问。 */
+    public static final String MESSAGE_SEQUENCE = "messageSequence";
+    /** 生成助手正文或发起工具调用的模型轮次。 */
+    public static final String MODEL_ITERATION = "modelIteration";
+    /** 取消或失败时保存的可见正文，只供界面展示。 */
+    public static final String PARTIAL_CONTENT = "partialContent";
+    /** 工具请求所在的助手消息序号，用来区分跨轮复用的调用 ID。 */
+    public static final String ASSISTANT_SEQUENCE = "assistantMessageSequence";
+    /** 这条工具回执对应的执行耗时，单位为毫秒。 */
+    public static final String TOOL_DURATION_MS = "toolDurationMs";
 
     private ConversationTranscript() {}
 
-    public record Call(String id, String name, String arguments) {}
-
-    static String calls(AssistantMessage message) {
-        if (!message.hasToolCalls()) return null;
-        return JSON.writeValueAsString(message.getToolCalls().stream()
-                .map(call -> new Call(call.id(), call.name(), call.arguments())).toArray(Call[]::new));
+    /** 从已保存的公开正文和工具请求恢复助手消息，运行位置随消息元数据返回。 */
+    public static AssistantMessage restoreAssistant(int sequence, int iteration, String text,
+            List<AssistantMessage.ToolCall> calls, boolean partial) {
+        return AssistantMessage.builder().content(text).toolCalls(calls)
+                .properties(Map.of(MESSAGE_SEQUENCE, sequence, MODEL_ITERATION, iteration, PARTIAL_CONTENT, partial))
+                .build();
     }
 
-    public static List<Call> calls(Entry entry) {
-        return entry.callsJson() == null ? List.of() : List.of(JSON.readValue(entry.callsJson(), Call[].class));
+    /** 恢复一次已提交的工具执行，保留其错误标志、关联的助手消息和耗时。 */
+    public static ToolResponseMessage restoreToolReceipt(int sequence, int iteration, int assistantSequence,
+            ToolResultPart result, long durationMs) {
+        return ToolResponseMessage.builder().result(result).metadata(Map.of(
+                MESSAGE_SEQUENCE, sequence, MODEL_ITERATION, iteration,
+                ASSISTANT_SEQUENCE, assistantSequence, TOOL_DURATION_MS, durationMs)).build();
     }
 
-    static List<Message> replay(List<Run> runs) {
+    /** 每条持久化工具消息含一个回执，按发起调用的助手消息序号和工具调用 ID 配对。 */
+    public static Map<Integer, Map<String, ToolResponseMessage>> indexToolResults(ConversationRun run) {
+        Map<Integer, Map<String, ToolResponseMessage>> results = new HashMap<>();
+        for (Message message : run.getMessages()) {
+            if (message instanceof ToolResponseMessage receipt) {
+                int assistantSequence = (int) receipt.getMetadata().get(ASSISTANT_SEQUENCE);
+                results.computeIfAbsent(assistantSequence, key -> new HashMap<>())
+                        .put(receipt.getResults().get(0).id(), receipt);
+            }
+        }
+        return results;
+    }
+
+    static List<Message> replay(List<ConversationRun> runs) {
         List<Message> history = new ArrayList<>();
-        for (Run run : runs) {
+        for (ConversationRun run : runs) {
             List<Message> turn = new ArrayList<>();
-            Map<Integer, Map<String, Entry>> results = new HashMap<>();
-            for (Entry entry : run.entries()) {
-                if ("tool".equals(entry.role())) {
-                    results.computeIfAbsent(entry.assistantSeq(), key -> new HashMap<>()).put(entry.callId(), entry);
-                }
-            }
-            for (Entry entry : run.entries()) {
-                if ("user".equals(entry.role())) {
-                    turn.add(new UserMessage(entry.text()));
-                } else if ("assistant".equals(entry.role()) && !entry.partial()) {
-                    List<Call> calls = calls(entry);
-                    if (calls.isEmpty()) {
-                        turn.add(new AssistantMessage(entry.text()));
-                        continue;
-                    }
-                    Map<String, Entry> matched = results.getOrDefault(entry.seq(), Map.of());
+            var receipts = indexToolResults(run);
+            for (Message message : run.getMessages()) {
+                if (message instanceof UserMessage) {
+                    turn.add(message);
+                } else if (message instanceof AssistantMessage assistant
+                        && !Boolean.TRUE.equals(assistant.getMetadata().get(PARTIAL_CONTENT))) {
+                    var calls = assistant.getToolCalls();
+                    var matched = receipts.getOrDefault(assistant.getMetadata().get(MESSAGE_SEQUENCE), Map.of());
+                    // 模型需要整批回执，缺少任意一项时跳过该批请求及结果。
                     if (calls.stream().anyMatch(call -> !matched.containsKey(call.id()))) continue;
-                    turn.add(AssistantMessage.builder().content(entry.text()).toolCalls(calls.stream()
-                            .map(call -> new AssistantMessage.ToolCall(call.id(), "function", call.name(), call.arguments()))
-                            .toList()).build());
-                    turn.add(ToolResponseMessage.builder().results(calls.stream().map(call -> {
-                        Entry result = matched.get(call.id());
-                        return new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(result.text())),
-                                !Boolean.TRUE.equals(result.success()), null, Map.of());
-                    }).toList()).build());
+                    // 只把模型协议需要的内容送入下一轮，存储位置元数据留在历史快照中。
+                    turn.add(AssistantMessage.builder().content(assistant.getText()).toolCalls(calls).build());
+                    if (!calls.isEmpty()) {
+                        turn.add(ToolResponseMessage.builder().results(calls.stream()
+                                .map(call -> matched.get(call.id()).getResults().get(0)).toList()).build());
+                    }
                 }
             }
-            // 单独留下的提问和临时正文仍可在界面查看，但不把它们当作完整模型上下文。
+            // 没有可回放助手输出的提问仍展示在界面，不参与模型续问。
             if (turn.size() > 1) history.addAll(turn);
         }
         return history;

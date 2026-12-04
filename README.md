@@ -10,7 +10,8 @@ runtime-impl/
 ├── mvnw / mvnw.cmd          # Maven Wrapper 3.9.16
 ├── backend/
 │   ├── app/                 # Spring Boot 4.2.0 / Spring AI 2.1.0 应用、SSE API 及集成测试
-│   ├── agent-runtime/       # ReAct 执行循环、事件、会话状态、Saver 和运行时单测
+│   ├── model/               # Agent 事件、会话数据和聊天 API 的 Java 数据类（Lombok @Data）
+│   ├── agent-runtime/       # ReAct 执行循环和 Saver 接口
 │   └── persistence/         # PostgreSQL Saver、MyBatis-Plus 和 Flyway 迁移
 ├── frontend/
 │   ├── package.json         # React 19 / TypeScript / Vite
@@ -20,7 +21,7 @@ runtime-impl/
 
 ## 本地启动
 
-需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml` 即可加载三个 Maven 子模块。`backend/app` 组装运行时和持久化适配器，`backend/persistence` 依赖 `agent-runtime` 提供的 Saver 契约。
+需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml` 即可加载四个 Maven 子模块。`backend/app` 组装运行时和持久化适配器，`backend/persistence` 依赖 `agent-runtime` 提供的 Saver 契约。三个模块共用 `com.metricplatform:model` 中的数据类型。
 
 终端一，准备本机 PostgreSQL 数据库 `runtime_impl` 及可在该库建表的账号。后端启动时由 Flyway 创建会话表。配置数据库和模型后，从工程根目录启动：
 
@@ -63,7 +64,7 @@ npm run dev
 
 ## 已实现的交互
 
-- 新建、选择会话；相同 `threadId` 延续服务端记忆，不同会话相互隔离。
+- 新建、选择会话；相同 `sessionId` 延续服务端记忆，不同会话相互隔离。
 - Enter 发送，Shift+Enter 换行，兼容中文输入法；生成中可停止。
 - 直接消费模型的增量响应，逐轮展示文本和工具执行过程。
 - 工具条目内联于回复，展开查看参数、真实结果、错误与耗时；跨轮复用调用 ID 不会覆盖前一轮。
@@ -79,55 +80,54 @@ npm run dev
 | `GET /api/config` | 返回配置是否齐全、模型名、缺失变量和工具列表，不返回密钥 |
 | `POST /api/chat/stream` | POST SSE 对话流 |
 | `GET /api/conversations` | 最近 50 个已保存会话的标题与 ID |
-| `GET /api/conversations/{threadId}` | 读取已保存的正文、工具卡和最终状态 |
-| `DELETE /api/conversations/{threadId}` | 删除指定会话及其历史；正在执行时返回 409 |
+| `GET /api/conversations/{sessionId}` | 读取已保存的正文、工具卡和最终状态 |
+| `DELETE /api/conversations/{sessionId}` | 删除指定会话及其历史；正在执行时返回 409 |
 
 流式对话请求格式：
 
 ```json
-{"threadId":"my-session","message":"帮我计算 18 + 24"}
+{"sessionId":"my-session","message":"帮我计算 18 + 24"}
 ```
 
-`threadId` 仅允许字母、数字、下划线和短横线，最长 100 字符；消息须非空白，最长 16000 字符。非法参数返回 400，未配置模型返回 503，错误 JSON 为 `{ "code": "...", "message": "..." }`。
+`sessionId` 仅允许字母、数字、下划线和短横线，最长 100 字符；消息须非空白，最长 16000 字符。非法参数返回 400，未配置模型返回 503，错误 JSON 为 `{ "code": "...", "message": "..." }`。
 
 SSE 事件包括 `STARTED`、`MODEL_STARTED`、`TEXT_DELTA`、`MODEL_COMPLETED`、`TOOL_STARTED`、`TOOL_COMPLETED`、`COMPLETED` 和 `ERROR`。流开始后的失败通过 `ERROR` 终止事件传达。完整字段与语义见 [API 契约](docs/superpowers/specs/2026-12-04-chat-api-contract.md)。
 
 ## ReAct 运行时
 
-单独使用运行时时，引入 `com.metricplatform:agent-runtime:0.0.1-SNAPSHOT`，传入 Spring AI 的 `ChatModel` 和 Saver 即可创建 Agent。
+在 Spring Boot 应用中引入 `com.metricplatform:runtime-impl-persistence:0.0.1-SNAPSHOT`（传递依赖 `agent-runtime`），配置 PostgreSQL 数据源。确保 Spring 组件扫描覆盖 `com.metricplatform.runtimeimpl.persistence`，MyBatis Mapper 扫描覆盖其 `mapper` 子包，即可将 `PostgresSaver` 和 `ChatModel` 传给 Agent。
 
 ```java
-Saver saver = new MemorySaver();
-ReactAgent agent = ReactAgent.builder()
+PostgresSaver saver = applicationContext.getBean(PostgresSaver.class);
+ReactAgent.Builder agents = ReactAgent.builder()
         .name("assistant")
         .model(chatModel)
         .saver(saver)
         .tools(yourTools)
-        .maxIterations(10)
-        .build();
+        .maxIterations(10);
 
-Flux<AgentEvent> events = agent.stream("你的问题", "session-1");
+Flux<AgentEvent> events = agents.build().stream("你的问题", "session-1");
 ```
 
-`Saver` 和 `MemorySaver` 位于 `com.metricplatform.runtimeimpl.persistence`。复用同一 Saver 和 `threadId` 即可续聊，即使重新构建 Agent 也能读取历史。每个 `MemorySaver` 实例有独立的历史，进程退出后数据消失。`agent.clearMemory(threadId)` 可删除指定会话。原有的 `.store(conversationStore)` 入口仍可使用。
-
-Web 应用默认使用 PostgreSQL Saver，沿用原有会话表。需要内存模式时，设置 `SPRING_PROFILES_ACTIVE=memory` 启动后端即可，无需运行 PostgreSQL。也可以在 Spring 中注册自己的 `Saver` Bean，流式执行、历史列表、详情、删除和启动恢复都会使用它。自定义 Saver 无需数据库时，可同时启用 `memory` profile。
+每次提问调用一次 `build()`，一个 `ReactAgent` 实例完成本次提问所需的所有模型和工具调用。下一次提问使用相同的 `sessionId`，由 `PostgresSaver` 读取已有历史。`saver.clear(sessionId)` 可删除指定会话。Web 应用启动时需要连接 PostgreSQL。
 
 运行时类型位于 `com.metricplatform.runtimeimpl.agent`。工具支持 Spring AI `ToolCallback` 和带 `@Tool` 方法的对象。`stream()` 是唯一对话入口，发布正文增量、工具事件和最终状态。
 
+运行历史使用 Spring AI 的 `Message`。提问、助手输出和工具回执分别用 `UserMessage`、`AssistantMessage`、`ToolResponseMessage` 表示。每条工具回执独立保存，续问时按原请求顺序将完整的一批回执交给模型。
+
 每次模型调用计一轮。工具请求只有在整轮聚合、调用协议和模型停止原因校验后才执行；截断、过滤或无效响应不会执行工具。工具执行错误回填给模型，由模型决定恢复方式。达到上限时以 `ITERATION_LIMIT` 终止，不伪造答案。
 
-使用默认 PostgreSQL Saver 时，重启后侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
+重启后侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
 
 ### 持久化分层
 
-`backend/persistence` 下的 `entity` 使用 MyBatis-Plus `@TableName` / `@TableId` 映射会话、Run 和消息表。`mapper` 按表继承 `BaseMapper`，`service` 按表继承 `ServiceImpl`，普通查询和条件更新用 Lambda Wrapper。PostgreSQL 原子创建、行锁保留显式 Mapper SQL；跨表事务仍由 `ConversationStore` 的实现负责。
+`backend/persistence` 下的 `entity` 使用 MyBatis-Plus `@TableName` / `@TableId` 映射会话、Run 和消息表。`mapper` 按表继承 `BaseMapper`，`service` 按表继承 `ServiceImpl`，普通查询和条件更新用 Lambda Wrapper。PostgreSQL 原子创建、行锁保留显式 Mapper SQL；跨表事务由 `PostgresSaver` 负责。
 
 ## 构建与验证
 
 ```powershell
-# 只构建运行时 JAR 并执行其单测
-.\mvnw.cmd -pl backend/agent-runtime clean verify
+# 使用临时 PostgreSQL 运行 Agent 测试
+.\mvnw.cmd -pl backend/app -am "-Dtest=ReactAgent*Test" "-Dsurefire.failIfNoSpecifiedTests=false" test
 
 # 根目录：构建所有 Maven 模块，输出 backend/app/target/app-0.0.1-SNAPSHOT.jar
 .\mvnw.cmd clean verify

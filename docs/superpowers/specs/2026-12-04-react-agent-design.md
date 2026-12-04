@@ -16,8 +16,8 @@
 
 - `ReactAgent.builder().name(...).model(...).systemPrompt(...).tools(...).maxIterations(...).build()`。
 - 工具复用 Spring AI `ToolCallback`、`@Tool` 定义与 JSON 参数转换；本地按模型声明的顺序执行每轮全部工具，保留调用 ID、工具名、结果及错误标记。
-- `stream(input, threadId)` 是唯一运行入口，按需发送正文增量、工具状态和终止事件。后端仅用 `ChatModel.stream(Prompt)` 请求模型。
-- `threadId` 必填；同一会话串行更新，不同会话可并发。`clearMemory(threadId)` 清空历史。
+- 每次提问单独构建一个 `ReactAgent`，调用一次 `stream(input, sessionId)`。本轮内按需发送正文增量、工具状态和终止事件。后端仅用 `ChatModel.stream(Prompt)` 请求模型。
+- `sessionId` 必填；同一会话串行更新，不同会话可并发。`clearMemory(sessionId)` 清空历史。
 - 每次模型调用计一轮，默认最多 10 轮。最后一轮仍完成其工具响应；达到上限时发送 `ITERATION_LIMIT`，不伪造最终回答。
 - 未注册工具、JSON 参数错误和工具运行异常转换为带错误标记的工具结果，由模型决定是否重试。
 - 模型失败或无效响应发出脱敏的 `ERROR` 终止事件，状态为 `FAILED`；保留已执行工具的记录，不自动重试其副作用。明确标记为 TRUNCATED 或 FILTERED 的响应在执行工具前拒绝，未提供停止元数据的模型保持兼容。

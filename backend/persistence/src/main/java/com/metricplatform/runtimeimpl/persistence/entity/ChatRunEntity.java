@@ -20,17 +20,19 @@ public class ChatRunEntity {
     private String runId;
 
     /** 运行所属的会话标识。 */
-    private String threadId;
+    private String sessionId;
 
     /** 数据库生成的顺序，供同一会话的历史排序。 */
-    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
-    private Long runNo;
+    @TableField(value = "run_no", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long runSequence;
 
     /** 运行当前状态，取值与持久化状态枚举一致。 */
-    private String status;
+    @TableField("status")
+    private String runStatus;
 
     /** 允许前端展示的终态说明。 */
-    private String note;
+    @TableField("note")
+    private String statusNote;
 
     /** 运行受理的时间。 */
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)

@@ -9,6 +9,7 @@ import org.springframework.test.context.DynamicPropertySource;
 
 /** 真实 PostgreSQL 集成测试，不依赖 Docker 或开发数据库。 */
 public abstract class PostgresSupport {
+    /** 测试类共享的临时 PostgreSQL 进程，每个测试使用独立的会话数据。 */
     private static final EmbeddedPostgres DATABASE = start();
 
     @DynamicPropertySource

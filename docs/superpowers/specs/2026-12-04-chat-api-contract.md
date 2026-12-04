@@ -3,11 +3,11 @@
 ## HTTP
 
 - `GET /api/config` 返回 `{ configured: boolean, model: string|null, baseUrl: string, maxIterations: number, missing: string[], tools: [{name:string, description:string}] }`，不返回密钥。缺失的变量名为 `AI_API_KEY`、`AI_MODEL`；`AI_BASE_URL` 可选，默认 `https://api.openai.com/v1`。
-- `POST /api/chat/stream` 接收 JSON `{ threadId: string, message: string }`，返回 `text/event-stream`。前端使用 fetch POST，不使用 EventSource GET。原 `POST /api/chat` 已移除。
-- `GET /api/conversations` 返回最近 50 个已保存会话：`[{threadId,title,updatedAt}]`。
-- `GET /api/conversations/{threadId}` 返回 `{id,title,messages}`，消息含已提交的正文和工具结果。未知 ID 返回 404。
-- `DELETE /api/conversations/{threadId}` 清空数据库会话及其历史，返回 204；同一会话已存在活动 Run 时，提交新问题或清空均返回 409。
-- threadId 必填，1–100 字符，只允许字母、数字、下划线、短横线；message 必填非空白，最长 16000 字符。
+- `POST /api/chat/stream` 接收 JSON `{ sessionId: string, message: string }`，返回 `text/event-stream`。前端使用 fetch POST，不使用 EventSource GET。原 `POST /api/chat` 已移除。
+- `GET /api/conversations` 返回最近 50 个已保存会话：`[{sessionId,title,updatedAt}]`。
+- `GET /api/conversations/{sessionId}` 返回 `{id,title,messages}`，消息含已提交的正文和工具结果。未知 ID 返回 404。
+- `DELETE /api/conversations/{sessionId}` 清空数据库会话及其历史，返回 204；同一会话已存在活动 Run 时，提交新问题或清空均返回 409。
+- sessionId 必填，1–100 字符，只允许字母、数字、下划线、短横线；message 必填非空白，最长 16000 字符。
 - 未配置模型返回 503；非法请求返回 400。错误 JSON 为 `{code:string,message:string}`。
 
 ## SSE
@@ -18,7 +18,7 @@
 type AgentEvent = {
   type: 'STARTED' | 'MODEL_STARTED' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
       | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'COMPLETED' | 'ERROR';
-  threadId: string;
+  sessionId: string;
   iteration: number;
   text: string | null;
   tool: {

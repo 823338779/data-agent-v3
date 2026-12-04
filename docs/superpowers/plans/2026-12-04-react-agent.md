@@ -49,7 +49,7 @@
 - 修正原生 ToolCallback 注册；随后修正 Spring AI 2.1.0 的 Prompt.copy 工具结果信息丢失问题，本地逐类型复制保留 ToolResultPart。
 - GREEN：JDK 17.0.19 下最终全量测试 23 项通过（22 项 Agent 行为测试 + 1 项应用上下文测试），失败 0、错误 0、跳过 0。
 - `mvnw.cmd -B -ntp clean verify` 成功，可执行 JAR 包含全部本地 Agent 类；POM 未增加依赖，产物不包含 Alibaba 或 Graph 框架。
-- 文档提供 ChatModel 接入、注解工具、call/invoke、threadId 与 clearMemory 示例；尚未连接真实模型，不声称已验证真实模型的工具选择效果。
+- 文档提供 ChatModel 接入、注解工具、call/invoke、sessionId 与 clearMemory 示例；尚未连接真实模型，不声称已验证真实模型的工具选择效果。
 - 独立审查指出截断响应可能被误判完成：新增文本和工具批次的 TRUNCATED/FILTERED 共 4 项回归用例，先确认全部失败，再在接受消息前检查停止原因；最终全量构建通过。
 - 加强同会话并发测试：第二个线程确认发起调用后，第一轮未结束时其 Future 必须仍被阻塞；临时移除会话锁时测试按预期失败，恢复锁后通过。变异验证首次因替换为条件块导致编译失败，已还原并改为无条件块重新验证，未将编译失败算作行为验证。
 - 本轮审查发现的问题均已处理；实际供应商联网效果仍由后续配置模型后验收。

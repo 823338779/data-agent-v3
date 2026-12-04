@@ -19,14 +19,18 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/** 验证未配置模型时的公开配置、请求校验和 HTTP 状态码。 */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"app.chat.api-key=", "app.chat.model="})
 class ChatApiUnavailableTest extends PostgresSupport {
 
+    /** 通过 HTTP 访问随机端口上的真实聊天 API。 */
     private final HttpClient client = HttpClient.newHttpClient();
 
+    /** 编码请求并验证响应的公开字段。 */
     private final JsonMapper json = JsonMapper.builder().build();
 
+    /** 当前测试应用监听的 HTTP 端口。 */
     @LocalServerPort
     private int port;
 
@@ -39,13 +43,15 @@ class ChatApiUnavailableTest extends PostgresSupport {
         JsonNode configuration = this.json.readTree(response.body());
         assertThat(configuration.get("configured").asBoolean()).isFalse();
         assertThat(configuration.get("missing").toString()).contains("AI_API_KEY", "AI_MODEL");
+        assertThat(configuration.propertyNames()).containsExactlyInAnyOrder(
+                "configured", "model", "baseUrl", "maxIterations", "missing", "tools");
         assertThat(configuration.has("apiKey")).isFalse();
         assertThat(configuration.get("tools").toString()).contains("calculate", "currentTime");
     }
 
     @Test
     void streamReturnsServiceUnavailableBeforeStartingWhenNotConfigured() throws Exception {
-        HttpResponse<String> response = post("/api/chat/stream", Map.of("threadId", "thread", "message", "你好"));
+        HttpResponse<String> response = post("/api/chat/stream", Map.of("sessionId", "session", "message", "你好"));
         assertThat(response.statusCode()).isEqualTo(503);
         assertThat(this.json.readTree(response.body()).get("code").asString()).isEqualTo("MODEL_NOT_CONFIGURED");
         assertThat(response.headers().firstValue("content-type").orElse("")).contains("application/json");
@@ -54,9 +60,9 @@ class ChatApiUnavailableTest extends PostgresSupport {
     @Test
     void invalidInputIsRejectedBeforeModelConfigurationIsChecked() throws Exception {
         for (Map<String, String> request : List.of(
-                Map.of("threadId", "thread", "message", " "),
-                Map.of("threadId", "bad thread", "message", "你好"),
-                Map.of("threadId", "thread", "message", "a".repeat(16001)))) {
+                Map.of("sessionId", "session", "message", " "),
+                Map.of("sessionId", "bad session", "message", "你好"),
+                Map.of("sessionId", "session", "message", "a".repeat(16001)))) {
             HttpResponse<String> response = post("/api/chat/stream", request);
             assertThat(response.statusCode()).isEqualTo(400);
             assertThat(this.json.readTree(response.body()).get("code").asString()).isEqualTo("INVALID_REQUEST");

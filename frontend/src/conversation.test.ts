@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { applyAgentEvent, updateResponse } from './conversation';
-import type { AgentEvent, AgentTool, AssistantMessage, Conversation } from './types';
+import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
+import type { AgentEvent, AgentToolCall, AssistantMessage, Conversation } from './types';
 
 const initial: AssistantMessage = {
   id: 'answer-1', role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null,
 };
 const base: AgentEvent = {
-  type: 'STARTED', threadId: 'thread-1', iteration: 0, text: null, tool: null, status: null,
+  type: 'STARTED', sessionId: 'session-1', iteration: 0, text: null, tool: null, status: null,
 };
-const tool: AgentTool = {
+const tool: AgentToolCall = {
   id: 'call-1', name: 'calculate', arguments: '{"operation":"ADD","left":1,"right":2}',
   result: null, error: false, durationMs: null,
 };
@@ -65,14 +65,23 @@ describe('assistant response state', () => {
     ]);
   });
 
-  it('preserves partial text and marks outstanding tools stopped when the request fails', () => {
+  it('preserves partial text and marks unconfirmed tool results unknown on error', () => {
     let message = applyAgentEvent(initial, { ...base, type: 'TEXT_DELTA', iteration: 1, text: '已有内容' });
     message = applyAgentEvent(message, { ...base, type: 'TOOL_STARTED', iteration: 1, tool });
     message = applyAgentEvent(message, { ...base, type: 'ERROR', text: '模型请求失败', status: 'FAILED' });
     expect(message.state).toBe('failed');
     expect(message.note).toBe('模型请求失败');
     expect(message.parts[0]).toEqual({ kind: 'text', iteration: 1, text: '已有内容' });
-    expect(message.parts[1]).toMatchObject({ kind: 'tool', state: 'stopped' });
+    expect(message.parts[1]).toMatchObject({ kind: 'tool', state: 'unknown' });
+  });
+
+  it.each(['stopped', 'failed'] as const)('keeps confirmed tool results when the stream is %s', state => {
+    let message = applyAgentEvent(initial, { ...base, type: 'TOOL_COMPLETED', iteration: 1,
+      tool: { ...tool, result: '3', durationMs: 2 } });
+    message = applyAgentEvent(message, { ...base, type: 'TOOL_STARTED', iteration: 2, tool });
+    const ended = finishResponse(message, state, '流已结束');
+    expect(ended.state).toBe(state);
+    expect(ended.parts).toMatchObject([{ state: 'success', tool: { result: '3' } }, { state: 'unknown' }]);
   });
 
   it('shows an iteration limit without inventing an answer', () => {
@@ -89,10 +98,10 @@ describe('assistant response state', () => {
 
   it('updates the originating conversation even after the selected conversation changes', () => {
     const conversations: Conversation[] = [
-      { id: 'thread-1', title: 'first', messages: [initial] },
-      { id: 'thread-2', title: 'second', messages: [{ ...initial, id: 'answer-2' }] },
+      { id: 'session-1', title: 'first', messages: [initial] },
+      { id: 'session-2', title: 'second', messages: [{ ...initial, id: 'answer-2' }] },
     ];
-    const next = updateResponse(conversations, 'thread-1', 'answer-1', message => ({ ...message, note: 'first only' }));
+    const next = updateResponse(conversations, 'session-1', 'answer-1', message => ({ ...message, note: 'first only' }));
     expect(next[0].messages[0]).toMatchObject({ note: 'first only' });
     expect(next[1]).toBe(conversations[1]);
   });

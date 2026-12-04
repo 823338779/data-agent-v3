@@ -1,5 +1,6 @@
 import type { AgentEvent, AssistantMessage, Conversation, MessagePart } from './types';
 
+/** 同轮增量追加，模型完成时用聚合正文校正该轮已经显示的内容。 */
 function setRoundText(parts: MessagePart[], iteration: number, text: string, append = false): MessagePart[] {
   const index = parts.findIndex(part => part.kind === 'text' && part.iteration === iteration);
   if (index < 0) return text ? [...parts, { kind: 'text', iteration, text }] : parts;
@@ -15,8 +16,9 @@ export function finishResponse(
   if (message.state !== 'streaming') return message;
   return {
     ...message, state, note,
+    // 停止接收事件后，工具可能已经执行，只有收到回执才能确认结果。
     parts: message.parts.map(part => part.kind === 'tool' && part.state === 'running'
-      ? { ...part, state: 'stopped' } : part),
+      ? { ...part, state: 'unknown' } : part),
   };
 }
 
@@ -35,6 +37,7 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
       const tool = event.tool;
       const state = event.type === 'TOOL_STARTED' ? 'running' : tool.error ? 'error' : 'success';
       const part: MessagePart = { kind: 'tool', iteration: event.iteration, tool, state };
+      // 模型可以在下一轮复用调用 ID，回执须匹配发起调用的模型轮次。
       const matches = (item: MessagePart) => item.kind === 'tool'
         && item.iteration === event.iteration && item.tool.id === tool.id;
       const exists = message.parts.some(matches);
@@ -58,11 +61,11 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
 
 export function updateResponse(
   conversations: Conversation[],
-  threadId: string,
+  sessionId: string,
   messageId: string,
   update: (message: AssistantMessage) => AssistantMessage,
 ): Conversation[] {
-  return conversations.map(conversation => conversation.id === threadId ? {
+  return conversations.map(conversation => conversation.id === sessionId ? {
     ...conversation,
     messages: conversation.messages.map(message => message.id === messageId && message.role === 'assistant'
       ? update(message) : message),

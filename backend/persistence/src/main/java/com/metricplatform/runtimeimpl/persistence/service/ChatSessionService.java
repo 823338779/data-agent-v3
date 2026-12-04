@@ -5,30 +5,30 @@ import java.util.List;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
 import com.metricplatform.runtimeimpl.persistence.mapper.ChatSessionMapper;
-import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 
-/** 会话表操作；跨表事务由 ConversationStore 统一控制。 */
+/** 会话表操作，跨表事务由 PostgresSaver 统一控制。 */
 @Service
-@Profile("!memory")
 public class ChatSessionService extends ServiceImpl<ChatSessionMapper, ChatSessionEntity> {
+    /** 每次受理或结束提问时由数据库更新最近活动时间。 */
     private static final String TOUCH_TIMESTAMP = "updated_at = CURRENT_TIMESTAMP";
+    /** 最近会话接口最多返回 50 项。 */
     private static final String RECENT_LIMIT = "LIMIT 50";
 
-    public void createIfAbsent(String threadId, String title) {
-        getBaseMapper().createIfAbsent(threadId, title);
+    public void createIfAbsent(String sessionId, String title) {
+        getBaseMapper().createIfAbsent(sessionId, title);
     }
 
-    public boolean lock(String threadId) {
-        return getBaseMapper().lock(threadId) != null;
+    public boolean lock(String sessionId) {
+        return getBaseMapper().lock(sessionId) != null;
     }
 
-    public void touch(String threadId) {
-        lambdaUpdate().eq(ChatSessionEntity::getThreadId, threadId).setSql(TOUCH_TIMESTAMP).update();
+    public void touch(String sessionId) {
+        lambdaUpdate().eq(ChatSessionEntity::getSessionId, sessionId).setSql(TOUCH_TIMESTAMP).update();
     }
 
     public List<ChatSessionEntity> recent() {
         return lambdaQuery().orderByDesc(ChatSessionEntity::getUpdatedAt)
-                .orderByAsc(ChatSessionEntity::getThreadId).last(RECENT_LIMIT).list();
+                .orderByAsc(ChatSessionEntity::getSessionId).last(RECENT_LIMIT).list();
     }
 }

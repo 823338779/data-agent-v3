@@ -14,7 +14,7 @@ import org.springframework.ai.tool.annotation.ToolParam;
 public class ChatTools {
 
     @Tool(name = "calculate", description = "计算两个数的四则运算；复杂算式可分多次调用")
-    public BigDecimal calculate(@ToolParam(description = "ADD、SUBTRACT、MULTIPLY 或 DIVIDE") OperationEnum operation,
+    public BigDecimal calculate(@ToolParam(description = "ADD、SUBTRACT、MULTIPLY 或 DIVIDE") ArithmeticOperation operation,
             @ToolParam(description = "左侧数值") BigDecimal left,
             @ToolParam(description = "右侧数值") BigDecimal right) {
         return switch (operation) {
@@ -30,7 +30,8 @@ public class ChatTools {
         return ZonedDateTime.now(ZoneId.of(zoneId)).toString();
     }
 
-    public enum OperationEnum {
+    /** calculate 工具接受的四种运算，枚举值同时用于模型的参数描述。 */
+    public enum ArithmeticOperation {
         ADD,
         SUBTRACT,
         MULTIPLY,

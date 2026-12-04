@@ -135,7 +135,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .tool-state { display: flex; align-items: center; gap: 5px; margin-left: auto; white-space: nowrap; color: #647357; }
 .tool-state .icon { width: 13px; height: 13px; }
 .tool-error .tool-state { color: #9c4934; }
-.tool-stopped .tool-state { color: #6b6b5d; }
+.tool-unknown .tool-state { color: #6b6b5d; }
 .tool-duration { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tool-call > summary > .tool-chevron { width: 13px; height: 13px; transition: transform 150ms; }
 .tool-call[open] > summary > .tool-chevron { transform: rotate(90deg); }

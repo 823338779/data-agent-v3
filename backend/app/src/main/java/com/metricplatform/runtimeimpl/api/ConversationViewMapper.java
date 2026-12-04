@@ -1,0 +1,77 @@
+package com.metricplatform.runtimeimpl.api;
+
+import java.util.Map;
+
+import com.metricplatform.runtimeimpl.agent.AgentToolCall;
+import com.metricplatform.runtimeimpl.agent.ConversationTranscript;
+import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
+import com.metricplatform.runtimeimpl.persistence.ConversationSnapshot;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/** 在 HTTP 出口把 Spring AI 消息投影为聊天界面的 JSON，按一次提问合并多次模型输出。 */
+final class ConversationViewMapper {
+    /** 与 SSE 共用 AgentToolCall 的公开 JSON 字段。 */
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+
+    private ConversationViewMapper() {}
+
+    static ObjectNode from(ConversationSnapshot snapshot) {
+        var session = snapshot.getSessionSummary();
+        ObjectNode view = JSON.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
+        ArrayNode messages = view.putArray("messages");
+        for (var run : snapshot.getRuns()) {
+            ArrayNode parts = JSON.createArrayNode();
+            var receipts = ConversationTranscript.indexToolResults(run);
+            boolean waitingForTool = false;
+            for (Message message : run.getMessages()) {
+                if (message instanceof UserMessage user) {
+                    messages.addObject().put("id", run.getRunId() + ":user").put("role", "user")
+                            .put("content", user.getText()).putNull("parts").putNull("state")
+                            .putNull("phase").putNull("note");
+                } else if (message instanceof AssistantMessage assistant) {
+                    int iteration = (int) assistant.getMetadata().get(ConversationTranscript.MODEL_ITERATION);
+                    if (!assistant.getText().isEmpty()) {
+                        parts.addObject().put("kind", "text").put("iteration", iteration)
+                                .put("text", assistant.getText()).putNull("tool").putNull("state");
+                    }
+                    var matched = receipts.getOrDefault(assistant.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE),
+                            Map.of());
+                    for (var call : assistant.getToolCalls()) {
+                        var receipt = matched.get(call.id());
+                        String state = toolState(run.getRunStatus(), receipt);
+                        waitingForTool |= "pending".equals(state);
+                        AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),
+                                receipt == null ? null : receipt.getResults().get(0).toToolResponse().responseData(),
+                                "error".equals(state), receipt == null ? null :
+                                        (Long) receipt.getMetadata().get(ConversationTranscript.TOOL_DURATION_MS));
+                        parts.addObject().put("kind", "tool").put("iteration", iteration)
+                                .putNull("text").put("state", state).set("tool", JSON.valueToTree(tool));
+                    }
+                }
+            }
+            String responseState = switch (run.getRunStatus()) {
+                case RUNNING -> "streaming";
+                case COMPLETED -> "completed";
+                case FAILED -> "failed";
+                case CANCELLED, INTERRUPTED -> "stopped";
+                case ITERATION_LIMIT -> "limit";
+            };
+            messages.addObject().put("id", run.getRunId() + ":assistant").put("role", "assistant")
+                    .putNull("content").put("state", responseState).put("phase", waitingForTool ? "tool" : "model")
+                    .put("note", run.getStatusNote()).set("parts", parts);
+        }
+        return view;
+    }
+
+    /** 活动运行仍可能提交回执，结束后缺少回执表示结果未确认。 */
+    private static String toolState(ConversationRunStatus runStatus, ToolResponseMessage receipt) {
+        if (receipt == null) return runStatus == ConversationRunStatus.RUNNING ? "pending" : "unknown";
+        return receipt.getResults().get(0).isError() ? "error" : "success";
+    }
+}

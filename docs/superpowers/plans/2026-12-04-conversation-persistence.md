@@ -3,7 +3,7 @@
 > **For agentic workers:** 使用 superpowers:executing-plans，逐项执行并验证。
 
 **目标：** 同一 PostgreSQL 库上重启应用后，页面能读取同一会话并继续提问，不重放工具。
-**实现：** 原应用依赖 `backend/persistence`，模块提供事务化 `ConversationStore`；应用实现模型上下文和页面快照映射。
+**实现：** 原应用依赖 `backend/persistence`，模块提供事务化 `PostgresSaver`；应用实现模型上下文和页面快照映射。
 **技术：** Java 17、Spring Boot 4、MyBatis-Plus、PostgreSQL、React。
 **设计：** [对话持久化与重启恢复](../specs/2026-12-04-conversation-persistence-design.md)。
 

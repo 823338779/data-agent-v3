@@ -6,7 +6,7 @@ describe('对话历史恢复', () => {
   const draft: Conversation = { id: 'draft', title: '新对话', messages: [] };
 
   it('最近列表不把现有会话覆盖为空历史', () => {
-    expect(mergeRecent([draft], [{ threadId: 'draft', title: '过期标题' }, { threadId: 'old', title: '旧会话' }]))
+    expect(mergeRecent([draft], [{ sessionId: 'draft', title: '过期标题' }, { sessionId: 'old', title: '旧会话' }]))
       .toEqual([draft, { id: 'old', title: '旧会话', messages: [], unloaded: true }]);
   });
 
