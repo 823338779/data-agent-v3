@@ -67,7 +67,8 @@ public final class ReactAgent {
     /** 负责本轮推理和流式输出的模型客户端。 */
     private final ChatModel model;
 
-    private final BeforeModelHook beforeModelHook;
+    /** 每轮调用模型前按列表顺序执行的 Hook。 */
+    private final List<AgentHook> agentHooks;
 
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     private final String systemPrompt;
@@ -97,7 +98,7 @@ public final class ReactAgent {
         this.saver = builder.saver;
         this.name = builder.name;
         this.model = builder.model;
-        this.beforeModelHook = builder.beforeModelHook;
+        this.agentHooks = List.copyOf(builder.agentHooks);
         this.systemPrompt = builder.systemPrompt;
         this.maxIterations = builder.maxIterations;
         Assert.notNull(builder.agentToolCallingManager, "必须提供工具管理器");
@@ -135,11 +136,6 @@ public final class ReactAgent {
         });
     }
 
-    public void clearMemory(String sessionId) {
-        Assert.hasText(sessionId, "会话标识不能为空");
-        this.saver.clear(sessionId);
-    }
-
     private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink) {
         try {
             List<Message> messages = new ArrayList<>();
@@ -151,9 +147,9 @@ public final class ReactAgent {
                 modelIteration++;
                 Prompt prompt = new Prompt(copyMessages(messages),
                         agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId));
-                if (beforeModelHook != null) {
-                    messages = new ArrayList<>(beforeModelHook.beforeModel(prompt));
-                    prompt = new Prompt(copyMessages(messages), prompt.getOptions());
+                for (AgentHook hook : agentHooks) {
+                    if (isCancelled(sink)) break;
+                    prompt = new Prompt(copyMessages(hook.beforeModel(prompt)), prompt.getOptions());
                 }
                 if (isCancelled(sink)) break;
                 publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
@@ -257,7 +253,7 @@ public final class ReactAgent {
         return new ChatResponse(List.of(new Generation(assistant, generation.getMetadata())), response.getMetadata());
     }
 
-    private static boolean isCancelled(FluxSink<AgentEvent> sink) {
+    static boolean isCancelled(FluxSink<AgentEvent> sink) {
         return sink.isCancelled() || Thread.currentThread().isInterrupted();
     }
 
@@ -344,8 +340,8 @@ public final class ReactAgent {
         /** 供新建 Agent 共用的模型客户端。 */
         private ChatModel model;
 
-        /** 每轮模型调用前检查并按需压缩工作消息。 */
-        private BeforeModelHook beforeModelHook;
+        /** 以列表顺序处理模型请求，默认直接使用原始消息。 */
+        private List<AgentHook> agentHooks = List.of();
 
         /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
         private Saver saver;

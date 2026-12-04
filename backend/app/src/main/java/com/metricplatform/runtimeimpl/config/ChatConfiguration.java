@@ -6,13 +6,12 @@ import java.util.Comparator;
 import java.util.List;
 
 import com.metricplatform.runtimeimpl.agent.AgentToolCallingManager;
-import com.metricplatform.runtimeimpl.agent.BeforeModelHook;
+import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.api.ChatTools;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 
-import io.micrometer.observation.ObservationRegistry;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
@@ -31,18 +30,16 @@ import org.springframework.context.annotation.Configuration;
 public class ChatConfiguration {
 
     /** 只为本应用的 Agent 组装带持久化生命周期的工具管理器。 */
-    private static AgentToolCallingManager agentToolCallingManager(ObservationRegistry registry, List<ToolCallLifecycleListener> listeners) {
+    private static AgentToolCallingManager agentToolCallingManager(List<ToolCallLifecycleListener> listeners) {
         var callbacks = Arrays.stream(ToolCallbacks.from(new ChatTools()))
                 .sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList();
-        return AgentToolCallingManager.builder().toolCallbacks(callbacks).toolCallListeners(listeners)
-                .observationRegistry(registry).build();
+        return AgentToolCallingManager.builder().toolCallbacks(callbacks).toolCallListeners(listeners).build();
     }
 
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            ObservationRegistry registry, List<ToolCallLifecycleListener> listeners,
-            ObjectProvider<BeforeModelHook> beforeModelHook) {
+            List<ToolCallLifecycleListener> listeners, List<AgentHook> agentHooks) {
         ChatModel model = models.getIfAvailable();
         if (model == null && properties.configured()) {
             // 模型请求统一走 Responses；历史、工具调度及浏览器 SSE 仍由本工程管理。
@@ -52,7 +49,6 @@ public class ChatConfiguration {
         }
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
-        return new ChatService(properties, model, saver, agentToolCallingManager(registry, listeners),
-                beforeModelHook.getIfAvailable());
+        return new ChatService(properties, model, saver, agentToolCallingManager(listeners), agentHooks);
     }
 }

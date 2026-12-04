@@ -6,7 +6,7 @@ import java.util.Optional;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.agent.AgentToolCallingManager;
-import com.metricplatform.runtimeimpl.agent.BeforeModelHook;
+import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.ReactAgent;
 import com.metricplatform.runtimeimpl.config.ChatProperties;
 import com.metricplatform.runtimeimpl.persistence.Saver;
@@ -38,12 +38,12 @@ public class ChatService {
     private final Saver saver;
 
     public ChatService(ChatProperties properties, ChatModel model, Saver saver,
-            AgentToolCallingManager agentToolCallingManager, BeforeModelHook beforeModelHook) {
+            AgentToolCallingManager agentToolCallingManager, List<AgentHook> agentHooks) {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
         this.agentBuilder = model == null ? null : ReactAgent.builder().name("runtime-assistant")
-                .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).beforeModelHook(beforeModelHook)
+                .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).agentHooks(agentHooks)
                 .maxIterations(properties.getMaxIterations())
                 .systemPrompt("你是一个中文对话助手。需要计算或查询时间时使用提供的工具，根据实际工具结果回答。"
                         + "请简洁清晰地回答，不编造未查询的信息，也不输出隐藏推理过程。");
