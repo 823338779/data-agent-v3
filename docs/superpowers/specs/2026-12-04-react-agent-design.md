@@ -4,7 +4,7 @@
 
 按用户选定的核心范围，实现模型决策、工具执行、结果回填的循环，以及会话记忆和执行状态。参考 java2ai 的 ReAct 行为，不依赖 Spring AI Alibaba、Graph 或其他 Agent 框架。
 
-使用现有 Java 17、Spring Boot 4.2.0、Spring AI 2.1.0。模型由调用者通过 Spring AI `ChatModel` 注入；第一版不绑定供应商，不增加 HTTP 业务接口、Hooks、拦截器、结构化输出或流式事件。
+使用现有 Java 17、Spring Boot 4.2.0、Spring AI 2.1.0。模型由调用者通过 Spring AI `ChatModel` 注入；运行时仍不绑定供应商。浏览器对话只走 HTTP SSE；不增加 Hooks、拦截器或结构化输出。
 
 ## 实现选择
 
@@ -16,14 +16,14 @@
 
 - `ReactAgent.builder().name(...).model(...).systemPrompt(...).tools(...).maxIterations(...).build()`。
 - 工具复用 Spring AI `ToolCallback`、`@Tool` 定义与 JSON 参数转换；本地按模型声明的顺序执行每轮全部工具，保留调用 ID、工具名、结果及错误标记。
-- `call(input)` 返回最终 `AssistantMessage`；`invoke(input)` 返回 `AgentExecutionResult`，含 Agent 名、threadId、完整消息、模型调用次数和停止状态。
-- 无 threadId 时无跨调用记忆；带 threadId 的重载延续该 Agent 实例内对应会话。同一会话串行更新，不同会话可并发。`clearMemory(threadId)` 清空历史。
-- 每次模型调用计一轮，默认最多 10 轮。最后一轮仍完成其工具响应；`invoke` 在达到上限时返回 `ITERATION_LIMIT`，`call` 则抛带状态的 `AgentExecutionException`，不伪造最终回答。
+- `stream(input, threadId)` 是唯一运行入口，按需发送正文增量、工具状态和终止事件。后端仅用 `ChatModel.stream(Prompt)` 请求模型。
+- `threadId` 必填；同一会话串行更新，不同会话可并发。`clearMemory(threadId)` 清空历史。
+- 每次模型调用计一轮，默认最多 10 轮。最后一轮仍完成其工具响应；达到上限时发送 `ITERATION_LIMIT`，不伪造最终回答。
 - 未注册工具、JSON 参数错误和工具运行异常转换为带错误标记的工具结果，由模型决定是否重试。
-- 模型失败或无效响应抛 `AgentExecutionException`，携带 `FAILED` 状态与已完成的消息；保留已执行工具的记录，不自动重试其副作用。明确标记为 TRUNCATED 或 FILTERED 的响应在执行工具前拒绝，未提供停止元数据的模型保持兼容。
+- 模型失败或无效响应发出脱敏的 `ERROR` 终止事件，状态为 `FAILED`；保留已执行工具的记录，不自动重试其副作用。明确标记为 TRUNCATED 或 FILTERED 的响应在执行工具前拒绝，未提供停止元数据的模型保持兼容。
 - 工具调用批次先校验 ID、名称、类型与 ID 唯一性，避免执行半批工具后发现协议错误。
 - 仅支持普通工具回填循环；注册 `returnDirect` 或 `requiresConfirmation` 工具时明确拒绝，避免静默忽略元数据。
-- 记忆仅存在进程内，不持久化、不裁剪；清理历史会释放消息，实例销毁会释放会话目录。返回结果与模型输入不共享内部记忆列表。
+- 记忆仅存在进程内，不持久化、不裁剪；清理历史会释放消息，实例销毁会释放会话目录。模型输入不共享内部记忆列表。
 
 ## 验收
 

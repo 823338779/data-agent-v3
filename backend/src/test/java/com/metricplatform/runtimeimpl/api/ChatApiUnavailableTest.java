@@ -42,13 +42,11 @@ class ChatApiUnavailableTest {
     }
 
     @Test
-    void chatEndpointsReturnServiceUnavailableBeforeStartingAStreamWhenNotConfigured() throws Exception {
-        for (String endpoint : new String[] {"/api/chat", "/api/chat/stream"}) {
-            HttpResponse<String> response = post(endpoint, Map.of("threadId", "thread", "message", "你好"));
-            assertThat(response.statusCode()).isEqualTo(503);
-            assertThat(this.json.readTree(response.body()).get("code").asString()).isEqualTo("MODEL_NOT_CONFIGURED");
-            assertThat(response.headers().firstValue("content-type").orElse("")).contains("application/json");
-        }
+    void streamReturnsServiceUnavailableBeforeStartingWhenNotConfigured() throws Exception {
+        HttpResponse<String> response = post("/api/chat/stream", Map.of("threadId", "thread", "message", "你好"));
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(this.json.readTree(response.body()).get("code").asString()).isEqualTo("MODEL_NOT_CONFIGURED");
+        assertThat(response.headers().firstValue("content-type").orElse("")).contains("application/json");
     }
 
     @Test
@@ -65,7 +63,7 @@ class ChatApiUnavailableTest {
 
     @Test
     void malformedJsonReturnsAClientErrorWithoutEchoingTheBody() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(uri("/api/chat"))
+        HttpRequest request = HttpRequest.newBuilder(uri("/api/chat/stream"))
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("SECRET-bad-json"))
                 .build();
 

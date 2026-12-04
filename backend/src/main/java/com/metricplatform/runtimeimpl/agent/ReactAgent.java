@@ -88,46 +88,6 @@ public final class ReactAgent {
     }
 
     /**
-     * 执行一次无跨调用记忆的任务。
-     *
-     * @throws AgentExecutionException 模型失败、响应无效或达到迭代上限时抛出
-     */
-    public AssistantMessage call(String input) {
-        return requireFinalResponse(invoke(input));
-    }
-
-    /**
-     * 在指定会话中执行任务并返回最终回答。
-     *
-     * @throws AgentExecutionException 模型失败、响应无效或达到迭代上限时抛出
-     */
-    public AssistantMessage call(String input, String threadId) {
-        return requireFinalResponse(invoke(input, threadId));
-    }
-
-    /**
-     * 执行无状态任务并返回完整状态；达到迭代上限时正常返回 ITERATION_LIMIT。
-     *
-     * @throws AgentExecutionException 模型调用失败或响应无效，异常中包含 FAILED 状态
-     */
-    public AgentExecutionResult invoke(String input) {
-        Assert.hasText(input, "用户输入不能为空");
-        return execute(input, null, List.of(), null);
-    }
-
-    /**
-     * 在实例内维护会话历史，同一会话的读取、执行和保存作为一个串行操作。
-     * 已执行工具的记录在模型后续失败时也会保存，不自动重放工具。
-     *
-     * @throws AgentExecutionException 模型调用失败或响应无效，异常中包含 FAILED 状态
-     */
-    public AgentExecutionResult invoke(String input, String threadId) {
-        Assert.hasText(input, "用户输入不能为空");
-        Assert.hasText(threadId, "会话标识不能为空");
-        return invokeInConversation(input, threadId, null);
-    }
-
-    /**
      * 逐轮消费模型的真实流式输出；完整聚合并校验一轮后才允许执行工具。
      * 取消订阅会中断等待中的模型流，并保留已完成工具的配对消息。
      */
@@ -137,20 +97,19 @@ public final class ReactAgent {
         return Flux.<AgentEvent>create(sink -> {
             try {
                 publish(sink, AgentEventTypeEnum.STARTED, threadId, 0, null, null, null);
-                AgentExecutionResult result = invokeInConversation(input, threadId, sink);
+                AgentExecutionResult result = streamInConversation(input, threadId, sink);
                 publish(sink, AgentEventTypeEnum.COMPLETED, threadId, result.iterations(),
                         result.finalResponse().map(AssistantMessage::getText).orElse(null), null, result.status());
-                sink.complete();
             } catch (AgentExecutionException exception) {
                 publish(sink, AgentEventTypeEnum.ERROR, threadId, exception.getResult().iterations(),
                         "模型请求失败，请检查模型连接配置或稍后重试。", null, AgentStatusEnum.FAILED);
-                sink.complete();
             }
+            sink.complete();
         // MVC 从异步写线程逐项 request，不能把需求调度回正在等待上游的执行线程。
         }).subscribeOn(Schedulers.boundedElastic(), false);
     }
 
-    private AgentExecutionResult invokeInConversation(String input, String threadId, FluxSink<AgentEvent> sink) {
+    private AgentExecutionResult streamInConversation(String input, String threadId, FluxSink<AgentEvent> sink) {
         Conversation conversation = this.conversations.computeIfAbsent(threadId, key -> new Conversation());
         synchronized (conversation) {
             AgentExecutionResult result;
@@ -178,11 +137,6 @@ public final class ReactAgent {
         }
     }
 
-    private AssistantMessage requireFinalResponse(AgentExecutionResult result) {
-        return result.finalResponse().orElseThrow(() ->
-                new AgentExecutionException("Agent 已达到最大迭代次数，尚未生成最终回答", result, null));
-    }
-
     private AgentExecutionResult execute(String input, String threadId, List<Message> history,
             FluxSink<AgentEvent> sink) {
         List<Message> messages = new ArrayList<>(copyMessages(history));
@@ -190,8 +144,7 @@ public final class ReactAgent {
             messages.add(new SystemMessage(this.systemPrompt));
         }
         messages.add(new UserMessage(input));
-        ToolContext context = new ToolContext(threadId == null ? Map.of("agentName", this.name)
-                : Map.of("agentName", this.name, "threadId", threadId));
+        ToolContext context = new ToolContext(Map.of("agentName", this.name, "threadId", threadId));
         int iterations = 0;
         try {
             while (iterations < this.maxIterations) {
@@ -206,8 +159,7 @@ public final class ReactAgent {
                 ToolCallingChatOptions options = optionsBuilder.toolCallbacks(List.copyOf(this.tools.values())).build();
                 Prompt prompt = new Prompt(copyMessages(messages), options);
                 publish(sink, AgentEventTypeEnum.MODEL_STARTED, threadId, iterations, null, null, null);
-                ChatResponse response = sink == null ? this.model.call(prompt)
-                        : streamModel(prompt, threadId, iterations, sink);
+                ChatResponse response = streamModel(prompt, threadId, iterations, sink);
                 if (isCancelled(sink)) {
                     return result(threadId, messages, iterations, AgentStatusEnum.CANCELLED);
                 }
@@ -274,12 +226,12 @@ public final class ReactAgent {
     }
 
     private static boolean isCancelled(FluxSink<AgentEvent> sink) {
-        return sink != null && (sink.isCancelled() || Thread.currentThread().isInterrupted());
+        return sink.isCancelled() || Thread.currentThread().isInterrupted();
     }
 
     private static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String threadId, int iteration,
             String text, AgentToolCall tool, AgentStatusEnum status) {
-        if (sink != null && !sink.isCancelled()) {
+        if (!sink.isCancelled()) {
             sink.next(new AgentEvent(type, threadId, iteration, text, tool, status));
         }
     }

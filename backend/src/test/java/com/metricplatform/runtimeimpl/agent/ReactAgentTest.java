@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.agent;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
@@ -19,7 +20,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.metadata.ChatGenerationMetadata;
 import org.springframework.ai.chat.metadata.FinishReasonCategory;
@@ -33,11 +33,15 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 
+import reactor.core.publisher.Flux;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ReactAgentTest {
+
+    private static final String DEFAULT_THREAD = "test-thread";
 
     @Test
     void returnsFinalAnswerAndExecutionStateWithoutCallingTools() {
@@ -49,17 +53,16 @@ class ReactAgentTest {
         ReactAgent agent = ReactAgent.builder().name("assistant").model(model)
                 .systemPrompt("请简洁回答").build();
 
-        AgentExecutionResult result = agent.invoke("你好");
-
-        assertThat(result.agentName()).isEqualTo("assistant");
-        assertThat(result.threadId()).isNull();
-        assertThat(result.status()).isEqualTo(AgentStatusEnum.COMPLETED);
-        assertThat(result.iterations()).isEqualTo(1);
-        assertThat(result.finalResponse()).hasValueSatisfying(message ->
-                assertThat(message.getText()).isEqualTo("你好，我是助手"));
-        assertThat(result.messages()).extracting(Message::getMessageType)
-                .containsExactly(MessageType.SYSTEM, MessageType.USER, MessageType.ASSISTANT);
-        assertThatThrownBy(() -> result.messages().clear()).isInstanceOf(UnsupportedOperationException.class);
+        List<AgentEvent> events = collect(agent, "你好", DEFAULT_THREAD);
+        assertThat(events).extracting(AgentEvent::type).containsExactly(AgentEventTypeEnum.STARTED,
+                AgentEventTypeEnum.MODEL_STARTED, AgentEventTypeEnum.TEXT_DELTA,
+                AgentEventTypeEnum.MODEL_COMPLETED, AgentEventTypeEnum.COMPLETED);
+        assertThat(events).extracting(AgentEvent::threadId).containsOnly(DEFAULT_THREAD);
+        assertThat(events.get(events.size() - 1)).satisfies(finalEvent -> {
+            assertThat(finalEvent.status()).isEqualTo(AgentStatusEnum.COMPLETED);
+            assertThat(finalEvent.iteration()).isEqualTo(1);
+            assertThat(finalEvent.text()).isEqualTo("你好，我是助手");
+        });
     }
 
     @Test
@@ -86,12 +89,13 @@ class ReactAgentTest {
                 });
         ReactAgent agent = ReactAgent.builder().model(model).tools(new CalculatorTools()).build();
 
-        AgentExecutionResult result = agent.invoke("计算 (2 + 3) + (4 × 5)");
-
+        List<AgentEvent> events = collect(agent, "计算 (2 + 3) + (4 × 5)", DEFAULT_THREAD);
+        AgentEvent result = events.get(events.size() - 1);
         assertThat(result.status()).isEqualTo(AgentStatusEnum.COMPLETED);
-        assertThat(result.iterations()).isEqualTo(3);
-        assertThat(result.finalResponse().orElseThrow().getText()).isEqualTo("计算结果是 25");
-        assertThat(result.messages()).filteredOn(message -> message instanceof ToolResponseMessage).hasSize(2);
+        assertThat(result.iteration()).isEqualTo(3);
+        assertThat(result.text()).isEqualTo("计算结果是 25");
+        assertThat(events).filteredOn(event -> event.type() == AgentEventTypeEnum.TOOL_COMPLETED)
+                .extracting(event -> event.tool().result()).containsExactly("5", "20", "25");
     }
 
     @Test
@@ -104,7 +108,7 @@ class ReactAgentTest {
                     return new AssistantMessage("该工具不可用，我会说明限制");
                 });
 
-        assertThat(ReactAgent.builder().model(model).build().call("使用工具").getText())
+        assertThat(answer(ReactAgent.builder().model(model).build(), "使用工具", DEFAULT_THREAD))
                 .isEqualTo("该工具不可用，我会说明限制");
     }
 
@@ -121,7 +125,7 @@ class ReactAgentTest {
                     return new AssistantMessage("15");
                 });
 
-        assertThat(ReactAgent.builder().model(model).tools(new CalculatorTools()).build().call("7 + 8").getText())
+        assertThat(answer(ReactAgent.builder().model(model).tools(new CalculatorTools()).build(), "7 + 8", DEFAULT_THREAD))
                 .isEqualTo("15");
     }
 
@@ -137,7 +141,7 @@ class ReactAgentTest {
                     return new AssistantMessage("工具失败，无法完成查询");
                 });
 
-        assertThat(ReactAgent.builder().model(model).tools(failingTool).build().call("查询").getText())
+        assertThat(answer(ReactAgent.builder().model(model).tools(failingTool).build(), "查询", DEFAULT_THREAD))
                 .isEqualTo("工具失败，无法完成查询");
     }
 
@@ -145,31 +149,27 @@ class ReactAgentTest {
     void stopsExactlyAtTheIterationLimitAndPreservesPairedToolResults() {
         AtomicInteger modelCalls = new AtomicInteger();
         AtomicInteger toolCalls = new AtomicInteger();
-        ChatModel model = prompt -> response(toolCalls(call("call-" + modelCalls.incrementAndGet(), "tick", "{}")));
+        ChatModel model = streaming(prompt -> {
+            int count = modelCalls.incrementAndGet();
+            if (count > 2) {
+                // 上一 Run 到达上限后，两次已执行工具仍应保存在会话历史中。
+                assertThat(prompt.getInstructions()).filteredOn(ToolResponseMessage.class::isInstance).hasSize(2);
+                return response(new AssistantMessage("继续完成"));
+            }
+            return response(toolCalls(call("call-" + count, "tick", "{}")));
+        });
         ToolCallback tick = FunctionToolCallback.builder("tick", toolCalls::incrementAndGet)
                 .description("计数一次").build();
         ReactAgent agent = ReactAgent.builder().model(model).tools(tick).maxIterations(2).build();
 
-        AgentExecutionResult result = agent.invoke("重复调用");
-
+        AgentEvent result = terminal(agent, "重复调用", DEFAULT_THREAD);
+        assertThat(result.type()).isEqualTo(AgentEventTypeEnum.COMPLETED);
         assertThat(result.status()).isEqualTo(AgentStatusEnum.ITERATION_LIMIT);
-        assertThat(result.iterations()).isEqualTo(2);
+        assertThat(result.iteration()).isEqualTo(2);
+        assertThat(result.text()).isNull();
         assertThat(modelCalls.get()).isEqualTo(2);
         assertThat(toolCalls.get()).isEqualTo(2);
-        assertThat(result.finalResponse()).isEmpty();
-        assertThat(result.messages().get(result.messages().size() - 1)).isInstanceOf(ToolResponseMessage.class);
-    }
-
-    @Test
-    void callThrowsWithPartialStateWhenNoFinalAnswerIsAvailable() {
-        ChatModel model = prompt -> response(toolCalls(call("unknown", "missing", "{}")));
-        ReactAgent agent = ReactAgent.builder().model(model).maxIterations(1).build();
-
-        assertThatThrownBy(() -> agent.call("继续"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception -> {
-                    assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.ITERATION_LIMIT);
-                    assertThat(exception.getResult().iterations()).isEqualTo(1);
-                });
+        assertThat(answer(agent, "继续", DEFAULT_THREAD)).isEqualTo("继续完成");
     }
 
     @Test
@@ -188,23 +188,9 @@ class ReactAgentTest {
                 });
         ReactAgent agent = ReactAgent.builder().model(model).systemPrompt("你是助手").build();
 
-        agent.call("我叫张三", "alice");
-        assertThat(agent.call("我叫什么？", "alice").getText()).isEqualTo("张三");
-        assertThat(agent.call("我叫什么？", "bob").getText()).isEqualTo("你还没有告诉我");
-    }
-
-    @Test
-    void callsWithoutThreadIdsDoNotRetainConversationHistory() {
-        ScriptedModel model = new ScriptedModel(
-                prompt -> new AssistantMessage("好的"),
-                prompt -> {
-                    assertThat(prompt.getInstructions()).extracting(Message::getText).doesNotContain("我叫张三", "好的");
-                    return new AssistantMessage("新会话");
-                });
-        ReactAgent agent = ReactAgent.builder().model(model).build();
-
-        agent.call("我叫张三");
-        assertThat(agent.call("你好").getText()).isEqualTo("新会话");
+        answer(agent, "我叫张三", "alice");
+        assertThat(answer(agent, "我叫什么？", "alice")).isEqualTo("张三");
+        assertThat(answer(agent, "我叫什么？", "bob")).isEqualTo("你还没有告诉我");
     }
 
     @Test
@@ -216,11 +202,11 @@ class ReactAgentTest {
                     return new AssistantMessage("新回复");
                 });
         ReactAgent agent = ReactAgent.builder().model(model).build();
-        agent.call("旧内容", "thread");
+        answer(agent, "旧内容", "thread");
 
         agent.clearMemory("thread");
 
-        assertThat(agent.call("新内容", "thread").getText()).isEqualTo("新回复");
+        assertThat(answer(agent, "新内容", "thread")).isEqualTo("新回复");
     }
 
     @Test
@@ -233,8 +219,8 @@ class ReactAgentTest {
                 prompt -> toolCalls(call("identity-call", "identity", "{\"left\":0,\"right\":0}")),
                 prompt -> new AssistantMessage(lastObservation(prompt).getResponses().get(0).responseData()));
 
-        assertThat(ReactAgent.builder().name("demo").model(model).tools(identity).build()
-                .call("读取标识", "session").getText()).contains("demo:session");
+        assertThat(answer(ReactAgent.builder().name("demo").model(model).tools(identity).build(),
+                "读取标识", "session")).contains("demo:session");
     }
 
     @Test
@@ -250,40 +236,36 @@ class ReactAgentTest {
                 });
         ReactAgent agent = ReactAgent.builder().model(model).tools(new CalculatorTools()).build();
 
-        assertThatThrownBy(() -> agent.invoke("计算", "session"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception -> {
-                    assertThat(exception.getCause()).isSameAs(failure);
-                    assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.FAILED);
-                    assertThat(exception.getResult().iterations()).isEqualTo(2);
-                    assertThat(exception.getResult().messages().get(exception.getResult().messages().size() - 1))
-                            .isInstanceOf(ToolResponseMessage.class);
-                });
-        assertThat(agent.call("继续", "session").getText()).isEqualTo("上次工具已经得到 3");
+        List<AgentEvent> events = collect(agent, "计算", "session");
+        AgentEvent last = events.get(events.size() - 1);
+        assertThat(last.type()).isEqualTo(AgentEventTypeEnum.ERROR);
+        assertThat(last.status()).isEqualTo(AgentStatusEnum.FAILED);
+        assertThat(last.iteration()).isEqualTo(2);
+        assertThat(last.text()).doesNotContain(failure.getMessage());
+        assertThat(events).filteredOn(event -> event.type() == AgentEventTypeEnum.TOOL_COMPLETED)
+                .extracting(event -> event.tool().result()).containsExactly("3");
+        assertThat(answer(agent, "继续", "session")).isEqualTo("上次工具已经得到 3");
     }
 
     @Test
     void emptyModelResponsesFailWithAnExplicitExecutionState() {
-        ReactAgent agent = ReactAgent.builder().model(prompt -> new ChatResponse(List.of())).build();
-
-        assertThatThrownBy(() -> agent.invoke("你好"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception -> {
-                    assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.FAILED);
-                    assertThat(exception.getResult().iterations()).isEqualTo(1);
-                });
+        ReactAgent agent = ReactAgent.builder().model(streaming(prompt -> new ChatResponse(List.of()))).build();
+        AgentEvent result = terminal(agent, "你好", DEFAULT_THREAD);
+        assertThat(result.type()).isEqualTo(AgentEventTypeEnum.ERROR);
+        assertThat(result.status()).isEqualTo(AgentStatusEnum.FAILED);
+        assertThat(result.iteration()).isEqualTo(1);
     }
 
     @ParameterizedTest
     @EnumSource(value = FinishReasonCategory.class, names = {"TRUNCATED", "FILTERED"})
     void rejectsInterruptedTextResponsesInsteadOfReturningPartialAnswers(FinishReasonCategory category) {
-        ChatModel model = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("尚未完成的文本"),
-                ChatGenerationMetadata.builder().finishReasonCategory(category).build())));
+        ChatModel model = streaming(prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("尚未完成的文本"),
+                ChatGenerationMetadata.builder().finishReasonCategory(category).build()))));
         ReactAgent agent = ReactAgent.builder().model(model).build();
 
-        assertThatThrownBy(() -> agent.call("完整回答"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception -> {
-                    assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.FAILED);
-                    assertThat(exception.getResult().finalResponse()).isEmpty();
-                });
+        List<AgentEvent> events = collect(agent, "完整回答", DEFAULT_THREAD);
+        assertThat(events).noneMatch(event -> event.type() == AgentEventTypeEnum.COMPLETED);
+        assertThat(events.get(events.size() - 1).status()).isEqualTo(AgentStatusEnum.FAILED);
     }
 
     @ParameterizedTest
@@ -292,13 +274,13 @@ class ReactAgentTest {
         AtomicInteger executions = new AtomicInteger();
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("执行一次").build();
-        ChatModel model = prompt -> new ChatResponse(List.of(new Generation(toolCalls(call("tick-1", "tick", "{}")),
-                ChatGenerationMetadata.builder().finishReasonCategory(category).build())));
+        ChatModel model = streaming(prompt -> new ChatResponse(List.of(new Generation(toolCalls(call("tick-1", "tick", "{}")),
+                ChatGenerationMetadata.builder().finishReasonCategory(category).build()))));
         ReactAgent agent = ReactAgent.builder().model(model).tools(tick).build();
 
-        assertThatThrownBy(() -> agent.invoke("执行"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception ->
-                        assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.FAILED));
+        AgentEvent result = terminal(agent, "执行", DEFAULT_THREAD);
+        assertThat(result.type()).isEqualTo(AgentEventTypeEnum.ERROR);
+        assertThat(result.status()).isEqualTo(AgentStatusEnum.FAILED);
         assertThat(executions.get()).isZero();
     }
 
@@ -307,21 +289,23 @@ class ReactAgentTest {
         AtomicInteger executions = new AtomicInteger();
         ToolCallback tick = FunctionToolCallback.builder("tick", executions::incrementAndGet)
                 .description("执行一次").build();
-        ChatModel model = prompt -> response(toolCalls(call("same", "tick", "{}"), call("same", "tick", "{}")));
+        ChatModel model = new ScriptedModel(
+                prompt -> toolCalls(call("same", "tick", "{}"), call("same", "tick", "{}")),
+                prompt -> {
+                    assertThat(prompt.getInstructions()).noneMatch(message ->
+                            message instanceof AssistantMessage assistant && assistant.hasToolCalls());
+                    return new AssistantMessage("重试成功");
+                });
         ReactAgent agent = ReactAgent.builder().model(model).tools(tick).build();
 
-        assertThatThrownBy(() -> agent.invoke("执行"))
-                .isInstanceOfSatisfying(AgentExecutionException.class, exception -> {
-                    assertThat(exception.getResult().status()).isEqualTo(AgentStatusEnum.FAILED);
-                    assertThat(exception.getResult().messages()).noneMatch(message ->
-                            message instanceof AssistantMessage assistant && assistant.hasToolCalls());
-                });
+        assertThat(terminal(agent, "执行", DEFAULT_THREAD).status()).isEqualTo(AgentStatusEnum.FAILED);
         assertThat(executions.get()).isZero();
+        assertThat(answer(agent, "重试", DEFAULT_THREAD)).isEqualTo("重试成功");
     }
 
     @Test
     void rejectsInvalidConfigurationAndBlankInputs() {
-        ChatModel model = prompt -> response(new AssistantMessage("你好"));
+        ChatModel model = streaming(prompt -> response(new AssistantMessage("你好")));
         assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().build());
         assertThatIllegalArgumentException().isThrownBy(() ->
                 ReactAgent.builder().model(model).maxIterations(0).build());
@@ -329,13 +313,14 @@ class ReactAgentTest {
         assertThatIllegalArgumentException().isThrownBy(() -> ReactAgent.builder().model(model)
                 .tools(new CalculatorTools(), new CalculatorTools()).build());
         ReactAgent agent = ReactAgent.builder().model(model).build();
-        assertThatIllegalArgumentException().isThrownBy(() -> agent.call(" "));
-        assertThatIllegalArgumentException().isThrownBy(() -> agent.call("你好", " "));
+        assertThatIllegalArgumentException().isThrownBy(() -> agent.stream(" ", DEFAULT_THREAD));
+        assertThatIllegalArgumentException().isThrownBy(() -> agent.stream("你好", " "));
+        assertThatIllegalArgumentException().isThrownBy(() -> agent.stream("你好", null));
     }
 
     @Test
     void rejectsUnsupportedToolMetadataInsteadOfIgnoringItsExecutionSemantics() {
-        ChatModel model = prompt -> response(new AssistantMessage("你好"));
+        ChatModel model = streaming(prompt -> response(new AssistantMessage("你好")));
         for (ToolMetadata metadata : List.of(ToolMetadata.builder().requiresConfirmation(true).build(),
                 ToolMetadata.builder().returnDirect(true).build())) {
             ToolCallback tool = FunctionToolCallback.builder("special", () -> "result")
@@ -350,7 +335,7 @@ class ReactAgentTest {
         CountDownLatch firstEntered = new CountDownLatch(1);
         CountDownLatch releaseFirst = new CountDownLatch(1);
         CountDownLatch secondRequested = new CountDownLatch(1);
-        ChatModel model = prompt -> {
+        ChatModel model = streaming(prompt -> {
             if ("第一条".equals(prompt.getUserMessage().getText())) {
                 firstEntered.countDown();
                 await(releaseFirst);
@@ -358,21 +343,21 @@ class ReactAgentTest {
             }
             assertThat(prompt.getInstructions()).extracting(Message::getText).contains("第一条", "第一条回复", "第二条");
             return response(new AssistantMessage("第二条回复"));
-        };
+        });
         ReactAgent agent = ReactAgent.builder().model(model).build();
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<AssistantMessage> first = executor.submit(() -> agent.call("第一条", "same-thread"));
+            Future<String> first = executor.submit(() -> answer(agent, "第一条", "same-thread"));
             assertThat(firstEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            Future<AssistantMessage> second = executor.submit(() -> {
+            Future<String> second = executor.submit(() -> {
                 secondRequested.countDown();
-                return agent.call("第二条", "same-thread");
+                return answer(agent, "第二条", "same-thread");
             });
             assertThat(secondRequested.await(5, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> second.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             releaseFirst.countDown();
-            assertThat(first.get(5, TimeUnit.SECONDS).getText()).isEqualTo("第一条回复");
-            assertThat(second.get(5, TimeUnit.SECONDS).getText()).isEqualTo("第二条回复");
+            assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("第一条回复");
+            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("第二条回复");
         } finally {
             releaseFirst.countDown();
             executor.shutdownNow();
@@ -382,21 +367,51 @@ class ReactAgentTest {
     @Test
     void allowsIndependentConversationsToCallTheModelConcurrently() throws Exception {
         CountDownLatch bothEntered = new CountDownLatch(2);
-        ChatModel model = prompt -> {
+        ChatModel model = streaming(prompt -> {
             bothEntered.countDown();
             await(bothEntered);
             return response(new AssistantMessage(prompt.getUserMessage().getText()));
-        };
+        });
         ReactAgent agent = ReactAgent.builder().model(model).build();
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
-            Future<AssistantMessage> first = executor.submit(() -> agent.call("甲", "thread-a"));
-            Future<AssistantMessage> second = executor.submit(() -> agent.call("乙", "thread-b"));
-            assertThat(first.get(5, TimeUnit.SECONDS).getText()).isEqualTo("甲");
-            assertThat(second.get(5, TimeUnit.SECONDS).getText()).isEqualTo("乙");
+            Future<String> first = executor.submit(() -> answer(agent, "甲", "thread-a"));
+            Future<String> second = executor.submit(() -> answer(agent, "乙", "thread-b"));
+            assertThat(first.get(5, TimeUnit.SECONDS)).isEqualTo("甲");
+            assertThat(second.get(5, TimeUnit.SECONDS)).isEqualTo("乙");
         } finally {
             executor.shutdownNow();
         }
+    }
+
+    private static List<AgentEvent> collect(ReactAgent agent, String input, String threadId) {
+        return agent.stream(input, threadId).collectList().block(Duration.ofSeconds(15));
+    }
+
+    private static AgentEvent terminal(ReactAgent agent, String input, String threadId) {
+        List<AgentEvent> events = collect(agent, input, threadId);
+        return events.get(events.size() - 1);
+    }
+
+    private static String answer(ReactAgent agent, String input, String threadId) {
+        AgentEvent event = terminal(agent, input, threadId);
+        assertThat(event.type()).isEqualTo(AgentEventTypeEnum.COMPLETED);
+        assertThat(event.status()).isEqualTo(AgentStatusEnum.COMPLETED);
+        return event.text();
+    }
+
+    private static ChatModel streaming(Function<Prompt, ChatResponse> generate) {
+        return new ChatModel() {
+            @Override
+            public ChatResponse call(Prompt prompt) {
+                throw new AssertionError("Agent 不得调用非流式模型");
+            }
+
+            @Override
+            public Flux<ChatResponse> stream(Prompt prompt) {
+                return Flux.defer(() -> Flux.just(generate.apply(prompt)));
+            }
+        };
     }
 
     private static void await(CountDownLatch latch) {
@@ -455,7 +470,12 @@ class ReactAgentTest {
 
         @Override
         public ChatResponse call(Prompt prompt) {
-            return response(this.steps.remove().apply(prompt));
+            throw new AssertionError("Agent 不得调用非流式模型");
+        }
+
+        @Override
+        public Flux<ChatResponse> stream(Prompt prompt) {
+            return Flux.defer(() -> Flux.just(response(this.steps.remove().apply(prompt))));
         }
     }
 }

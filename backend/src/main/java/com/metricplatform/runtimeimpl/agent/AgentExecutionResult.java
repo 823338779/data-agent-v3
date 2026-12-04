@@ -11,12 +11,12 @@ import org.springframework.ai.chat.messages.Message;
  * 一次执行的消息快照；包含历史消息、每轮工具请求和工具结果。
  *
  * @param agentName Agent 名称
- * @param threadId 会话标识，无状态调用时为 null
+ * @param threadId 会话标识
  * @param messages 完整消息轨迹，列表不可修改
  * @param iterations 本次执行的模型调用次数，包括失败的调用
  * @param status 执行停止状态
  */
-public record AgentExecutionResult(String agentName, String threadId, List<Message> messages,
+record AgentExecutionResult(String agentName, String threadId, List<Message> messages,
         int iterations, AgentStatusEnum status) {
 
     public AgentExecutionResult {

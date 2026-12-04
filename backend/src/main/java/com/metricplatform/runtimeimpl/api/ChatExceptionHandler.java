@@ -1,8 +1,5 @@
 package com.metricplatform.runtimeimpl.api;
 
-import com.metricplatform.runtimeimpl.agent.AgentExecutionException;
-
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -30,13 +27,6 @@ public class ChatExceptionHandler {
         return ResponseEntity.status(exception.getStatusCode()).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("MODEL_NOT_CONFIGURED",
                 "尚未配置模型，请在服务端设置 AI_API_KEY 和 AI_MODEL 后重启。"));
-    }
-
-    @ExceptionHandler(AgentExecutionException.class)
-    public ResponseEntity<ApiError> executionFailed(AgentExecutionException exception) {
-        return ResponseEntity.status(HttpStatus.BAD_GATEWAY).contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("MODEL_REQUEST_FAILED",
-                "模型请求失败，请检查模型连接配置或稍后重试。"));
     }
 
     public record ApiError(String code, String message) {

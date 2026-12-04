@@ -13,7 +13,7 @@ runtime-impl/
 │   └── src/
 │       ├── main/java/com/metricplatform/runtimeimpl/
 │       │   ├── agent/       # ReAct 循环、记忆、状态与流式事件
-│       │   ├── api/         # 同步/SSE API、输入校验与基础工具
+│       │   ├── api/         # SSE API、输入校验与基础工具
 │       │   └── config/      # 服务端真实模型配置
 │       └── test/            # Agent 行为和真实 HTTP 协议测试
 ├── frontend/
@@ -75,17 +75,16 @@ npm run dev
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /api/config` | 返回配置是否齐全、模型名、缺失变量和工具列表，不返回密钥 |
-| `POST /api/chat` | 同步对话 |
 | `POST /api/chat/stream` | POST SSE 对话流 |
 | `DELETE /api/conversations/{threadId}` | 清空指定会话的服务端消息记忆 |
 
-两个 POST 接口的请求格式一致：
+流式对话请求格式：
 
 ```json
 {"threadId":"my-session","message":"帮我计算 18 + 24"}
 ```
 
-`threadId` 仅允许字母、数字、下划线和短横线，最长 100 字符；消息须非空白，最长 16000 字符。非法参数返回 400，未配置模型返回 503，同步上游失败返回 502，错误 JSON 为 `{ "code": "...", "message": "..." }`。
+`threadId` 仅允许字母、数字、下划线和短横线，最长 100 字符；消息须非空白，最长 16000 字符。非法参数返回 400，未配置模型返回 503，错误 JSON 为 `{ "code": "...", "message": "..." }`。
 
 SSE 事件包括 `STARTED`、`MODEL_STARTED`、`TEXT_DELTA`、`MODEL_COMPLETED`、`TOOL_STARTED`、`TOOL_COMPLETED`、`COMPLETED` 和 `ERROR`。流开始后的失败通过 `ERROR` 终止事件传达。完整字段与语义见 [API 契约](docs/superpowers/specs/2026-12-04-chat-api-contract.md)。
 
@@ -99,15 +98,13 @@ ReactAgent agent = ReactAgent.builder()
         .maxIterations(10)
         .build();
 
-AssistantMessage answer = agent.call("你的问题", "session-1");
-AgentExecutionResult result = agent.invoke("你的问题", "session-1");
 Flux<AgentEvent> events = agent.stream("你的问题", "session-1");
 agent.clearMemory("session-1");
 ```
 
-运行时类型位于 `com.metricplatform.runtimeimpl.agent`。工具支持 Spring AI `ToolCallback` 和带 `@Tool` 方法的对象。`call()` 返回最终回答；`invoke()` 返回消息轨迹、轮次及状态；`stream()` 发布真实文本和工具事件。
+运行时类型位于 `com.metricplatform.runtimeimpl.agent`。工具支持 Spring AI `ToolCallback` 和带 `@Tool` 方法的对象。`stream()` 是唯一对话入口，发布正文增量、工具事件和最终状态。
 
-每次模型调用计一轮。工具请求只有在整轮聚合、调用协议和模型停止原因校验后才执行；截断、过滤或无效响应不会执行工具。工具执行错误回填给模型，由模型决定恢复方式。达到上限时 `invoke()` 返回 `ITERATION_LIMIT`，`call()` 抛出含状态的 `AgentExecutionException`，流式请求以对应状态终止，不伪造答案。
+每次模型调用计一轮。工具请求只有在整轮聚合、调用协议和模型停止原因校验后才执行；截断、过滤或无效响应不会执行工具。工具执行错误回填给模型，由模型决定恢复方式。达到上限时以 `ITERATION_LIMIT` 终止，不伪造答案。
 
 会话记忆只存在当前 Agent 实例中，未持久化且不自动裁剪。清理历史会保留对应会话锁，防止并发请求分裂历史。取消会停止等待中的模型请求；已经完成的工具不会被撤销，其记录会保存。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出及持久化不在当前范围。
 

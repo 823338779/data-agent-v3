@@ -83,19 +83,26 @@ class ChatApiIntegrationTest {
     }
 
     @Test
-    void synchronousChatUsesTheConfiguredModelAndMaintainsConversationHistory() throws Exception {
-        HttpResponse<String> first = post("/api/chat", "memory-thread", "记住名字张三");
-        HttpResponse<String> second = post("/api/chat", "memory-thread", "我叫什么名字？");
+    void legacyNonStreamingEndpointIsNotAvailable() throws Exception {
+        HttpResponse<String> response = post("/api/chat", "legacy", "旧接口");
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(REQUESTS).isEmpty();
+    }
+
+    @Test
+    void streamingChatUsesTheConfiguredModelAndMaintainsConversationHistory() throws Exception {
+        HttpResponse<String> first = post("/api/chat/stream", "memory-thread", "记住名字张三");
+        HttpResponse<String> second = post("/api/chat/stream", "memory-thread", "我叫什么名字？");
 
         assertThat(first.statusCode()).isEqualTo(200);
         assertThat(second.statusCode()).isEqualTo(200);
-        assertThat(JSON.readTree(second.body()).get("answer").asString()).isEqualTo("已收到你的消息。");
+        assertThat(second.body()).contains("event:COMPLETED", "\"text\":\"已收到你的消息。\"");
         assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).contains("记住名字张三");
 
         HttpResponse<String> deletion = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/memory-thread"))
                 .DELETE().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(deletion.statusCode()).isEqualTo(204);
-        post("/api/chat", "memory-thread", "新问题");
+        post("/api/chat/stream", "memory-thread", "新问题");
         assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).doesNotContain("记住名字张三");
     }
 
@@ -129,16 +136,13 @@ class ChatApiIntegrationTest {
     }
 
     @Test
-    void providerErrorsAreSanitizedForBothJsonAndStreamingClients() throws Exception {
-        HttpResponse<String> synchronous = post("/api/chat", "error-sync", "provider-error");
+    void providerErrorsAreSanitizedForStreamingClients() throws Exception {
         HttpResponse<String> streaming = post("/api/chat/stream", "error-stream", "provider-error");
 
-        assertThat(synchronous.statusCode()).isEqualTo(502);
-        assertThat(synchronous.body()).contains("MODEL_REQUEST_FAILED").doesNotContain("SECRET-provider-body");
         assertThat(streaming.statusCode()).isEqualTo(200);
         assertThat(streaming.body()).contains("event:ERROR").doesNotContain("SECRET-provider-body", "event:COMPLETED");
-        assertThat(REQUESTS).hasSize(2);
-        assertThat(REQUESTS).allMatch(request -> request.toString().contains("provider-error"));
+        assertThat(REQUESTS).hasSize(1);
+        assertThat(REQUESTS.get(0).toString()).contains("provider-error");
     }
 
     @Test
@@ -194,6 +198,11 @@ class ChatApiIntegrationTest {
         try (exchange) {
             JsonNode request = JSON.readTree(exchange.getRequestBody().readAllBytes());
             REQUESTS.add(request);
+            // 旧的非流式请求不能再通过此替身，以免 SSE 对话悄悄降级。
+            if (!request.path("stream").asBoolean(false)) {
+                exchange.sendResponseHeaders(400, -1);
+                return;
+            }
             if (request.toString().contains("provider-error")) {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 byte[] error = JSON.writeValueAsBytes(Map.of("error", Map.of("message", "SECRET-provider-body",
@@ -202,17 +211,10 @@ class ChatApiIntegrationTest {
                 exchange.getResponseBody().write(error);
                 return;
             }
-            // 流与同步用同一套 Responses item；只有 SSE 逐步发送正文和工具参数。
+            // Responses 流逐步发送正文和工具参数，最终事件包含完整条目。
             JsonNode input = request.get("input");
             boolean toolResult = "function_call_output".equals(input.get(input.size() - 1).path("type").asString());
             boolean calculation = request.toString().contains("计算 5 + 7");
-            if (!request.path("stream").asBoolean(false)) {
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                byte[] answer = JSON.writeValueAsBytes(response("completed", List.of(message("已收到你的消息。"))));
-                exchange.sendResponseHeaders(200, answer.length);
-                exchange.getResponseBody().write(answer);
-                return;
-            }
             exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
             exchange.sendResponseHeaders(200, 0);
             OutputStream output = exchange.getResponseBody();
@@ -242,11 +244,16 @@ class ChatApiIntegrationTest {
                 Map<String, Object> complete = call(ARGUMENTS, "completed");
                 itemEvent(output, "response.output_item.done", 6, 1, complete);
                 items = List.of(text, complete);
-            } else {
+            } else if (calculation) {
                 delta(output, "计算结果是 ", 1);
                 delta(output, "12。", 2);
                 items = List.of(message("计算结果是 12。"));
                 itemEvent(output, "response.output_item.done", 3, 0, items.get(0));
+            } else {
+                String answer = "已收到你的消息。";
+                delta(output, answer, 1);
+                items = List.of(message(answer));
+                itemEvent(output, "response.output_item.done", 2, 0, items.get(0));
             }
             event(output, "response.completed", 7, Map.of("response", response("completed", items)));
         }

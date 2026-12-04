@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
 /**
- * 同步对话与 SSE API，流式事件由本地 Agent 生成。
+ * SSE 对话 API，流式事件由本地 Agent 生成。
  */
 @RestController
 @RequestMapping("/api")
@@ -34,11 +34,6 @@ public class ChatController {
     @GetMapping("/config")
     public ChatService.Configuration configuration() {
         return this.service.configuration();
-    }
-
-    @PostMapping("/chat")
-    public ChatReply chat(@Valid @RequestBody ChatRequest request) {
-        return this.service.chat(request);
     }
 
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
