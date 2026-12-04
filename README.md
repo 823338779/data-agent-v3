@@ -117,6 +117,10 @@ agent.clearMemory("session-1");
 
 对话历史由 `backend/persistence` 模块读写 PostgreSQL。重启后，侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
 
+### 持久化分层
+
+`backend/persistence` 下的 `entity` 使用 MyBatis-Plus `@TableName` / `@TableId` 映射会话、Run 和消息表。`mapper` 按表继承 `BaseMapper`，`service` 按表继承 `ServiceImpl`，普通查询和条件更新用 Lambda Wrapper。PostgreSQL 原子创建、行锁保留显式 Mapper SQL；跨表事务仍由 `ConversationStore` 的实现负责。
+
 ## 构建与验证
 
 ```powershell
