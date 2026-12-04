@@ -1,6 +1,9 @@
 package com.metricplatform.runtimeimpl.api;
 
+import java.util.List;
+
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
+import com.metricplatform.runtimeimpl.persistence.ConversationStore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 
@@ -42,6 +45,19 @@ public class ChatController {
                 .map(event -> ServerSentEvent.builder(event).event(event.type().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
+    }
+
+    @GetMapping("/conversations")
+    public ResponseEntity<List<ConversationStore.Summary>> recent() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent());
+    }
+
+    @GetMapping("/conversations/{threadId}")
+    public ResponseEntity<ConversationView> history(
+            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String threadId) {
+        return this.service.history(threadId).map(body -> ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore()).body(body))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @DeleteMapping("/conversations/{threadId}")

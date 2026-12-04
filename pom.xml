@@ -19,6 +19,7 @@
     <description>React 对话前端与 Spring AI Agent 服务端聚合工程</description>
 
     <modules>
+        <module>backend/persistence</module>
         <module>backend</module>
     </modules>
 

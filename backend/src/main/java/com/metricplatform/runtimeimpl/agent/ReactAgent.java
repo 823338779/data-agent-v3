@@ -8,10 +8,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+
+import com.metricplatform.runtimeimpl.persistence.ConversationStore;
+import com.metricplatform.runtimeimpl.persistence.ConversationStore.Start;
+import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -46,6 +51,11 @@ import reactor.core.scheduler.Schedulers;
  */
 public final class ReactAgent {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ReactAgent.class);
+    private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
+    private static final String RUN_CANCELLED = "已停止，已保存可恢复的内容。";
+    private static final String RUN_LIMIT = "已达到最大执行轮次，未生成最终回答。";
+
     private static final int DEFAULT_MAX_ITERATIONS = 10;
 
     private static final String DEFAULT_NAME = "react_agent";
@@ -62,12 +72,14 @@ public final class ReactAgent {
 
     private final int maxIterations;
 
-    private final ConcurrentMap<String, Conversation> conversations = new ConcurrentHashMap<>();
+    private final ConversationStore store;
 
     private ReactAgent(Builder builder) {
         Assert.hasText(builder.name, "Agent 名称不能为空");
         Assert.notNull(builder.model, "必须提供 ChatModel");
         Assert.isTrue(builder.maxIterations > 0, "最大迭代次数必须大于 0");
+        Assert.notNull(builder.store, "必须提供对话存储");
+        this.store = builder.store;
         this.name = builder.name;
         this.model = builder.model;
         this.systemPrompt = builder.systemPrompt;
@@ -94,96 +106,100 @@ public final class ReactAgent {
     public Flux<AgentEvent> stream(String input, String threadId) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(threadId, "会话标识不能为空");
+        // 入场在 HTTP 返回 SSE 前完成，重复提交同一活动会话立即返回冲突。
+        Start run = this.store.begin(threadId, input);
+        RunJournal journal = new RunJournal(this.store, run.id());
+        AtomicBoolean owned = new AtomicBoolean();
         return Flux.<AgentEvent>create(sink -> {
-            try {
-                publish(sink, AgentEventTypeEnum.STARTED, threadId, 0, null, null, null);
-                AgentExecutionResult result = streamInConversation(input, threadId, sink);
-                publish(sink, AgentEventTypeEnum.COMPLETED, threadId, result.iterations(),
-                        result.finalResponse().map(AssistantMessage::getText).orElse(null), null, result.status());
-            } catch (AgentExecutionException exception) {
-                publish(sink, AgentEventTypeEnum.ERROR, threadId, exception.getResult().iterations(),
-                        "模型请求失败，请检查模型连接配置或稍后重试。", null, AgentStatusEnum.FAILED);
+            if (!owned.compareAndSet(false, true)) {
+                sink.complete();
+                return;
             }
-            sink.complete();
-        // MVC 从异步写线程逐项 request，不能把需求调度回正在等待上游的执行线程。
-        }).subscribeOn(Schedulers.boundedElastic(), false);
+            execute(input, threadId, run, journal, sink);
+        }).subscribeOn(Schedulers.boundedElastic(), false).doOnCancel(() -> {
+            if (owned.compareAndSet(false, true)) {
+                Schedulers.boundedElastic().schedule(() -> finishStopped(journal));
+            }
+        });
     }
 
-    private AgentExecutionResult streamInConversation(String input, String threadId, FluxSink<AgentEvent> sink) {
-        Conversation conversation = this.conversations.computeIfAbsent(threadId, key -> new Conversation());
-        synchronized (conversation) {
-            AgentExecutionResult result;
-            try {
-                result = execute(input, threadId, conversation.messages, sink);
-            } catch (AgentExecutionException exception) {
-                conversation.messages = copyMessages(exception.getResult().messages());
-                throw exception;
-            }
-            conversation.messages = copyMessages(result.messages());
-            return result;
-        }
-    }
-
-    /**
-     * 等待当前会话执行结束后清空其消息历史；保留会话锁以免并发调用分裂为两条历史。
-     */
     public void clearMemory(String threadId) {
         Assert.hasText(threadId, "会话标识不能为空");
-        Conversation conversation = this.conversations.get(threadId);
-        if (conversation != null) {
-            synchronized (conversation) {
-                conversation.messages = List.of();
-            }
-        }
+        this.store.clear(threadId);
     }
 
-    private AgentExecutionResult execute(String input, String threadId, List<Message> history,
-            FluxSink<AgentEvent> sink) {
-        List<Message> messages = new ArrayList<>(copyMessages(history));
-        if (messages.isEmpty() && StringUtils.hasText(this.systemPrompt)) {
-            messages.add(new SystemMessage(this.systemPrompt));
-        }
-        messages.add(new UserMessage(input));
-        ToolContext context = new ToolContext(Map.of("agentName", this.name, "threadId", threadId));
-        int iterations = 0;
+    private void execute(String input, String threadId, Start run, RunJournal journal, FluxSink<AgentEvent> sink) {
         try {
-            while (iterations < this.maxIterations) {
-                if (isCancelled(sink)) {
-                    return result(threadId, messages, iterations, AgentStatusEnum.CANCELLED);
-                }
-                iterations++;
-                // 直接调用 ChatModel，避免 ChatClient 自带的工具循环接管轮次。
+            List<Message> messages = new ArrayList<>();
+            if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
+            messages.addAll(ConversationTranscript.replay(run.history()));
+            messages.add(new UserMessage(input));
+            ToolContext context = new ToolContext(Map.of("agentName", this.name, "threadId", threadId));
+            publish(sink, AgentEventTypeEnum.STARTED, threadId, 0, null, null, null);
+            while (journal.iteration() < this.maxIterations && !isCancelled(sink)) {
+                int iteration = journal.nextIteration();
                 ToolCallingChatOptions.Builder<?> optionsBuilder = this.model.getOptions()
                         instanceof ToolCallingChatOptions modelOptions ? modelOptions.mutate()
                         : ToolCallingChatOptions.builder();
                 ToolCallingChatOptions options = optionsBuilder.toolCallbacks(List.copyOf(this.tools.values())).build();
                 Prompt prompt = new Prompt(copyMessages(messages), options);
-                publish(sink, AgentEventTypeEnum.MODEL_STARTED, threadId, iterations, null, null, null);
-                ChatResponse response = streamModel(prompt, threadId, iterations, sink);
-                if (isCancelled(sink)) {
-                    return result(threadId, messages, iterations, AgentStatusEnum.CANCELLED);
+                publish(sink, AgentEventTypeEnum.MODEL_STARTED, threadId, iteration, null, null, null);
+                ChatResponse response = streamModel(prompt, threadId, iteration, journal, sink);
+                if (isCancelled(sink)) break;
+                AssistantMessage reply = requireAssistant(response);
+                validateToolCalls(reply.getToolCalls());
+                if (!reply.hasToolCalls()) {
+                    journal.finish(Status.COMPLETED, null, reply);
+                    publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, threadId, iteration, reply.getText(), null, null);
+                    publish(sink, AgentEventTypeEnum.COMPLETED, threadId, iteration, reply.getText(), null,
+                            AgentStatusEnum.COMPLETED);
+                    return;
                 }
-                AssistantMessage assistant = requireAssistant(response);
-                validateToolCalls(assistant.getToolCalls());
-                messages.add(assistant);
-                publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, threadId, iterations,
-                        assistant.getText(), null, null);
-                if (!assistant.hasToolCalls()) {
-                    return result(threadId, messages, iterations, AgentStatusEnum.COMPLETED);
-                }
-                messages.add(executeTools(assistant.getToolCalls(), context, threadId, iterations, sink));
+                int assistantSeq = journal.assistant(reply);
+                messages.add(reply);
+                publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, threadId, iteration, reply.getText(), null, null);
+                messages.add(executeTools(reply.getToolCalls(), context, threadId, iteration, journal, assistantSeq, sink));
             }
-            return result(threadId, messages, iterations, AgentStatusEnum.ITERATION_LIMIT);
-        } catch (RuntimeException exception) {
             if (isCancelled(sink)) {
-                return result(threadId, messages, iterations, AgentStatusEnum.CANCELLED);
+                finishStopped(journal);
+            } else {
+                journal.finish(Status.ITERATION_LIMIT, RUN_LIMIT, null);
+                publish(sink, AgentEventTypeEnum.COMPLETED, threadId, journal.iteration(), null, null,
+                        AgentStatusEnum.ITERATION_LIMIT);
             }
-            throw new AgentExecutionException("Agent 执行失败：" + this.name,
-                    result(threadId, messages, iterations, AgentStatusEnum.FAILED), exception);
+        } catch (RuntimeException failure) {
+            if (isCancelled(sink)) {
+                finishStopped(journal);
+            } else {
+                logFailure(failure);
+                finishAbnormally(journal, Status.FAILED, RUN_FAILED);
+                publish(sink, AgentEventTypeEnum.ERROR, threadId, journal.iteration(), RUN_FAILED, null,
+                        AgentStatusEnum.FAILED);
+            }
+        } finally {
+            sink.complete();
         }
     }
 
-    private ChatResponse streamModel(Prompt prompt, String threadId, int iteration, FluxSink<AgentEvent> sink) {
+    private static void finishStopped(RunJournal journal) {
+        finishAbnormally(journal, Status.CANCELLED, RUN_CANCELLED);
+    }
+
+    private static void finishAbnormally(RunJournal journal, Status status, String note) {
+        try {
+            journal.finish(status, note, null);
+        } catch (RuntimeException failure) {
+            // DB 失联时不能假报成功；未提交的 Run 由后续冷启动标记中断。
+            logFailure(failure);
+        }
+    }
+
+    private static void logFailure(RuntimeException failure) {
+        LOG.warn("对话运行异常：{}", failure.getClass().getSimpleName());
+    }
+
+    private ChatResponse streamModel(Prompt prompt, String threadId, int iteration,
+            RunJournal journal, FluxSink<AgentEvent> sink) {
         AtomicReference<ChatResponse> response = new AtomicReference<>();
         Flux<ChatResponse> chunks = this.model.stream(prompt).map(this::separateLegacyReasoning).doOnNext(chunk -> {
             if (chunk.getResult() == null) {
@@ -196,6 +212,7 @@ public final class ReactAgent {
             for (var part : output.getParts()) {
                 if (part instanceof TextPart text && !text.text().isEmpty()
                         && (StreamingParts.partIndex(part) == null || StreamingParts.isPartial(part))) {
+                    if (!sink.isCancelled()) journal.delta(text.text());
                     publish(sink, AgentEventTypeEnum.TEXT_DELTA, threadId, iteration, text.text(), null, null);
                 }
             }
@@ -262,17 +279,15 @@ public final class ReactAgent {
     }
 
     private ToolResponseMessage executeTools(List<AssistantMessage.ToolCall> calls, ToolContext context,
-            String threadId, int iteration, FluxSink<AgentEvent> sink) {
+            String threadId, int iteration, RunJournal journal, int assistantSeq, FluxSink<AgentEvent> sink) {
         List<ToolResultPart> observations = new ArrayList<>(calls.size());
         for (AssistantMessage.ToolCall call : calls) {
             long started = System.nanoTime();
             ToolCallback tool = this.tools.get(call.name());
             String text;
             boolean error;
-            if (isCancelled(sink)) {
-                text = "调用已取消，该工具未执行";
-                error = true;
-            } else if (tool == null) {
+            if (isCancelled(sink)) break;
+            if (tool == null) {
                 publish(sink, AgentEventTypeEnum.TOOL_STARTED, threadId, iteration, null,
                         new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
                 text = "工具未注册：" + call.name();
@@ -290,16 +305,12 @@ public final class ReactAgent {
             }
             observations.add(new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(text)),
                     error, null, Map.of()));
-            publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, threadId, iteration, null,
-                    new AgentToolCall(call.id(), call.name(), call.arguments(), text, error,
-                            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)), null);
+            AgentToolCall result = new AgentToolCall(call.id(), call.name(), call.arguments(), text, error,
+                    TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
+            journal.tool(assistantSeq, result);
+            publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, threadId, iteration, null, result, null);
         }
         return ToolResponseMessage.builder().results(observations).build();
-    }
-
-    private AgentExecutionResult result(String threadId, List<Message> messages, int iterations,
-            AgentStatusEnum status) {
-        return new AgentExecutionResult(this.name, threadId, copyMessages(messages), iterations, status);
     }
 
     private static List<Message> copyMessages(List<Message> messages) {
@@ -317,11 +328,6 @@ public final class ReactAgent {
         return copies;
     }
 
-    private static final class Conversation {
-
-        private List<Message> messages = List.of();
-    }
-
     /**
      * Agent 构建器；工具支持 ToolCallback 或包含 @Tool 方法的对象。
      */
@@ -330,6 +336,8 @@ public final class ReactAgent {
         private String name = DEFAULT_NAME;
 
         private ChatModel model;
+
+        private ConversationStore store;
 
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
@@ -347,6 +355,11 @@ public final class ReactAgent {
 
         public Builder model(ChatModel model) {
             this.model = model;
+            return this;
+        }
+
+        public Builder store(ConversationStore store) {
+            this.store = store;
             return this;
         }
 

@@ -4,6 +4,7 @@ import Markdown from 'react-markdown';
 import { parseAgentConfig } from './config';
 import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import { AgentMark, Icon } from './Icons';
+import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
 import type { AgentConfig, AssistantMessage, Conversation, MessagePart } from './types';
 
@@ -24,7 +25,7 @@ function pretty(value: string): string {
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
   const name = tool.name === 'calculate' ? '计算' : tool.name === 'currentTime' ? '查询时间' : tool.name;
-  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', stopped: '已中断' }[state];
+  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', stopped: '已中断', unknown: '结果未确认', pending: '等待结果' }[state];
   return <details className={`tool-call tool-${state}`}>
     <summary>
       <Icon name="tool" />
@@ -37,7 +38,7 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
       <span className="tool-method">{tool.name}</span>
       <h3>调用参数</h3>
       <pre>{pretty(tool.arguments)}</pre>
-      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' ? '正在等待工具返回结果…' : '本次调用未返回结果。'}</p>}
+      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '没有已保存的工具结果，系统不会自动重跑。' : '本次调用未返回结果。'}</p>}
     </div>
   </details>;
 }
@@ -90,6 +91,9 @@ export default function App() {
     const first = newConversation();
     return { conversations: [first], selectedId: first.id };
   });
+  const [listError, setListError] = useState(false);
+  const [historyError, setHistoryError] = useState<string>();
+  const [historyRevision, setHistoryRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -110,8 +114,8 @@ export default function App() {
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
-  const canSend = ready && !running && draft.trim().length > 0 && draft.length <= 16000;
-  const history = workspace.conversations.filter(item => item.messages.length > 0);
+  const canSend = ready && !selected.unloaded && !running && draft.trim().length > 0 && draft.length <= 16000;
+  const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
 
   const loadConfig = useCallback(async () => {
     configRequest.current?.abort();
@@ -136,6 +140,40 @@ export default function App() {
       activeRequests.forEach(run => run.controller.abort());
     };
   }, [loadConfig]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setListError(false);
+    void fetchRecent(controller.signal).then(items => {
+      if (!controller.signal.aborted) setWorkspace(current => ({
+        ...current, conversations: mergeRecent(current.conversations, items),
+      }));
+    }).catch(() => { if (!controller.signal.aborted) setListError(true); });
+    return () => controller.abort();
+  }, [historyRevision]);
+
+  useEffect(() => {
+    const id = selected.id;
+    setHistoryError(undefined);
+    if (!selected.unloaded && (!running || requests.current.has(id))) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    async function load() {
+      try {
+        const snapshot = await fetchHistory(id, controller.signal);
+        if (controller.signal.aborted || requests.current.has(id)) return;
+        setWorkspace(current => ({
+          ...current, conversations: mergeHistory(current.conversations, snapshot, requests.current.has(id)),
+        }));
+        const last = snapshot.messages.at(-1);
+        if (last?.role === 'assistant' && last.state === 'streaming') timer = setTimeout(() => void load(), 1000);
+      } catch (error) {
+        if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : '无法读取对话记录。');
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [selected.id, selected.unloaded, running, historyRevision]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 760px)');
@@ -187,7 +225,7 @@ export default function App() {
   }
 
   function startConversation() {
-    const empty = workspace.conversations.find(item => item.messages.length === 0);
+    const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0);
     if (empty) selectConversation(empty.id);
     else {
       const conversation = newConversation();
@@ -266,19 +304,20 @@ export default function App() {
     <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} ref={sidebar} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile && sidebarOpen ? true : undefined} aria-label="会话列表" aria-hidden={isMobile && !sidebarOpen ? true : undefined} inert={isMobile && !sidebarOpen} onKeyDown={sidebarKeyDown}>
       <div className="sidebar-brand"><a className="brand" href="#" onClick={event => { event.preventDefault(); startConversation(); }} aria-label="ReAct，新建对话"><AgentMark /><span>ReAct<span className="brand-dot">.</span></span></a><button className="icon-button sidebar-close" type="button" aria-label="关闭会话列表" ref={closeButton} onClick={closeSidebar}><Icon name="close" /></button></div>
       <button className="new-conversation" type="button" onClick={startConversation}><Icon name="plus" />新建对话<span className="new-shortcut" aria-hidden="true"><Icon name="message" /></span></button>
-      <nav className="conversation-nav" aria-label="本次会话">
+      <nav className="conversation-nav" aria-label="历史会话">
         <h2>对话记录</h2>
+        {listError && <p role="alert">无法读取对话列表。<button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
         {history.length ? <ul>{history.map(item => {
           const itemLast = item.messages.at(-1);
           const itemRunning = itemLast?.role === 'assistant' && itemLast.state === 'streaming';
           return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
-        })}</ul> : <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
+        })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="sidebar-footer"><span className="local-indicator" />本次会话仅保留在当前页面</div>
+      <div className="sidebar-footer"><span className="local-indicator" />对话保存在本地服务的数据库</div>
     </aside>
 
     <main className="main-panel" inert={isMobile && sidebarOpen}>
-      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><h1>{selected.messages.length ? selected.title : '新对话'}</h1></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
+      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><h1>{selected.unloaded || selected.messages.length ? selected.title : '新对话'}</h1></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
 
       <div className="chat-stage">
         <div className="chat-scroll" ref={scrollArea} onScroll={() => {
@@ -288,7 +327,8 @@ export default function App() {
           setShowJump(!followBottom.current);
         }}>
           <div className={`conversation-body ${selected.messages.length ? '' : 'is-empty'}`}>
-            {selected.messages.length ? <>
+            {historyError && <p role="alert">{historyError} <button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
+            {selected.unloaded ? (!historyError && <p role="status">正在读取对话记录…</p>) : selected.messages.length ? <>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="messages" aria-label="对话消息">{selected.messages.map(message => message.role === 'user'
                 ? <article className="user-message" aria-label="你的消息" key={message.id}><div className="user-content">{message.content}</div></article>
@@ -303,7 +343,7 @@ export default function App() {
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running && requests.current.has(selected.id) ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
   </div>;
 }

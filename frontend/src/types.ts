@@ -28,7 +28,7 @@ export interface AgentConfig {
 
 export type MessagePart =
   | { kind: 'text'; iteration: number; text: string }
-  | { kind: 'tool'; iteration: number; tool: AgentTool; state: 'running' | 'success' | 'error' | 'stopped' };
+  | { kind: 'tool'; iteration: number; tool: AgentTool; state: 'running' | 'success' | 'error' | 'stopped' | 'unknown' | 'pending' };
 
 export interface AssistantMessage {
   id: string;
@@ -46,6 +46,7 @@ export interface UserMessage {
 }
 
 export interface Conversation {
+  unloaded?: boolean;
   id: string;
   title: string;
   messages: (UserMessage | AssistantMessage)[];

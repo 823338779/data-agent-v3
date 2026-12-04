@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.api;
 
+import com.metricplatform.runtimeimpl.PostgresSupport;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -26,7 +28,9 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -40,7 +44,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 仅在测试中启动协议替身，实际经过 Spring AI OpenAI 适配器、HTTP API 和真实工具。
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class ChatApiIntegrationTest {
+class ChatApiIntegrationTest extends PostgresSupport {
 
     private static final String RESPONSES_PATH = "/v1/responses";
 
@@ -59,6 +63,9 @@ class ChatApiIntegrationTest {
     private static final AtomicBoolean UPSTREAM_FINISHED = new AtomicBoolean();
 
     private final HttpClient client = HttpClient.newHttpClient();
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @LocalServerPort
     private int port;
@@ -80,6 +87,38 @@ class ChatApiIntegrationTest {
     @AfterAll
     static void closeProvider() {
         PROVIDER.stop(0);
+    }
+
+    @Test
+    void historyApiReturnsSavedToolResult() throws Exception {
+        assertThat(post("/api/chat/stream", "persist-tools", "计算 5 + 7").body())
+                .contains("event:COMPLETED");
+        var history = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/persist-tools"))
+                .GET().build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(history.statusCode()).isEqualTo(200);
+        assertThat(history.body()).contains("计算 5 + 7", "我先计算", "计算结果是 12", "\"result\":\"12\"");
+    }
+
+    @Test
+    void failedTerminalCommitDoesNotPublishSuccessAndRetainsVisiblePartialText() throws Exception {
+        jdbc.execute("""
+                ALTER TABLE chat_run ADD CONSTRAINT reject_fixture_success
+                CHECK (thread_id <> 'db-failure-fixture' OR status <> 'COMPLETED') NOT VALID
+                """);
+        try {
+            var response = post("/api/chat/stream", "db-failure-fixture", "测试最终提交失败");
+            assertThat(response.body()).contains("event:TEXT_DELTA", "event:ERROR")
+                    .doesNotContain("event:COMPLETED", "reject_fixture_success");
+            var history = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/db-failure-fixture"))
+                    .GET().build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(history.body()).contains("\"state\":\"failed\"", "已收到你的消息。");
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM chat_message m JOIN chat_run r ON m.run_id=r.run_id
+                    WHERE r.thread_id='db-failure-fixture' AND m.role='assistant' AND m.partial
+                    """, Integer.class)).isEqualTo(1);
+        } finally {
+            jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_fixture_success");
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.api;
 
+import com.metricplatform.runtimeimpl.PostgresSupport;
+
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -19,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"app.chat.api-key=", "app.chat.model="})
-class ChatApiUnavailableTest {
+class ChatApiUnavailableTest extends PostgresSupport {
 
     private final HttpClient client = HttpClient.newHttpClient();
 

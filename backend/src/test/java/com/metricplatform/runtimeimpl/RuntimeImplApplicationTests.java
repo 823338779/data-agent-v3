@@ -4,7 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class RuntimeImplApplicationTests {
+class RuntimeImplApplicationTests extends PostgresSupport {
 
     @Test
     void contextLoads() {

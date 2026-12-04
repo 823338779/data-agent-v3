@@ -24,16 +24,20 @@ runtime-impl/
 
 ## 本地启动
 
-需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml`，`backend` 会被识别为 Maven 子模块。
+需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml`，`backend` 会被识别为 Maven 子模块，`backend/persistence` 是独立的持久化 JAR。
 
-终端一，在根目录配置真实模型并启动后端：
+终端一，准备本机 PostgreSQL 数据库 `runtime_impl` 及可在该库建表的账号。后端启动时由 Flyway 创建会话表。配置数据库和模型后，从工程根目录启动：
 
 ```powershell
+$env:CHAT_DB_URL = "jdbc:postgresql://127.0.0.1:5432/runtime_impl"
+$env:CHAT_DB_USER = "runtime_impl"
+$env:CHAT_DB_PASSWORD = "你的数据库密码"
 $env:AI_API_KEY = "你的真实模型密钥"
 $env:AI_MODEL = "模型服务提供的模型名称"
 # 可选：Responses API 根地址，不带 /responses。
 $env:AI_BASE_URL = "https://api.openai.com/v1"
-.\mvnw.cmd -pl backend spring-boot:run
+.\mvnw.cmd -pl backend -am -DskipTests package
+java -jar backend/target/runtime-impl-backend-0.0.1-SNAPSHOT.jar
 ```
 
 终端二，从根目录启动前端：
@@ -53,6 +57,8 @@ npm run dev
 | `AI_API_KEY` | 真实模型服务密钥，仅保存在后端 |
 | `AI_MODEL` | 模型名称，需支持 Responses API 的流式输出与函数工具调用 |
 | `AI_BASE_URL` | 可选，默认 `https://api.openai.com/v1` |
+| `CHAT_DB_URL` | PostgreSQL JDBC URL，默认 `jdbc:postgresql://127.0.0.1:5432/runtime_impl` |
+| `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 数据库账号与密码，默认账号 `runtime_impl` |
 | `AGENT_MAX_ITERATIONS` | 可选，每次请求最多调用模型的次数，默认 10 |
 
 配置齐全表示可以发起模型请求，并不表示已对上游执行健康探测。密钥不放入前端环境变量，也不通过 API 返回。
@@ -76,7 +82,9 @@ npm run dev
 | --- | --- |
 | `GET /api/config` | 返回配置是否齐全、模型名、缺失变量和工具列表，不返回密钥 |
 | `POST /api/chat/stream` | POST SSE 对话流 |
-| `DELETE /api/conversations/{threadId}` | 清空指定会话的服务端消息记忆 |
+| `GET /api/conversations` | 最近 50 个已保存会话的标题与 ID |
+| `GET /api/conversations/{threadId}` | 读取已保存的正文、工具卡和最终状态 |
+| `DELETE /api/conversations/{threadId}` | 删除指定会话及其历史；正在执行时返回 409 |
 
 流式对话请求格式：
 
@@ -94,6 +102,7 @@ SSE 事件包括 `STARTED`、`MODEL_STARTED`、`TEXT_DELTA`、`MODEL_COMPLETED`�
 ReactAgent agent = ReactAgent.builder()
         .name("assistant")
         .model(chatModel)
+        .store(conversationStore)
         .tools(yourTools)
         .maxIterations(10)
         .build();
@@ -106,7 +115,7 @@ agent.clearMemory("session-1");
 
 每次模型调用计一轮。工具请求只有在整轮聚合、调用协议和模型停止原因校验后才执行；截断、过滤或无效响应不会执行工具。工具执行错误回填给模型，由模型决定恢复方式。达到上限时以 `ITERATION_LIMIT` 终止，不伪造答案。
 
-会话记忆只存在当前 Agent 实例中，未持久化且不自动裁剪。清理历史会保留对应会话锁，防止并发请求分裂历史。取消会停止等待中的模型请求；已经完成的工具不会被撤销，其记录会保存。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出及持久化不在当前范围。
+对话历史由 `backend/persistence` 模块读写 PostgreSQL。重启后，侧栏仍可打开原会话，旧正文和工具结果用于续问；已完成的工具不会重跑。未保存的流式片段不保证恢复，未确认的工具结果不会补跑。同一会话已有活动 Run 时，不接收第二条提问。保持单实例、本地单用户部署，不把无登录的历史接口暴露到公网。`returnDirect`、`requiresConfirmation`、Hooks、结构化输出和跨会话长期记忆不在当前范围。
 
 ## 构建与验证
 
@@ -121,4 +130,4 @@ npm run build
 
 前端产物位于 `frontend/dist`。生产部署时应由 Web 服务器提供静态文件，并将同源 `/api` 转发至后端；开发用 Vite 服务不代替生产部署。
 
-测试使用确定性模型替身和仅在测试中启动的 OpenAI 协议服务，实际经过 Spring AI Responses 适配器、HTTP SSE 和真实工具回调。真实 HTTP 测试在上游暂停时断言客户端已经收到文本增量，并覆盖碎片化工具参数。外部真实模型的工具选择效果需配置供应商后验证，不使用测试结果冒充真实模型联通。
+后端集成测试使用临时的真实 PostgreSQL（由测试启动，不使用开发数据库）。测试使用确定性模型替身和仅在测试中启动的 OpenAI 协议服务，实际经过 Spring AI Responses 适配器、HTTP SSE 和真实工具回调。真实 HTTP 测试在上游暂停时断言客户端已经收到文本增量，并覆盖碎片化工具参数。外部真实模型的工具选择效果需配置供应商后验证，不使用测试结果冒充真实模型联通。
