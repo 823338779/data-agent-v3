@@ -14,7 +14,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-/** 用 Spring AI 消息保存运行记录，并按模型的工具协议回放已确认的历史。 */
+/** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
     /** 消息在一次运行中的写入序号，0 留给用户提问。 */
     public static final String MESSAGE_SEQUENCE = "messageSequence";
@@ -72,7 +72,7 @@ public final class ConversationTranscript {
                 case USER -> UserMessage.builder().parts(((UserMessage) message).getParts()).metadata(metadata).build();
                 case SYSTEM -> ((SystemMessage) message).mutate().metadata(metadata).build();
                 case ASSISTANT -> ((AssistantMessage) message).mutate().properties(metadata).build();
-                case TOOL -> ((ToolResponseMessage) message).mutate()
+                case TOOL -> ToolResponseMessage.builder().parts(((ToolResponseMessage) message).getParts())
                         .metadata(metadata).build();
             });
         }
@@ -100,34 +100,4 @@ public final class ConversationTranscript {
         return value;
     }
 
-    public static List<Message> replay(List<ConversationRun> runs) {
-        List<Message> history = new ArrayList<>();
-        for (ConversationRun run : runs) {
-            history.addAll(replayTurn(run.getMessages()));
-        }
-        return history;
-    }
-
-    /** 回放一轮或该轮在 checkpoint 之后的部分，只有确认的助手输出参与续问。 */
-    public static List<Message> replayTurn(List<Message> messages) {
-        List<Message> turn = new ArrayList<>();
-        var receipts = indexToolResults(messages);
-        for (Message message : messages) {
-            if (message instanceof UserMessage) {
-                turn.add(message);
-            } else if (message instanceof AssistantMessage assistant
-                    && !Boolean.TRUE.equals(assistant.getMetadata().get(PARTIAL_CONTENT))) {
-                var calls = assistant.getToolCalls();
-                var matched = receipts.getOrDefault(assistant.getMetadata().get(MESSAGE_SEQUENCE), Map.of());
-                // 模型需要整批回执，缺少任意一项时跳过该批请求及结果。
-                if (calls.stream().anyMatch(call -> !matched.containsKey(call.id()))) continue;
-                turn.add(AssistantMessage.builder().content(assistant.getText()).toolCalls(calls).build());
-                if (!calls.isEmpty()) {
-                    turn.add(ToolResponseMessage.builder().results(calls.stream()
-                            .map(call -> matched.get(call.id()).getResults().get(0)).toList()).build());
-                }
-            }
-        }
-        return turn.stream().anyMatch(AssistantMessage.class::isInstance) ? turn : List.of();
-    }
 }

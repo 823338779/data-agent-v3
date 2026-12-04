@@ -15,8 +15,6 @@ import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
-import com.metricplatform.runtimeimpl.persistence.ConversationRun;
-import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
@@ -237,14 +235,20 @@ class ChatSummarizationTest {
         var beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
         var saver = mock(PostgresSaver.class);
-        var previous = new ConversationRun("old", ConversationRunStatus.COMPLETED, null,
-                List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))));
-        when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run", List.of(previous)));
+        when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run",
+                Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
         var config = new ChatConfiguration();
         var chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class), List.of(hooks), 1, 1);
         var terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);
+        verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
+        @SuppressWarnings("unchecked")
+        var savedMessages = (List<Message>) finalState.getValue().get(AgentHook.MESSAGES);
+        assertThat(savedMessages).extracting(Message::getText).containsOnlyOnce("最终答案");
+        if (hooks.length > 0) assertThat(finalState.getValue()).containsEntry("checkedRound", 2);
     }
 
     private static ChatResponse calculate(String id) {

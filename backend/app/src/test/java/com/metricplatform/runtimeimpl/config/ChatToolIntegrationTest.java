@@ -132,7 +132,7 @@ class ChatToolIntegrationTest {
                 .withProperty("app.chat.messages-to-keep", "20"));
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
         var saver = mock(PostgresSaver.class);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", List.of()));
+        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
         context.register(ChatConfiguration.class);

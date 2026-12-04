@@ -1,16 +1,16 @@
 package com.metricplatform.runtimeimpl.persistence;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 按 sessionId 保存会话与执行进度。一个实例可由多个 Agent 并发复用。 */
 public interface Saver {
-    /** 原子登记本轮提问并返回此前的历史。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
+    /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
     RunStartContext begin(String sessionId, UserMessage question);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
@@ -20,8 +20,8 @@ public interface Saver {
     void appendToolResult(String runId, int sequence, int modelIteration, int assistantSequence,
             ToolResultPart result, long durationMs);
 
-    /** 将最后一次模型输入和最终回答保存为 checkpoint，与原始回答和成功终态一起提交。 */
-    void saveCheckPoint(String runId, int sequence, int modelIteration, List<Message> modelInput, AssistantMessage answer);
+    /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
+    void finishCompleted(String runId, int sequence, int modelIteration, Map<String, Object> state, AssistantMessage answer);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(String runId, ConversationRunStatus status, String note, int sequence, int modelIteration,

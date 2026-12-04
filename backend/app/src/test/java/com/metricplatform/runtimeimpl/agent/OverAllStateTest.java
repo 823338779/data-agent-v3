@@ -8,11 +8,33 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class OverAllStateTest {
+    @Test
+    void copiesEveryMessageRoleWithNullableMetadata() {
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("optional", null);
+        metadata.put("details", new LinkedHashMap<>(Map.of("source", "initial")));
+        var source = List.<Message>of(UserMessage.builder().text("问题").metadata(metadata).build(),
+                SystemMessage.builder().text("指令").metadata(metadata).build(),
+                AssistantMessage.builder().content("回答").properties(metadata).build(),
+                ToolResponseMessage.builder().metadata(metadata).build());
+        var restored = new OverAllState(Map.of("messages", source));
+        assertThat(restored.messages()).containsExactlyElementsOf(source);
+        for (int i = 0; i < source.size(); i++) {
+            assertThat(restored.messages().get(i)).isNotSameAs(source.get(i));
+            assertThat(restored.messages().get(i).getMetadata()).containsEntry("optional", null);
+            assertThat(restored.messages().get(i).getMetadata().get("details"))
+                    .isNotSameAs(source.get(i).getMetadata().get("details"));
+        }
+    }
+
     @Test
     void restoresAndExportsCompleteState() {
         var question = new UserMessage("问题");
@@ -50,7 +72,7 @@ class OverAllStateTest {
 
         assertThat(snapshot).containsEntry("optional", null)
                 .containsEntry("details", Map.of("items", Arrays.asList("first", null)));
-        var savedMessages = (List<org.springframework.ai.chat.messages.Message>) snapshot.get("messages");
+        var savedMessages = (List<Message>) snapshot.get("messages");
         assertThat(savedMessages).hasSize(1);
         assertThat(savedMessages.get(0).getMetadata()).containsEntry("details", Map.of("source", "initial"));
         assertThat(state.messages().get(0).getMetadata()).containsEntry("details", Map.of("source", "initial"));

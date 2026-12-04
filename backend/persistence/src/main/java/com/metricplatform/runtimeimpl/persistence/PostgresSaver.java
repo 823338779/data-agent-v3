@@ -1,13 +1,12 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
-import com.metricplatform.runtimeimpl.persistence.service.ChatCheckpointService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
 import com.metricplatform.runtimeimpl.persistence.service.HistoryMessageService;
@@ -15,7 +14,6 @@ import com.metricplatform.runtimeimpl.persistence.service.HistorySessionService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.stereotype.Service;
@@ -32,7 +30,7 @@ public class PostgresSaver implements Saver {
     private final ChatRunService runs;
     private final HistorySessionService historySessions;
     private final HistoryMessageService historyMessages;
-    private final ChatCheckpointService checkpoints;
+    private final CheckpointSaver checkpoints;
 
     @Override
     @Transactional
@@ -42,13 +40,13 @@ public class PostgresSaver implements Saver {
         }
         sessions.lock(sessionId);
         if (runs.hasActive(sessionId)) throw new ActiveConversationRunException();
-        var checkpoint = checkpoints.restoreLatest(sessionId);
-        List<ConversationRun> history = checkpoint.isPresent() ? List.of() : readRuns(sessionId);
+        var checkpoint = checkpoints.getLatest(sessionId);
+        var state = checkpoint.map(Checkpoint::state).orElseGet(Map::of);
         String runId = UUID.randomUUID().toString();
         runs.create(runId, sessionId);
         historyMessages.append(sessionId, runId, new UserMessage(question.getText()));
         sessions.touch(sessionId);
-        return new RunStartContext(runId, history, checkpoint.orElse(null));
+        return new RunStartContext(runId, state, checkpoint.isPresent());
     }
 
     @Override
@@ -69,12 +67,10 @@ public class PostgresSaver implements Saver {
 
     @Override
     @Transactional
-    public void saveCheckPoint(String runId, int sequence, int modelIteration, List<Message> modelInput, AssistantMessage answer) {
+    public void finishCompleted(String runId, int sequence, int modelIteration, Map<String, Object> state, AssistantMessage answer) {
         String sessionId = lockActiveRunAndGetSessionId(runId);
         appendAssistantMessage(sessionId, runId, sequence, modelIteration, answer, false);
-        var window = new ArrayList<>(modelInput);
-        window.add(new AssistantMessage(answer.getText()));
-        checkpoints.append(sessionId, runId, window);
+        checkpoints.put(sessionId, runId, state);
         finishRun(sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 

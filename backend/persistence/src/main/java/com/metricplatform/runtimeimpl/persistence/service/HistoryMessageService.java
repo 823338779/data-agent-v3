@@ -46,13 +46,8 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
     }
 
     public Map<String, List<Message>> messagesByRun(String sessionId) {
-        return messagesByRunAfter(sessionId, 0);
-    }
-
-    /** 按运行分组读取原始历史中序号大于游标的消息。 */
-    public Map<String, List<Message>> messagesByRunAfter(String sessionId, long sequence) {
         Map<String, List<Message>> messages = new LinkedHashMap<>();
-        var rows = lambdaQuery().eq(HistoryMessageEntity::getSessionId, sessionId).gt(HistoryMessageEntity::getSeq, sequence)
+        var rows = lambdaQuery().eq(HistoryMessageEntity::getSessionId, sessionId)
                 .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getSeq).list();
         for (var row : rows) {
             var type = EventType.of(row.getEventType());

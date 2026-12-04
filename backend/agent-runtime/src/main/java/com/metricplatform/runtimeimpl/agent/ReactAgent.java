@@ -19,7 +19,6 @@ import lombok.Setter;
 import lombok.experimental.Accessors;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -142,15 +141,11 @@ public final class ReactAgent {
     private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
             Map<String, Object> toolContext) {
         try {
-            List<Message> messages = new ArrayList<>();
-            if (runStart.getCheckpointMessages() != null) {
-                messages.addAll(runStart.getCheckpointMessages());
-            } else {
-                if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
-                messages.addAll(ConversationTranscript.replay(runStart.getPreviousRuns()));
+            var state = new OverAllState(runStart.getState());
+            if (!runStart.isCheckpointRestored() && StringUtils.hasText(this.systemPrompt)) {
+                state.updateState(Map.of(AgentHook.MESSAGES, new SystemMessage(this.systemPrompt)));
             }
-            messages.add(question);
-            var state = new OverAllState(ConversationTranscript.copyMessages(messages));
+            state.updateState(Map.of(AgentHook.MESSAGES, question));
             var config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name));
             AgentRunHelper.publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
@@ -174,7 +169,8 @@ public final class ReactAgent {
                 AssistantMessage reply = requireAssistant(response);
                 agentToolCallingManager.validateToolCalls(reply);
                 if (!reply.hasToolCalls()) {
-                    saver.saveCheckPoint(runId, nextMessageSequence, modelIteration, state.messages(), reply);
+                    state.updateState(Map.of(AgentHook.MESSAGES, reply));
+                    saver.finishCompleted(runId, nextMessageSequence, modelIteration, state.data(), reply);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                             AgentTerminalStatus.COMPLETED);
