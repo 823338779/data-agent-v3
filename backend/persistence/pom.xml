@@ -12,6 +12,11 @@
     <artifactId>runtime-impl-persistence</artifactId>
     <dependencies>
         <dependency>
+            <groupId>com.metricplatform</groupId>
+            <artifactId>agent-runtime</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
             <groupId>com.baomidou</groupId>
             <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
             <version>3.5.18</version>

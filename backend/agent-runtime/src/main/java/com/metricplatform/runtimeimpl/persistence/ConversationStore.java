@@ -25,14 +25,14 @@ public interface ConversationStore extends Saver {
     }
 
     record Summary(String threadId, String title, Instant updatedAt) {
-        static String titleFrom(String question) {
+        public static String titleFrom(String question) {
             String title = question.strip().replaceAll("\\s+", " ");
             int end = title.offsetByCodePoints(0, Math.min(title.codePointCount(0, title.length()), 28));
             return title.substring(0, end);
         }
     }
     record Run(String id, Status status, String note, List<Entry> entries) {
-        static final String RESTART_NOTE = "服务重启，本轮已中断。";
+        public static final String RESTART_NOTE = "服务重启，本轮已中断。";
     }
     record Snapshot(Summary session, List<Run> runs) {}
     record Start(String id, List<Run> history) {}

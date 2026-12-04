@@ -10,12 +10,13 @@ runtime-impl/
 ├── mvnw / mvnw.cmd          # Maven Wrapper 3.9.16
 ├── backend/
 │   ├── pom.xml              # Spring Boot 4.2.0 / Spring AI 2.1.0
+│   ├── agent-runtime/       # ReAct 执行循环、事件、会话状态、Saver 和运行时单测
+│   ├── persistence/         # PostgreSQL Saver、MyBatis-Plus 和 Flyway 迁移
 │   └── src/
 │       ├── main/java/com/metricplatform/runtimeimpl/
-│       │   ├── agent/       # ReAct 循环、记忆、状态与流式事件
 │       │   ├── api/         # SSE API、输入校验与基础工具
 │       │   └── config/      # 服务端真实模型配置
-│       └── test/            # Agent 行为和真实 HTTP 协议测试
+│       └── test/            # 应用、HTTP 协议及数据库集成测试
 ├── frontend/
 │   ├── package.json         # React 19 / TypeScript / Vite
 │   └── src/                 # 对话 UI、SSE 客户端和状态测试
@@ -24,7 +25,7 @@ runtime-impl/
 
 ## 本地启动
 
-需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml`，`backend` 会被识别为 Maven 子模块，`backend/persistence` 是独立的持久化 JAR。
+需要 JDK 17 或更高版本、Node.js 22.12+（本次使用 Node.js 24 验证）。首次构建需要访问 Maven Central 和 npm。IDEA 中导入根目录 `pom.xml` 即可加载三个 Maven 子模块。`backend` 应用组装运行时和持久化适配器，`backend/persistence` 依赖 `agent-runtime` 提供的 Saver 契约。
 
 终端一，准备本机 PostgreSQL 数据库 `runtime_impl` 及可在该库建表的账号。后端启动时由 Flyway 创建会话表。配置数据库和模型后，从工程根目录启动：
 
@@ -98,6 +99,8 @@ SSE 事件包括 `STARTED`、`MODEL_STARTED`、`TEXT_DELTA`、`MODEL_COMPLETED`�
 
 ## ReAct 运行时
 
+单独使用运行时时，引入 `com.metricplatform:agent-runtime:0.0.1-SNAPSHOT`，传入 Spring AI 的 `ChatModel` 和 Saver 即可创建 Agent。
+
 ```java
 Saver saver = new MemorySaver();
 ReactAgent agent = ReactAgent.builder()
@@ -128,6 +131,9 @@ Web 应用默认使用 PostgreSQL Saver，沿用原有会话表。需要内存�
 ## 构建与验证
 
 ```powershell
+# 只构建运行时 JAR 并执行其单测
+.\mvnw.cmd -pl backend/agent-runtime clean verify
+
 # 根目录：构建所有 Maven 模块，输出 backend/target/runtime-impl-backend-0.0.1-SNAPSHOT.jar
 .\mvnw.cmd clean verify
 
