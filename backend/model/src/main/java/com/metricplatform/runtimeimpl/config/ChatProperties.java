@@ -5,9 +5,9 @@ import java.util.Map;
 
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.ToString;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.NestedConfigurationProperty;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -25,7 +25,8 @@ public class ChatProperties {
     private String model;
     /** 同一次提问最多允许发出的模型请求数。 */
     private int maxIterations;
-    private final SummaryModel summary = new SummaryModel();
+    @NestedConfigurationProperty
+    private final SummaryModelProperties summary = new SummaryModelProperties();
     private final Map<String, ModelEndpoint> providers = new HashMap<>(Map.of(
             "openai", new ModelEndpoint(Protocol.RESPONSES, null, null, null),
             "openrouter", new ModelEndpoint(Protocol.CHAT_COMPLETIONS, null, null, null)));
@@ -50,31 +51,12 @@ public class ChatProperties {
         }
     }
 
-    @Data
-    public static class SummaryModel {
-        private String provider;
-        private String baseUrl;
-        private String model;
-        @ToString.Exclude
-        private String apiKey;
-        private int maxTokens;
-
-        public String providerName() {
-            return StringUtils.hasText(provider) ? provider : "openrouter";
-        }
-
-        public boolean explicitlyConfigured() {
-            return StringUtils.hasText(provider) || StringUtils.hasText(model)
-                    || StringUtils.hasText(baseUrl) || StringUtils.hasText(apiKey);
-        }
-    }
-
     public ModelEndpoint chatEndpoint() {
         return resolve(provider, baseUrl, apiKey, model);
     }
 
     public ModelEndpoint summaryEndpoint() {
-        return resolve(summary.providerName(), summary.baseUrl, summary.apiKey, summary.model);
+        return resolve(summary.providerName(), summary.getBaseUrl(), summary.getApiKey(), summary.getModel());
     }
 
     private ModelEndpoint resolve(String name, String url, String key, String modelName) {

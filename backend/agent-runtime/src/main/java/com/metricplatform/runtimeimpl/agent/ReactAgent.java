@@ -109,7 +109,12 @@ public final class ReactAgent {
      * 逐轮消费模型的真实流式输出；完整聚合并校验一轮后才允许执行工具。
      * 取消订阅会中断等待中的模型流，并保留已完成工具的配对消息。
      */
-    public synchronized Flux<AgentEvent> stream(String input, String sessionId) {
+    public Flux<AgentEvent> stream(String input, String sessionId) {
+        return stream(input, sessionId, Map.of());
+    }
+
+    /** 同一次提问的所有工具调用共享上下文，下一次提问重新传入。 */
+    public synchronized Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(sessionId, "会话标识不能为空");
         Assert.state(this.runId == null, "每个 ReactAgent 只能受理一次提问");
@@ -124,7 +129,7 @@ public final class ReactAgent {
                 sink.complete();
                 return;
             }
-            execute(question, sessionId, runStart, sink);
+            execute(question, sessionId, runStart, sink, toolContext);
         }).subscribeOn(Schedulers.boundedElastic(), false).doOnCancel(() -> {
             if (executionClaimed.compareAndSet(false, true)) {
                 Schedulers.boundedElastic().schedule(this::finishStopped);
@@ -132,7 +137,8 @@ public final class ReactAgent {
         });
     }
 
-    private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink) {
+    private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
+            Map<String, Object> toolContext) {
         try {
             List<Message> messages = new ArrayList<>();
             if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
@@ -142,7 +148,7 @@ public final class ReactAgent {
             while (modelIteration < this.maxIterations && !AgentRunHelper.isCancelled(sink)) {
                 modelIteration++;
                 Prompt prompt = new Prompt(ConversationTranscript.copyMessages(messages),
-                        agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId));
+                        agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext));
                 for (AgentHook hook : agentHooks) {
                     if (AgentRunHelper.isCancelled(sink)) break;
                     prompt = new Prompt(ConversationTranscript.copyMessages(hook.beforeModel(prompt)), prompt.getOptions());

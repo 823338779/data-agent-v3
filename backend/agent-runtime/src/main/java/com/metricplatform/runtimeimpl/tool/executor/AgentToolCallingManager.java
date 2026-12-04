@@ -35,6 +35,7 @@ import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.support.ToolUtils;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -79,9 +80,15 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     /** 将注册的工具和本次提问的身份写入模型请求选项。 */
     public ToolCallingChatOptions modelOptions(ChatOptions defaults, String agentName, String sessionId) {
+        return modelOptions(defaults, agentName, sessionId, Map.of());
+    }
+
+    public ToolCallingChatOptions modelOptions(ChatOptions defaults, String agentName, String sessionId,
+            Map<String, Object> toolContext) {
         var builder = defaults instanceof ToolCallingChatOptions options ? options.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(toolCallbacksByName.values()))
-                .toolContext(Map.of("agentName", agentName, ToolCallRequestContext.SESSION_ID, sessionId)).build();
+                .toolContext(toolContext).toolContext("agentName", agentName)
+                .toolContext(ToolCallRequestContext.SESSION_ID, sessionId).build();
     }
 
     /** 整批校验先于助手消息落库和任何工具副作用。 */
@@ -171,6 +178,9 @@ public final class AgentToolCallingManager implements ToolCallingManager {
             try {
                 String arguments = StringUtils.hasText(call.arguments()) ? call.arguments() : "{}";
                 text = Objects.toString(tool.call(arguments, context), "");
+            } catch (ToolExecutionException failure) {
+                toolFailure = failure;
+                text = failure.getMessage();
             } catch (RuntimeException failure) {
                 toolFailure = failure;
                 text = "工具执行失败：" + failure.getMessage();

@@ -1,0 +1,155 @@
+package com.metricplatform.runtimeimpl.config;
+
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.sql.DataSource;
+
+import com.metricplatform.runtimeimpl.agent.AgentEvent;
+import com.metricplatform.runtimeimpl.agent.AgentEventTypeEnum;
+import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
+import com.metricplatform.runtimeimpl.agent.AgentToolCall;
+import com.metricplatform.runtimeimpl.api.ChatRequest;
+import com.metricplatform.runtimeimpl.api.ChatService;
+import com.metricplatform.runtimeimpl.api.ChatToolDescriptor;
+import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.RunStartContext;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.mock.env.MockEnvironment;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ChatToolIntegrationTest {
+    @Test
+    void configurationAdvertisesEachSourceToolAndTheExistingTimeToolOnce() {
+        try (var context = context("http://127.0.0.1:3000/api/v1")) {
+            assertThat(context.getBean(ChatService.class).configuration().getTools())
+                    .extracting(ChatToolDescriptor::getName)
+                    .containsExactlyInAnyOrder("calculate", "currentTime", "current_time", "convert_time_zone",
+                            "days_between", "git_branches", "git_list", "git_read", "git_search",
+                            "getMemory", "saveMemory");
+        }
+    }
+
+    @Test
+    void readsSavedMemoryFromAnotherSessionAndKeepsNamespacesSeparate() {
+        try (var context = context("http://127.0.0.1:3000/api/v1")) {
+            var schema = context.getBean("saveMemory", ToolCallback.class).getToolDefinition().inputSchema();
+            var additionalProperties = JsonMapper.builder().build().readTree(schema)
+                    .at("/properties/value/additionalProperties");
+            assertThat(additionalProperties.isBoolean() && !additionalProperties.asBoolean()).isFalse();
+
+            var model = context.getBean(ChatModel.class);
+            when(model.stream(any(Prompt.class)))
+                    .thenReturn(calls(call("saveMemory", """
+                            {"namespace":["a"],"key":"preferences","value":{"rules":["简洁"]}}""")), done(),
+                            calls(call("getMemory", """
+                                    {"namespace":["a"],"key":"preferences"}"""),
+                                    call("getMemory", """
+                                    {"namespace":["b"],"key":"preferences"}""")), done());
+            var chat = context.getBean(ChatService.class);
+            assertThat(run(chat, "first").get(0).getResult()).contains("已保存");
+            var reads = run(chat, "second");
+            assertThat(reads.get(0).getResult()).contains("找到", "简洁");
+            assertThat(reads.get(1).getResult()).contains("未找到");
+        }
+    }
+
+    @Test
+    void pinsTheGiteaCommitPerQuestionAndReportsMissingBranchAsAnError() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var heads = new AtomicInteger();
+        String first = "a".repeat(40);
+        String second = "b".repeat(40);
+        server.createContext("/api/v1/repos/team/docs/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                String body = path.endsWith("/branches/main")
+                        ? "{\"commit\":{\"id\":\"" + (heads.incrementAndGet() == 1 ? first : second) + "\"}}"
+                        : "{\"tree\":[{\"path\":\"guide.txt\",\"mode\":\"100644\",\"sha\":\"" + first + "\"}]}";
+                if (path.endsWith("/branches")) body = "[{\"name\":\"main\"}]";
+                if (path.endsWith("/raw/guide.txt")) body = "hello\n";
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try (var context = context("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1")) {
+            String target = "\"repository\":\"team/docs\",\"branch\":\"main\"";
+            var list = call("git_list", "{" + target + "}");
+            when(context.getBean(ChatModel.class).stream(any(Prompt.class))).thenReturn(
+                    calls(call("git_branches", "{\"repository\":\"team/docs\"}"), list),
+                    calls(call("git_read", "{" + target + ",\"path\":\"guide.txt\"}"),
+                            call("git_search", "{" + target + ",\"query\":\"hello\"}")), done(),
+                    calls(list, call("git_list", "{\"repository\":\"team/docs\"}")), done());
+            var chat = context.getBean(ChatService.class);
+            var turn = run(chat, "same-session");
+            assertThat(turn.get(0).getResult()).contains("main");
+            assertThat(turn.get(1).getResult()).contains(first, "guide.txt");
+            assertThat(turn.get(2).getResult()).contains(first, "hello");
+            assertThat(turn.get(3).getResult()).contains(first, "matches", "hello");
+            var next = run(chat, "same-session");
+            assertThat(next.get(0).getResult()).contains(second);
+            assertThat(next.get(1).isError()).isTrue();
+            assertThat(next.get(1).getResult()).contains("MISSING_REMOTE_INFO", "branch");
+            assertThat(heads.get()).isEqualTo(2);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static AnnotationConfigApplicationContext context(String apiUrl) {
+        var context = new AnnotationConfigApplicationContext();
+        context.setEnvironment(new MockEnvironment()
+                .withProperty("app.chat.max-iterations", "5")
+                .withProperty("app.chat.max-tokens-before-summary", "4000")
+                .withProperty("app.chat.gitea.api-url", apiUrl)
+                .withProperty("app.chat.messages-to-keep", "20"));
+        context.registerBean(DataSource.class, () -> new DriverManagerDataSource("jdbc:h2:mem:tools;DB_CLOSE_DELAY=-1"));
+        var saver = mock(PostgresSaver.class);
+        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", List.of()));
+        context.registerBean(PostgresSaver.class, () -> saver);
+        context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
+        context.register(ChatConfiguration.class);
+        context.scan("com.metricplatform.runtimeimpl.tool");
+        context.refresh();
+        return context;
+    }
+
+    private static AssistantMessage.ToolCall call(String name, String input) {
+        return new AssistantMessage.ToolCall(name + "-" + input.hashCode(), "function", name, input);
+    }
+
+    private static Flux<ChatResponse> calls(AssistantMessage.ToolCall... calls) {
+        var message = AssistantMessage.builder().toolCalls(List.of(calls)).build();
+        return Flux.just(new ChatResponse(List.of(new Generation(message))));
+    }
+
+    private static Flux<ChatResponse> done() {
+        return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
+    }
+
+    private static List<AgentToolCall> run(ChatService chat, String sessionId) {
+        var events = chat.stream(new ChatRequest(sessionId, "调用工具")).collectList().block(Duration.ofSeconds(10));
+        assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
+        return events.stream().filter(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED)
+                .map(AgentEvent::getToolCall).toList();
+    }
+}
