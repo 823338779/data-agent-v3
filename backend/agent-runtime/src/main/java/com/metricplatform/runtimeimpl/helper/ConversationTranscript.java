@@ -1,13 +1,15 @@
-package com.metricplatform.runtimeimpl.agent;
+package com.metricplatform.runtimeimpl.helper;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import com.metricplatform.runtimeimpl.persistence.ConversationRun;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
@@ -56,7 +58,23 @@ public final class ConversationTranscript {
         return results;
     }
 
-    static List<Message> replay(List<ConversationRun> runs) {
+    /** 复制本轮工作消息，保留工具回执的元数据。 */
+    public static List<Message> copyMessages(List<Message> messages) {
+        List<Message> copies = new ArrayList<>(messages.size());
+        for (Message message : messages) {
+            // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
+            copies.add(switch (message.getMessageType()) {
+                case USER -> ((UserMessage) message).copy();
+                case SYSTEM -> ((SystemMessage) message).copy();
+                case ASSISTANT -> ((AssistantMessage) message).copy();
+                case TOOL -> ((ToolResponseMessage) message).mutate()
+                        .metadata(new LinkedHashMap<>(message.getMetadata())).build();
+            });
+        }
+        return copies;
+    }
+
+    public static List<Message> replay(List<ConversationRun> runs) {
         List<Message> history = new ArrayList<>();
         for (ConversationRun run : runs) {
             List<Message> turn = new ArrayList<>();

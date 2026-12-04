@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
-import com.metricplatform.runtimeimpl.agent.AgentToolCallingManager;
+import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.ReactAgent;
 import com.metricplatform.runtimeimpl.config.ChatProperties;
@@ -42,7 +42,7 @@ public class ChatService {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
-        this.agentBuilder = model == null ? null : ReactAgent.builder().name("runtime-assistant")
+        this.agentBuilder = model == null ? null : new ReactAgent.Builder().name("runtime-assistant")
                 .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).agentHooks(agentHooks)
                 .maxIterations(properties.getMaxIterations())
                 .systemPrompt("你是一个中文对话助手。需要计算或查询时间时使用提供的工具，根据实际工具结果回答。"
@@ -50,18 +50,19 @@ public class ChatService {
     }
 
     public ChatConfigResponse configuration() {
+        var chat = this.properties.chatEndpoint();
         List<String> missing = new ArrayList<>();
         if (this.agentBuilder == null) {
-            if (!StringUtils.hasText(this.properties.getApiKey())) {
-                missing.add("AI_API_KEY");
+            if (!StringUtils.hasText(chat.apiKey())) {
+                missing.add("openai".equals(this.properties.getProvider()) ? "AI_API_KEY" : "CHAT_API_KEY");
             }
-            if (!StringUtils.hasText(this.properties.getModel())) {
+            if (!StringUtils.hasText(chat.model())) {
                 missing.add("AI_MODEL");
             }
         }
         return new ChatConfigResponse(this.agentBuilder != null,
-                StringUtils.hasText(this.properties.getModel()) ? this.properties.getModel() : null,
-                this.properties.getBaseUrl(), this.properties.getMaxIterations(), List.copyOf(missing),
+                StringUtils.hasText(chat.model()) ? chat.model() : null,
+                chat.baseUrl(), this.properties.getMaxIterations(), List.copyOf(missing),
                 agentToolCallingManager.toolDefinitions().stream()
                         .map(tool -> new ChatToolDescriptor(tool.name(), tool.description())).toList());
     }
@@ -69,7 +70,7 @@ public class ChatService {
     public Flux<AgentEvent> stream(ChatRequest request) {
         if (this.agentBuilder == null) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    "尚未配置模型，请在服务端设置 AI_API_KEY 和 AI_MODEL 后重启。");
+                    "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。");
         }
         return this.agentBuilder.build().stream(request.getMessage(), request.getSessionId());
     }

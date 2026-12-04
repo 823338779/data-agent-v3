@@ -30,7 +30,7 @@ public class ChatExceptionHandler {
     public ResponseEntity<ApiError> unavailable(ResponseStatusException exception) {
         return ResponseEntity.status(exception.getStatusCode()).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("MODEL_NOT_CONFIGURED",
-                "尚未配置模型，请在服务端设置 AI_API_KEY 和 AI_MODEL 后重启。"));
+                "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。"));
     }
 
     @ExceptionHandler(ActiveConversationRunException.class)

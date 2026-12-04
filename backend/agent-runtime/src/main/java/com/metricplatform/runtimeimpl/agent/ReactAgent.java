@@ -8,17 +8,18 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.metricplatform.runtimeimpl.helper.AgentRunHelper;
+import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import lombok.Setter;
 import lombok.experimental.Accessors;
-import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
@@ -42,7 +43,6 @@ import reactor.core.scheduler.Schedulers;
  * 每个实例受理一次用户提问，在本轮内循环调用模型和工具。
  * 同一会话串行执行；不同会话可并发，因此传入的模型和工具也应支持并发使用。
  */
-@Slf4j
 public final class ReactAgent {
 
     /** 模型执行或保存本轮结果失败时向客户端返回的说明。 */
@@ -105,10 +105,6 @@ public final class ReactAgent {
         this.agentToolCallingManager = builder.agentToolCallingManager;
     }
 
-    public static Builder builder() {
-        return new Builder();
-    }
-
     /**
      * 逐轮消费模型的真实流式输出；完整聚合并校验一轮后才允许执行工具。
      * 取消订阅会中断等待中的模型流，并保留已完成工具的配对消息。
@@ -142,50 +138,50 @@ public final class ReactAgent {
             if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
             messages.addAll(ConversationTranscript.replay(runStart.getPreviousRuns()));
             messages.add(question);
-            publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
-            while (modelIteration < this.maxIterations && !isCancelled(sink)) {
+            AgentRunHelper.publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
+            while (modelIteration < this.maxIterations && !AgentRunHelper.isCancelled(sink)) {
                 modelIteration++;
-                Prompt prompt = new Prompt(copyMessages(messages),
+                Prompt prompt = new Prompt(ConversationTranscript.copyMessages(messages),
                         agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId));
                 for (AgentHook hook : agentHooks) {
-                    if (isCancelled(sink)) break;
-                    prompt = new Prompt(copyMessages(hook.beforeModel(prompt)), prompt.getOptions());
+                    if (AgentRunHelper.isCancelled(sink)) break;
+                    prompt = new Prompt(ConversationTranscript.copyMessages(hook.beforeModel(prompt)), prompt.getOptions());
                 }
-                if (isCancelled(sink)) break;
-                publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
+                if (AgentRunHelper.isCancelled(sink)) break;
+                AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
                 ChatResponse response = streamModel(prompt, sessionId, sink);
-                if (isCancelled(sink)) {
+                if (AgentRunHelper.isCancelled(sink)) {
                     break;
                 }
                 AssistantMessage reply = requireAssistant(response);
                 agentToolCallingManager.validateToolCalls(reply);
                 if (!reply.hasToolCalls()) {
                     finish(ConversationRunStatus.COMPLETED, null, reply);
-                    publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
-                    publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
+                    AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
+                    AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                             AgentTerminalStatus.COMPLETED);
                     return;
                 }
                 int assistantMessageSequence = appendAssistant(reply);
-                publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
+                AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 Prompt execution = agentToolCallingManager.prepareToolExecution(prompt, sessionId, runId, modelIteration,
                         assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(assistantMessageSequence, receipt, durationMs));
                 messages = agentToolCallingManager.executeToolCalls(execution, response).conversationHistory();
             }
-            if (isCancelled(sink)) {
+            if (AgentRunHelper.isCancelled(sink)) {
                 finishStopped();
             } else {
                 finish(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT, null);
-                publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
+                AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
                         AgentTerminalStatus.ITERATION_LIMIT);
             }
         } catch (RuntimeException failure) {
-            if (isCancelled(sink)) {
+            if (AgentRunHelper.isCancelled(sink)) {
                 finishStopped();
             } else {
-                logFailure(failure);
+                AgentRunHelper.logFailure(failure);
                 finishAbnormally(ConversationRunStatus.FAILED, RUN_FAILED);
-                publish(sink, AgentEventTypeEnum.ERROR, sessionId, modelIteration, RUN_FAILED, null,
+                AgentRunHelper.publish(sink, AgentEventTypeEnum.ERROR, sessionId, modelIteration, RUN_FAILED, null,
                         AgentTerminalStatus.FAILED);
             }
         } finally {
@@ -202,12 +198,8 @@ public final class ReactAgent {
             finish(status, note, null);
         } catch (RuntimeException failure) {
             // DB 失联时不能假报成功；未提交的 Run 由后续冷启动标记中断。
-            logFailure(failure);
+            AgentRunHelper.logFailure(failure);
         }
-    }
-
-    private static void logFailure(RuntimeException failure) {
-        log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
     }
 
     private ChatResponse streamModel(Prompt prompt, String sessionId, FluxSink<AgentEvent> sink) {
@@ -224,7 +216,7 @@ public final class ReactAgent {
                 if (part instanceof TextPart text && !text.text().isEmpty()
                         && (StreamingParts.partIndex(part) == null || StreamingParts.isPartial(part))) {
                     if (!sink.isCancelled()) pendingAssistantText.append(text.text());
-                    publish(sink, AgentEventTypeEnum.TEXT_DELTA, sessionId, modelIteration, text.text(), null, null);
+                    AgentRunHelper.publish(sink, AgentEventTypeEnum.TEXT_DELTA, sessionId, modelIteration, text.text(), null, null);
                 }
             }
         });
@@ -253,17 +245,6 @@ public final class ReactAgent {
         return new ChatResponse(List.of(new Generation(assistant, generation.getMetadata())), response.getMetadata());
     }
 
-    static boolean isCancelled(FluxSink<AgentEvent> sink) {
-        return sink.isCancelled() || Thread.currentThread().isInterrupted();
-    }
-
-    static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String sessionId, int modelIteration,
-            String text, AgentToolCall tool, AgentTerminalStatus status) {
-        if (!sink.isCancelled()) {
-            sink.next(new AgentEvent(type, sessionId, modelIteration, text, tool, status));
-        }
-    }
-
     private AssistantMessage requireAssistant(ChatResponse response) {
         if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
             throw new IllegalStateException("模型未返回有效消息");
@@ -277,21 +258,6 @@ public final class ReactAgent {
             throw new IllegalStateException("模型既未返回最终文本，也未请求工具调用");
         }
         return assistant;
-    }
-
-    private static List<Message> copyMessages(List<Message> messages) {
-        List<Message> copies = new ArrayList<>(messages.size());
-        for (Message message : messages) {
-            // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
-            copies.add(switch (message.getMessageType()) {
-                case USER -> ((UserMessage) message).copy();
-                case SYSTEM -> ((SystemMessage) message).copy();
-                case ASSISTANT -> ((AssistantMessage) message).copy();
-                case TOOL -> ((ToolResponseMessage) message).mutate()
-                        .metadata(new LinkedHashMap<>(message.getMetadata())).build();
-            });
-        }
-        return copies;
     }
 
     private int appendAssistant(AssistantMessage message) {
@@ -350,13 +316,12 @@ public final class ReactAgent {
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
         /** 本 Agent 使用的工具管理器。默认没有注册工具。 */
-        private AgentToolCallingManager agentToolCallingManager = AgentToolCallingManager.builder().build();
+        private AgentToolCallingManager agentToolCallingManager = new AgentToolCallingManager.Builder().build();
 
         /** 新建 Agent 在单次提问中允许的模型调用次数。 */
         private int maxIterations = DEFAULT_MAX_ITERATIONS;
 
-        private Builder() {
-        }
+        public Builder() {}
 
         public Builder maxIterations(int maxIterations) {
             Assert.isTrue(maxIterations > 0, "最大迭代次数必须大于 0");

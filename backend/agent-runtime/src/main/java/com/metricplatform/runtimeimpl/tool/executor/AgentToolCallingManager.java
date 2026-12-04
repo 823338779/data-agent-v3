@@ -1,4 +1,4 @@
-package com.metricplatform.runtimeimpl.agent;
+package com.metricplatform.runtimeimpl.tool.executor;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -13,6 +13,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 
+import com.metricplatform.runtimeimpl.agent.AgentEvent;
+import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
+import com.metricplatform.runtimeimpl.agent.ToolCallOutcome;
+import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
+import com.metricplatform.runtimeimpl.helper.AgentRunHelper;
 import com.metricplatform.runtimeimpl.agent.ToolCallOutcome.Status;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -73,14 +78,14 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     }
 
     /** 将注册的工具和本次提问的身份写入模型请求选项。 */
-    ToolCallingChatOptions modelOptions(ChatOptions defaults, String agentName, String sessionId) {
+    public ToolCallingChatOptions modelOptions(ChatOptions defaults, String agentName, String sessionId) {
         var builder = defaults instanceof ToolCallingChatOptions options ? options.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(toolCallbacksByName.values()))
                 .toolContext(Map.of("agentName", agentName, ToolCallRequestContext.SESSION_ID, sessionId)).build();
     }
 
     /** 整批校验先于助手消息落库和任何工具副作用。 */
-    void validateToolCalls(AssistantMessage assistant) {
+    public void validateToolCalls(AssistantMessage assistant) {
         var ids = new HashSet<String>();
         for (var call : assistant.getToolCalls()) {
             Assert.hasText(call.id(), "工具调用 ID 不能为空");
@@ -92,7 +97,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     /** 为 Spring AI 执行入口绑定当前批次。模型请求和工具回调均只收到公开的上下文。 */
     public Prompt prepareToolExecution(Prompt prompt, String sessionId, String runId, int iteration,
-            int assistantSequence, FluxSink<AgentEvent> sink, ObjLongConsumer<ToolResultPart> saveReceipt) {
+                                       int assistantSequence, FluxSink<AgentEvent> sink, ObjLongConsumer<ToolResultPart> saveReceipt) {
         var options = ((ToolCallingChatOptions) prompt.getOptions()).mutate()
                 .toolContext(ToolCallRequestContext.SESSION_ID, sessionId)
                 .toolContext(ToolCallRequestContext.RUN_ID, runId)
@@ -115,7 +120,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         Assert.isTrue(sink != null && saveReceipt != null, "请先使用 prepareToolExecution 绑定本批的事件订阅和回执写入位置");
         var context = new ToolContext(publicContext);
         var listeners = new ArrayList<>(lifecycleListeners);
-        listeners.add(sseToolListener(sink));
+        listeners.add(AgentRunHelper.sseToolListener(sink));
         var assistant = response.getResult().getOutput();
         var requests = assistant.getToolCalls().stream()
                 .map(call -> ToolCallRequestContext.from(context, call))
@@ -124,11 +129,11 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         for (int index = 0; index < requests.size(); index++) {
             var request = requests.get(index);
             long started = System.nanoTime();
-            if (!ReactAgent.isCancelled(sink)) {
+            if (!AgentRunHelper.isCancelled(sink)) {
                 notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             }
             // 开始事件本身也可能触发断流。尚未进入回调的调用不能产生副作用。
-            if (ReactAgent.isCancelled(sink)) {
+            if (AgentRunHelper.isCancelled(sink)) {
                 var cancellation = new CancellationException("工具批次已取消");
                 skipRemaining(listeners, context, requests, index, cancellation);
                 throw cancellation;
@@ -199,31 +204,6 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         }
     }
 
-    private static ToolCallLifecycleListener sseToolListener(FluxSink<AgentEvent> sink) {
-        return new ToolCallLifecycleListener() {
-            @Override
-            public void beforeToolCall(ToolCallRequestContext request, ToolContext context) {
-                var call = request.getToolCall();
-                ReactAgent.publish(sink, AgentEventTypeEnum.TOOL_STARTED, request.getSessionId(), request.getModelIteration(), null,
-                        new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
-            }
-
-            @Override
-            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) {
-                if (outcome.getStatus() != ToolCallOutcome.Status.RECEIPT_COMMITTED) return;
-                var call = request.getToolCall();
-                var receipt = outcome.getReceipt();
-                ReactAgent.publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, request.getSessionId(), request.getModelIteration(), null,
-                        new AgentToolCall(call.id(), call.name(), call.arguments(), receipt.toToolResponse().responseData(),
-                                receipt.isError(), outcome.getDurationMs()), null);
-            }
-        };
-    }
-
-    public static Builder builder() {
-        return new Builder();
-    }
-
     /** 汇集工具与监听器，build 后的配置快照可跨运行安全复用。 */
     public static final class Builder {
         /** 按声明顺序注册的可执行工具。 */
@@ -231,7 +211,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         /** 顺序接收每个工具请求前后通知的监听器。 */
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
 
-        private Builder() {}
+        public Builder() {}
 
         /** 同一个运行使用固定的监听器清单。 */
         public synchronized Builder toolCallListeners(List<ToolCallLifecycleListener> listeners) {

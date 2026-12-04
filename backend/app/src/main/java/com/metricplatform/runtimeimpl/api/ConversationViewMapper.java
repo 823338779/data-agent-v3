@@ -3,7 +3,7 @@ package com.metricplatform.runtimeimpl.api;
 import java.util.Map;
 
 import com.metricplatform.runtimeimpl.agent.AgentToolCall;
-import com.metricplatform.runtimeimpl.agent.ConversationTranscript;
+import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.ConversationSnapshot;
 import org.springframework.ai.chat.messages.AssistantMessage;

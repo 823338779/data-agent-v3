@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.metricplatform.runtimeimpl.agent.ConversationTranscript;
+import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
 import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;

@@ -1,0 +1,216 @@
+package com.metricplatform.runtimeimpl.config;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
+import com.metricplatform.runtimeimpl.api.ChatRequest;
+import com.metricplatform.runtimeimpl.persistence.ConversationRun;
+import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
+import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.RunStartContext;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.io.support.ResourcePropertySource;
+import org.springframework.mock.env.MockEnvironment;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class ChatSummarizationTest {
+    @Test
+    void foldsTheEarlierToolBatchIntoThePreviousSummaryAndKeepsTheLatestReceipt() {
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(response(new AssistantMessage("先前结论")),
+                response(new AssistantMessage("首轮加法得到 3")));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(calculate("first")))
+                .thenReturn(Flux.just(calculate("second"))).thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
+        runChat(new ChatProperties(null, null, null, 3), model);
+        var summaries = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).call(summaries.capture());
+        assertThat(summaries.getValue().getUserMessage().getText()).contains("先前结论", "first", "calculate", "3")
+                .doesNotContain("second", "当前问题");
+        var requests = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(3)).stream(requests.capture());
+        var last = requests.getValue().getInstructions();
+        assertThat(last).extracting(Message::getText).contains("当前问题", "历史摘要\n首轮加法得到 3");
+        assertThat(((AssistantMessage) last.get(last.size() - 2)).getToolCalls().get(0).id()).isEqualTo("second");
+        assertThat(((ToolResponseMessage) last.get(last.size() - 1)).getResponses().get(0).responseData()).isEqualTo("3");
+    }
+
+    @Test
+    void sendsOnlyTheSummaryToTheConfiguredOpenRouterModel() throws Exception {
+        var request = new AtomicReference<JsonNode>();
+        var authorization = new AtomicReference<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/v1/chat/completions", exchange -> {
+            request.set(JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes()));
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, "application/json", """
+                    {"id":"summary","object":"chat.completion","created":1,"model":"test",
+                     "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"先前结论"}}]}
+                    """);
+        });
+        server.start();
+        try {
+            var env = new MockEnvironment().withProperty("OPENROUTER_API_KEY", "test-summary-key")
+                    .withProperty("app.chat.summary.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1");
+            var properties = bindProperties(env);
+            var main = mock(ChatModel.class);
+            when(main.stream(any(Prompt.class))).thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
+            runChat(properties, main);
+
+            assertThat(request.get()).isNotNull();
+            assertThat(authorization.get()).isEqualTo("Bearer test-summary-key");
+            assertThat(request.get().path("model").asString()).isEqualTo("nvidia/nemotron-3-ultra-550b-a55b:free");
+            assertThat(request.get().path("max_tokens").asInt()).isEqualTo(4096);
+            assertThat(request.get().path("messages").toString()).contains("旧回答").doesNotContain("当前问题");
+            verify(main, never()).call(any(Prompt.class));
+            var inference = ArgumentCaptor.forClass(Prompt.class);
+            verify(main).stream(inference.capture());
+            assertThat(inference.getValue().getSystemMessages()).extracting(Message::getText).contains("历史摘要\n先前结论");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void streamsChatThroughOpenRouterAndSummarizesThroughResponses() throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var summary = new AtomicReference<JsonNode>();
+        var chat = new AtomicReference<JsonNode>();
+        var summaryKey = new AtomicReference<String>();
+        var chatKey = new AtomicReference<String>();
+        server.createContext("/openai/responses", exchange -> {
+            summaryKey.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            summary.set(JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes()));
+            respond(exchange, "application/json", """
+                    {"id":"resp_1","object":"response","created_at":1,"status":"completed","model":"short-model",
+                     "parallel_tool_calls":false,"tool_choice":"auto","tools":[],"output":[{"type":"message","id":"msg_1",
+                     "role":"assistant","status":"completed","content":[{"type":"output_text","text":"先前结论","annotations":[]}]}]}
+                    """);
+        });
+        server.createContext("/router/chat/completions", exchange -> {
+            chatKey.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            chat.set(JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes()));
+            respond(exchange, "text/event-stream", """
+                    data: {"id":"chat_1","object":"chat.completion.chunk","created":1,"model":"chat-model","choices":[{"index":0,"delta":{"role":"assistant","content":"最终答案"},"finish_reason":null}]}
+
+                    data: {"id":"chat_1","object":"chat.completion.chunk","created":1,"model":"chat-model","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+                    data: [DONE]
+
+                    """);
+        });
+        server.start();
+        try {
+            String host = "http://127.0.0.1:" + server.getAddress().getPort();
+            var env = new MockEnvironment().withProperty("AI_PROVIDER", "openrouter").withProperty("AI_MODEL", "chat-model")
+                    .withProperty("SUMMARY_PROVIDER", "openai").withProperty("SUMMARY_MODEL", "short-model")
+                    .withProperty("app.chat.providers.openai.base-url", host + "/openai")
+                    .withProperty("app.chat.providers.openai.api-key", "summary-key")
+                    .withProperty("app.chat.providers.openrouter.base-url", host + "/router")
+                    .withProperty("app.chat.providers.openrouter.api-key", "chat-key");
+            runChat(bindProperties(env), null);
+
+            assertThat(summaryKey.get()).isEqualTo("Bearer summary-key");
+            assertThat(summary.get().path("model").asString()).isEqualTo("short-model");
+            assertThat(summary.get().path("max_output_tokens").asInt()).isEqualTo(4096);
+            assertThat(chatKey.get()).isEqualTo("Bearer chat-key");
+            assertThat(chat.get().path("model").asString()).isEqualTo("chat-model");
+            assertThat(chat.get().path("stream").asBoolean()).isTrue();
+            assertThat(chat.get().path("tools").toString()).contains("calculate");
+            assertThat(chat.get().path("messages").toString()).contains("先前结论", "当前问题").doesNotContain("旧回答");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void bothRolesCanUseDifferentModelsAtTheSameCustomProvider() throws Exception {
+        var properties = bindProperties(new MockEnvironment()
+                .withProperty("app.chat.providers.local.protocol", "chat-completions")
+                .withProperty("app.chat.providers.local.base-url", "http://127.0.0.1:11434/v1")
+                .withProperty("app.chat.providers.local.api-key", "local-key")
+                .withProperty("AI_PROVIDER", "local").withProperty("AI_MODEL", "large")
+                .withProperty("SUMMARY_PROVIDER", "local").withProperty("SUMMARY_MODEL", "small"));
+        var chat = properties.chatEndpoint();
+        var summary = properties.summaryEndpoint();
+        assertThat(chat.model()).isEqualTo("large");
+        assertThat(summary.model()).isEqualTo("small");
+        assertThat(summary.protocol()).isEqualTo(ChatProperties.Protocol.CHAT_COMPLETIONS);
+        assertThat(summary.baseUrl()).isEqualTo(chat.baseUrl());
+        assertThat(summary.apiKey()).isEqualTo(chat.apiKey()).isEqualTo("local-key");
+    }
+
+    @Test
+    void anExplicitSummaryProviderRequiresItsOwnCredentials() throws Exception {
+        var properties = bindProperties(new MockEnvironment().withProperty("SUMMARY_PROVIDER", "openai")
+                .withProperty("SUMMARY_MODEL", "short-model").withProperty("OPENROUTER_API_KEY", "other-provider-key")
+                .withProperty("app.chat.summary.base-url", "http://127.0.0.1:1/v1"));
+        assertThatThrownBy(() -> runChat(properties, mock(ChatModel.class)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("openai").hasMessageContaining("api-key");
+    }
+
+    private static ChatProperties bindProperties(MockEnvironment env) throws IOException {
+        env.getPropertySources().addLast(new ResourcePropertySource("classpath:application.properties"));
+        return Binder.get(env).bind("app.chat", ChatProperties.class).get();
+    }
+
+    private static void respond(HttpExchange exchange, String contentType, String body) throws IOException {
+        try (exchange) {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", contentType);
+            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
+    }
+
+    private static void runChat(ChatProperties properties, ChatModel model) {
+        var beans = new DefaultListableBeanFactory();
+        if (model != null) beans.registerSingleton("model", model);
+        var saver = mock(PostgresSaver.class);
+        var previous = new ConversationRun("old", ConversationRunStatus.COMPLETED, null,
+                List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))));
+        when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run", List.of(previous)));
+        var chat = new ChatConfiguration().chatService(properties, beans.getBeanProvider(ChatModel.class),
+                saver, List.of(), List.of(), 1, 1);
+        var terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
+        assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
+    }
+
+    private static ChatResponse calculate(String id) {
+        return response(AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(id, "function",
+                "calculate", "{\"operation\":\"ADD\",\"left\":1,\"right\":2}"))).build());
+    }
+
+    private static ChatResponse response(AssistantMessage message) {
+        return new ChatResponse(List.of(new Generation(message)));
+    }
+}
