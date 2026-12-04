@@ -6,7 +6,7 @@ import java.util.concurrent.CompletableFuture;
 /** 每轮推理前，按当前模型请求的消息和工具配置检查上下文窗口。 */
 @FunctionalInterface
 public interface AgentHook {
-    /** 工作消息列表，按消息元数据中的 messageId 合并。 */
+    /** 工作消息列表，默认按顺序追加；整体替换使用 {@link OverAllState.ReplaceAllWith}。 */
     String MESSAGES = "messages";
     /** config.context() 中本轮的 ChatOptions，包含发给模型的工具定义。 */
     String MODEL_OPTIONS = "modelOptions";

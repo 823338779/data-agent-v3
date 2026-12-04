@@ -1,7 +1,7 @@
 package com.metricplatform.runtimeimpl.agent;
 
+import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -56,24 +56,16 @@ public final class OverAllState {
     }
 
     private List<Message> mergeMessages(Object update) {
-        var ordered = new LinkedHashMap<Object, Message>();
         if (update instanceof ReplaceAllWith replacement) {
-            replacement.messages().forEach(message -> putMessage(ordered, message));
-        } else {
-            messages.forEach(message -> putMessage(ordered, message));
-            if (update instanceof Message message) {
-                putMessage(ordered, message);
-            } else {
-                for (Object item : (List<?>) update) putMessage(ordered, Message.class.cast(item));
-            }
+            return replacement.messages();
         }
-        return List.copyOf(ordered.values());
-    }
-
-    private void putMessage(Map<Object, Message> ordered, Message message) {
-        // 有 messageId 的消息原位更新；匿名消息以插入位置为键，每条都保留。
-        Object id = message.getMetadata().get("messageId");
-        ordered.put(id instanceof String key && !key.isBlank() ? key : ordered.size(), message);
+        var updated = new ArrayList<>(messages);
+        if (update instanceof Message message) {
+            updated.add(message);
+        } else {
+            for (Object item : (List<?>) update) updated.add(Message.class.cast(item));
+        }
+        return List.copyOf(updated);
     }
 
     /** 用给定的完整列表替换工作消息，例如压缩后的摘要与最近对话。 */

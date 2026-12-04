@@ -113,7 +113,7 @@ class OverAllStateTest {
     }
 
     @Test
-    void updatesIdentifiedMessagesInPlaceAndKeepsAnonymousMessagesInOrder() {
+    void appendsMessagesAndReplacesTheWholeList() {
         var first = new UserMessage("问题");
         var original = AssistantMessage.builder().content("草稿").properties(Map.of("messageId", "answer")).build();
         var revised = AssistantMessage.builder().content("定稿").properties(Map.of("messageId", "answer")).build();
@@ -122,8 +122,11 @@ class OverAllStateTest {
 
         state.updateState(Map.of(AgentHook.MESSAGES, revised, "round", 1));
         state.updateState(Map.of(AgentHook.MESSAGES, List.of(followUp), "round", 2));
-        assertThat(state.messages()).containsExactly(first, revised, followUp, followUp);
+        assertThat(state.messages()).containsExactly(first, original, followUp, revised, followUp);
         assertThat(state.value("round", Integer.class)).contains(2);
+
+        state.updateState(Map.of(AgentHook.MESSAGES, new OverAllState.ReplaceAllWith(List.of(revised, original, followUp))));
+        assertThat(state.messages()).containsExactly(revised, original, followUp);
 
         state.updateState(Map.of(AgentHook.MESSAGES, new OverAllState.ReplaceAllWith(List.of())));
         assertThat(state.messages()).isEmpty();
