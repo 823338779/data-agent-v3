@@ -5,7 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
+import java.util.Map;
+import java.util.Optional;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.agent.AgentEventTypeEnum;
@@ -16,6 +17,8 @@ import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.api.ChatToolDescriptor;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
+import com.metricplatform.runtimeimpl.persistence.entity.MemoryItemEntity;
+import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -25,7 +28,6 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.env.MockEnvironment;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
@@ -33,6 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatToolIntegrationTest {
@@ -48,7 +51,7 @@ class ChatToolIntegrationTest {
     }
 
     @Test
-    void readsSavedMemoryFromAnotherSessionAndKeepsNamespacesSeparate() {
+    void routesMemoryToolCallsByNamespaceAndKeyAcrossSessions() {
         try (var context = context("http://127.0.0.1:3000/api/v1")) {
             var schema = context.getBean("saveMemory", ToolCallback.class).getToolDefinition().inputSchema();
             var additionalProperties = JsonMapper.builder().build().readTree(schema)
@@ -56,6 +59,10 @@ class ChatToolIntegrationTest {
             assertThat(additionalProperties.isBoolean() && !additionalProperties.asBoolean()).isFalse();
 
             var model = context.getBean(ChatModel.class);
+            var store = context.getBean(MemoryStoreService.class);
+            var item = new MemoryItemEntity();
+            item.setValue(Map.of("rules", List.of("简洁")));
+            when(store.find(List.of("a"), "preferences")).thenReturn(Optional.of(item));
             when(model.stream(any(Prompt.class)))
                     .thenReturn(calls(call("saveMemory", """
                             {"namespace":["a"],"key":"preferences","value":{"rules":["简洁"]}}""")), done(),
@@ -65,6 +72,7 @@ class ChatToolIntegrationTest {
                                     {"namespace":["b"],"key":"preferences"}""")), done());
             var chat = context.getBean(ChatService.class);
             assertThat(run(chat, "first").get(0).getResult()).contains("已保存");
+            verify(store).put(List.of("a"), "preferences", item.getValue());
             var reads = run(chat, "second");
             assertThat(reads.get(0).getResult()).contains("找到", "简洁");
             assertThat(reads.get(1).getResult()).contains("未找到");
@@ -122,7 +130,7 @@ class ChatToolIntegrationTest {
                 .withProperty("app.chat.max-tokens-before-summary", "4000")
                 .withProperty("app.chat.gitea.api-url", apiUrl)
                 .withProperty("app.chat.messages-to-keep", "20"));
-        context.registerBean(DataSource.class, () -> new DriverManagerDataSource("jdbc:h2:mem:tools;DB_CLOSE_DELAY=-1"));
+        context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
         var saver = mock(PostgresSaver.class);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", List.of()));
         context.registerBean(PostgresSaver.class, () -> saver);

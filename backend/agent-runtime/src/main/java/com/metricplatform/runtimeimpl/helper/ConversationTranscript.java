@@ -47,8 +47,12 @@ public final class ConversationTranscript {
 
     /** 每条持久化工具消息含一个回执，按发起调用的助手消息序号和工具调用 ID 配对。 */
     public static Map<Integer, Map<String, ToolResponseMessage>> indexToolResults(ConversationRun run) {
+        return indexToolResults(run.getMessages());
+    }
+
+    private static Map<Integer, Map<String, ToolResponseMessage>> indexToolResults(List<Message> messages) {
         Map<Integer, Map<String, ToolResponseMessage>> results = new HashMap<>();
-        for (Message message : run.getMessages()) {
+        for (Message message : messages) {
             if (message instanceof ToolResponseMessage receipt) {
                 int assistantSequence = (int) receipt.getMetadata().get(ASSISTANT_SEQUENCE);
                 results.computeIfAbsent(assistantSequence, key -> new HashMap<>())
@@ -77,28 +81,31 @@ public final class ConversationTranscript {
     public static List<Message> replay(List<ConversationRun> runs) {
         List<Message> history = new ArrayList<>();
         for (ConversationRun run : runs) {
-            List<Message> turn = new ArrayList<>();
-            var receipts = indexToolResults(run);
-            for (Message message : run.getMessages()) {
-                if (message instanceof UserMessage) {
-                    turn.add(message);
-                } else if (message instanceof AssistantMessage assistant
-                        && !Boolean.TRUE.equals(assistant.getMetadata().get(PARTIAL_CONTENT))) {
-                    var calls = assistant.getToolCalls();
-                    var matched = receipts.getOrDefault(assistant.getMetadata().get(MESSAGE_SEQUENCE), Map.of());
-                    // 模型需要整批回执，缺少任意一项时跳过该批请求及结果。
-                    if (calls.stream().anyMatch(call -> !matched.containsKey(call.id()))) continue;
-                    // 只把模型协议需要的内容送入下一轮，存储位置元数据留在历史快照中。
-                    turn.add(AssistantMessage.builder().content(assistant.getText()).toolCalls(calls).build());
-                    if (!calls.isEmpty()) {
-                        turn.add(ToolResponseMessage.builder().results(calls.stream()
-                                .map(call -> matched.get(call.id()).getResults().get(0)).toList()).build());
-                    }
-                }
-            }
-            // 没有可回放助手输出的提问仍展示在界面，不参与模型续问。
-            if (turn.size() > 1) history.addAll(turn);
+            history.addAll(replayTurn(run.getMessages()));
         }
         return history;
+    }
+
+    /** 回放一轮或该轮在 checkpoint 之后的部分，只有确认的助手输出参与续问。 */
+    public static List<Message> replayTurn(List<Message> messages) {
+        List<Message> turn = new ArrayList<>();
+        var receipts = indexToolResults(messages);
+        for (Message message : messages) {
+            if (message instanceof UserMessage) {
+                turn.add(message);
+            } else if (message instanceof AssistantMessage assistant
+                    && !Boolean.TRUE.equals(assistant.getMetadata().get(PARTIAL_CONTENT))) {
+                var calls = assistant.getToolCalls();
+                var matched = receipts.getOrDefault(assistant.getMetadata().get(MESSAGE_SEQUENCE), Map.of());
+                // 模型需要整批回执，缺少任意一项时跳过该批请求及结果。
+                if (calls.stream().anyMatch(call -> !matched.containsKey(call.id()))) continue;
+                turn.add(AssistantMessage.builder().content(assistant.getText()).toolCalls(calls).build());
+                if (!calls.isEmpty()) {
+                    turn.add(ToolResponseMessage.builder().results(calls.stream()
+                            .map(call -> matched.get(call.id()).getResults().get(0)).toList()).build());
+                }
+            }
+        }
+        return turn.stream().anyMatch(AssistantMessage.class::isInstance) ? turn : List.of();
     }
 }

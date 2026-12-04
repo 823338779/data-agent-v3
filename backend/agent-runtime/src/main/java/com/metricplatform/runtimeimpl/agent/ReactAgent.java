@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
+import com.metricplatform.runtimeimpl.agent.OverAllState.ReplaceAllWith;
 import com.metricplatform.runtimeimpl.helper.AgentRunHelper;
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
@@ -37,6 +38,7 @@ import org.springframework.util.StringUtils;
 
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 /**
@@ -141,19 +143,29 @@ public final class ReactAgent {
             Map<String, Object> toolContext) {
         try {
             List<Message> messages = new ArrayList<>();
-            if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
-            messages.addAll(ConversationTranscript.replay(runStart.getPreviousRuns()));
+            if (runStart.getCheckpointMessages() != null) {
+                messages.addAll(runStart.getCheckpointMessages());
+            } else {
+                if (StringUtils.hasText(this.systemPrompt)) messages.add(new SystemMessage(this.systemPrompt));
+                messages.addAll(ConversationTranscript.replay(runStart.getPreviousRuns()));
+            }
             messages.add(question);
+            var state = new OverAllState(ConversationTranscript.copyMessages(messages));
+            var config = new RunnableConfig(sessionId,
+                    Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name));
             AgentRunHelper.publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             while (modelIteration < this.maxIterations && !AgentRunHelper.isCancelled(sink)) {
                 modelIteration++;
-                Prompt prompt = new Prompt(ConversationTranscript.copyMessages(messages),
-                        agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext));
+                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration));
+                var options = agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext);
+                config.context().put(AgentHook.MODEL_OPTIONS, options);
                 for (AgentHook hook : agentHooks) {
                     if (AgentRunHelper.isCancelled(sink)) break;
-                    prompt = new Prompt(ConversationTranscript.copyMessages(hook.beforeModel(prompt)), prompt.getOptions());
+                    var updates = Mono.fromFuture(hook.beforeModel(state, config)).block();
+                    state.updateState(updates);
                 }
                 if (AgentRunHelper.isCancelled(sink)) break;
+                Prompt prompt = new Prompt(ConversationTranscript.copyMessages(state.messages()), options);
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
                 ChatResponse response = streamModel(prompt, sessionId, sink);
                 if (AgentRunHelper.isCancelled(sink)) {
@@ -162,7 +174,7 @@ public final class ReactAgent {
                 AssistantMessage reply = requireAssistant(response);
                 agentToolCallingManager.validateToolCalls(reply);
                 if (!reply.hasToolCalls()) {
-                    finish(ConversationRunStatus.COMPLETED, null, reply);
+                    saver.saveCheckPoint(runId, nextMessageSequence, modelIteration, state.messages(), reply);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                             AgentTerminalStatus.COMPLETED);
@@ -172,12 +184,13 @@ public final class ReactAgent {
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 Prompt execution = agentToolCallingManager.prepareToolExecution(prompt, sessionId, runId, modelIteration,
                         assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(assistantMessageSequence, receipt, durationMs));
-                messages = agentToolCallingManager.executeToolCalls(execution, response).conversationHistory();
+                var toolHistory = agentToolCallingManager.executeToolCalls(execution, response).conversationHistory();
+                state.updateState(Map.of(AgentHook.MESSAGES, new ReplaceAllWith(ConversationTranscript.copyMessages(toolHistory))));
             }
             if (AgentRunHelper.isCancelled(sink)) {
                 finishStopped();
             } else {
-                finish(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT, null);
+                finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
                         AgentTerminalStatus.ITERATION_LIMIT);
             }
@@ -201,7 +214,7 @@ public final class ReactAgent {
 
     private void finishAbnormally(ConversationRunStatus status, String note) {
         try {
-            finish(status, note, null);
+            finishIncomplete(status, note);
         } catch (RuntimeException failure) {
             // DB 失联时不能假报成功；未提交的 Run 由后续冷启动标记中断。
             AgentRunHelper.logFailure(failure);
@@ -285,15 +298,11 @@ public final class ReactAgent {
         }
     }
 
-    private void finish(ConversationRunStatus status, String note, AssistantMessage answer) {
-        // 完整回答或最后一段可见正文与终态一起提交，历史读取方才能一次看到两者。
+    private void finishIncomplete(ConversationRunStatus status, String note) {
         boolean interrupted = Thread.interrupted();
         try {
-            AssistantMessage finalMessage = answer;
-            if (finalMessage == null && !pendingAssistantText.isEmpty()) {
-                finalMessage = new AssistantMessage(pendingAssistantText.toString());
-            }
-            saver.finish(runId, status, note, nextMessageSequence, modelIteration, finalMessage);
+            var partialMessage = pendingAssistantText.isEmpty() ? null : new AssistantMessage(pendingAssistantText.toString());
+            saver.finishIncomplete(runId, status, note, nextMessageSequence, modelIteration, partialMessage);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }

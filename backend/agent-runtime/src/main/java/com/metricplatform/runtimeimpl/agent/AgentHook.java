@@ -1,18 +1,20 @@
 package com.metricplatform.runtimeimpl.agent;
 
-import java.util.List;
-
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.prompt.Prompt;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 
 /** 每轮推理前，按当前模型请求的消息和工具配置检查上下文窗口。 */
 @FunctionalInterface
 public interface AgentHook {
+    /** 工作消息列表，按消息元数据中的 messageId 合并。 */
+    String MESSAGES = "messages";
+    /** config.context() 中本轮的 ChatOptions，包含发给模型的工具定义。 */
+    String MODEL_OPTIONS = "modelOptions";
 
     /**
-     * 将 prompt 作为只读输入，返回完整消息列表，供下一个 Hook 或本轮模型使用。无需调整时可直接返回 {@code prompt.getInstructions()}。
-     * 压缩时保留系统指令、当前问题以及仍需回传的工具调用和配对回执。
-     * 后续工具轮次在返回的消息上继续，会话存储仍记录原始交互。
+     * 从当前状态读取输入，返回本节点的更新。运行时合并后再执行下一个 Hook。
+     * 空 Map 表示跳过更新，整体替换消息使用 {@link OverAllState.ReplaceAllWith}。
+     * 会话 ID 在 config.threadId()，运行 ID 在 config.metadata("runId")，模型轮次在 state 的 modelIteration 中。
      */
-    List<Message> beforeModel(Prompt prompt);
+    CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config);
 }

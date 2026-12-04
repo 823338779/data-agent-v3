@@ -3,8 +3,7 @@ package com.metricplatform.runtimeimpl.tool.memory;
 import java.util.List;
 import java.util.Map;
 
-import com.alibaba.cloud.ai.graph.store.Store;
-import com.alibaba.cloud.ai.graph.store.StoreItem;
+import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -17,9 +16,9 @@ class MemoryTools {
     record MemoryResponse(String message, Map<String, Object> value) {}
 
     @Bean
-    FunctionToolCallback<GetMemoryRequest, MemoryResponse> getMemory(Store store) {
+    FunctionToolCallback<GetMemoryRequest, MemoryResponse> getMemory(MemoryStoreService store) {
         return FunctionToolCallback.<GetMemoryRequest, MemoryResponse>builder("getMemory", request ->
-                        store.getItem(request.namespace(), request.key())
+                        store.find(request.namespace(), request.key())
                                 .map(item -> new MemoryResponse("找到", item.getValue()))
                                 .orElseGet(() -> new MemoryResponse("未找到", Map.of())))
                 .description("按 namespace 和 key 获取长期记忆。")
@@ -27,9 +26,9 @@ class MemoryTools {
     }
 
     @Bean
-    FunctionToolCallback<SaveMemoryRequest, MemoryResponse> saveMemory(Store store) {
+    FunctionToolCallback<SaveMemoryRequest, MemoryResponse> saveMemory(MemoryStoreService store) {
         return FunctionToolCallback.<SaveMemoryRequest, MemoryResponse>builder("saveMemory", request -> {
-                    store.putItem(StoreItem.of(request.namespace(), request.key(), request.value()));
+                    store.put(request.namespace(), request.key(), request.value());
                     return new MemoryResponse("已保存", request.value());
                 })
                 .description("按 namespace 和 key 保存长期记忆；value 会替换该键的完整内容。")

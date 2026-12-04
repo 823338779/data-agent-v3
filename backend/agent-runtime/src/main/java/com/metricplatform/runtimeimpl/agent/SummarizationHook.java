@@ -2,8 +2,11 @@ package com.metricplatform.runtimeimpl.agent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
+import com.metricplatform.runtimeimpl.agent.OverAllState.ReplaceAllWith;
 import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.Message;
@@ -12,6 +15,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.FinishReasonCategory;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -36,10 +40,15 @@ public final class SummarizationHook implements AgentHook {
     }
 
     @Override
-    public List<Message> beforeModel(Prompt prompt) {
+    public CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config) {
+        var options = (ChatOptions) config.context().get(MODEL_OPTIONS);
+        return CompletableFuture.completedFuture(compress(new Prompt(state.messages(), options)));
+    }
+
+    private Map<String, Object> compress(Prompt prompt) {
         List<Message> messages = prompt.getInstructions();
         if (SummarizationHelper.estimateTokens(prompt) < maxTokensBeforeSummary || messages.size() <= messagesToKeep) {
-            return messages;
+            return Map.of();
         }
 
         int cutoff = messages.size() - messagesToKeep;
@@ -61,19 +70,19 @@ public final class SummarizationHook implements AgentHook {
             }
         }
         if (history.isEmpty() || (history.size() == 1 && SummarizationHelper.isSummary(history.get(0)))) {
-            return messages;
+            return Map.of();
         }
 
         String summary = summarize(history);
-        if (!StringUtils.hasText(summary)) return messages;
+        if (!StringUtils.hasText(summary)) return Map.of();
         var summaryMessage = SummarizationHelper.summaryMessage(summary);
         int historyTokens = history.stream().mapToInt(SummarizationHelper::messageTokens).sum();
         if (SummarizationHelper.messageTokens(summaryMessage) >= historyTokens) {
-            return messages;
+            return Map.of();
         }
         retained.add(summaryIndex, summaryMessage);
         retained.addAll(messages.subList(cutoff, messages.size()));
-        return retained;
+        return Map.of(MESSAGES, new ReplaceAllWith(retained));
     }
 
     private String summarize(List<Message> history) {

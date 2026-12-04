@@ -4,9 +4,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.metricplatform.runtimeimpl.agent.OverAllState.ReplaceAllWith;
 import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -47,7 +49,9 @@ class SummarizationHookTest {
         var request = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("call-1", "function", "search", "{\"q\":\"很长的参数\"}"))).build();
         var receipt = receipt("call-1", "数据库超时");
-        var prompt = new Prompt(List.of(system, new UserMessage("旧问题"), request, receipt, question));
+        var tool = FunctionToolCallback.builder("search", () -> "ok").description("按关键字搜索").build();
+        var prompt = new Prompt(List.of(system, new UserMessage("旧问题"), request, receipt, question),
+                ToolCallingChatOptions.builder().toolCallbacks(tool).build());
         int threshold = SummarizationHelper.estimateTokens(prompt);
         var calls = new AtomicInteger();
         ChatModel model = input -> {
@@ -57,10 +61,11 @@ class SummarizationHookTest {
             return answer("旧查询超时");
         };
 
-        assertThat(new SummarizationHook(model, threshold + 1, 1).beforeModel(prompt))
-                .containsExactlyElementsOf(prompt.getInstructions());
+        assertThat(beforeModel(new SummarizationHook(model, threshold + 1, 1), prompt)).isEmpty();
+        var hook = new SummarizationHook(model, threshold, 1);
+        assertThat(beforeModel(hook, new Prompt(prompt.getInstructions()))).isEmpty();
         assertThat(calls.get()).isZero();
-        var compressed = new SummarizationHook(model, threshold, 1).beforeModel(prompt);
+        var compressed = replacement(beforeModel(hook, prompt));
         assertThat(compressed).hasSize(3);
         assertThat(compressed.get(0)).isSameAs(system);
         assertThat(compressed.get(1)).isInstanceOf(SystemMessage.class);
@@ -87,9 +92,9 @@ class SummarizationHookTest {
             return answer("早期摘要");
         }, 1, 1);
 
-        var compressed = hook.beforeModel(prompt);
+        var compressed = replacement(beforeModel(hook, prompt));
         assertThat(compressed.subList(1, compressed.size())).containsExactly(question, calls, first, second);
-        assertThat(hook.beforeModel(new Prompt(compressed))).containsExactlyElementsOf(compressed);
+        assertThat(beforeModel(hook, new Prompt(compressed))).isEmpty();
         assertThat(summaries.get()).isOne();
     }
 
@@ -98,7 +103,7 @@ class SummarizationHookTest {
         var prompt = new Prompt(List.of(new SystemMessage("系统指令"), new UserMessage("很长的问题".repeat(100))));
         var hook = new SummarizationHook(input -> { throw new AssertionError("没有可压缩的历史"); }, 1, 1);
 
-        assertThat(hook.beforeModel(prompt)).containsExactlyElementsOf(prompt.getInstructions());
+        assertThat(beforeModel(hook, prompt)).isEmpty();
     }
 
     @Test
@@ -106,8 +111,19 @@ class SummarizationHookTest {
         var prompt = new Prompt(List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答"), new UserMessage("当前问题")));
         for (ChatModel model : List.<ChatModel>of(input -> answer(" "), input -> answer("冗长的摘要".repeat(30)),
                 input -> { throw new IllegalStateException(); })) {
-            assertThat(new SummarizationHook(model, 1, 1).beforeModel(prompt)).containsExactlyElementsOf(prompt.getInstructions());
+            assertThat(beforeModel(new SummarizationHook(model, 1, 1), prompt)).isEmpty();
         }
+    }
+
+    private static Map<String, Object> beforeModel(AgentHook hook, Prompt prompt) {
+        var state = new OverAllState(prompt.getInstructions());
+        var config = new RunnableConfig("session", Map.of());
+        if (prompt.getOptions() != null) config.context().put(AgentHook.MODEL_OPTIONS, prompt.getOptions());
+        return hook.beforeModel(state, config).join();
+    }
+
+    private static List<Message> replacement(Map<String, Object> update) {
+        return ((ReplaceAllWith) update.get(AgentHook.MESSAGES)).messages();
     }
 
     private static ToolResponseMessage receipt(String id, String text) {

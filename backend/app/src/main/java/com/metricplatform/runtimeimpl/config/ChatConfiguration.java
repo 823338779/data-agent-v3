@@ -4,9 +4,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import javax.sql.DataSource;
 
-import com.alibaba.cloud.ai.graph.store.stores.DatabaseStore;
 import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
 import com.metricplatform.runtimeimpl.agent.AgentHook;
@@ -49,12 +47,6 @@ public class ChatConfiguration {
 
     @Bean
     @DependsOnDatabaseInitialization
-    DatabaseStore memoryStore(DataSource dataSource) {
-        return new DatabaseStore(dataSource);
-    }
-
-    @Bean
-    @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
             AgentToolCallingManager tools, GiteaClient gitea, List<AgentHook> agentHooks,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
@@ -72,7 +64,7 @@ public class ChatConfiguration {
             if (summary.explicitlyConfigured() || endpoint.configured()) {
                 summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
             }
-            hooks.add(new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
+            hooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();

@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
@@ -19,9 +20,12 @@ public interface Saver {
     void appendToolResult(String runId, int sequence, int modelIteration, int assistantSequence,
             ToolResultPart result, long durationMs);
 
-    /** 原子提交终态和可选的最后一条助手消息。异常结束时的正文作为部分输出保存。 */
-    void finish(String runId, ConversationRunStatus status, String note, int sequence, int modelIteration,
-            AssistantMessage finalMessage);
+    /** 将最后一次模型输入和最终回答保存为 checkpoint，与原始回答和成功终态一起提交。 */
+    void saveCheckPoint(String runId, int sequence, int modelIteration, List<Message> modelInput, AssistantMessage answer);
+
+    /** 保存未完成运行的终态和已输出的部分正文。 */
+    void finishIncomplete(String runId, ConversationRunStatus status, String note, int sequence, int modelIteration,
+            AssistantMessage partialMessage);
 
     /** 按最近活动时间倒序返回至多 50 个会话，时间相同时按 sessionId 升序。 */
     List<ConversationSummary> recent();

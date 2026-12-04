@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import Markdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
 import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import { AgentMark, Icon } from './Icons';
@@ -49,13 +50,19 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   </details>;
 }
 
+const markdownPlugins = [remarkGfm];
 const markdownComponents = {
   a: ({ href, children }: React.ComponentProps<'a'>) => href
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
   img: ({ alt }: React.ComponentProps<'img'>) => <span className="image-description">{alt ? `[图片：${alt}]` : '[图片]'}</span>,
+  table: ({ children }: React.ComponentProps<'table'>) => (
+    <div className="markdown-table" role="region" aria-label="回复表格" tabIndex={0}>
+      <table>{children}</table>
+    </div>
+  ),
 };
 
-const AssistantReply = memo(function AssistantReply({ message }: { message: AssistantMessage }) {
+export const AssistantReply = memo(function AssistantReply({ message }: { message: AssistantMessage }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const text = message.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n\n');
@@ -74,7 +81,7 @@ const AssistantReply = memo(function AssistantReply({ message }: { message: Assi
     <div className="assistant-content">
       {message.parts.map((part, index) => part.kind === 'tool'
         ? <ToolCall key={`tool-${part.iteration}-${part.tool.id}`} part={part} />
-        : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml components={markdownComponents}>{part.text}</Markdown></div>)}
+        : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{part.text}</Markdown></div>)}
       {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}<span className="sr-only">，可以停止生成</span></div> : null}
       {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
       {text && message.state !== 'streaming' ? <div className="message-actions"><button type="button" className="text-button copy-button" onClick={() => void copy()} aria-label={copyState === 'copied' ? '回复已复制' : '复制回复'}><Icon name={copyState === 'copied' ? 'check' : 'copy'} />{copyState === 'copied' ? '已复制' : '复制'}</button><span className="copy-feedback" role="status">{copyState === 'failed' ? '复制失败，请选择文本手动复制。' : ''}</span></div> : null}

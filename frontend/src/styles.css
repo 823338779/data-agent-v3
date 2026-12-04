@@ -108,10 +108,10 @@ textarea { caret-color: var(--accent); }
 .message-agent-icon { display: grid; place-items: center; width: 27px; height: 27px; background: #efede4; border-radius: 7px; color: var(--accent); }
 .message-agent-icon .agent-mark { width: 20px; height: 20px; }
 .assistant-content { padding-left: 36px; }
-.markdown { max-width: 75ch; font-size: 14px; line-height: 1.9; overflow-wrap: anywhere; color: #343931; }
+.markdown { font-size: 15px; line-height: 1.75; overflow-wrap: anywhere; color: #343931; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown p { margin: 0 0 15px; }
+.markdown p { max-width: 75ch; margin: 0 0 12px; }
 .markdown h1, .markdown h2, .markdown h3, .markdown h4 { margin: 26px 0 12px; font-weight: 600; line-height: 1.5; }
 .markdown h1 { font-size: 24px; }
 .markdown h2 { font-size: 20px; }
@@ -119,12 +119,19 @@ textarea { caret-color: var(--accent); }
 .markdown h4 { font-size: 15px; }
 .markdown ul, .markdown ol { padding-left: 22px; margin: 12px 0 17px; }
 .markdown li { padding-left: 3px; margin: 5px 0; }
+.markdown li > :is(ul, ol) { margin-block: 4px; }
 .markdown blockquote { margin: 18px 0; border-left: 1px solid #bbbcae; padding-left: 16px; color: var(--muted); }
 code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; }
-.markdown code { background: var(--code); font-size: .88em; padding: 2px 5px; border-radius: 4px; }
+.markdown code { background: var(--code); font-size: .88em; padding: 1px 4px; border-radius: 4px; }
 .markdown pre { overflow-x: auto; background: var(--code); padding: 16px 18px; border-radius: 10px; font-size: 12px; line-height: 1.8; margin: 17px 0; }
 .markdown pre code { padding: 0; background: transparent; font-size: inherit; }
-.markdown hr { border: 0; border-top: 1px solid var(--line); margin: 25px 0; }
+.markdown hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
+.markdown-table { overflow-x: auto; margin: 14px 0 18px; border: 1px solid var(--line); border-radius: 8px; }
+.markdown-table table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; overflow-wrap: normal; }
+.markdown-table th, .markdown-table td { min-width: 6em; padding: 9px 12px; text-align: start; vertical-align: top; }
+.markdown-table th { background: var(--sidebar); font-weight: 600; }
+.markdown-table td { border-top: 1px solid var(--line); }
+.markdown-table code { background: transparent; padding: 0; font-size: .93em; }
 .image-description { color: var(--muted); font-style: italic; }
 .tool-call { margin: 16px 0; background: #f4f3ee; border: 1px solid #dedfd5; border-radius: 10px; font-size: 12px; }
 .tool-call > summary { display: flex; align-items: center; gap: 9px; padding: 12px 13px; cursor: pointer; list-style: none; border-radius: 9px; }
@@ -219,6 +226,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
   .user-message { padding-left: 30px; }
   .user-content { max-width: 100%; padding: 11px 15px; }
   .assistant-content { padding-left: 0; }
+  .markdown-table th, .markdown-table td { min-width: 5em; padding: 8px 7px; }
   .tool-call > summary { gap: 7px; padding: 11px; }
   .tool-duration { font-size: 10px; }
   .message-heading { margin-bottom: 12px; }

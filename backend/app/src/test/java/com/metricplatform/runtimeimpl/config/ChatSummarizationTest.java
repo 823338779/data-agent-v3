@@ -5,11 +5,15 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
+import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
 import com.metricplatform.runtimeimpl.persistence.ConversationRun;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
@@ -20,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -45,6 +50,41 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatSummarizationTest {
+    @Test
+    void mergesHookUpdatesBeforeTheNextHookAndRetainsThemAcrossToolRounds() {
+        var model = mock(ChatModel.class);
+        when(model.call(any(Prompt.class))).thenReturn(response(new AssistantMessage("旧任务已完成")));
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(calculate("first")))
+                .thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
+
+        AgentHook inspectSummary = (state, config) -> {
+            assertThat(config.threadId()).isEqualTo("session");
+            assertThat(config.metadata(ToolCallRequestContext.RUN_ID)).contains("run");
+            var messages = state.messages();
+            assertThat(messages).extracting(Message::getText)
+                    .contains("历史摘要\n旧任务已完成", "当前问题").doesNotContain("旧问题");
+            int round = state.value(ToolCallRequestContext.MODEL_ITERATION, Integer.class).orElseThrow();
+            if (round == 2) {
+                assertThat(state.value("checkedRound", Integer.class)).contains(1);
+                assertThat(messages.get(messages.size() - 1)).isInstanceOf(ToolResponseMessage.class);
+            }
+            return CompletableFuture.supplyAsync(() -> Map.of("checkedRound", round));
+        };
+        AgentHook appendInstruction = (state, config) -> {
+            int round = state.value("checkedRound", Integer.class).orElseThrow();
+            return CompletableFuture.completedFuture(round == 1
+                    ? Map.of(AgentHook.MESSAGES, List.of(new SystemMessage("保留单位"))) : Map.of());
+        };
+        runChat(new ChatProperties(null, null, null, 2), model, inspectSummary, appendInstruction);
+
+        var requests = ArgumentCaptor.forClass(Prompt.class);
+        verify(model, times(2)).stream(requests.capture());
+        for (var prompt : requests.getAllValues()) {
+            assertThat(prompt.getInstructions()).extracting(Message::getText)
+                    .containsOnlyOnce("历史摘要\n旧任务已完成", "当前问题", "保留单位").doesNotContain("旧问题");
+        }
+    }
+
     @Test
     void foldsTheEarlierToolBatchIntoThePreviousSummaryAndKeepsTheLatestReceipt() {
         var model = mock(ChatModel.class);
@@ -193,7 +233,7 @@ class ChatSummarizationTest {
         }
     }
 
-    private static void runChat(ChatProperties properties, ChatModel model) {
+    private static void runChat(ChatProperties properties, ChatModel model, AgentHook... hooks) {
         var beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
         var saver = mock(PostgresSaver.class);
@@ -202,7 +242,7 @@ class ChatSummarizationTest {
         when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run", List.of(previous)));
         var config = new ChatConfiguration();
         var chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
-                saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class), List.of(), 1, 1);
+                saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class), List.of(hooks), 1, 1);
         var terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
     }
