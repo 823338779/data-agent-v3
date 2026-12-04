@@ -54,6 +54,23 @@ import static org.mockito.Mockito.when;
 
 class PostgresSaverIT {
     @Test
+    void preservesFloatingPointTypesAfterJsonbNormalization() {
+        try (var db = new PostgreSQLContainer("postgres:16-alpine")) {
+            db.start();
+            try (var app = startApp(db)) {
+                var run = app.getBean(PostgresSaver.class).begin("numbers", new UserMessage("问题"));
+                var checkpoints = app.getBean(CheckpointSaver.class);
+                var numbers = List.of(10_000_000d, 1.25e20, 1.25e-20, Double.MIN_VALUE, Double.MAX_VALUE, 1d, -1e8);
+                checkpoints.put("numbers", run.getRunId(), Map.of("messages", List.of(), "numbers", numbers,
+                        "float", 10_000_000f, "ratio", 10_000_000d));
+                var restored = checkpoints.getLatest("numbers").orElseThrow().state();
+                assertThat(restored.get("numbers")).isEqualTo(numbers);
+                assertThat(restored).containsEntry("float", 10_000_000d).containsEntry("ratio", 10_000_000d);
+            }
+        }
+    }
+
+    @Test
     void returnsStoredSnapshotsAndRefreshesLatestWithinTheSameTransaction() {
         try (var db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();

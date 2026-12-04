@@ -12,10 +12,44 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.content.Media;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class OverAllStateTest {
+    @Test
+    @SuppressWarnings("unchecked")
+    void detachesBinaryMediaInMessagesAndNestedToolResults() {
+        byte[] bytes = {1, 2, 3};
+        var media = Media.builder().mimeType(Media.Format.IMAGE_PNG).id("image").name("image.png").data(bytes).build();
+        var part = MediaPart.of(media).withAttributes(Map.of("source", "tool"));
+        var question = UserMessage.builder().text("看图").parts(List.of(part)).build();
+        var result = new ToolResultPart("call", "lookup", List.of(part), true, null, Map.of("source", "lookup"));
+        var tool = ToolResponseMessage.builder().result(result).build();
+        var state = new OverAllState(Map.of("messages", List.of(question, tool)));
+        var snapshot = state.data();
+        var restored = new OverAllState(snapshot);
+
+        bytes[0] = 9;
+        ((UserMessage) state.messages().get(0)).getMedia().get(0).getDataAsByteArray()[1] = 8;
+        var restoredTool = (ToolResponseMessage) restored.messages().get(1);
+        ((MediaPart) restoredTool.getResults().get(0).content().get(0)).media().getDataAsByteArray()[2] = 7;
+
+        var savedMessages = (List<Message>) snapshot.get("messages");
+        var savedMedia = ((UserMessage) savedMessages.get(0)).getMedia().get(0);
+        assertThat(savedMedia.getDataAsByteArray()).containsExactly(1, 2, 3);
+        assertThat(savedMedia.getId()).isEqualTo("image");
+        assertThat(savedMedia.getName()).isEqualTo("image.png");
+        var savedResult = ((ToolResponseMessage) savedMessages.get(1)).getResults().get(0);
+        assertThat(savedResult.isError()).isTrue();
+        assertThat(savedResult.attributes()).containsEntry("source", "lookup");
+        var savedPart = (MediaPart) savedResult.content().get(0);
+        assertThat(savedPart.media().getDataAsByteArray()).containsExactly(1, 2, 3);
+        assertThat(savedPart.attributes()).containsEntry("source", "tool");
+    }
+
     @Test
     void copiesEveryMessageRoleWithNullableMetadata() {
         var metadata = new LinkedHashMap<String, Object>();

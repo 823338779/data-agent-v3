@@ -49,7 +49,7 @@ public final class ReactAgent {
     /** 模型执行或保存本轮结果失败时向客户端返回的说明。 */
     private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
     /** 客户端取消时写入运行历史的说明。 */
-    private static final String RUN_CANCELLED = "已停止，已保存可恢复的内容。";
+    private static final String RUN_CANCELLED = "本轮已停止，已执行的步骤可在历史中查看。";
     /** 迭代次数耗尽时写入运行历史的说明。 */
     private static final String RUN_LIMIT = "已达到最大执行轮次，未生成最终回答。";
 

@@ -12,7 +12,10 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.content.Media;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
@@ -69,14 +72,32 @@ public final class ConversationTranscript {
             var metadata = copyValues(message.getMetadata());
             // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
             copies.add(switch (message.getMessageType()) {
-                case USER -> UserMessage.builder().parts(((UserMessage) message).getParts()).metadata(metadata).build();
+                case USER -> UserMessage.builder().parts(copyParts(((UserMessage) message).getParts())).metadata(metadata).build();
                 case SYSTEM -> ((SystemMessage) message).mutate().metadata(metadata).build();
-                case ASSISTANT -> ((AssistantMessage) message).mutate().properties(metadata).build();
-                case TOOL -> ToolResponseMessage.builder().parts(((ToolResponseMessage) message).getParts())
+                case ASSISTANT -> AssistantMessage.builder().parts(copyParts(((AssistantMessage) message).getParts()))
+                        .properties(metadata).build();
+                case TOOL -> ToolResponseMessage.builder().parts(copyParts(((ToolResponseMessage) message).getParts()))
                         .metadata(metadata).build();
             });
         }
         return copies;
+    }
+
+    /** 文本等 part 不可变；媒体字节与工具结果内嵌的媒体需要独立副本。 */
+    private static List<MessagePart> copyParts(List<MessagePart> parts) {
+        return parts.stream().map(part -> {
+            if (part instanceof MediaPart mediaPart && mediaPart.media().getData() instanceof byte[] bytes) {
+                var media = mediaPart.media();
+                var copy = Media.builder().mimeType(media.getMimeType()).id(media.getId()).name(media.getName())
+                        .data(bytes.clone()).build();
+                return new MediaPart(copy, mediaPart.payload(), mediaPart.attributes());
+            }
+            if (part instanceof ToolResultPart result) {
+                return new ToolResultPart(result.id(), result.name(), copyParts(result.content()), result.isError(),
+                        result.payload(), result.attributes());
+            }
+            return part;
+        }).toList();
     }
 
     /** 复制状态与消息元数据中的 JSON 对象、数组，保留空值。 */

@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,12 +17,19 @@ import org.springframework.ai.session.support.SessionEventCodec;
 import org.springframework.ai.session.support.SessionEventCodec.EncodedEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JsonGenerator;
+import tools.jackson.databind.SerializationContext;
+import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.module.SimpleModule;
 
 /** 按会话存取完整 Agent 状态，消息沿用 SessionEventCodec 的格式。 */
 @Service
 public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointSaver {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON = JsonMapper.builder().addModule(new SimpleModule()
+            .addSerializer(Double.class, new FloatingPointSerializer())
+            .addSerializer(Float.class, new FloatingPointSerializer())
+            .addSerializer(BigDecimal.class, new FloatingPointSerializer())).build();
     private final SessionEventCodec codec = new SessionEventCodec(JSON);
 
     @Override
@@ -47,5 +55,14 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
         state.put("messages", messages.stream().map(value -> JSON.convertValue(value, EncodedEvent.class))
                 .map(event -> codec.decode(event).sessionId(row.getSessionId()).build().getMessage()).toList());
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
+    }
+
+    /** 保留小数位，防止 JSONB 将科学计数法浮点数展开为整数后改变恢复类型。 */
+    private static final class FloatingPointSerializer extends ValueSerializer<Number> {
+        @Override
+        public void serialize(Number value, JsonGenerator generator, SerializationContext context) {
+            var decimal = new BigDecimal(value.toString());
+            generator.writeNumber(decimal.setScale(Math.max(1, decimal.scale())).toPlainString());
+        }
     }
 }
