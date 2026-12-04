@@ -389,6 +389,8 @@ class ChatTest(BackendTest):
             "chat.context.compression-threshold=2048\n"
             "chat.context.max-output-tokens=1024\n"
             "chat.context.summary-max-tokens=128\n", encoding="utf-8")
+        with (self.workdir / "application.properties").open("a", encoding="utf-8") as config:
+            config.write("chat.context.max-messages=2\n")
         self.model.requests = []
         self.model.fail_summary = True
         process = self.start_backend()
@@ -422,6 +424,8 @@ class ChatTest(BackendTest):
         self.assertEqual("tool", prompt[-1]["role"])
         self.assertEqual(prompt[-2]["tool_calls"][0]["id"], prompt[-1]["tool_call_id"])
         self.assertFalse(any(first in (m["content"] or "") for m in prompt if "content" in m))
+        self.assertTrue(any(m["role"] == "user" and (m.get("content") or "").startswith("历史对话摘要（供参考）")
+                            for m in prompt), "消息过滤器丢失了摘要")
         self.assertEqual(SECRET, api(self.port, path, {"requestId": str(uuid4()), "question": "代号是什么"})["answer"])
         self.assertEqual(first, api(self.port, path)[0]["question"])
 

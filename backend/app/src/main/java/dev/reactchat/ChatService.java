@@ -47,6 +47,8 @@ class ChatService {
     private final GiteaClient gitea;
     /** 技能发现及当前模型启用的历史压缩钩子。 */
     private final List<Hook> hooks;
+    /** 只过滤本次模型请求的消息，不修改会话状态。 */
+    private final MessageFilterInterceptor messageFilter;
     /** 编解码历史轮次的工具调用列表。 */
     private final ObjectMapper mapper;
     /** 框架检查点使用独立连接，逐节点提交。 */
@@ -107,7 +109,8 @@ class ChatService {
         String answer;
         Map<String, Object> toolContext = Map.of(GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(gitea));
         try {
-            answer = AgentRuntime.run(sessionId, question, saver, memoryStore, model, tools, hooks, events, toolContext);
+            answer = AgentRuntime.run(sessionId, question, saver, memoryStore,
+                    model, tools, hooks, messageFilter, events, toolContext);
         } catch (Exception ex) {
             LOG.warn("会话 {} 的 Agent 调用失败，异常类型 {}", sessionId, ex.getClass().getSimpleName());
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "模型调用失败，请检查模型配置后重试");

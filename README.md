@@ -44,6 +44,7 @@ npm --prefix frontend run dev
 | `CHAT_CONTEXT_COMPRESSION_THRESHOLD` | 开始压缩工作历史的估算 token 数，默认 196608。 |
 | `CHAT_CONTEXT_MAX_OUTPUT_TOKENS` | 单次模型请求的输出上限，默认 32768 token，包含推理。 |
 | `CHAT_CONTEXT_SUMMARY_MAX_TOKENS` | 单次摘要请求的输出上限，默认 4096 token，同时受单次模型输出上限约束。 |
+| `CHAT_CONTEXT_MAX_MESSAGES` | 每次模型请求基础保留的近期消息数，默认 20，对应 `chat.context.max-messages`。 |
 | `CHAT_DB_URL` | PostgreSQL JDBC URL，默认 `jdbc:postgresql://127.0.0.1:5432/react_chat`。 |
 | `CHAT_DB_USER`、`CHAT_DB_PASSWORD` | 默认用户为 `react_chat`，密码按实际数据库配置。也可以在本机 `config/application.properties` 中用 `spring.datasource.*` 配置。 |
 | `CHAT_SKILLS_DIR` | 项目技能根目录，默认从进程工作目录读取 `./skills`。通过 IDEA 启动时，将工作目录设为工程根目录或指定此变量的绝对路径。 |
@@ -56,9 +57,12 @@ chat.context.window=1000000
 chat.context.compression-threshold=750000
 chat.context.max-output-tokens=65536
 chat.context.summary-max-tokens=4096
+chat.context.max-messages=20
 ```
 
-切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。达到压缩阈值时，后端将较早的消息分批摘要，保留当前问题和近期工具调用与回执。摘要随图节点状态写入检查点；完整聊天记录仍可查看。
+切换模型时，按服务端支持的窗口和输出上限调整这些值，重启后端生效。压缩阈值和输出上限之和须小于总窗口，为系统提示、工具定义和估算偏差留出空间。`SummarizationHook` 在模型调用前检查 token 预算，达到阈值时调用模型将较早消息分批摘要，保留系统消息、当前问题和近期工具调用与回执，以 `UpdatePolicy.REPLACE` 更新图状态。摘要随检查点保存；完整聊天记录仍可查看。
+
+随后，`MessageFilterInterceptor` 仅过滤本次模型请求，默认保留最近 20 条消息，并保留系统消息、已有摘要、当前用户问题及完整的工具调用／回执组。因此实际条数可能超过配置值。过滤不修改图状态或数据库中的聊天记录；较早的原始消息在未被摘要前仍留在检查点中，但不一定出现在当前模型请求里。原 `HistoryCompressionHook` 已由这两个组件替代，摘要继续沿用现有 token 预算和真实模型调用。
 
 ## Git 仓库访问
 

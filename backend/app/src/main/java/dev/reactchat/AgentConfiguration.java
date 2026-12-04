@@ -28,6 +28,11 @@ import java.util.Optional;
 @Configuration(proxyBeanMethods = false)
 class AgentConfiguration {
     @Bean
+    MessageFilterInterceptor messageFilterInterceptor(@Value("${chat.context.max-messages:20}") int maxMessages) {
+        return new MessageFilterInterceptor(maxMessages);
+    }
+
+    @Bean
     ChatModel model(@Value("${chat.model.base-url}") String url, @Value("${chat.model.api-key}") String key,
                     @Value("${chat.model.name}") String name, Optional<ContextBudget> budget) {
         // 模型服务使用 OpenAI Chat Completions 兼容协议。
@@ -60,8 +65,8 @@ class AgentConfiguration {
     @EnableConfigurationProperties(ContextBudget.class)
     static class ContextConfiguration {
         @Bean
-        HistoryCompressionHook historyCompression(ChatModel model, ContextBudget budget) {
-            return new HistoryCompressionHook(model, budget);
+        SummarizationHook summarizationHook(ChatModel model, ContextBudget budget) {
+            return new SummarizationHook(model, budget);
         }
     }
 

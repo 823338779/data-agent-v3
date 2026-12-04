@@ -42,11 +42,12 @@ class AgentRuntime {
 
     static String run(UUID sessionId, String question, PostgresSaver postgresSaver, Store memoryStore,
                       ChatModel model, List<ToolCallback> tools,
-                      List<Hook> hooks, TurnEvents events, Map<String, Object> toolContext) throws Exception {
+                      List<Hook> hooks, ModelInterceptor messageFilter,
+                      TurnEvents events, Map<String, Object> toolContext) throws Exception {
         // 在图写入起始检查点前拒绝超预算问题，避免该问题阻塞后续轮次。
         for (Hook hook : hooks) {
-            if (hook instanceof HistoryCompressionHook compression) {
-                compression.validateQuestion(question);
+            if (hook instanceof SummarizationHook summarization) {
+                summarization.validateQuestion(question);
             }
         }
         // Saver 禁用内存缓存，由框架按 threadId 读取数据库最新状态并逐节点提交检查点。
@@ -55,7 +56,7 @@ class AgentRuntime {
         ReactAgent agent = ReactAgent.builder().name(AGENT_NAME).model(model).systemPrompt(PROMPT)
                 .saver(postgresSaver).releaseThread(false).tools(tools).toolContext(toolContext)
                 .hooks(hooks)
-                .interceptors(PATCH_TOOL_CALLS, REQUIRE_RESPONSE, events).build();
+                .interceptors(messageFilter, PATCH_TOOL_CALLS, REQUIRE_RESPONSE, events).build();
 
         // 框架驱动模型与工具循环；节点检查点独立于可见回复的业务事务。
         String answer;
