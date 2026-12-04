@@ -3,8 +3,12 @@ package com.metricplatform.runtimeimpl.persistence.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Getter;
+import lombok.Setter;
 
 /** 持久化的用户原文、助手消息或独立工具回执。 */
+@Getter
+@Setter
 @TableName("chat_message")
 public class ChatMessageEntity {
     /** 消息行唯一标识。 */
@@ -46,109 +50,4 @@ public class ChatMessageEntity {
 
     /** 是否为失败或取消时保存的未封口正文。 */
     private boolean partial;
-
-    public String getId() {
-        return this.id;
-    }
-
-    public void setId(String id) {
-        this.id = id;
-    }
-
-    public String getRunId() {
-        return this.runId;
-    }
-
-    public void setRunId(String runId) {
-        this.runId = runId;
-    }
-
-    public int getMessageSeq() {
-        return this.messageSeq;
-    }
-
-    public void setMessageSeq(int messageSeq) {
-        this.messageSeq = messageSeq;
-    }
-
-    public String getRole() {
-        return this.role;
-    }
-
-    public void setRole(String role) {
-        this.role = role;
-    }
-
-    public String getContent() {
-        return this.content;
-    }
-
-    public void setContent(String content) {
-        this.content = content;
-    }
-
-    public int getIteration() {
-        return this.iteration;
-    }
-
-    public void setIteration(int iteration) {
-        this.iteration = iteration;
-    }
-
-    public String getCallsJson() {
-        return this.callsJson;
-    }
-
-    public void setCallsJson(String callsJson) {
-        this.callsJson = callsJson;
-    }
-
-    public Integer getAssistantSeq() {
-        return this.assistantSeq;
-    }
-
-    public void setAssistantSeq(Integer assistantSeq) {
-        this.assistantSeq = assistantSeq;
-    }
-
-    public String getCallId() {
-        return this.callId;
-    }
-
-    public void setCallId(String callId) {
-        this.callId = callId;
-    }
-
-    public String getToolName() {
-        return this.toolName;
-    }
-
-    public void setToolName(String toolName) {
-        this.toolName = toolName;
-    }
-
-    public Boolean getSuccess() {
-        return this.success;
-    }
-
-    public void setSuccess(Boolean success) {
-        this.success = success;
-    }
-
-    public Long getDurationMs() {
-        return this.durationMs;
-    }
-
-    public void setDurationMs(Long durationMs) {
-        this.durationMs = durationMs;
-    }
-
-    public boolean isPartial() {
-        return this.partial;
-    }
-
-    public void setPartial(boolean partial) {
-        this.partial = partial;
-    }
-
 }

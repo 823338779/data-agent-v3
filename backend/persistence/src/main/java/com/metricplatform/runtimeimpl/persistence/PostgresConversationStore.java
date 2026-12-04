@@ -12,6 +12,8 @@ import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
 import com.metricplatform.runtimeimpl.persistence.service.ChatMessageService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Fallback;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -22,16 +24,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @Profile("!memory")
 @Fallback
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 class PostgresConversationStore implements ConversationStore {
     private final ChatSessionService sessions;
     private final ChatRunService runs;
     private final ChatMessageService messages;
-
-    PostgresConversationStore(ChatSessionService sessions, ChatRunService runs, ChatMessageService messages) {
-        this.sessions = sessions;
-        this.runs = runs;
-        this.messages = messages;
-    }
 
     @Override
     @Transactional

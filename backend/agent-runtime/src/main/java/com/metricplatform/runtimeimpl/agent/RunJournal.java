@@ -3,9 +3,12 @@ package com.metricplatform.runtimeimpl.agent;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Entry;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
 import com.metricplatform.runtimeimpl.persistence.Saver;
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 /** 一次 Run 的持久化位置与尚未封口的可见正文；不存逐字事件。 */
+@RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 final class RunJournal {
     private final Saver saver;
     private final String runId;
@@ -13,11 +16,6 @@ final class RunJournal {
     private final StringBuffer partial = new StringBuffer();
     private int next = 1;
     private int iteration;
-
-    RunJournal(Saver saver, String runId) {
-        this.saver = saver;
-        this.runId = runId;
-    }
 
     int nextIteration() {
         return ++iteration;

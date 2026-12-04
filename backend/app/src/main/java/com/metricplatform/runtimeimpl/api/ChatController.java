@@ -6,6 +6,7 @@ import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
+import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.MediaType;
@@ -26,13 +27,10 @@ import reactor.core.publisher.Flux;
  */
 @RestController
 @RequestMapping("/api")
+@RequiredArgsConstructor
 public class ChatController {
 
     private final ChatService service;
-
-    public ChatController(ChatService service) {
-        this.service = service;
-    }
 
     @GetMapping("/config")
     public ChatService.Configuration configuration() {

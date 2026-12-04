@@ -10,6 +10,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
+import lombok.AccessLevel;
+import lombok.RequiredArgsConstructor;
+
 /** 实例内的会话存储。复用同一实例可续聊，新实例从空历史开始。 */
 public final class MemorySaver implements ConversationStore {
     private static final int RECENT_LIMIT = 50;
@@ -84,17 +87,13 @@ public final class MemorySaver implements ConversationStore {
         return session;
     }
 
+    @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
     private static final class Session {
         private final String threadId;
         private final String title;
         private final List<Run> history = new ArrayList<>();
         private Instant updatedAt;
         private Run active;
-
-        Session(String threadId, String title) {
-            this.threadId = threadId;
-            this.title = title;
-        }
 
         Summary summary() {
             return new Summary(threadId, title, updatedAt);

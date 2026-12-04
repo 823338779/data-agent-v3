@@ -16,8 +16,9 @@ import com.metricplatform.runtimeimpl.persistence.ConversationStore;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Start;
 import com.metricplatform.runtimeimpl.persistence.ConversationStore.Status;
 import com.metricplatform.runtimeimpl.persistence.Saver;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.Setter;
+import lombok.experimental.Accessors;
+import lombok.extern.slf4j.Slf4j;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -50,9 +51,9 @@ import reactor.core.scheduler.Schedulers;
  * 本地 ReAct 运行时，显式执行模型、工具、观察结果的循环。
  * 同一会话串行执行；不同会话可并发，因此传入的模型和工具也应支持并发使用。
  */
+@Slf4j
 public final class ReactAgent {
 
-    private static final Logger LOG = LoggerFactory.getLogger(ReactAgent.class);
     private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
     private static final String RUN_CANCELLED = "已停止，已保存可恢复的内容。";
     private static final String RUN_LIMIT = "已达到最大执行轮次，未生成最终回答。";
@@ -196,7 +197,7 @@ public final class ReactAgent {
     }
 
     private static void logFailure(RuntimeException failure) {
-        LOG.warn("对话运行异常：{}", failure.getClass().getSimpleName());
+        log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
     }
 
     private ChatResponse streamModel(Prompt prompt, String threadId, int iteration,
@@ -332,12 +333,15 @@ public final class ReactAgent {
     /**
      * Agent 构建器；工具支持 ToolCallback 或包含 @Tool 方法的对象。
      */
+    @Setter
+    @Accessors(fluent = true)
     public static final class Builder {
 
         private String name = DEFAULT_NAME;
 
         private ChatModel model;
 
+        /** 注入会话与执行状态的 Saver；复用同一实例及 threadId 可延续对话。 */
         private Saver saver;
 
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
@@ -349,31 +353,10 @@ public final class ReactAgent {
         private Builder() {
         }
 
-        public Builder name(String name) {
-            this.name = name;
-            return this;
-        }
-
-        public Builder model(ChatModel model) {
-            this.model = model;
-            return this;
-        }
-
-        /** 注入会话与执行状态的 Saver；复用同一实例及 threadId 可延续对话。 */
-        public Builder saver(Saver saver) {
-            this.saver = saver;
-            return this;
-        }
-
         /** @deprecated 请使用 {@link #saver(Saver)}。 */
         @Deprecated
         public Builder store(ConversationStore store) {
             return saver(store);
-        }
-
-        public Builder systemPrompt(String systemPrompt) {
-            this.systemPrompt = systemPrompt;
-            return this;
         }
 
         public Builder tools(Object... tools) {
@@ -386,11 +369,6 @@ public final class ReactAgent {
                     this.tools.addAll(List.of(ToolCallbacks.from(tool)));
                 }
             }
-            return this;
-        }
-
-        public Builder maxIterations(int maxIterations) {
-            this.maxIterations = maxIterations;
             return this;
         }
 

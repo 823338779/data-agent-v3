@@ -7,8 +7,12 @@ import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Getter;
+import lombok.Setter;
 
 /** 一次用户提问对应一次运行。 */
+@Getter
+@Setter
 @TableName("chat_run")
 public class ChatRunEntity {
     /** 本次运行的唯一 ID。 */
@@ -34,61 +38,4 @@ public class ChatRunEntity {
 
     /** 进入终态的时间，运行中为空。 */
     private Instant finishedAt;
-
-    public String getRunId() {
-        return this.runId;
-    }
-
-    public void setRunId(String runId) {
-        this.runId = runId;
-    }
-
-    public String getThreadId() {
-        return this.threadId;
-    }
-
-    public void setThreadId(String threadId) {
-        this.threadId = threadId;
-    }
-
-    public Long getRunNo() {
-        return this.runNo;
-    }
-
-    public void setRunNo(Long runNo) {
-        this.runNo = runNo;
-    }
-
-    public String getStatus() {
-        return this.status;
-    }
-
-    public void setStatus(String status) {
-        this.status = status;
-    }
-
-    public String getNote() {
-        return this.note;
-    }
-
-    public void setNote(String note) {
-        this.note = note;
-    }
-
-    public Instant getStartedAt() {
-        return this.startedAt;
-    }
-
-    public void setStartedAt(Instant startedAt) {
-        this.startedAt = startedAt;
-    }
-
-    public Instant getFinishedAt() {
-        return this.finishedAt;
-    }
-
-    public void setFinishedAt(Instant finishedAt) {
-        this.finishedAt = finishedAt;
-    }
-
 }
