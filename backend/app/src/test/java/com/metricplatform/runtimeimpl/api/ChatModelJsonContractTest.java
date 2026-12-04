@@ -11,8 +11,6 @@ import com.metricplatform.runtimeimpl.persistence.ConversationRun;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.ConversationSnapshot;
 import com.metricplatform.runtimeimpl.persistence.ConversationSummary;
-import com.metricplatform.runtimeimpl.persistence.entity.ChatMessageEntity;
-import com.metricplatform.runtimeimpl.persistence.service.ChatMessageService;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -25,19 +23,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ChatModelJsonContractTest {
     /** 与对话记录编解码器相同的 Jackson 默认配置。 */
     private final JsonMapper json = JsonMapper.builder().build();
-
-    @Test
-    void readsPreviouslyStoredToolRequestsAsSpringAiCalls() {
-        var row = new ChatMessageEntity();
-        row.setRole("assistant");
-        row.setContent("");
-        row.setToolCallsJson("""
-                [{"id":"call-1","name":"calculate","arguments":"{}"}]
-                """);
-        assertThat(ChatMessageService.toMessage(row)).isInstanceOfSatisfying(AssistantMessage.class,
-                assistant -> assertThat(assistant.getToolCalls())
-                        .containsExactly(new AssistantMessage.ToolCall("call-1", "function", "calculate", "{}")));
-    }
 
     @Test
     void preservesPublicEventAndHistoryPropertyNames() {

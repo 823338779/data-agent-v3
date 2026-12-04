@@ -49,7 +49,7 @@ final class ConversationViewMapper {
                         AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),
                                 receipt == null ? null : receipt.getResults().get(0).toToolResponse().responseData(),
                                 "error".equals(state), receipt == null ? null :
-                                        (Long) receipt.getMetadata().get(ConversationTranscript.TOOL_DURATION_MS));
+                                        ((Number) receipt.getMetadata().get(ConversationTranscript.TOOL_DURATION_MS)).longValue());
                         parts.addObject().put("kind", "tool").put("iteration", iteration)
                                 .putNull("text").put("state", state).set("tool", JSON.valueToTree(tool));
                     }

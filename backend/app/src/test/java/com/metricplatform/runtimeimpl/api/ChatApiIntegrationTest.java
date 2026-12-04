@@ -124,9 +124,9 @@ class ChatApiIntegrationTest extends PostgresSupport {
                     .GET().build(), HttpResponse.BodyHandlers.ofString());
             assertThat(history.body()).contains("\"state\":\"failed\"", "已收到你的消息。");
             assertThat(jdbc.queryForObject("""
-                    SELECT count(*) FROM chat_message m JOIN chat_run r ON m.run_id=r.run_id
-                    WHERE r.session_id='db-failure-fixture' AND m.role='assistant' AND m.partial
-                    """, Integer.class)).isEqualTo(1);
+                    SELECT payload::jsonb #>> '{metadata,partialContent}' FROM ai_session_event
+                    WHERE session_id='db-failure-fixture' AND message_type='ASSISTANT'
+                    """, String.class)).isEqualTo("true");
         } finally {
             jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_fixture_success");
         }

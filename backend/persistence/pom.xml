@@ -22,8 +22,8 @@
             <version>${project.version}</version>
         </dependency>
         <dependency>
-            <groupId>tools.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-session-jdbc</artifactId>
         </dependency>
         <dependency>
             <groupId>com.baomidou</groupId>

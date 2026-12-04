@@ -121,7 +121,9 @@ Flux<AgentEvent> events = agents.build().stream("你的问题", "session-1");
 
 ### 持久化分层
 
-`backend/persistence` 下的 `entity` 使用 MyBatis-Plus `@TableName` / `@TableId` 映射会话、Run 和消息表。`mapper` 按表继承 `BaseMapper`，`service` 按表继承 `ServiceImpl`，普通查询和条件更新用 Lambda Wrapper。PostgreSQL 原子创建、行锁保留显式 Mapper SQL；跨表事务由 `PostgresSaver` 负责。
+`PostgresSaver` 是事务入口。MyBatis-Plus 管理 `chat_session` 的标题、最近活动时间及行锁，以及 `chat_run` 的运行状态。Spring AI 的 `SessionService` 通过 `JdbcSessionRepository` 将原生消息写入同一 PostgreSQL 数据源。每个工具回执独立提交，最后一条助手消息与运行终态在同一事务中提交。同一会话有活动运行时，重复提问和删除仍返回 `409 ACTIVE_RUN`。
+
+升级时先停旧实例，再启动新版本。Flyway V3 在一个事务内按原顺序将 `chat_message` 的历史迁入 `ai_session_event`，保留原会话 ID、工具调用及回执。旧表保留供核对，升级后的历史读取和续问均使用 Spring AI 事件表。会话无自动过期时间。
 
 ## 构建与验证
 

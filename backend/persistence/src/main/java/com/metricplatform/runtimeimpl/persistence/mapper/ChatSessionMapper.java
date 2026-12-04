@@ -12,7 +12,7 @@ import org.apache.ibatis.annotations.Select;
 public interface ChatSessionMapper extends BaseMapper<ChatSessionEntity> {
     // 让并发首次提问固定落在同一会话行，随后才能按该行串行判断活动 Run。
     @Insert("INSERT INTO chat_session(session_id,title) VALUES(#{sessionId},#{title}) ON CONFLICT DO NOTHING")
-    void createIfAbsent(@Param("sessionId") String sessionId, @Param("title") String title);
+    int createIfAbsent(@Param("sessionId") String sessionId, @Param("title") String title);
 
     @Select("SELECT session_id FROM chat_session WHERE session_id=#{sessionId} FOR UPDATE")
     String lock(@Param("sessionId") String sessionId);

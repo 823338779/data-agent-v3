@@ -15,8 +15,8 @@ public class ChatSessionService extends ServiceImpl<ChatSessionMapper, ChatSessi
     /** 最近会话接口最多返回 50 项。 */
     private static final String RECENT_LIMIT = "LIMIT 50";
 
-    public void createIfAbsent(String sessionId, String title) {
-        getBaseMapper().createIfAbsent(sessionId, title);
+    public boolean createIfAbsent(String sessionId, String title) {
+        return getBaseMapper().createIfAbsent(sessionId, title) == 1;
     }
 
     public boolean lock(String sessionId) {
