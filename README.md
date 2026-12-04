@@ -31,7 +31,7 @@ runtime-impl/
 ```powershell
 $env:AI_API_KEY = "你的真实模型密钥"
 $env:AI_MODEL = "模型服务提供的模型名称"
-# 可选：OpenAI Chat Completions 兼容端点，通常包含 /v1。
+# 可选：Responses API 根地址，不带 /responses。
 $env:AI_BASE_URL = "https://api.openai.com/v1"
 .\mvnw.cmd -pl backend spring-boot:run
 ```
@@ -51,11 +51,13 @@ npm run dev
 | 环境变量 | 用途 |
 | --- | --- |
 | `AI_API_KEY` | 真实模型服务密钥，仅保存在后端 |
-| `AI_MODEL` | 模型名称，需支持工具调用与流式 Chat Completions |
+| `AI_MODEL` | 模型名称，需支持 Responses API 的流式输出与函数工具调用 |
 | `AI_BASE_URL` | 可选，默认 `https://api.openai.com/v1` |
 | `AGENT_MAX_ITERATIONS` | 可选，每次请求最多调用模型的次数，默认 10 |
 
-配置齐全表示可以发起模型请求，并不表示已对上游执行健康探测。密钥不放入前端环境变量，也不通过 API 返回。服务端还支持通过 Spring 注入自定义 `ChatModel`。
+配置齐全表示可以发起模型请求，并不表示已对上游执行健康探测。密钥不放入前端环境变量，也不通过 API 返回。
+
+默认模型接入只使用 Responses API，不回退到 Chat Completions。使用 OpenRouter 时，将 `AI_BASE_URL` 设为 `https://openrouter.ai/api/v1`，并配置 OpenRouter 的密钥和支持流式函数调用的模型。会话历史由后端管理，不依赖供应商保存会话。浏览器仍使用本工程的 `POST /api/chat/stream`。
 
 ## 已实现的交互
 
@@ -122,4 +124,4 @@ npm run build
 
 前端产物位于 `frontend/dist`。生产部署时应由 Web 服务器提供静态文件，并将同源 `/api` 转发至后端；开发用 Vite 服务不代替生产部署。
 
-测试使用确定性模型替身和仅在测试中启动的 OpenAI 协议服务，实际经过 Spring AI 适配器、HTTP SSE 和真实工具回调。真实 HTTP 测试在上游暂停时断言客户端已经收到文本增量，并覆盖碎片化工具参数。外部真实模型的工具选择效果需配置供应商后验证，不使用测试结果冒充真实模型联通。
+测试使用确定性模型替身和仅在测试中启动的 OpenAI 协议服务，实际经过 Spring AI Responses 适配器、HTTP SSE 和真实工具回调。真实 HTTP 测试在上游暂停时断言客户端已经收到文本增量，并覆盖碎片化工具参数。外部真实模型的工具选择效果需配置供应商后验证，不使用测试结果冒充真实模型联通。

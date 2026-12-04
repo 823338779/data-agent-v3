@@ -42,6 +42,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class ChatApiIntegrationTest {
 
+    private static final String RESPONSES_PATH = "/v1/responses";
+
+    private static final String CALL_ID = "calculate-1";
+
+    private static final String ARGUMENTS = "{\"operation\":\"ADD\",\"left\":5,\"right\":7}";
+
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private static final List<JsonNode> REQUESTS = new CopyOnWriteArrayList<>();
@@ -84,13 +90,13 @@ class ChatApiIntegrationTest {
         assertThat(first.statusCode()).isEqualTo(200);
         assertThat(second.statusCode()).isEqualTo(200);
         assertThat(JSON.readTree(second.body()).get("answer").asString()).isEqualTo("已收到你的消息。");
-        assertThat(REQUESTS.get(REQUESTS.size() - 1).get("messages").toString()).contains("记住名字张三");
+        assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).contains("记住名字张三");
 
         HttpResponse<String> deletion = this.client.send(HttpRequest.newBuilder(uri("/api/conversations/memory-thread"))
                 .DELETE().build(), HttpResponse.BodyHandlers.ofString());
         assertThat(deletion.statusCode()).isEqualTo(204);
         post("/api/chat", "memory-thread", "新问题");
-        assertThat(REQUESTS.get(REQUESTS.size() - 1).get("messages").toString()).doesNotContain("记住名字张三");
+        assertThat(REQUESTS.get(REQUESTS.size() - 1).get("input").toString()).doesNotContain("记住名字张三");
     }
 
     @Test
@@ -105,9 +111,21 @@ class ChatApiIntegrationTest {
         assertThat(response.body().indexOf("event:TOOL_COMPLETED"))
                 .isLessThan(response.body().lastIndexOf("event:TEXT_DELTA"));
         assertThat(REQUESTS).hasSize(2);
-        JsonNode secondMessages = REQUESTS.get(1).get("messages");
-        assertThat(secondMessages.get(secondMessages.size() - 1).get("role").asString()).isEqualTo("tool");
-        assertThat(secondMessages.get(secondMessages.size() - 1).get("content").asString()).isEqualTo("12");
+        // Responses 必须回传同一个 call_id，不能把结果装进 Chat Completions 的 role=tool 消息。
+        JsonNode input = REQUESTS.get(1).get("input");
+        JsonNode result = input.get(input.size() - 1);
+        assertThat(result.path("type").asString()).isEqualTo("function_call_output");
+        assertThat(result.path("call_id").asString()).isEqualTo(CALL_ID);
+        assertThat(result.path("output").asString()).isEqualTo("12");
+        assertThat(input.toString()).contains("function_call", CALL_ID);
+        assertThat(REQUESTS.get(0).path("tools").get(0).path("type").asString()).isEqualTo("function");
+        assertThat(REQUESTS).allSatisfy(body -> {
+            assertThat(body.has("messages")).isFalse();
+            assertThat(body.path("store").asBoolean(true)).isFalse();
+        });
+        assertThat(response.body().indexOf("我先计算")).isLessThan(response.body().indexOf("event:TOOL_STARTED"));
+        assertThat(response.body().split("\\R\\R")).filteredOn(event -> event.startsWith("event:TEXT_DELTA")
+                && event.contains("我先计算")).hasSize(1);
     }
 
     @Test
@@ -164,7 +182,7 @@ class ChatApiIntegrationTest {
     private static HttpServer startProvider() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/v1/chat/completions", ChatApiIntegrationTest::respond);
+            server.createContext(RESPONSES_PATH, ChatApiIntegrationTest::respond);
             server.start();
             return server;
         } catch (IOException exception) {
@@ -184,59 +202,91 @@ class ChatApiIntegrationTest {
                 exchange.getResponseBody().write(error);
                 return;
             }
-            JsonNode messages = request.get("messages");
-            boolean toolResult = "tool".equals(messages.get(messages.size() - 1).get("role").asString());
+            // 流与同步用同一套 Responses item；只有 SSE 逐步发送正文和工具参数。
+            JsonNode input = request.get("input");
+            boolean toolResult = "function_call_output".equals(input.get(input.size() - 1).path("type").asString());
             boolean calculation = request.toString().contains("计算 5 + 7");
-            if (request.path("stream").asBoolean(false)) {
-                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
-                exchange.sendResponseHeaders(200, 0);
-                OutputStream output = exchange.getResponseBody();
-                if (request.toString().contains("incremental-gate")) {
-                    writeChunk(output, Map.of("role", "assistant", "content", "第一段"), null);
-                    try {
-                        upstreamGate.await(5, TimeUnit.SECONDS);
-                    } catch (InterruptedException exception) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException(exception);
-                    }
-                    UPSTREAM_FINISHED.set(true);
-                    writeChunk(output, Map.of("content", "后续内容"), null);
-                    writeChunk(output, Map.of(), "stop");
-                } else if (calculation && !toolResult) {
-                    writeChunk(output, Map.of("role", "assistant", "tool_calls", List.of(Map.of("index", 0,
-                            "id", "calculate-1", "type", "function", "function", Map.of("name", "calculate",
-                                    "arguments", "{\"operation\":\"ADD\",")))), null);
-                    writeChunk(output, Map.of("tool_calls", List.of(Map.of("index", 0, "function",
-                            Map.of("arguments", "\"left\":5,\"right\":7}")))), null);
-                    writeChunk(output, Map.of(), "tool_calls");
-                } else {
-                    writeChunk(output, Map.of("role", "assistant", "content", "计算结果是 "), null);
-                    writeChunk(output, Map.of("content", "12。"), null);
-                    writeChunk(output, Map.of(), "stop");
-                }
-                output.write("data: [DONE]\n\n".getBytes(StandardCharsets.UTF_8));
-                output.flush();
-            } else {
+            if (!request.path("stream").asBoolean(false)) {
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
-                byte[] answer = JSON.writeValueAsBytes(Map.of("id", "test-answer", "object", "chat.completion",
-                        "created", 1, "model", "test-model", "choices", List.of(Map.of("index", 0,
-                                "message", Map.of("role", "assistant", "content", "已收到你的消息。"),
-                                "finish_reason", "stop"))));
+                byte[] answer = JSON.writeValueAsBytes(response("completed", List.of(message("已收到你的消息。"))));
                 exchange.sendResponseHeaders(200, answer.length);
                 exchange.getResponseBody().write(answer);
+                return;
             }
+            exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, 0);
+            OutputStream output = exchange.getResponseBody();
+            List<Map<String, Object>> items;
+            event(output, "response.created", 0, Map.of("response", response("in_progress", List.of())));
+            if (request.toString().contains("incremental-gate")) {
+                delta(output, "第一段", 1);
+                try {
+                    upstreamGate.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(exception);
+                }
+                UPSTREAM_FINISHED.set(true);
+                delta(output, "后续内容", 2);
+                items = List.of(message("第一段后续内容"));
+                itemEvent(output, "response.output_item.done", 3, 0, items.get(0));
+            } else if (calculation && !toolResult) {
+                delta(output, "我先计算", 1);
+                Map<String, Object> text = message("我先计算");
+                itemEvent(output, "response.output_item.done", 2, 0, text);
+                itemEvent(output, "response.output_item.added", 3, 1, call("", "in_progress"));
+                event(output, "response.function_call_arguments.delta", 4, Map.of("output_index", 1,
+                        "item_id", "fc_test", "delta", ARGUMENTS.substring(0, 18)));
+                event(output, "response.function_call_arguments.delta", 5, Map.of("output_index", 1,
+                        "item_id", "fc_test", "delta", ARGUMENTS.substring(18)));
+                Map<String, Object> complete = call(ARGUMENTS, "completed");
+                itemEvent(output, "response.output_item.done", 6, 1, complete);
+                items = List.of(text, complete);
+            } else {
+                delta(output, "计算结果是 ", 1);
+                delta(output, "12。", 2);
+                items = List.of(message("计算结果是 12。"));
+                itemEvent(output, "response.output_item.done", 3, 0, items.get(0));
+            }
+            event(output, "response.completed", 7, Map.of("response", response("completed", items)));
         }
     }
 
-    private static void writeChunk(OutputStream output, Map<String, Object> delta, String finishReason)
+    // 生成可被 SDK 解析的最小 Responses 响应，避免把 Chat Completions 的 choices 混进替身。
+    private static Map<String, Object> response(String status, List<Map<String, Object>> items) {
+        return Map.ofEntries(Map.entry("id", "resp_test"), Map.entry("object", "response"),
+                Map.entry("created_at", 1), Map.entry("status", status), Map.entry("model", "test-model"),
+                Map.entry("output", items), Map.entry("parallel_tool_calls", false),
+                Map.entry("tool_choice", "auto"), Map.entry("tools", List.of()));
+    }
+
+    private static Map<String, Object> message(String text) {
+        return Map.of("type", "message", "id", "msg_test", "role", "assistant", "status", "completed",
+                "content", List.of(Map.of("type", "output_text", "text", text, "annotations", List.of())));
+    }
+
+    private static Map<String, Object> call(String arguments, String status) {
+        return Map.of("type", "function_call", "id", "fc_test", "call_id", CALL_ID,
+                "name", "calculate", "arguments", arguments, "status", status);
+    }
+
+    private static void delta(OutputStream output, String text, int sequence) throws IOException {
+        event(output, "response.output_text.delta", sequence,
+                Map.of("item_id", "msg_test", "output_index", 0, "content_index", 0, "delta", text));
+    }
+
+    private static void itemEvent(OutputStream output, String type, int sequence, int index, Map<String, Object> item)
             throws IOException {
-        Map<String, Object> choice = new LinkedHashMap<>();
-        choice.put("index", 0);
-        choice.put("delta", delta);
-        choice.put("finish_reason", finishReason);
-        String chunk = JSON.writeValueAsString(Map.of("id", "stream-test", "object", "chat.completion.chunk",
-                "created", 1, "model", "test-model", "choices", List.of(choice)));
-        output.write(("data: " + chunk + "\n\n").getBytes(StandardCharsets.UTF_8));
+        event(output, type, sequence, Map.of("output_index", index, "item", item));
+    }
+
+    private static void event(OutputStream output, String type, int sequence, Map<String, Object> payload)
+            throws IOException {
+        Map<String, Object> event = new LinkedHashMap<>(payload);
+        event.put("type", type);
+        event.put("sequence_number", sequence);
+        output.write(("event: " + type + "\ndata: " + JSON.writeValueAsString(event) + "\n\n")
+                .getBytes(StandardCharsets.UTF_8));
         output.flush();
     }
 }
