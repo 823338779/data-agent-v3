@@ -23,14 +23,14 @@ public final class OverAllState {
     public OverAllState(Map<String, Object> state) {
         values = ConversationTranscript.copyValues(state);
         values.remove(AgentHook.MESSAGES);
-        var restoredMessages = (List<?>) state.getOrDefault(AgentHook.MESSAGES, List.of());
+        List<?> restoredMessages = (List<?>) state.getOrDefault(AgentHook.MESSAGES, List.of());
         messages = List.copyOf(ConversationTranscript.copyMessages(
                 restoredMessages.stream().map(Message.class::cast).toList()));
     }
 
     /** 导出消息与业务状态的独立副本，后续运行修改不会改变本次快照。 */
     public Map<String, Object> data() {
-        var snapshot = ConversationTranscript.copyValues(values);
+        Map<String, Object> snapshot = ConversationTranscript.copyValues(values);
         snapshot.put(AgentHook.MESSAGES, ConversationTranscript.copyMessages(messages));
         return snapshot;
     }
@@ -59,7 +59,7 @@ public final class OverAllState {
         if (update instanceof ReplaceAllWith replacement) {
             return replacement.messages();
         }
-        var updated = new ArrayList<>(messages);
+        ArrayList<Message> updated = new ArrayList<>(messages);
         if (update instanceof Message message) {
             updated.add(message);
         } else {

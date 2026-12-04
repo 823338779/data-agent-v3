@@ -30,6 +30,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -41,7 +42,7 @@ import static org.mockito.Mockito.when;
 class ChatToolIntegrationTest {
     @Test
     void configurationAdvertisesEachSourceToolAndTheExistingTimeToolOnce() {
-        try (var context = context("http://127.0.0.1:3000/api/v1")) {
+        try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
             assertThat(context.getBean(ChatService.class).configuration().getTools())
                     .extracting(ChatToolDescriptor::getName)
                     .containsExactlyInAnyOrder("calculate", "currentTime", "current_time", "convert_time_zone",
@@ -52,15 +53,15 @@ class ChatToolIntegrationTest {
 
     @Test
     void routesMemoryToolCallsByNamespaceAndKeyAcrossSessions() {
-        try (var context = context("http://127.0.0.1:3000/api/v1")) {
-            var schema = context.getBean("saveMemory", ToolCallback.class).getToolDefinition().inputSchema();
-            var additionalProperties = JsonMapper.builder().build().readTree(schema)
+        try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
+            String schema = context.getBean("saveMemory", ToolCallback.class).getToolDefinition().inputSchema();
+            JsonNode additionalProperties = JsonMapper.builder().build().readTree(schema)
                     .at("/properties/value/additionalProperties");
             assertThat(additionalProperties.isBoolean() && !additionalProperties.asBoolean()).isFalse();
 
-            var model = context.getBean(ChatModel.class);
-            var store = context.getBean(MemoryStoreService.class);
-            var item = new MemoryItemEntity();
+            ChatModel model = context.getBean(ChatModel.class);
+            MemoryStoreService store = context.getBean(MemoryStoreService.class);
+            MemoryItemEntity item = new MemoryItemEntity();
             item.setValue(Map.of("rules", List.of("简洁")));
             when(store.find(List.of("a"), "preferences")).thenReturn(Optional.of(item));
             when(model.stream(any(Prompt.class)))
@@ -70,10 +71,10 @@ class ChatToolIntegrationTest {
                                     {"namespace":["a"],"key":"preferences"}"""),
                                     call("getMemory", """
                                     {"namespace":["b"],"key":"preferences"}""")), done());
-            var chat = context.getBean(ChatService.class);
+            ChatService chat = context.getBean(ChatService.class);
             assertThat(run(chat, "first").get(0).getResult()).contains("已保存");
             verify(store).put(List.of("a"), "preferences", item.getValue());
-            var reads = run(chat, "second");
+            List<AgentToolCall> reads = run(chat, "second");
             assertThat(reads.get(0).getResult()).contains("找到", "简洁");
             assertThat(reads.get(1).getResult()).contains("未找到");
         }
@@ -81,8 +82,8 @@ class ChatToolIntegrationTest {
 
     @Test
     void pinsTheGiteaCommitPerQuestionAndReportsMissingBranchAsAnError() throws Exception {
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var heads = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicInteger heads = new AtomicInteger();
         String first = "a".repeat(40);
         String second = "b".repeat(40);
         server.createContext("/api/v1/repos/team/docs/", exchange -> {
@@ -99,21 +100,22 @@ class ChatToolIntegrationTest {
             }
         });
         server.start();
-        try (var context = context("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1")) {
+        try (AnnotationConfigApplicationContext context = context(
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1")) {
             String target = "\"repository\":\"team/docs\",\"branch\":\"main\"";
-            var list = call("git_list", "{" + target + "}");
+            AssistantMessage.ToolCall list = call("git_list", "{" + target + "}");
             when(context.getBean(ChatModel.class).stream(any(Prompt.class))).thenReturn(
                     calls(call("git_branches", "{\"repository\":\"team/docs\"}"), list),
                     calls(call("git_read", "{" + target + ",\"path\":\"guide.txt\"}"),
                             call("git_search", "{" + target + ",\"query\":\"hello\"}")), done(),
                     calls(list, call("git_list", "{\"repository\":\"team/docs\"}")), done());
-            var chat = context.getBean(ChatService.class);
-            var turn = run(chat, "same-session");
+            ChatService chat = context.getBean(ChatService.class);
+            List<AgentToolCall> turn = run(chat, "same-session");
             assertThat(turn.get(0).getResult()).contains("main");
             assertThat(turn.get(1).getResult()).contains(first, "guide.txt");
             assertThat(turn.get(2).getResult()).contains(first, "hello");
             assertThat(turn.get(3).getResult()).contains(first, "matches", "hello");
-            var next = run(chat, "same-session");
+            List<AgentToolCall> next = run(chat, "same-session");
             assertThat(next.get(0).getResult()).contains(second);
             assertThat(next.get(1).isError()).isTrue();
             assertThat(next.get(1).getResult()).contains("MISSING_REMOTE_INFO", "branch");
@@ -124,14 +126,14 @@ class ChatToolIntegrationTest {
     }
 
     private static AnnotationConfigApplicationContext context(String apiUrl) {
-        var context = new AnnotationConfigApplicationContext();
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.setEnvironment(new MockEnvironment()
                 .withProperty("app.chat.max-iterations", "5")
                 .withProperty("app.chat.max-tokens-before-summary", "4000")
                 .withProperty("app.chat.gitea.api-url", apiUrl)
                 .withProperty("app.chat.messages-to-keep", "20"));
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
-        var saver = mock(PostgresSaver.class);
+        PostgresSaver saver = mock(PostgresSaver.class);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
@@ -146,7 +148,7 @@ class ChatToolIntegrationTest {
     }
 
     private static Flux<ChatResponse> calls(AssistantMessage.ToolCall... calls) {
-        var message = AssistantMessage.builder().toolCalls(List.of(calls)).build();
+        AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(calls)).build();
         return Flux.just(new ChatResponse(List.of(new Generation(message))));
     }
 
@@ -155,7 +157,8 @@ class ChatToolIntegrationTest {
     }
 
     private static List<AgentToolCall> run(ChatService chat, String sessionId) {
-        var events = chat.stream(new ChatRequest(sessionId, "调用工具")).collectList().block(Duration.ofSeconds(10));
+        List<AgentEvent> events = chat.stream(new ChatRequest(sessionId, "调用工具"))
+                .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         return events.stream().filter(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED)
                 .map(AgentEvent::getToolCall).toList();

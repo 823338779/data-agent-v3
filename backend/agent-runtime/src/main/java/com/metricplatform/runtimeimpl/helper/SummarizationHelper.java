@@ -9,8 +9,11 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 
 /** 按摘要模型所见的历史文本估算 token，并标记可再次压缩的摘要消息。 */
 public final class SummarizationHelper {
@@ -32,8 +35,8 @@ public final class SummarizationHelper {
     public static int estimateTokens(Prompt prompt) {
         int tokens = prompt.getInstructions().stream().mapToInt(SummarizationHelper::messageTokens).sum();
         if (prompt.getOptions() instanceof ToolCallingChatOptions options && options.getToolCallbacks() != null) {
-            for (var callback : options.getToolCallbacks()) {
-                var tool = callback.getToolDefinition();
+            for (ToolCallback callback : options.getToolCallbacks()) {
+                ToolDefinition tool = callback.getToolDefinition();
                 tokens += TOKENIZER.countTokensOrdinary(tool.name() + "\n" + tool.description() + "\n" + tool.inputSchema());
             }
         }
@@ -45,14 +48,14 @@ public final class SummarizationHelper {
     }
 
     public static String historyText(Message message) {
-        var text = new StringBuilder(message.getMessageType().getValue()).append(": ");
+        StringBuilder text = new StringBuilder(message.getMessageType().getValue()).append(": ");
         if (message.getText() != null) text.append(message.getText());
         if (message instanceof AssistantMessage assistant) {
-            for (var call : assistant.getToolCalls()) {
+            for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                 text.append("\n工具调用 ").append(call.id()).append(' ').append(call.name()).append(' ').append(call.arguments());
             }
         } else if (message instanceof ToolResponseMessage tool) {
-            for (var result : tool.getResults()) {
+            for (ToolResultPart result : tool.getResults()) {
                 text.append(result.isError() ? "\n工具错误 " : "\n工具结果 ").append(result.id()).append(' ')
                         .append(result.name()).append(' ').append(result.toToolResponse().responseData());
             }

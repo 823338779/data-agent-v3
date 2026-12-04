@@ -19,6 +19,7 @@ import lombok.Setter;
 import lombok.experimental.Accessors;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -32,6 +33,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -141,22 +143,23 @@ public final class ReactAgent {
     private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
             Map<String, Object> toolContext) {
         try {
-            var state = new OverAllState(runStart.getState());
+            OverAllState state = new OverAllState(runStart.getState());
             if (!runStart.isCheckpointRestored() && StringUtils.hasText(this.systemPrompt)) {
                 state.updateState(Map.of(AgentHook.MESSAGES, new SystemMessage(this.systemPrompt)));
             }
             state.updateState(Map.of(AgentHook.MESSAGES, question));
-            var config = new RunnableConfig(sessionId,
+            RunnableConfig config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name));
             AgentRunHelper.publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             while (modelIteration < this.maxIterations && !AgentRunHelper.isCancelled(sink)) {
                 modelIteration++;
                 state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration));
-                var options = agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext);
+                ToolCallingChatOptions options = agentToolCallingManager.modelOptions(
+                        model.getOptions(), name, sessionId, toolContext);
                 config.context().put(AgentHook.MODEL_OPTIONS, options);
                 for (AgentHook hook : agentHooks) {
                     if (AgentRunHelper.isCancelled(sink)) break;
-                    var updates = Mono.fromFuture(hook.beforeModel(state, config)).block();
+                    Map<String, Object> updates = Mono.fromFuture(hook.beforeModel(state, config)).block();
                     state.updateState(updates);
                 }
                 if (AgentRunHelper.isCancelled(sink)) break;
@@ -180,7 +183,8 @@ public final class ReactAgent {
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 Prompt execution = agentToolCallingManager.prepareToolExecution(prompt, sessionId, runId, modelIteration,
                         assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(assistantMessageSequence, receipt, durationMs));
-                var toolHistory = agentToolCallingManager.executeToolCalls(execution, response).conversationHistory();
+                List<Message> toolHistory = agentToolCallingManager.executeToolCalls(execution, response)
+                        .conversationHistory();
                 state.updateState(Map.of(AgentHook.MESSAGES, new ReplaceAllWith(ConversationTranscript.copyMessages(toolHistory))));
             }
             if (AgentRunHelper.isCancelled(sink)) {
@@ -227,7 +231,7 @@ public final class ReactAgent {
             if (Boolean.TRUE.equals(output.getMetadata().get("isThought"))) {
                 return;
             }
-            for (var part : output.getParts()) {
+            for (MessagePart part : output.getParts()) {
                 if (part instanceof TextPart text && !text.text().isEmpty()
                         && (StreamingParts.partIndex(part) == null || StreamingParts.isPartial(part))) {
                     if (!sink.isCancelled()) pendingAssistantText.append(text.text());
@@ -297,7 +301,8 @@ public final class ReactAgent {
     private void finishIncomplete(ConversationRunStatus status, String note) {
         boolean interrupted = Thread.interrupted();
         try {
-            var partialMessage = pendingAssistantText.isEmpty() ? null : new AssistantMessage(pendingAssistantText.toString());
+            AssistantMessage partialMessage = pendingAssistantText.isEmpty()
+                    ? null : new AssistantMessage(pendingAssistantText.toString());
             saver.finishIncomplete(runId, status, note, nextMessageSequence, modelIteration, partialMessage);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();

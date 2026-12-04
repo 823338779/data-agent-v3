@@ -24,12 +24,12 @@ public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItem
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public Optional<MemoryItemEntity> find(List<String> namespace, String key) {
-        var item = memoryKey(namespace, key);
+        MemoryItemEntity item = memoryKey(namespace, key);
         return lambdaQuery().eq(MemoryItemEntity::getIdHash, item.getIdHash()).oneOpt();
     }
 
     public void put(List<String> namespace, String key, Map<String, Object> value) {
-        var item = memoryKey(namespace, key);
+        MemoryItemEntity item = memoryKey(namespace, key);
         item.setValue(value);
         getBaseMapper().upsert(item);
     }
@@ -40,7 +40,7 @@ public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItem
         // 保持旧表的标识格式：按 namespace、key 顺序编码 JSON，对 Base64 编码后的字节取 SHA-256。
         try {
             byte[] id = Base64.getEncoder().encode(JSON.writeValueAsBytes(new MemoryKey(namespace, key)));
-            var item = new MemoryItemEntity();
+            MemoryItemEntity item = new MemoryItemEntity();
             item.setNamespace(namespace);
             item.setKeyName(key);
             item.setId(new String(id, StandardCharsets.US_ASCII));

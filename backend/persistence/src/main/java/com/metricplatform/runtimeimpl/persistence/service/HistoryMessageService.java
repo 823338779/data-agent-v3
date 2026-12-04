@@ -30,9 +30,9 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
 
     @Transactional
     public void append(String sessionId, String runId, Message message) {
-        var event = SessionEvent.builder().sessionId(sessionId).message(message).build();
-        var encoded = codec.encode(event);
-        var row = new HistoryMessageEntity();
+        SessionEvent event = SessionEvent.builder().sessionId(sessionId).message(message).build();
+        SessionEventCodec.EncodedEvent encoded = codec.encode(event);
+        HistoryMessageEntity row = new HistoryMessageEntity();
         row.setId(event.getId());
         row.setSessionId(event.getSessionId());
         row.setTimestamp(LocalDateTime.ofInstant(event.getTimestamp(), ZoneOffset.UTC));
@@ -47,14 +47,15 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
 
     public Map<String, List<Message>> messagesByRun(String sessionId) {
         Map<String, List<Message>> messages = new LinkedHashMap<>();
-        var rows = lambdaQuery().eq(HistoryMessageEntity::getSessionId, sessionId)
+        List<HistoryMessageEntity> rows = lambdaQuery().eq(HistoryMessageEntity::getSessionId, sessionId)
                 .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getSeq).list();
-        for (var row : rows) {
-            var type = EventType.of(row.getEventType());
+        for (HistoryMessageEntity row : rows) {
+            EventType type = EventType.of(row.getEventType());
             if (type.canCarryMessage() && codec.fromJsonMap(row.getMetadata()).get(RUN_ID) instanceof String runId) {
-                var encoded = new SessionEventCodec.EncodedEvent(type, MessageType.valueOf(row.getMessageType()),
+                SessionEventCodec.EncodedEvent encoded = new SessionEventCodec.EncodedEvent(
+                        type, MessageType.valueOf(row.getMessageType()),
                         row.getMessageContent(), row.getPayload());
-                var message = codec.decode(encoded).id(row.getId()).sessionId(sessionId).build().getMessage();
+                Message message = codec.decode(encoded).id(row.getId()).sessionId(sessionId).build().getMessage();
                 messages.computeIfAbsent(runId, key -> new ArrayList<>()).add(message);
             }
         }

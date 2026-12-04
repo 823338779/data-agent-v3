@@ -22,11 +22,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class MemoryStoreIT {
     @Test
     void readsAndReplacesLegacyMemoryThroughTheToolsAcrossRestarts() {
-        try (var db = new PostgreSQLContainer("postgres:16-alpine")) {
+        try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
-            var source = new DriverManagerDataSource(db.getJdbcUrl(), db.getUsername(), db.getPassword());
+            DriverManagerDataSource source = new DriverManagerDataSource(
+                    db.getJdbcUrl(), db.getUsername(), db.getPassword());
             Flyway.configure().dataSource(source).target("6").load().migrate();
-            var jdbc = new JdbcTemplate(source);
+            JdbcTemplate jdbc = new JdbcTemplate(source);
             jdbc.execute("""
                     CREATE TABLE spring_ai_store (pk_id BIGSERIAL PRIMARY KEY, id TEXT NOT NULL, id_hash CHAR(64) NOT NULL UNIQUE,
                         namespace TEXT, key_name VARCHAR(500), value_json TEXT, created_at TIMESTAMP, updated_at TIMESTAMP)
@@ -40,8 +41,8 @@ class MemoryStoreIT {
 
             String query = """
                     {"namespace":["users","a/b"],"key":"prefs"}""";
-            try (var app = startApp(db)) {
-                var get = app.getBean("getMemory", ToolCallback.class);
+            try (ConfigurableApplicationContext app = startApp(db)) {
+                ToolCallback get = app.getBean("getMemory", ToolCallback.class);
                 assertThat(get.call(query)).contains("找到", "旧偏好");
                 assertThat(get.call("""
                         {"namespace":["users","a","b"],"key":"prefs"}""")).contains("未找到");
@@ -49,7 +50,7 @@ class MemoryStoreIT {
                         {"namespace":["users","a/b"],"key":"prefs","value":{"rules":["简洁"],"nested":{"on":true}}}
                         """)).contains("已保存");
             }
-            try (var app = startApp(db)) {
+            try (ConfigurableApplicationContext app = startApp(db)) {
                 assertThat(app.getBean("getMemory", ToolCallback.class).call(query)).contains("简洁", "nested").doesNotContain("old");
                 assertThat(app.getBean(MemoryStoreService.class).find(List.of("users", "a/b"), "prefs").orElseThrow().getValue())
                         .isEqualTo(Map.of("rules", List.of("简洁"), "nested", Map.of("on", true)));
@@ -60,15 +61,16 @@ class MemoryStoreIT {
 
     @Test
     void concurrentSavesAtOneKeyLeaveOneCompleteValue() {
-        try (var db = new PostgreSQLContainer("postgres:16-alpine")) {
+        try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
-            try (var app = startApp(db)) {
-                var store = app.getBean(MemoryStoreService.class);
+            try (ConfigurableApplicationContext app = startApp(db)) {
+                MemoryStoreService store = app.getBean(MemoryStoreService.class);
                 List<String> root = List.of();
-                var writes = IntStream.range(0, 8).mapToObj(i -> CompletableFuture.runAsync(() ->
-                        store.put(root, "并发", Map.of("writer", i, "items", List.of(i))))).toList();
+                List<CompletableFuture<Void>> writes = IntStream.range(0, 8)
+                        .mapToObj(i -> CompletableFuture.runAsync(() ->
+                                store.put(root, "并发", Map.of("writer", i, "items", List.of(i))))).toList();
                 writes.forEach(CompletableFuture::join);
-                var value = store.find(root, "并发").orElseThrow().getValue();
+                Map<String, Object> value = store.find(root, "并发").orElseThrow().getValue();
                 assertThat(value.get("items")).isEqualTo(List.of(value.get("writer")));
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM spring_ai_store", Integer.class)).isOne();
                 store.put(root, "并发", null);

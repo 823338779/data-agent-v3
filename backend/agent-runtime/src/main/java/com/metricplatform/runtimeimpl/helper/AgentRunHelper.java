@@ -10,6 +10,8 @@ import com.metricplatform.runtimeimpl.agent.ToolCallOutcome;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
 import reactor.core.publisher.FluxSink;
 
@@ -38,7 +40,7 @@ public final class AgentRunHelper {
         return new ToolCallLifecycleListener() {
             @Override
             public void beforeToolCall(ToolCallRequestContext request, ToolContext context) {
-                var call = request.getToolCall();
+                AssistantMessage.ToolCall call = request.getToolCall();
                 publish(sink, AgentEventTypeEnum.TOOL_STARTED, request.getSessionId(), request.getModelIteration(), null,
                         new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
             }
@@ -46,8 +48,8 @@ public final class AgentRunHelper {
             @Override
             public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) {
                 if (outcome.getStatus() != ToolCallOutcome.Status.RECEIPT_COMMITTED) return;
-                var call = request.getToolCall();
-                var receipt = outcome.getReceipt();
+                AssistantMessage.ToolCall call = request.getToolCall();
+                ToolResultPart receipt = outcome.getReceipt();
                 publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, request.getSessionId(), request.getModelIteration(), null,
                         new AgentToolCall(call.id(), call.name(), call.arguments(), receipt.toToolResponse().responseData(),
                                 receipt.isError(), outcome.getDurationMs()), null);

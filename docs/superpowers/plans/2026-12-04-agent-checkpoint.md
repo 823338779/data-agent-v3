@@ -70,7 +70,7 @@
 - [x] **1. 为完整状态增加失败测试。** 在 `OverAllStateTest` 添加 `restoresAndExportsCompleteState`，业务状态包含 `checkedRound=2`、嵌套对象以及 messages，空 Map 恢复为空消息。主要断言为下面的代码。
 
 ```java
-var restored = new OverAllState(source);
+OverAllState restored = new OverAllState(source);
 assertThat(restored.messages()).containsExactly(question, answer);
 assertThat(restored.value("checkedRound", Integer.class)).contains(2);
 assertThat(restored.data()).containsEntry("checkedRound", 2);

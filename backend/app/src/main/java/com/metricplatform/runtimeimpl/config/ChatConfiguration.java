@@ -39,7 +39,7 @@ public class ChatConfiguration {
     /** 只为本应用的 Agent 组装带持久化生命周期的工具管理器。 */
     @Bean
     AgentToolCallingManager agentToolCallingManager(List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners) {
-        var callbacks = new ArrayList<>(tools);
+        ArrayList<ToolCallback> callbacks = new ArrayList<>(tools);
         callbacks.addAll(List.of(ToolCallbacks.from(new ChatTools())));
         callbacks.sort(Comparator.comparing(tool -> tool.getToolDefinition().name()));
         return new AgentToolCallingManager.Builder().toolCallbacks(callbacks).toolCallListeners(listeners).build();
@@ -52,14 +52,14 @@ public class ChatConfiguration {
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
         ChatModel model = models.getIfAvailable();
-        var chat = properties.chatEndpoint();
+        ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
         if (model == null && chat.configured()) {
             model = createModel(properties.getProvider(), chat, null);
         }
-        var hooks = new ArrayList<>(agentHooks);
+        ArrayList<AgentHook> hooks = new ArrayList<>(agentHooks);
         if (model != null) {
-            var summary = properties.getSummary();
-            var endpoint = properties.summaryEndpoint();
+            SummaryModelProperties summary = properties.getSummary();
+            ChatProperties.ModelEndpoint endpoint = properties.summaryEndpoint();
             ChatModel summaryModel = model;
             if (summary.explicitlyConfigured() || endpoint.configured()) {
                 summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());

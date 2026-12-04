@@ -42,7 +42,7 @@
 
 `Checkpoint` 是独立的数据对象，包含 `checkpointId`、`sessionId`、`runId`、`state`、`createdAt`。`state` 在逻辑上是一个 `Map<String, Object>`，`messages` 是保留键，其他键来自当前 `OverAllState.values`。数据库关联信息放在 Checkpoint 字段中。
 
-`OverAllState` 继续提供 `messages()`、`value()` 和现有消息归并语义，增加完整状态导出及还原能力。恢复后，各个业务状态键在首个 Hook 执行前可读。消息按照 `messageId` 原位更新或追加，摘要继续使用 `ReplaceAllWith` 替换工作窗口。
+`OverAllState` 提供 `messages()`、`value()` 和完整状态导出及还原能力。恢复后，各个业务状态键在首个 Hook 执行前可读。消息默认按顺序追加，保留重复消息；摘要等完整窗口更新使用 `ReplaceAllWith` 整体替换。
 
 最终回答先写入内存中的工作状态，再导出整份状态交给完成事务。导出的 `messages` 包含最终回答一次。Hook 的业务状态、摘要标记、消息 parts、消息顺序和元数据均属于快照内容。只读快照及下一次调用使用各自的消息和集合副本，避免后续内存修改影响已保存状态。
 

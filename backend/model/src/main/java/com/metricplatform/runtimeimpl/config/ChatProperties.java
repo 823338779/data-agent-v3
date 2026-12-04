@@ -60,7 +60,7 @@ public class ChatProperties {
     }
 
     private ModelEndpoint resolve(String name, String url, String key, String modelName) {
-        var defaults = providers.get(name);
+        ModelEndpoint defaults = providers.get(name);
         Assert.notNull(defaults, () -> "未配置 LLM provider：" + name + "。请检查 app.chat.providers");
         return new ModelEndpoint(defaults.protocol(), StringUtils.hasText(url) ? url : defaults.baseUrl(),
                 StringUtils.hasText(key) ? key : defaults.apiKey(),

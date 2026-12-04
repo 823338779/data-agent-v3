@@ -15,6 +15,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.FinishReasonCategory;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.util.Assert;
@@ -41,7 +42,7 @@ public final class SummarizationHook implements AgentHook {
 
     @Override
     public CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config) {
-        var options = (ChatOptions) config.context().get(MODEL_OPTIONS);
+        ChatOptions options = (ChatOptions) config.context().get(MODEL_OPTIONS);
         return CompletableFuture.completedFuture(compress(new Prompt(state.messages(), options)));
     }
 
@@ -75,7 +76,7 @@ public final class SummarizationHook implements AgentHook {
 
         String summary = summarize(history);
         if (!StringUtils.hasText(summary)) return Map.of();
-        var summaryMessage = SummarizationHelper.summaryMessage(summary);
+        SystemMessage summaryMessage = SummarizationHelper.summaryMessage(summary);
         int historyTokens = history.stream().mapToInt(SummarizationHelper::messageTokens).sum();
         if (SummarizationHelper.messageTokens(summaryMessage) >= historyTokens) {
             return Map.of();
@@ -89,9 +90,9 @@ public final class SummarizationHook implements AgentHook {
         String text = history.stream().map(SummarizationHelper::historyText).collect(Collectors.joining("\n"));
         // 通过独立的模型请求生成摘要，历史中的工具调用只作为待总结的文本。
         try {
-            var result = model.call(new Prompt(List.of(SUMMARY_INSTRUCTION, new UserMessage(text)))).getResult();
+            Generation result = model.call(new Prompt(List.of(SUMMARY_INSTRUCTION, new UserMessage(text)))).getResult();
             if (result == null || result.getOutput().hasToolCalls()) return null;
-            var finish = result.getMetadata().getFinishReasonCategory();
+            FinishReasonCategory finish = result.getMetadata().getFinishReasonCategory();
             if (finish == FinishReasonCategory.TRUNCATED || finish == FinishReasonCategory.FILTERED) return null;
             return result.getOutput().getText();
         } catch (RuntimeException failure) {

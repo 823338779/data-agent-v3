@@ -4,8 +4,10 @@ import java.util.Map;
 
 import com.metricplatform.runtimeimpl.agent.AgentToolCall;
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
+import com.metricplatform.runtimeimpl.persistence.ConversationRun;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.ConversationSnapshot;
+import com.metricplatform.runtimeimpl.persistence.ConversationSummary;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -22,12 +24,12 @@ final class ConversationViewMapper {
     private ConversationViewMapper() {}
 
     static ObjectNode from(ConversationSnapshot snapshot) {
-        var session = snapshot.getSessionSummary();
+        ConversationSummary session = snapshot.getSessionSummary();
         ObjectNode view = JSON.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
-        for (var run : snapshot.getRuns()) {
+        for (ConversationRun run : snapshot.getRuns()) {
             ArrayNode parts = JSON.createArrayNode();
-            var receipts = ConversationTranscript.indexToolResults(run);
+            Map<Integer, Map<String, ToolResponseMessage>> receipts = ConversationTranscript.indexToolResults(run);
             boolean waitingForTool = false;
             for (Message message : run.getMessages()) {
                 if (message instanceof UserMessage user) {
@@ -40,10 +42,10 @@ final class ConversationViewMapper {
                         parts.addObject().put("kind", "text").put("iteration", iteration)
                                 .put("text", assistant.getText()).putNull("tool").putNull("state");
                     }
-                    var matched = receipts.getOrDefault(assistant.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE),
-                            Map.of());
-                    for (var call : assistant.getToolCalls()) {
-                        var receipt = matched.get(call.id());
+                    Map<String, ToolResponseMessage> matched = receipts.getOrDefault(
+                            assistant.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE), Map.of());
+                    for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                        ToolResponseMessage receipt = matched.get(call.id());
                         String state = toolState(run.getRunStatus(), receipt);
                         waitingForTool |= "pending".equals(state);
                         AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),

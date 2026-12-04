@@ -41,8 +41,8 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     @Override
     @Transactional
     public Checkpoint put(String sessionId, String runId, Map<String, Object> state) {
-        var encoded = new LinkedHashMap<>(state);
-        var messages = (List<?>) state.get("messages");
+        LinkedHashMap<String, Object> encoded = new LinkedHashMap<>(state);
+        List<?> messages = (List<?>) state.get("messages");
         encoded.put("messages", messages.stream().map(Message.class::cast)
                 .map(message -> codec.encode(SessionEvent.builder().sessionId(sessionId).message(message).build())).toList());
         return decode(getBaseMapper().insertSnapshot(sessionId, runId, JSON.writeValueAsString(encoded)));
@@ -50,8 +50,8 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
 
     private Checkpoint decode(ChatCheckpointEntity row) {
         // JSON 整数恢复为 Integer / Long / BigInteger，有限浮点值恢复为 Double。
-        var state = new LinkedHashMap<>(codec.fromJsonMap(row.getStateData()));
-        var messages = (List<?>) state.get("messages");
+        LinkedHashMap<String, Object> state = new LinkedHashMap<>(codec.fromJsonMap(row.getStateData()));
+        List<?> messages = (List<?>) state.get("messages");
         state.put("messages", messages.stream().map(value -> JSON.convertValue(value, EncodedEvent.class))
                 .map(event -> codec.decode(event).sessionId(row.getSessionId()).build().getMessage()).toList());
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
@@ -61,7 +61,7 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     private static final class FloatingPointSerializer extends ValueSerializer<Number> {
         @Override
         public void serialize(Number value, JsonGenerator generator, SerializationContext context) {
-            var decimal = new BigDecimal(value.toString());
+            BigDecimal decimal = new BigDecimal(value.toString());
             generator.writeNumber(decimal.setScale(Math.max(1, decimal.scale())).toPlainString());
         }
     }

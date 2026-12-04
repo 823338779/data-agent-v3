@@ -69,7 +69,7 @@ public final class ConversationTranscript {
     public static List<Message> copyMessages(List<Message> messages) {
         List<Message> copies = new ArrayList<>(messages.size());
         for (Message message : messages) {
-            var metadata = copyValues(message.getMetadata());
+            Map<String, Object> metadata = copyValues(message.getMetadata());
             // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
             copies.add(switch (message.getMessageType()) {
                 case USER -> UserMessage.builder().parts(copyParts(((UserMessage) message).getParts())).metadata(metadata).build();
@@ -87,8 +87,8 @@ public final class ConversationTranscript {
     private static List<MessagePart> copyParts(List<MessagePart> parts) {
         return parts.stream().map(part -> {
             if (part instanceof MediaPart mediaPart && mediaPart.media().getData() instanceof byte[] bytes) {
-                var media = mediaPart.media();
-                var copy = Media.builder().mimeType(media.getMimeType()).id(media.getId()).name(media.getName())
+                Media media = mediaPart.media();
+                Media copy = Media.builder().mimeType(media.getMimeType()).id(media.getId()).name(media.getName())
                         .data(bytes.clone()).build();
                 return new MediaPart(copy, mediaPart.payload(), mediaPart.attributes());
             }
@@ -102,19 +102,19 @@ public final class ConversationTranscript {
 
     /** 复制状态与消息元数据中的 JSON 对象、数组，保留空值。 */
     public static Map<String, Object> copyValues(Map<String, Object> values) {
-        var copy = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
         values.forEach((key, value) -> copy.put(key, copyValue(value)));
         return copy;
     }
 
     private static Object copyValue(Object value) {
         if (value instanceof Map<?, ?> map) {
-            var copy = new LinkedHashMap<String, Object>();
+            LinkedHashMap<String, Object> copy = new LinkedHashMap<>();
             map.forEach((key, item) -> copy.put((String) key, copyValue(item)));
             return copy;
         }
         if (value instanceof List<?> list) {
-            var copy = new ArrayList<>();
+            ArrayList<Object> copy = new ArrayList<>();
             list.forEach(item -> copy.add(copyValue(item)));
             return copy;
         }

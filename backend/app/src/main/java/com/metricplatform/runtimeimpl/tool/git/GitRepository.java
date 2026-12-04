@@ -120,7 +120,7 @@ public final class GitRepository {
                     }
                 }
             }
-            var data = page.data("matches");
+            Map<String, Object> data = page.data("matches");
             if (suggestedPath != null && page.seen == 0) data.put("suggestedPath", suggestedPath);
             return result(data);
         }

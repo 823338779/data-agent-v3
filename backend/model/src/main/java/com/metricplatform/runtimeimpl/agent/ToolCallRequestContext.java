@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.agent;
 
+import java.util.Map;
+
 import lombok.Data;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ToolContext;
@@ -26,7 +28,7 @@ public final class ToolCallRequestContext {
 
     /** 从同批工具共用的上下文取得运行信息，并关联模型给出的单次调用。 */
     public static ToolCallRequestContext from(ToolContext context, AssistantMessage.ToolCall call) {
-        var values = context.getContext();
+        Map<String, Object> values = context.getContext();
         return new ToolCallRequestContext((String) values.get(SESSION_ID), (String) values.get(RUN_ID),
                 (int) values.get(MODEL_ITERATION), (int) values.get(ASSISTANT_MESSAGE_SEQUENCE), call);
     }

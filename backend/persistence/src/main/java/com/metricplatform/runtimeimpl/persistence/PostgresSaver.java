@@ -14,6 +14,7 @@ import com.metricplatform.runtimeimpl.persistence.service.HistorySessionService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.stereotype.Service;
@@ -40,8 +41,8 @@ public class PostgresSaver implements Saver {
         }
         sessions.lock(sessionId);
         if (runs.hasActive(sessionId)) throw new ActiveConversationRunException();
-        var checkpoint = checkpoints.getLatest(sessionId);
-        var state = checkpoint.map(Checkpoint::state).orElseGet(Map::of);
+        Optional<Checkpoint> checkpoint = checkpoints.getLatest(sessionId);
+        Map<String, Object> state = checkpoint.map(Checkpoint::state).orElseGet(Map::of);
         String runId = UUID.randomUUID().toString();
         runs.create(runId, sessionId);
         historyMessages.append(sessionId, runId, new UserMessage(question.getText()));
@@ -128,7 +129,7 @@ public class PostgresSaver implements Saver {
     }
 
     private List<ConversationRun> readRuns(String sessionId) {
-        var messagesByRunId = historyMessages.messagesByRun(sessionId);
+        Map<String, List<Message>> messagesByRunId = historyMessages.messagesByRun(sessionId);
         return runs.forSession(sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
                 row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
     }

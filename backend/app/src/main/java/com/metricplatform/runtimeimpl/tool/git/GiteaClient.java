@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
@@ -68,7 +69,8 @@ public final class GiteaClient {
 
     Map<String, Object> branches(String repository, int page) {
         if (page < 1) throw new GitRepository.Failure("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
-        var response = request(repository, "/branches?limit=30&page=" + page, JSON, METADATA_LIMIT, deadline());
+        HttpResponse<byte[]> response = request(repository, "/branches?limit=30&page=" + page,
+                JSON, METADATA_LIMIT, deadline());
         JsonNode items = parseJson(response.body());
         // Gitea 的空仓库可能将空分支列表编码为 JSON null。
         if (!items.isArray() && !items.isNull()) throw unavailable("Gitea 分支响应缺少列表。");
@@ -78,7 +80,7 @@ public final class GiteaClient {
             if (!name.isTextual() || name.textValue().isBlank()) throw unavailable("Gitea 返回了无效的分支名。");
             names.add(name.textValue());
         }
-        var data = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> data = new LinkedHashMap<>();
         data.put("branches", names);
         if (response.headers().allValues("Link").stream().anyMatch(link -> link.contains("rel=\"next\""))) {
             data.put("nextPage", (long) page + 1);
@@ -198,7 +200,7 @@ public final class GiteaClient {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(Duration.ofNanos(remaining))
                     .header("Accept", accept);
             if (!token.isEmpty() && sameOrigin(api, uri)) request.header("Authorization", "token " + token);
-            var future = http.sendAsync(request.GET().build(), info -> {
+            CompletableFuture<HttpResponse<byte[]>> future = http.sendAsync(request.GET().build(), info -> {
                 int status = info.statusCode();
                 if (redirect(status)) return new BoundedBody<>(HttpResponse.BodySubscribers.<byte[]>replacing(null), METADATA_LIMIT);
                 if (status != 200) throw unavailable("Gitea 返回 HTTP " + status + "，请核对仓库、分支、令牌权限和请求额度。");
@@ -277,7 +279,7 @@ public final class GiteaClient {
         }
         @Override public void onNext(List<ByteBuffer> buffers) {
             if (remaining < 0) return;
-            for (var buffer : buffers) remaining -= buffer.remaining();
+            for (ByteBuffer buffer : buffers) remaining -= buffer.remaining();
             if (remaining < 0) {
                 subscription.cancel();
                 delegate.onError(tooLarge());

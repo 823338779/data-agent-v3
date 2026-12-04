@@ -23,7 +23,7 @@ public abstract class GiteaTool implements ToolCallback {
     private static final ObjectMapper INPUTS = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
-                for (var shape : List.of(CoercionInputShape.Integer, CoercionInputShape.Float,
+                for (CoercionInputShape shape : List.of(CoercionInputShape.Integer, CoercionInputShape.Float,
                         CoercionInputShape.String, CoercionInputShape.Boolean)) {
                     config.setCoercion(shape, CoercionAction.Fail);
                 }
@@ -71,7 +71,7 @@ public abstract class GiteaTool implements ToolCallback {
     }
 
     ToolExecutionException error(GitRepository.Failure failure, GitRepository.Snapshot snapshot) {
-        var result = new LinkedHashMap<String, Object>();
+        LinkedHashMap<String, Object> result = new LinkedHashMap<>();
         result.put("code", failure.code);
         result.put("message", failure.getMessage());
         if (!failure.missingFields.isEmpty()) result.put("missingFields", failure.missingFields);

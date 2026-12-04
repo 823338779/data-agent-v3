@@ -85,7 +85,9 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     public ToolCallingChatOptions modelOptions(ChatOptions defaults, String agentName, String sessionId,
             Map<String, Object> toolContext) {
-        var builder = defaults instanceof ToolCallingChatOptions options ? options.mutate() : ToolCallingChatOptions.builder();
+        ToolCallingChatOptions.Builder<? extends ToolCallingChatOptions.Builder<?>> builder =
+                defaults instanceof ToolCallingChatOptions options
+                        ? options.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(toolCallbacksByName.values()))
                 .toolContext(toolContext).toolContext("agentName", agentName)
                 .toolContext(ToolCallRequestContext.SESSION_ID, sessionId).build();
@@ -93,8 +95,8 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     /** 整批校验先于助手消息落库和任何工具副作用。 */
     public void validateToolCalls(AssistantMessage assistant) {
-        var ids = new HashSet<String>();
-        for (var call : assistant.getToolCalls()) {
+        HashSet<String> ids = new HashSet<>();
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
             Assert.hasText(call.id(), "工具调用 ID 不能为空");
             Assert.hasText(call.name(), "工具调用名称不能为空");
             Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
@@ -105,7 +107,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     /** 为 Spring AI 执行入口绑定当前批次。模型请求和工具回调均只收到公开的上下文。 */
     public Prompt prepareToolExecution(Prompt prompt, String sessionId, String runId, int iteration,
                                        int assistantSequence, FluxSink<AgentEvent> sink, ObjLongConsumer<ToolResultPart> saveReceipt) {
-        var options = ((ToolCallingChatOptions) prompt.getOptions()).mutate()
+        ToolCallingChatOptions.Builder<?> options = ((ToolCallingChatOptions) prompt.getOptions()).mutate()
                 .toolContext(ToolCallRequestContext.SESSION_ID, sessionId)
                 .toolContext(ToolCallRequestContext.RUN_ID, runId)
                 .toolContext(ToolCallRequestContext.MODEL_ITERATION, iteration)
@@ -118,30 +120,31 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     /** 按模型顺序执行已绑定回执写入位置的批次。 */
     @Override
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response) {
-        var options = (ToolCallingChatOptions) prompt.getOptions();
-        var publicContext = new HashMap<>(options.getToolContext());
+        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+        HashMap<String, Object> publicContext = new HashMap<>(options.getToolContext());
         @SuppressWarnings("unchecked")
-        var sink = (FluxSink<AgentEvent>) publicContext.remove(EVENT_SINK);
+        FluxSink<AgentEvent> sink = (FluxSink<AgentEvent>) publicContext.remove(EVENT_SINK);
         @SuppressWarnings("unchecked")
-        var saveReceipt = (ObjLongConsumer<ToolResultPart>) publicContext.remove(RECEIPT_WRITER);
+        ObjLongConsumer<ToolResultPart> saveReceipt =
+                (ObjLongConsumer<ToolResultPart>) publicContext.remove(RECEIPT_WRITER);
         Assert.isTrue(sink != null && saveReceipt != null, "请先使用 prepareToolExecution 绑定本批的事件订阅和回执写入位置");
-        var context = new ToolContext(publicContext);
-        var listeners = new ArrayList<>(lifecycleListeners);
+        ToolContext context = new ToolContext(publicContext);
+        ArrayList<ToolCallLifecycleListener> listeners = new ArrayList<>(lifecycleListeners);
         listeners.add(AgentRunHelper.sseToolListener(sink));
-        var assistant = response.getResult().getOutput();
-        var requests = assistant.getToolCalls().stream()
+        AssistantMessage assistant = response.getResult().getOutput();
+        List<ToolCallRequestContext> requests = assistant.getToolCalls().stream()
                 .map(call -> ToolCallRequestContext.from(context, call))
                 .toList();
         List<ToolResultPart> receipts = new ArrayList<>(requests.size());
         for (int index = 0; index < requests.size(); index++) {
-            var request = requests.get(index);
+            ToolCallRequestContext request = requests.get(index);
             long started = System.nanoTime();
             if (!AgentRunHelper.isCancelled(sink)) {
                 notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             }
             // 开始事件本身也可能触发断流。尚未进入回调的调用不能产生副作用。
             if (AgentRunHelper.isCancelled(sink)) {
-                var cancellation = new CancellationException("工具批次已取消");
+                CancellationException cancellation = new CancellationException("工具批次已取消");
                 skipRemaining(listeners, context, requests, index, cancellation);
                 throw cancellation;
             }
@@ -160,14 +163,14 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     private void skipRemaining(List<ToolCallLifecycleListener> listeners, ToolContext context,
             List<ToolCallRequestContext> requests, int first, RuntimeException reason) {
-        for (var skipped : requests.subList(first, requests.size())) {
+        for (ToolCallRequestContext skipped : requests.subList(first, requests.size())) {
             afterToolCall(listeners, context, new ToolCallOutcome(skipped, Status.SKIPPED_BEFORE_EXECUTION, null, null, reason));
         }
     }
 
     private ToolResultPart executeAndCommit(ToolCallRequestContext request, ToolContext context, long started,
             ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners) {
-        var call = request.getToolCall();
+        AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallback tool = toolCallbacksByName.get(call.name());
         String text;
         RuntimeException toolFailure = null;
@@ -186,7 +189,8 @@ public final class AgentToolCallingManager implements ToolCallingManager {
                 text = "工具执行失败：" + failure.getMessage();
             }
         }
-        var receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(text)), toolFailure != null, null, Map.of());
+        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(text)),
+                toolFailure != null, null, Map.of());
         long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         try {
             saveReceipt.accept(receipt, durationMs);

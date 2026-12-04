@@ -61,7 +61,7 @@ public class ChatService {
     }
 
     public ChatConfigResponse configuration() {
-        var chat = this.properties.chatEndpoint();
+        ChatProperties.ModelEndpoint chat = this.properties.chatEndpoint();
         List<String> missing = new ArrayList<>();
         if (this.agentBuilder == null) {
             if (!StringUtils.hasText(chat.apiKey())) {

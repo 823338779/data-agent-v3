@@ -11,10 +11,12 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.agent.AgentHook;
 import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
+import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
@@ -50,7 +52,7 @@ import static org.mockito.Mockito.when;
 class ChatSummarizationTest {
     @Test
     void mergesHookUpdatesBeforeTheNextHookAndRetainsThemAcrossToolRounds() {
-        var model = mock(ChatModel.class);
+        ChatModel model = mock(ChatModel.class);
         when(model.call(any(Prompt.class))).thenReturn(response(new AssistantMessage("旧任务已完成")));
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(calculate("first")))
                 .thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
@@ -58,7 +60,7 @@ class ChatSummarizationTest {
         AgentHook inspectSummary = (state, config) -> {
             assertThat(config.threadId()).isEqualTo("session");
             assertThat(config.metadata(ToolCallRequestContext.RUN_ID)).contains("run");
-            var messages = state.messages();
+            List<Message> messages = state.messages();
             assertThat(messages).extracting(Message::getText)
                     .contains("历史摘要\n旧任务已完成", "当前问题").doesNotContain("旧问题");
             int round = state.value(ToolCallRequestContext.MODEL_ITERATION, Integer.class).orElseThrow();
@@ -75,9 +77,9 @@ class ChatSummarizationTest {
         };
         runChat(new ChatProperties(null, null, null, 2), model, inspectSummary, appendInstruction);
 
-        var requests = ArgumentCaptor.forClass(Prompt.class);
+        ArgumentCaptor<Prompt> requests = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).stream(requests.capture());
-        for (var prompt : requests.getAllValues()) {
+        for (Prompt prompt : requests.getAllValues()) {
             assertThat(prompt.getInstructions()).extracting(Message::getText)
                     .containsOnlyOnce("历史摘要\n旧任务已完成", "当前问题", "保留单位").doesNotContain("旧问题");
         }
@@ -85,19 +87,19 @@ class ChatSummarizationTest {
 
     @Test
     void foldsTheEarlierToolBatchIntoThePreviousSummaryAndKeepsTheLatestReceipt() {
-        var model = mock(ChatModel.class);
+        ChatModel model = mock(ChatModel.class);
         when(model.call(any(Prompt.class))).thenReturn(response(new AssistantMessage("先前结论")),
                 response(new AssistantMessage("首轮加法得到 3")));
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(calculate("first")))
                 .thenReturn(Flux.just(calculate("second"))).thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
         runChat(new ChatProperties(null, null, null, 3), model);
-        var summaries = ArgumentCaptor.forClass(Prompt.class);
+        ArgumentCaptor<Prompt> summaries = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(2)).call(summaries.capture());
         assertThat(summaries.getValue().getUserMessage().getText()).contains("先前结论", "first", "calculate", "3")
                 .doesNotContain("second", "当前问题");
-        var requests = ArgumentCaptor.forClass(Prompt.class);
+        ArgumentCaptor<Prompt> requests = ArgumentCaptor.forClass(Prompt.class);
         verify(model, times(3)).stream(requests.capture());
-        var last = requests.getValue().getInstructions();
+        List<Message> last = requests.getValue().getInstructions();
         assertThat(last).extracting(Message::getText).contains("当前问题", "历史摘要\n首轮加法得到 3");
         assertThat(((AssistantMessage) last.get(last.size() - 2)).getToolCalls().get(0).id()).isEqualTo("second");
         assertThat(((ToolResponseMessage) last.get(last.size() - 1)).getResponses().get(0).responseData()).isEqualTo("3");
@@ -105,9 +107,9 @@ class ChatSummarizationTest {
 
     @Test
     void sendsOnlyTheSummaryToTheConfiguredOpenRouterModel() throws Exception {
-        var request = new AtomicReference<JsonNode>();
-        var authorization = new AtomicReference<String>();
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<JsonNode> request = new AtomicReference<>();
+        AtomicReference<String> authorization = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/v1/chat/completions", exchange -> {
             request.set(JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes()));
             authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
@@ -118,10 +120,10 @@ class ChatSummarizationTest {
         });
         server.start();
         try {
-            var env = new MockEnvironment().withProperty("OPENROUTER_API_KEY", "test-summary-key")
+            MockEnvironment env = new MockEnvironment().withProperty("OPENROUTER_API_KEY", "test-summary-key")
                     .withProperty("app.chat.summary.base-url", "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1");
-            var properties = bindProperties(env);
-            var main = mock(ChatModel.class);
+            ChatProperties properties = bindProperties(env);
+            ChatModel main = mock(ChatModel.class);
             when(main.stream(any(Prompt.class))).thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
             runChat(properties, main);
 
@@ -131,7 +133,7 @@ class ChatSummarizationTest {
             assertThat(request.get().path("max_tokens").asInt()).isEqualTo(4096);
             assertThat(request.get().path("messages").toString()).contains("旧回答").doesNotContain("当前问题");
             verify(main, never()).call(any(Prompt.class));
-            var inference = ArgumentCaptor.forClass(Prompt.class);
+            ArgumentCaptor<Prompt> inference = ArgumentCaptor.forClass(Prompt.class);
             verify(main).stream(inference.capture());
             assertThat(inference.getValue().getSystemMessages()).extracting(Message::getText).contains("历史摘要\n先前结论");
         } finally {
@@ -141,11 +143,11 @@ class ChatSummarizationTest {
 
     @Test
     void streamsChatThroughOpenRouterAndSummarizesThroughResponses() throws Exception {
-        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        var summary = new AtomicReference<JsonNode>();
-        var chat = new AtomicReference<JsonNode>();
-        var summaryKey = new AtomicReference<String>();
-        var chatKey = new AtomicReference<String>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        AtomicReference<JsonNode> summary = new AtomicReference<>();
+        AtomicReference<JsonNode> chat = new AtomicReference<>();
+        AtomicReference<String> summaryKey = new AtomicReference<>();
+        AtomicReference<String> chatKey = new AtomicReference<>();
         server.createContext("/openai/responses", exchange -> {
             summaryKey.set(exchange.getRequestHeaders().getFirst("Authorization"));
             summary.set(JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes()));
@@ -170,7 +172,8 @@ class ChatSummarizationTest {
         server.start();
         try {
             String host = "http://127.0.0.1:" + server.getAddress().getPort();
-            var env = new MockEnvironment().withProperty("AI_PROVIDER", "openrouter").withProperty("AI_MODEL", "chat-model")
+            MockEnvironment env = new MockEnvironment()
+                    .withProperty("AI_PROVIDER", "openrouter").withProperty("AI_MODEL", "chat-model")
                     .withProperty("SUMMARY_PROVIDER", "openai").withProperty("SUMMARY_MODEL", "short-model")
                     .withProperty("app.chat.providers.openai.base-url", host + "/openai")
                     .withProperty("app.chat.providers.openai.api-key", "summary-key")
@@ -193,14 +196,14 @@ class ChatSummarizationTest {
 
     @Test
     void bothRolesCanUseDifferentModelsAtTheSameCustomProvider() throws Exception {
-        var properties = bindProperties(new MockEnvironment()
+        ChatProperties properties = bindProperties(new MockEnvironment()
                 .withProperty("app.chat.providers.local.protocol", "chat-completions")
                 .withProperty("app.chat.providers.local.base-url", "http://127.0.0.1:11434/v1")
                 .withProperty("app.chat.providers.local.api-key", "local-key")
                 .withProperty("AI_PROVIDER", "local").withProperty("AI_MODEL", "large")
                 .withProperty("SUMMARY_PROVIDER", "local").withProperty("SUMMARY_MODEL", "small"));
-        var chat = properties.chatEndpoint();
-        var summary = properties.summaryEndpoint();
+        ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
+        ChatProperties.ModelEndpoint summary = properties.summaryEndpoint();
         assertThat(chat.model()).isEqualTo("large");
         assertThat(summary.model()).isEqualTo("small");
         assertThat(summary.protocol()).isEqualTo(ChatProperties.Protocol.CHAT_COMPLETIONS);
@@ -210,7 +213,7 @@ class ChatSummarizationTest {
 
     @Test
     void anExplicitSummaryProviderRequiresItsOwnCredentials() throws Exception {
-        var properties = bindProperties(new MockEnvironment().withProperty("SUMMARY_PROVIDER", "openai")
+        ChatProperties properties = bindProperties(new MockEnvironment().withProperty("SUMMARY_PROVIDER", "openai")
                 .withProperty("SUMMARY_MODEL", "short-model").withProperty("OPENROUTER_API_KEY", "other-provider-key")
                 .withProperty("app.chat.summary.base-url", "http://127.0.0.1:1/v1"));
         assertThatThrownBy(() -> runChat(properties, mock(ChatModel.class)))
@@ -232,21 +235,21 @@ class ChatSummarizationTest {
     }
 
     private static void runChat(ChatProperties properties, ChatModel model, AgentHook... hooks) {
-        var beans = new DefaultListableBeanFactory();
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
-        var saver = mock(PostgresSaver.class);
+        PostgresSaver saver = mock(PostgresSaver.class);
         when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run",
                 Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
-        var config = new ChatConfiguration();
-        var chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
+        ChatConfiguration config = new ChatConfiguration();
+        ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class), List.of(hooks), 1, 1);
-        var terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
+        AgentEvent terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);
         verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
         @SuppressWarnings("unchecked")
-        var savedMessages = (List<Message>) finalState.getValue().get(AgentHook.MESSAGES);
+        List<Message> savedMessages = (List<Message>) finalState.getValue().get(AgentHook.MESSAGES);
         assertThat(savedMessages).extracting(Message::getText).containsOnlyOnce("最终答案");
         if (hooks.length > 0) assertThat(finalState.getValue()).containsEntry("checkedRound", 2);
     }
