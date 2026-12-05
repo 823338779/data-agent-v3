@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
@@ -11,7 +13,7 @@ import org.springframework.stereotype.Service;
 @Service
 public class HistorySessionService extends ServiceImpl<HistorySessionMapper, HistorySessionEntity> {
     public void createIfAbsent(UUID userId, String sessionId) {
-        getBaseMapper().createIfAbsent(userId, sessionId);
+        getBaseMapper().createIfAbsent(userId, sessionId, LocalDateTime.now(ZoneOffset.UTC));
     }
 
     public HistorySessionEntity find(UUID userId, String sessionId) {

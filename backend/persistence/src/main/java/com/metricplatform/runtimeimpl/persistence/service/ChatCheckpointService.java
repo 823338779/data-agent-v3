@@ -58,7 +58,7 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 
-    /** 保留小数位，防止 JSONB 将科学计数法浮点数展开为整数后改变恢复类型。 */
+    /** 保留小数位，保证恢复快照时浮点数仍解码为 Double。 */
     private static final class FloatingPointSerializer extends ValueSerializer<Number> {
         @Override
         public void serialize(Number value, JsonGenerator generator, SerializationContext context) {

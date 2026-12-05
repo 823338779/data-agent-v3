@@ -11,7 +11,7 @@ import org.apache.ibatis.type.JdbcType;
 import org.apache.ibatis.type.MappedTypes;
 import org.springframework.stereotype.Component;
 
-/** PostgreSQL uuid 使用原生 UUID 绑定，避免把账号标识当作 varchar 比较。 */
+/** 使用原生 UUID 绑定账号标识。 */
 @Component
 @MappedTypes(UUID.class)
 public class UuidTypeHandler extends BaseTypeHandler<UUID> {

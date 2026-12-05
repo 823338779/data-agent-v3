@@ -104,7 +104,7 @@ public class PostgresSaver {
         return sessions.recent(userId).stream().map(PostgresSaver::summary).toList();
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId) {
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId)));

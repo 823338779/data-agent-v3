@@ -134,7 +134,7 @@ public class AccountService {
 
     public List<Blocker> blockers(UUID userId) {
         return jdbc.query("""
-                SELECT r.session_id, s.title, NULL::text AS repository, r.status
+                SELECT r.session_id, s.title, CAST(NULL AS VARCHAR) AS repository, r.status
                 FROM chat_run r JOIN chat_session s ON s.user_id = r.user_id AND s.session_id = r.session_id
                 WHERE r.user_id = ? AND r.status = 'RUNNING'
                 UNION ALL

@@ -20,12 +20,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GitChangeSetStore {
-    /** 每个文件占七个绑定参数，分批写入避免超过 PostgreSQL 参数上限。 */
+    /** 每个文件占七个绑定参数，分批限制单条语句的大小。 */
     private static final int FILE_INSERT_BATCH_SIZE = 1000;
     private final GitChangeSetMapper mapper;
     private final GitFileChangeMapper files;
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<GitChangeSet> find(UUID userId, String sessionId) {
         GitChangeSetEntity entity = mapper.find(userId, sessionId);
         if (entity == null) return Optional.empty();

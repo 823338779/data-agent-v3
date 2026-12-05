@@ -13,9 +13,11 @@ import org.apache.ibatis.annotations.Select;
 public interface ChatCheckpointMapper extends BaseMapper<ChatCheckpointEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     @Select(value = """
-            INSERT INTO chat_checkpoint (user_id, session_id, run_id, state_data)
-            VALUES (#{userId}, #{sessionId}, #{runId}, CAST(#{stateData} AS jsonb))
-            RETURNING user_id, checkpoint_id, session_id, run_id, state_data, created_at
+            SELECT user_id, checkpoint_id, session_id, run_id, state_data, created_at
+            FROM FINAL TABLE (
+                INSERT INTO chat_checkpoint (user_id, session_id, run_id, state_data)
+                VALUES (#{userId}, #{sessionId}, #{runId}, #{stateData})
+            )
             """, affectData = true)
     ChatCheckpointEntity insertSnapshot(@Param("userId") UUID userId, @Param("sessionId") String sessionId, @Param("runId") String runId,
             @Param("stateData") String stateData);

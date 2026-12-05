@@ -41,3 +41,8 @@ out/
 ### VS Code ###
 .vscode/
 /backend/*/target/
+/data/*.lock.db
+/data/*.trace.db
+/data/*.temp.db
+/data/*.newFile
+/data/*.tempFile

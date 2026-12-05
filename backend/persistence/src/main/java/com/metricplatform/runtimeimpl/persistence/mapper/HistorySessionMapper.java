@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.mapper;
 
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -12,8 +13,9 @@ import org.apache.ibatis.annotations.Param;
 public interface HistorySessionMapper extends BaseMapper<HistorySessionEntity> {
     @Insert("""
             INSERT INTO ai_session (user_id, id, created_at, metadata)
-            VALUES (#{userId}, #{sessionId}, CURRENT_TIMESTAMP AT TIME ZONE 'UTC', '{}')
-            ON CONFLICT (id) DO NOTHING
+            VALUES (#{userId}, #{sessionId}, #{createdAt}, '{}')
+            ON CONFLICT DO NOTHING
             """)
-    void createIfAbsent(@Param("userId") UUID userId, @Param("sessionId") String sessionId);
+    void createIfAbsent(@Param("userId") UUID userId, @Param("sessionId") String sessionId,
+            @Param("createdAt") LocalDateTime createdAt);
 }

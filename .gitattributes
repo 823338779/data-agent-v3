@@ -2,3 +2,4 @@
 /mvnw.cmd text eol=crlf
 *.bat text eol=crlf
 *.jar binary
+/data/*.mv.db binary
