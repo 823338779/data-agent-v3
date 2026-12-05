@@ -11,7 +11,7 @@ import java.util.Objects;
 @Component
 public final class GitSearchTool extends GiteaTool {
     static final String NAME = "git_search";
-    private record Input(String repository, String branch, String query, @ToolParam(required = false) String target,
+    private record Input(String branch, String query, @ToolParam(required = false) String target,
                          @ToolParam(required = false) String path, @ToolParam(required = false) Integer offset) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -26,7 +26,7 @@ public final class GitSearchTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = repository(context).snapshot(input.repository(), input.branch());
+            snapshot = repository(context).snapshot(input.branch());
             return JSON.toJson(snapshot.search(input.query(), input.target(), input.path(),
                     Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.Failure failure) {

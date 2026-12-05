@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.util.UUID;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -29,10 +30,11 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
     private final SessionEventCodec codec = new SessionEventCodec(JsonMapper.builder().build());
 
     @Transactional
-    public void append(String sessionId, String runId, Message message) {
+    public void append(UUID userId, String sessionId, String runId, Message message) {
         SessionEvent event = SessionEvent.builder().sessionId(sessionId).message(message).build();
         SessionEventCodec.EncodedEvent encoded = codec.encode(event);
         HistoryMessageEntity row = new HistoryMessageEntity();
+        row.setUserId(userId);
         row.setId(event.getId());
         row.setSessionId(event.getSessionId());
         row.setTimestamp(LocalDateTime.ofInstant(event.getTimestamp(), ZoneOffset.UTC));
@@ -41,13 +43,13 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
         row.setMessageContent(encoded.text());
         row.setPayload(encoded.payload());
         row.setMetadata(codec.toJson(Map.of(RUN_ID, runId)));
-        sessions.advanceVersion(event.getSessionId());
+        sessions.advanceVersion(userId, event.getSessionId());
         save(row);
     }
 
-    public Map<String, List<Message>> messagesByRun(String sessionId) {
+    public Map<String, List<Message>> messagesByRun(UUID userId, String sessionId) {
         Map<String, List<Message>> messages = new LinkedHashMap<>();
-        List<HistoryMessageEntity> rows = lambdaQuery().eq(HistoryMessageEntity::getSessionId, sessionId)
+        List<HistoryMessageEntity> rows = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getSessionId, sessionId)
                 .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getSeq).list();
         for (HistoryMessageEntity row : rows) {
             EventType type = EventType.of(row.getEventType());

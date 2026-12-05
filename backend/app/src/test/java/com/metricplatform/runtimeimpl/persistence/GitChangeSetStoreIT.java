@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
+import static com.metricplatform.runtimeimpl.persistence.MultiAccountMigrationIT.ADMIN;
+
 import java.util.UUID;
 import com.metricplatform.runtimeimpl.RuntimeImplApplication;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
@@ -35,8 +37,8 @@ class GitChangeSetStoreIT {
             draft.getFiles().put("empty.txt", new FileChange(null, null, ""));
             draft.getFiles().put("deleted.txt", new FileChange("c".repeat(40), "删除", null));
             try (ConfigurableApplicationContext app = start(db)) {
-                app.getBean(ChatSessionService.class).createIfAbsent("editing", "修改代码");
-                app.getBean(GitChangeSetStore.class).save(draft);
+                app.getBean(ChatSessionService.class).createIfAbsent(ADMIN, "editing", "修改代码");
+                app.getBean(GitChangeSetStore.class).save(ADMIN, draft);
                 JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
                 assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name = 'git_change_set'", String.class))
                         .contains("change_set_id", "repository", "branch", "base_commit_sha", "status", "commit_message", "committed_sha", "commit_url")
@@ -45,41 +47,41 @@ class GitChangeSetStoreIT {
             }
             try (ConfigurableApplicationContext app = start(db)) {
                 GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
-                assertThat(store.find("editing").orElseThrow().getFiles().keySet()).containsExactly("中文.txt", "empty.txt", "deleted.txt");
-                assertThat(store.find("other")).isEmpty();
-                GitChangeSet invalid = store.find("editing").orElseThrow();
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
+                assertThat(store.find(ADMIN, "editing").orElseThrow().getFiles().keySet()).containsExactly("中文.txt", "empty.txt", "deleted.txt");
+                assertThat(store.find(ADMIN, "other")).isEmpty();
+                GitChangeSet invalid = store.find(ADMIN, "editing").orElseThrow();
                 invalid.setCommitMessage("这个更新必须随明细写入失败一起回滚");
                 invalid.getFiles().put(null, new FileChange(null, null, "invalid path"));
-                assertThatThrownBy(() -> store.save(invalid)).isInstanceOf(DataIntegrityViolationException.class);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
+                assertThatThrownBy(() -> store.save(ADMIN, invalid)).isInstanceOf(DataIntegrityViolationException.class);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
                 draft.getFiles().remove("empty.txt");
-                store.save(draft);
+                store.save(ADMIN, draft);
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change", Integer.class)).isEqualTo(2);
                 draft.setStatus(GitChangeSet.Status.SUBMITTING);
                 draft.setCommitMessage("update\n\nAgent-Change-Set: " + draft.getId());
-                store.save(draft);
+                store.save(ADMIN, draft);
             }
             try (ConfigurableApplicationContext app = start(db)) {
                 GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
                 draft.setStatus(GitChangeSet.Status.COMMITTED);
                 draft.setCommittedSha("d".repeat(40));
                 draft.setCommitUrl("https://git.example/commit/" + draft.getCommittedSha());
-                store.save(draft);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
+                store.save(ADMIN, draft);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_change_set", Integer.class)).isOne();
                 draft.getFiles().put("large.txt", new FileChange("e".repeat(40), "x".repeat(21 * 1024 * 1024), null));
-                store.save(draft);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
+                store.save(ADMIN, draft);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
                 draft.getFiles().clear();
                 for (int index = 0; index < 11000; index++) {
                     draft.getFiles().put("file-" + index + ".txt", new FileChange(null, null, ""));
                 }
-                store.save(draft);
-                assertThat(store.find("editing").orElseThrow()).isEqualTo(draft);
-                app.getBean(ChatSessionService.class).removeById("editing");
-                assertThat(store.find("editing")).isEmpty();
+                store.save(ADMIN, draft);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
+                app.getBean(ChatSessionService.class).delete(ADMIN, "editing");
+                assertThat(store.find(ADMIN, "editing")).isEmpty();
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change", Integer.class)).isZero();
             }
         }
@@ -107,10 +109,10 @@ class GitChangeSetStoreIT {
                     "legacy", new ObjectMapper().writeValueAsString(legacy));
             try (ConfigurableApplicationContext app = start(db)) {
                 GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
-                assertThat(store.find("legacy").orElseThrow()).isEqualTo(legacy);
+                assertThat(store.find(ADMIN, "legacy").orElseThrow()).isEqualTo(legacy);
                 assertThat(jdbc.queryForList("SELECT data_type FROM information_schema.columns WHERE table_name IN ('git_change_set', 'git_file_change')", String.class))
                         .doesNotContain("json", "jsonb");
-                store.delete("legacy");
+                store.delete(ADMIN, "legacy");
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM git_file_change", Integer.class)).isZero();
             }
         }
@@ -119,6 +121,7 @@ class GitChangeSetStoreIT {
     private static ConfigurableApplicationContext start(PostgreSQLContainer db) {
         return new SpringApplicationBuilder(RuntimeImplApplication.class).web(WebApplicationType.NONE)
                 .run("--spring.datasource.url=" + db.getJdbcUrl(), "--spring.datasource.username=" + db.getUsername(),
-                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=");
+                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=",
+                        "--spring.flyway.placeholders.bootstrapAdminPasswordHash=" + MultiAccountMigrationIT.TEST_HASH);
     }
 }

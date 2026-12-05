@@ -7,32 +7,25 @@ import org.springframework.stereotype.Component;
 
 import java.util.Objects;
 
-/** 分页列出仓库的分支，只需仓库地址。 */
+/** 分页列出当前账号绑定仓库的分支。 */
 @Component
 public final class GitBranchesTool extends GiteaTool {
     static final String NAME = "git_branches";
-    private record Input(String repository, @ToolParam(required = false) Integer page) { }
+    private record Input(@ToolParam(required = false) Integer page) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "列出当前 Gitea 仓库的分支名称。只需 repository，page 默认 1；有 nextPage 时据此续页。", Input.class);
-    private final GiteaClient gitea;
+            "列出当前账号绑定仓库的分支名称。page 默认 1；有 nextPage 时据此续页。", Input.class);
 
-    public GitBranchesTool(GiteaClient gitea) {
+    public GitBranchesTool() {
         super(DEFINITION);
-        this.gitea = gitea;
     }
 
     @Override
     public String call(String toolInput, ToolContext context) {
-        return call(toolInput);
-    }
-
-    @Override
-    public String call(String toolInput) {
         try {
+            GitRepository repository = repository(context);
             Input input = parse(toolInput, Input.class);
-            String name = gitea.repositoryName(input.repository());
-            return JSON.toJson(gitea.branches(name, Objects.requireNonNullElse(input.page(), 1)));
+            return JSON.toJson(repository.branches(Objects.requireNonNullElse(input.page(), 1)));
         } catch (GitRepository.Failure failure) {
             throw error(failure, null);
         }

@@ -23,14 +23,13 @@ public class ChatExceptionHandler {
             HandlerMethodValidationException.class})
     public ResponseEntity<ApiError> invalidRequest(Exception exception) {
         return ResponseEntity.badRequest().contentType(MediaType.APPLICATION_JSON).body(new ApiError("INVALID_REQUEST",
-                "请求参数无效：请提供有效会话标识和 1–16000 字的非空消息。"));
+                "请求参数无效，请检查输入格式和必填项。"));
     }
 
     @ExceptionHandler(ResponseStatusException.class)
     public ResponseEntity<ApiError> unavailable(ResponseStatusException exception) {
         return ResponseEntity.status(exception.getStatusCode()).contentType(MediaType.APPLICATION_JSON)
-                .body(new ApiError("MODEL_NOT_CONFIGURED",
-                "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。"));
+                .body(new ApiError("REQUEST_FAILED", exception.getReason()));
     }
 
     @ExceptionHandler(ActiveConversationRunException.class)

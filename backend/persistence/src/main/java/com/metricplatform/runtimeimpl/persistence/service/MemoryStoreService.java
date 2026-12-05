@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -23,13 +24,14 @@ import org.springframework.util.Assert;
 public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItemEntity> {
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    public Optional<MemoryItemEntity> find(List<String> namespace, String key) {
+    public Optional<MemoryItemEntity> find(UUID userId, List<String> namespace, String key) {
         MemoryItemEntity item = memoryKey(namespace, key);
-        return lambdaQuery().eq(MemoryItemEntity::getIdHash, item.getIdHash()).oneOpt();
+        return lambdaQuery().eq(MemoryItemEntity::getUserId, userId).eq(MemoryItemEntity::getIdHash, item.getIdHash()).oneOpt();
     }
 
-    public void put(List<String> namespace, String key, Map<String, Object> value) {
+    public void put(UUID userId, List<String> namespace, String key, Map<String, Object> value) {
         MemoryItemEntity item = memoryKey(namespace, key);
+        item.setUserId(userId);
         item.setValue(value);
         getBaseMapper().upsert(item);
     }

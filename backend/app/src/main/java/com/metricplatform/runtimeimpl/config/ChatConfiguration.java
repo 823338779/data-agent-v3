@@ -13,6 +13,7 @@ import com.metricplatform.runtimeimpl.agent.StreamingModelInterceptor;
 import com.metricplatform.runtimeimpl.agent.SummarizationHook;
 import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
 import com.metricplatform.runtimeimpl.api.ChatService;
+import com.metricplatform.runtimeimpl.account.AccountService;
 import com.metricplatform.runtimeimpl.api.ChatTools;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
@@ -51,7 +52,7 @@ public class ChatConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            AgentToolCallingManager tools, GiteaClient gitea, GitChangeSetStore changes, List<Hook> hooks,
+            AgentToolCallingManager tools, GiteaClient gitea, GitChangeSetStore changes, AccountService accounts, List<Hook> hooks,
             List<Interceptor> interceptors, List<StreamingModelInterceptor> streamingInterceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
@@ -72,7 +73,7 @@ public class ChatConfiguration {
         }
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
-        return new ChatService(properties, model, saver, tools, configuredHooks, interceptors, streamingInterceptors, gitea, changes);
+        return new ChatService(properties, model, saver, tools, configuredHooks, interceptors, streamingInterceptors, gitea, changes, accounts);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

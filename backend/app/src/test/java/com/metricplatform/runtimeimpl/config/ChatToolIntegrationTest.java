@@ -16,6 +16,10 @@ import com.metricplatform.runtimeimpl.api.ChatRequest;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.api.ChatToolDescriptor;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.account.AccountService;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
+import java.util.UUID;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.entity.MemoryItemEntity;
 import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
@@ -41,6 +45,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatToolIntegrationTest {
+    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     @Test
     void configurationAdvertisesEachSourceToolAndTheExistingTimeToolOnce() {
         try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
@@ -65,7 +70,7 @@ class ChatToolIntegrationTest {
             MemoryStoreService store = context.getBean(MemoryStoreService.class);
             MemoryItemEntity item = new MemoryItemEntity();
             item.setValue(Map.of("rules", List.of("简洁")));
-            when(store.find(List.of("a"), "preferences")).thenReturn(Optional.of(item));
+            when(store.find(USER, List.of("a"), "preferences")).thenReturn(Optional.of(item));
             when(model.stream(any(Prompt.class)))
                     .thenReturn(calls(call("saveMemory", """
                             {"namespace":["a"],"key":"preferences","value":{"rules":["简洁"]}}""")), done(),
@@ -75,7 +80,7 @@ class ChatToolIntegrationTest {
                                     {"namespace":["b"],"key":"preferences"}""")), done());
             ChatService chat = context.getBean(ChatService.class);
             assertThat(run(chat, "first").get(0).getResult()).contains("已保存");
-            verify(store).put(List.of("a"), "preferences", item.getValue());
+            verify(store).put(USER, List.of("a"), "preferences", item.getValue());
             List<AgentToolCall> reads = run(chat, "second");
             assertThat(reads.get(0).getResult()).contains("找到", "简洁");
             assertThat(reads.get(1).getResult()).contains("未找到");
@@ -104,13 +109,13 @@ class ChatToolIntegrationTest {
         server.start();
         try (AnnotationConfigApplicationContext context = context(
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1")) {
-            String target = "\"repository\":\"team/docs\",\"branch\":\"main\"";
+            String target = "\"branch\":\"main\"";
             AssistantMessage.ToolCall list = call("git_list", "{" + target + "}");
             when(context.getBean(ChatModel.class).stream(any(Prompt.class))).thenReturn(
-                    calls(call("git_branches", "{\"repository\":\"team/docs\"}"), list),
+                    calls(call("git_branches", "{}"), list),
                     calls(call("git_read", "{" + target + ",\"path\":\"guide.txt\"}"),
                             call("git_search", "{" + target + ",\"query\":\"hello\"}")), done(),
-                    calls(list, call("git_list", "{\"repository\":\"team/docs\"}")), done());
+                    calls(list, call("git_list", "{}")), done());
             ChatService chat = context.getBean(ChatService.class);
             List<AgentToolCall> turn = run(chat, "same-session");
             assertThat(turn.get(0).getResult()).contains("main");
@@ -137,9 +142,15 @@ class ChatToolIntegrationTest {
                 .withProperty("app.chat.messages-to-keep", "20"));
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
         context.getBeanFactory().registerSingleton("gitChangeSetStore", mock(GitChangeSetStore.class));
-        PostgresSaver saver = mock(PostgresSaver.class);
+        PostgresSaver persistence = mock(PostgresSaver.class);
+        Saver saver = mock(Saver.class);
+        when(persistence.forUser(USER)).thenReturn(saver);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
-        context.registerBean(PostgresSaver.class, () -> saver);
+        context.registerBean(PostgresSaver.class, () -> persistence);
+        context.registerBean(Saver.class, () -> saver);
+        AccountService accounts = mock(AccountService.class);
+        when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
+        context.registerBean(AccountService.class, () -> accounts);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
         context.register(ChatConfiguration.class);
         context.scan("com.metricplatform.runtimeimpl.tool", "com.metricplatform.runtimeimpl.skills");
@@ -161,7 +172,7 @@ class ChatToolIntegrationTest {
     }
 
     private static List<AgentToolCall> run(ChatService chat, String sessionId) {
-        List<AgentEvent> events = chat.stream(new ChatRequest(sessionId, "调用工具"))
+        List<AgentEvent> events = chat.stream(USER, new ChatRequest(sessionId, "调用工具"))
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         return events.stream().filter(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED)

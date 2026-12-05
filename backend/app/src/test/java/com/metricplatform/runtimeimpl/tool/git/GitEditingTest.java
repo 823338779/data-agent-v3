@@ -6,6 +6,8 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,6 +34,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
 class GitEditingTest {
+    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     private static final String BASE = "a".repeat(40), COMMIT = "b".repeat(40), BLOB = "c".repeat(40);
     private static final ObjectMapper JSON = new ObjectMapper();
     private HttpServer server;
@@ -94,7 +97,7 @@ class GitEditingTest {
         });
         server.start();
         GitChangeSetMapper mapper = mock(GitChangeSetMapper.class);
-        when(mapper.selectById(any())).thenAnswer(call -> rows.get(call.getArgument(0)));
+        when(mapper.find(any(), any())).thenAnswer(call -> rows.get(call.getArgument(1)));
         doAnswer(call -> {
             GitChangeSetEntity value = call.getArgument(0);
             if (failCommittedSave && "COMMITTED".equals(value.getStatus())) {
@@ -102,16 +105,17 @@ class GitEditingTest {
                 throw new IllegalStateException("database unavailable after remote commit");
             }
             rows.put(value.getSessionId(), value);
-            return null;
+            return 1;
         })
                 .when(mapper).save(any());
-        when(mapper.deleteById(any(java.io.Serializable.class))).thenAnswer(call -> {
-            fileRows.remove(call.getArgument(0));
-            return rows.remove(call.getArgument(0)) == null ? 0 : 1;
-        });
+        doAnswer(call -> {
+            fileRows.remove(call.getArgument(1));
+            rows.remove(call.getArgument(1));
+            return null;
+        }).when(mapper).delete(any(), any());
         GitFileChangeMapper fileMapper = mock(GitFileChangeMapper.class);
-        when(fileMapper.find(any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(0), List.of()));
-        doAnswer(call -> { fileRows.remove(call.getArgument(0)); return null; }).when(fileMapper).delete(any());
+        when(fileMapper.find(any(), any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(1), List.of()));
+        doAnswer(call -> { fileRows.remove(call.getArgument(1)); return null; }).when(fileMapper).delete(any(), any());
         doAnswer(call -> {
             List<GitFileChangeEntity> entries = call.getArgument(0);
             fileRows.computeIfAbsent(entries.get(0).getSessionId(), key -> new java.util.ArrayList<>()).addAll(entries);
@@ -132,7 +136,7 @@ class GitEditingTest {
     @Test
     void editsPersistAcrossTurnsAndAllReadersSeeDraftIncludingNewDirectories() {
         ToolContext first = turn("one");
-        call("git_begin_edit", Map.of("repository", "team/docs", "branch", "main"), first);
+        call("git_begin_edit", Map.of("branch", "main"), first);
         call("git_edit", Map.of("path", "guide.txt", "operation", "replace", "oldText", "hello", "newText", "你好"), first);
         call("git_edit", Map.of("path", "new/nested.txt", "operation", "create", "newText", "你好\n"), first);
         call("git_edit", Map.of("path", "delete.txt", "operation", "delete"), first);
@@ -142,7 +146,7 @@ class GitEditingTest {
         assertThat(call("git_list", target("path", "new"), next)).contains("new/nested.txt");
         assertThat(call("git_search", target("query", "你好"), next)).contains("guide.txt", "new/nested.txt");
         assertThat(call("git_diff", Map.of("path", "guide.txt"), next)).contains("-hello", "+你好");
-        assertThat(store.find("one").orElseThrow().getFiles().get("guide.txt").currentContent()).isEqualTo("你好\r\nkeep\r\n");
+        assertThat(store.find(USER, "one").orElseThrow().getFiles().get("guide.txt").currentContent()).isEqualTo("你好\r\nkeep\r\n");
         assertThat(call("git_read", target("path", "guide.txt"), turn("other"))).contains("hello").doesNotContain("你好");
     }
 
@@ -152,13 +156,13 @@ class GitEditingTest {
         call("git_begin_edit", target(), turn);
         assertThatThrownBy(() -> call("git_edit", Map.of("path", "guide.txt", "operation", "replace", "oldText", "e", "newText", "x"), turn))
                 .isInstanceOf(ToolExecutionException.class).hasMessageContaining("REPLACE_NOT_UNIQUE");
-        assertThat(store.find("one").orElseThrow().getFiles()).isEmpty();
+        assertThat(store.find(USER, "one").orElseThrow().getFiles()).isEmpty();
         call("git_edit", Map.of("path", "empty.txt", "operation", "create", "newText", ""), turn);
         assertThat(call("git_read", target("path", "empty.txt"), turn)).contains("totalLines");
         call("git_discard", Map.of("path", "empty.txt"), turn);
         assertThat(call("git_list", target(), turn)).doesNotContain("empty.txt");
         call("git_discard", Map.of(), turn);
-        assertThat(store.find("one")).isEmpty();
+        assertThat(store.find(USER, "one")).isEmpty();
         assertThat(posts).hasValue(0);
     }
 
@@ -188,10 +192,10 @@ class GitEditingTest {
         call("git_edit", Map.of("path", "guide.txt", "operation", "replace", "oldText", "hello", "newText", "updated"), turn);
         writeStatus = 409;
         assertThatThrownBy(() -> call("git_commit", Map.of("message", "update"), turn)).hasMessageContaining("COMMIT_REJECTED");
-        assertThat(store.find("one").orElseThrow().getStatus().name()).isEqualTo("DRAFT");
+        assertThat(store.find(USER, "one").orElseThrow().getStatus().name()).isEqualTo("DRAFT");
         writeStatus = 500;
         assertThatThrownBy(() -> call("git_commit", Map.of("message", "update"), turn)).hasMessageContaining("COMMIT_UNKNOWN");
-        assertThat(store.find("one").orElseThrow().getStatus().name()).isEqualTo("SUBMITTING");
+        assertThat(store.find(USER, "one").orElseThrow().getStatus().name()).isEqualTo("SUBMITTING");
         assertThatThrownBy(() -> call("git_discard", Map.of(), turn)).hasMessageContaining("SUBMITTING");
         assertThat(call("git_commit", Map.of("message", "ignored"), turn("one"))).contains(COMMIT, "COMMITTED");
         assertThat(posts).hasValue(2);
@@ -204,7 +208,7 @@ class GitEditingTest {
         call("git_edit", Map.of("path", "guide.txt", "operation", "replace", "oldText", "hello", "newText", "updated"), turn);
         failCommittedSave = true;
         assertThatThrownBy(() -> call("git_commit", Map.of("message", "update"), turn)).hasMessageContaining("database unavailable");
-        assertThat(store.find("one").orElseThrow().getStatus().name()).isEqualTo("SUBMITTING");
+        assertThat(store.find(USER, "one").orElseThrow().getStatus().name()).isEqualTo("SUBMITTING");
         assertThat(call("git_commit", Map.of("message", "ignored"), turn("one"))).contains("COMMITTED", COMMIT);
         assertThat(posts).hasValue(1);
     }
@@ -239,7 +243,7 @@ class GitEditingTest {
         call("git_edit", Map.of("path", "guide.txt", "operation", "create", "newText", files.get("guide.txt")), turn);
         call("git_edit", Map.of("path", "new.txt", "operation", "create", "newText", ""), turn);
         call("git_edit", Map.of("path", "new.txt", "operation", "delete"), turn);
-        assertThat(store.find("one").orElseThrow().getFiles()).isEmpty();
+        assertThat(store.find(USER, "one").orElseThrow().getFiles()).isEmpty();
         assertThatThrownBy(() -> call("git_commit", Map.of("message", "nothing"), turn)).hasMessageContaining("NO_CHANGES");
         assertThat(posts).hasValue(0);
     }
@@ -264,7 +268,7 @@ class GitEditingTest {
         call("git_edit", Map.of("path", "guide.txt", "operation", "replace", "oldText", "hello", "newText", "updated"), turn);
         writeStatus = 423;
         assertThatThrownBy(() -> call("git_commit", Map.of("message", "update"), turn)).hasMessageContaining("COMMIT_REJECTED");
-        assertThat(store.find("one").orElseThrow().getStatus().name()).isEqualTo("DRAFT");
+        assertThat(store.find(USER, "one").orElseThrow().getStatus().name()).isEqualTo("DRAFT");
     }
 
     @Test
@@ -276,13 +280,15 @@ class GitEditingTest {
                 .hasMessageContaining("WRONG_TYPE");
         assertThatThrownBy(() -> call("git_edit", Map.of("path", ".git/config", "operation", "create", "newText", "new"), turn))
                 .hasMessageContaining("INVALID_PATH");
-        assertThat(store.find("one").orElseThrow().getFiles()).containsOnlyKeys("guide.txt");
+        assertThat(store.find(USER, "one").orElseThrow().getFiles()).containsOnlyKeys("guide.txt");
     }
 
     private ToolContext turn(String session) {
         // 每轮新建上下文；从持久化行重新组装修改集，避免用对象引用掩盖未保存的修改。
-        return new ToolContext(Map.of(ToolCallRequestContext.SESSION_ID, session,
-                GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(app.getBean(GiteaClient.class), () -> store.find(session).orElse(null))));
+        AccountToolContext account = new AccountToolContext(USER, "team/docs", "test-token", 1, null);
+        return new ToolContext(Map.of(ToolCallRequestContext.SESSION_ID, session, AccountToolContext.KEY, account,
+                GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(app.getBean(GiteaClient.class), account,
+                        () -> store.find(USER, session).orElse(null))));
     }
 
     private String call(String name, Map<String, Object> args, ToolContext context) {
@@ -293,7 +299,7 @@ class GitEditingTest {
     }
 
     private static Map<String, Object> target(String... extra) {
-        Map<String, Object> result = new LinkedHashMap<>(Map.of("repository", "team/docs", "branch", "main"));
+        Map<String, Object> result = new LinkedHashMap<>(Map.of("branch", "main"));
         for (int i = 0; i < extra.length; i += 2) result.put(extra[i], extra[i + 1]);
         return result;
     }

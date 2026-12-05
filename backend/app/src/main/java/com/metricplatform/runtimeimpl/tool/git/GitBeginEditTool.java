@@ -8,10 +8,10 @@ import org.springframework.stereotype.Component;
 @Component
 public final class GitBeginEditTool extends GiteaTool {
     static final String NAME = "git_begin_edit";
-    private record Input(String repository, String branch) { }
+    private record Input(String branch) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "开始或恢复当前会话的代码修改集，绑定 repository 和已有 branch；所有编辑先保存草稿。", Input.class);
+            "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。", Input.class);
     private final GitChangeSetService service;
 
     public GitBeginEditTool(GitChangeSetService service) {
@@ -23,7 +23,7 @@ public final class GitBeginEditTool extends GiteaTool {
     public String call(String toolInput, ToolContext context) {
         try {
             Input input = parse(toolInput, Input.class);
-            return JSON.toJson(service.begin(session(context), repository(context), input.repository(), input.branch()));
+            return JSON.toJson(service.begin(session(context), repository(context), input.branch()));
         } catch (GitRepository.Failure failure) {
             throw error(failure, null);
         }

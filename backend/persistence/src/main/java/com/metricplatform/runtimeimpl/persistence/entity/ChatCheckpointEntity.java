@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
 import java.time.Instant;
 
 import com.baomidou.mybatisplus.annotation.IdType;
@@ -13,6 +14,8 @@ import lombok.Setter;
 @Setter
 @TableName("chat_checkpoint")
 public class ChatCheckpointEntity {
+    private UUID userId;
+
     @TableId(type = IdType.AUTO)
     private Long checkpointId;
     private String sessionId;

@@ -11,7 +11,7 @@ import java.util.Objects;
 @Component
 public final class GitListTool extends GiteaTool {
     static final String NAME = "git_list";
-    private record Input(String repository, String branch, @ToolParam(required = false) String path,
+    private record Input(String branch, @ToolParam(required = false) String path,
                          @ToolParam(required = false) Integer offset) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -26,7 +26,7 @@ public final class GitListTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = repository(context).snapshot(input.repository(), input.branch());
+            snapshot = repository(context).snapshot(input.branch());
             return JSON.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.Failure failure) {
             throw error(failure, snapshot);

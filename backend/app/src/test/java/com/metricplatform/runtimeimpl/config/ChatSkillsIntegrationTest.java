@@ -15,6 +15,10 @@ import com.metricplatform.runtimeimpl.agent.StreamingModelInterceptor;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.account.AccountService;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
+import java.util.UUID;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
@@ -48,6 +52,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatSkillsIntegrationTest {
+    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     @TempDir
     Path directory;
 
@@ -90,7 +95,7 @@ class ChatSkillsIntegrationTest {
             when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
                     new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
             when(model.stream(any(Prompt.class))).thenReturn(answer());
-            when(context.getBean(PostgresSaver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
+            when(context.getBean(Saver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
                     Map.of("messages", List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
                             new AssistantMessage("旧答案".repeat(200)))), true));
             run(context.getBean(ChatService.class), "restored");
@@ -111,7 +116,7 @@ class ChatSkillsIntegrationTest {
             when(model.stream(any(Prompt.class))).thenReturn(answer());
             SystemMessage oldCatalog = SystemMessage.builder().text("已移除技能的旧目录。".repeat(1500))
                     .metadata(Map.of("skillCatalog", true)).build();
-            when(context.getBean(PostgresSaver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
+            when(context.getBean(Saver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
                     Map.of("messages", List.of(oldCatalog, new SystemMessage("系统规则"), new UserMessage("旧问题"),
                             new AssistantMessage("旧答案".repeat(200)))), true));
             run(context.getBean(ChatService.class), "restored");
@@ -137,7 +142,7 @@ class ChatSkillsIntegrationTest {
             assertThat(loaded.getToolCall().isError()).isFalse();
             assertThat(loaded.getToolCall().getResult()).contains("审查正文：先查源码，再列出证据。");
 
-            PostgresSaver saver = context.getBean(PostgresSaver.class);
+            Saver saver = context.getBean(Saver.class);
             @SuppressWarnings("unchecked")
             ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
             verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
@@ -214,9 +219,15 @@ class ChatSkillsIntegrationTest {
                 .withProperty("app.chat.skills.directory", directory.toString()));
         context.registerBean(GiteaClient.class, () -> mock(GiteaClient.class));
         context.registerBean(GitChangeSetStore.class, () -> mock(GitChangeSetStore.class));
-        PostgresSaver saver = mock(PostgresSaver.class);
+        PostgresSaver persistence = mock(PostgresSaver.class);
+        Saver saver = mock(Saver.class);
+        when(persistence.forUser(USER)).thenReturn(saver);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
-        context.registerBean(PostgresSaver.class, () -> saver);
+        context.registerBean(PostgresSaver.class, () -> persistence);
+        context.registerBean(Saver.class, () -> saver);
+        AccountService accounts = mock(AccountService.class);
+        when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
+        context.registerBean(AccountService.class, () -> accounts);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
         for (int index = 0; index < streamingInterceptors.length; index++) {
             StreamingModelInterceptor interceptor = streamingInterceptors[index];
@@ -243,7 +254,7 @@ class ChatSkillsIntegrationTest {
     }
 
     private static List<AgentEvent> run(ChatService chat, String session) {
-        List<AgentEvent> events = chat.stream(new ChatRequest(session, "请审查源码"))
+        List<AgentEvent> events = chat.stream(USER, new ChatRequest(session, "请审查源码"))
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         return events;
@@ -268,7 +279,7 @@ class ChatSkillsIntegrationTest {
     private static void assertSavedWithoutCatalog(AnnotationConfigApplicationContext context) {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
-        verify(context.getBean(PostgresSaver.class)).finishCompleted(eq("run"), any(Integer.class), any(Integer.class),
+        verify(context.getBean(Saver.class)).finishCompleted(eq("run"), any(Integer.class), any(Integer.class),
                 checkpoint.capture(), any());
         assertNoSkillCatalog(checkpoint.getValue());
     }

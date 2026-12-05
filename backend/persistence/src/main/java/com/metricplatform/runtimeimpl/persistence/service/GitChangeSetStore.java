@@ -1,8 +1,10 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
 import java.util.Optional;
+import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
+import com.metricplatform.runtimeimpl.account.AccountFailure;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 import com.metricplatform.runtimeimpl.persistence.entity.GitChangeSetEntity;
@@ -18,14 +20,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GitChangeSetStore {
-    /** 每个文件占六个绑定参数，分批写入避免超过 PostgreSQL 参数上限。 */
+    /** 每个文件占七个绑定参数，分批写入避免超过 PostgreSQL 参数上限。 */
     private static final int FILE_INSERT_BATCH_SIZE = 1000;
     private final GitChangeSetMapper mapper;
     private final GitFileChangeMapper files;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public Optional<GitChangeSet> find(String sessionId) {
-        GitChangeSetEntity entity = mapper.selectById(sessionId);
+    public Optional<GitChangeSet> find(UUID userId, String sessionId) {
+        GitChangeSetEntity entity = mapper.find(userId, sessionId);
         if (entity == null) return Optional.empty();
         GitChangeSet changes = new GitChangeSet();
         changes.setSessionId(entity.getSessionId());
@@ -37,14 +39,15 @@ public class GitChangeSetStore {
         changes.setCommitMessage(entity.getCommitMessage());
         changes.setCommittedSha(entity.getCommittedSha());
         changes.setCommitUrl(entity.getCommitUrl());
-        files.find(sessionId).forEach(file -> changes.getFiles().put(file.getPath(),
+        files.find(userId, sessionId).forEach(file -> changes.getFiles().put(file.getPath(),
                 new FileChange(file.getOriginalBlobSha(), file.getOriginalContent(), file.getCurrentContent())));
         return Optional.of(changes);
     }
 
     @Transactional
-    public void save(GitChangeSet changes) {
+    public void save(UUID userId, GitChangeSet changes) {
         GitChangeSetEntity entity = new GitChangeSetEntity();
+        entity.setUserId(userId);
         entity.setSessionId(changes.getSessionId());
         entity.setChangeSetId(changes.getId());
         entity.setRepository(changes.getRepository());
@@ -54,10 +57,11 @@ public class GitChangeSetStore {
         entity.setCommitMessage(changes.getCommitMessage());
         entity.setCommittedSha(changes.getCommittedSha());
         entity.setCommitUrl(changes.getCommitUrl());
-        mapper.save(entity);
+        if (mapper.save(entity) == 0) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         List<GitFileChangeEntity> entries = new ArrayList<>();
         changes.getFiles().forEach((path, change) -> {
             GitFileChangeEntity file = new GitFileChangeEntity();
+            file.setUserId(userId);
             file.setSessionId(changes.getSessionId());
             file.setFileSequence(entries.size());
             file.setPath(path);
@@ -66,13 +70,13 @@ public class GitChangeSetStore {
             file.setCurrentContent(change.currentContent());
             entries.add(file);
         });
-        files.delete(changes.getSessionId());
+        files.delete(userId, changes.getSessionId());
         for (int first = 0; first < entries.size(); first += FILE_INSERT_BATCH_SIZE) {
             files.insert(entries.subList(first, Math.min(first + FILE_INSERT_BATCH_SIZE, entries.size())));
         }
     }
 
-    public void delete(String sessionId) {
-        mapper.deleteById(sessionId);
+    public void delete(UUID userId, String sessionId) {
+        mapper.delete(userId, sessionId);
     }
 }

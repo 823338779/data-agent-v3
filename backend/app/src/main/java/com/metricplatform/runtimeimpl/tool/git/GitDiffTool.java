@@ -24,7 +24,7 @@ public final class GitDiffTool extends GiteaTool {
     public String call(String toolInput, ToolContext context) {
         try {
             Input input = parse(toolInput, Input.class);
-            return JSON.toJson(service.diff(session(context), input.path()));
+            return JSON.toJson(service.diff(session(context), repository(context), input.path()));
         } catch (GitRepository.Failure failure) {
             throw error(failure, null);
         }

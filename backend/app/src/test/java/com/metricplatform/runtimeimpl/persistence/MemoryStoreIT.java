@@ -1,6 +1,10 @@
 package com.metricplatform.runtimeimpl.persistence;
 
+import static com.metricplatform.runtimeimpl.persistence.MultiAccountMigrationIT.ADMIN;
+
 import java.util.List;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
+import org.springframework.ai.chat.model.ToolContext;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.IntStream;
@@ -20,6 +24,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MemoryStoreIT {
+    private static final ToolContext CONTEXT = new ToolContext(Map.of(AccountToolContext.KEY,
+            new AccountToolContext(ADMIN, null, null, 0, null)));
     @Test
     void readsAndReplacesLegacyMemoryThroughTheToolsAcrossRestarts() {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
@@ -45,16 +51,16 @@ class MemoryStoreIT {
                 assertThat(jdbc.queryForObject("SELECT to_regclass('agent_memory') IS NOT NULL", Boolean.class)).isTrue();
                 assertThat(jdbc.queryForObject("SELECT to_regclass('spring_ai_store') IS NULL", Boolean.class)).isTrue();
                 ToolCallback get = app.getBean("getMemory", ToolCallback.class);
-                assertThat(get.call(query)).contains("找到", "旧偏好");
+                assertThat(get.call(query, CONTEXT)).contains("找到", "旧偏好");
                 assertThat(get.call("""
-                        {"namespace":["users","a","b"],"key":"prefs"}""")).contains("未找到");
+                        {"namespace":["users","a","b"],"key":"prefs"}""", CONTEXT)).contains("未找到");
                 assertThat(app.getBean("saveMemory", ToolCallback.class).call("""
                         {"namespace":["users","a/b"],"key":"prefs","value":{"rules":["简洁"],"nested":{"on":true}}}
-                        """)).contains("已保存");
+                        """, CONTEXT)).contains("已保存");
             }
             try (ConfigurableApplicationContext app = startApp(db)) {
-                assertThat(app.getBean("getMemory", ToolCallback.class).call(query)).contains("简洁", "nested").doesNotContain("old");
-                assertThat(app.getBean(MemoryStoreService.class).find(List.of("users", "a/b"), "prefs").orElseThrow().getValue())
+                assertThat(app.getBean("getMemory", ToolCallback.class).call(query, CONTEXT)).contains("简洁", "nested").doesNotContain("old");
+                assertThat(app.getBean(MemoryStoreService.class).find(ADMIN, List.of("users", "a/b"), "prefs").orElseThrow().getValue())
                         .isEqualTo(Map.of("rules", List.of("简洁"), "nested", Map.of("on", true)));
                 assertThat(jdbc.queryForObject("SELECT created_at = TIMESTAMP '2025-01-01' FROM agent_memory", Boolean.class)).isTrue();
             }
@@ -70,13 +76,13 @@ class MemoryStoreIT {
                 List<String> root = List.of();
                 List<CompletableFuture<Void>> writes = IntStream.range(0, 8)
                         .mapToObj(i -> CompletableFuture.runAsync(() ->
-                                store.put(root, "并发", Map.of("writer", i, "items", List.of(i))))).toList();
+                                store.put(ADMIN, root, "并发", Map.of("writer", i, "items", List.of(i))))).toList();
                 writes.forEach(CompletableFuture::join);
-                Map<String, Object> value = store.find(root, "并发").orElseThrow().getValue();
+                Map<String, Object> value = store.find(ADMIN, root, "并发").orElseThrow().getValue();
                 assertThat(value.get("items")).isEqualTo(List.of(value.get("writer")));
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM agent_memory", Integer.class)).isOne();
-                store.put(root, "并发", null);
-                assertThat(store.find(root, "并发").orElseThrow().getValue()).isNull();
+                store.put(ADMIN, root, "并发", null);
+                assertThat(store.find(ADMIN, root, "并发").orElseThrow().getValue()).isNull();
                 assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT value_json FROM agent_memory", String.class))
                         .isEqualTo("null");
             }
@@ -86,6 +92,7 @@ class MemoryStoreIT {
     private static ConfigurableApplicationContext startApp(PostgreSQLContainer db) {
         return new SpringApplicationBuilder(RuntimeImplApplication.class).web(WebApplicationType.NONE)
                 .run("--spring.datasource.url=" + db.getJdbcUrl(), "--spring.datasource.username=" + db.getUsername(),
-                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=");
+                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=",
+                        "--spring.flyway.placeholders.bootstrapAdminPasswordHash=" + MultiAccountMigrationIT.TEST_HASH);
     }
 }

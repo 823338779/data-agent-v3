@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
 import java.time.Instant;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -15,6 +16,8 @@ import lombok.Setter;
 @Setter
 @TableName("chat_run")
 public class ChatRunEntity {
+    private UUID userId;
+
     /** 本次运行的唯一 ID。 */
     @TableId(type = IdType.INPUT)
     private String runId;

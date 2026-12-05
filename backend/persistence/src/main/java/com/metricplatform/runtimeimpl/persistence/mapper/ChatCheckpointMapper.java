@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence.mapper;
 
+import java.util.UUID;
+
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatCheckpointEntity;
 import org.apache.ibatis.annotations.Mapper;
@@ -11,10 +13,10 @@ import org.apache.ibatis.annotations.Select;
 public interface ChatCheckpointMapper extends BaseMapper<ChatCheckpointEntity> {
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     @Select(value = """
-            INSERT INTO chat_checkpoint (session_id, run_id, state_data)
-            VALUES (#{sessionId}, #{runId}, CAST(#{stateData} AS jsonb))
-            RETURNING checkpoint_id, session_id, run_id, state_data, created_at
+            INSERT INTO chat_checkpoint (user_id, session_id, run_id, state_data)
+            VALUES (#{userId}, #{sessionId}, #{runId}, CAST(#{stateData} AS jsonb))
+            RETURNING user_id, checkpoint_id, session_id, run_id, state_data, created_at
             """, affectData = true)
-    ChatCheckpointEntity insertSnapshot(@Param("sessionId") String sessionId, @Param("runId") String runId,
+    ChatCheckpointEntity insertSnapshot(@Param("userId") UUID userId, @Param("sessionId") String sessionId, @Param("runId") String runId,
             @Param("stateData") String stateData);
 }

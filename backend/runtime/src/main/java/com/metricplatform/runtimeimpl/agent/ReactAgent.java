@@ -62,7 +62,7 @@ public final class ReactAgent {
     private static final String RUN_LIMIT = "已达到最大执行轮次，未生成最终回答。";
 
     /** 构建器未指定限制时，单次提问允许的模型调用次数。 */
-    private static final int DEFAULT_MAX_ITERATIONS = 10;
+    private static final int DEFAULT_MAX_ITERATIONS = 100;
 
     /** 工具上下文使用的默认 Agent 名称。 */
     private static final String DEFAULT_NAME = "react_agent";

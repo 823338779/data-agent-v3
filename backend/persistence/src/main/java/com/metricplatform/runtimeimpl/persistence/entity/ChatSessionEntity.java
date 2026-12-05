@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
 import java.time.Instant;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -15,6 +16,8 @@ import lombok.Setter;
 @Setter
 @TableName("chat_session")
 public class ChatSessionEntity {
+    private UUID userId;
+
     /** 会话标识，由客户端分配。 */
     @TableId(type = IdType.INPUT)
     private String sessionId;

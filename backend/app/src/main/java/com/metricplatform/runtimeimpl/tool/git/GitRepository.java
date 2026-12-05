@@ -8,23 +8,52 @@ import java.util.*;
 import java.util.function.Supplier;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
 
 /** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
 public final class GitRepository {
     private final GiteaClient gitea;
     private final Map<Target, Snapshot> snapshots = new HashMap<>();
     private final Supplier<GitChangeSet> changes;
+    private final AccountToolContext account;
 
-    public GitRepository(GiteaClient gitea) { this(gitea, () -> null); }
-
-    public GitRepository(GiteaClient gitea, Supplier<GitChangeSet> changes) {
-        this.gitea = gitea;
+    public GitRepository(GiteaClient gitea, AccountToolContext account, Supplier<GitChangeSet> changes) {
+        this.gitea = gitea.forToken(account.token() == null ? "" : account.token());
+        this.account = account;
         this.changes = changes;
     }
+
+    UUID userId() { return account.userId(); }
+
+    GiteaClient client() {
+        if (account.repository() == null || account.repository().isBlank()) {
+            throw new Failure("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 metric_store 仓库和 Gitea token。");
+        }
+        if (account.credentialError() != null) throw new Failure("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialError());
+        if (account.token() == null || account.token().isBlank()) {
+            throw new Failure("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea token。");
+        }
+        if (!GiteaClient.validToken(account.token())) {
+            throw new Failure("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
+        }
+        return gitea;
+    }
+
+    void requireRepository(String repository) {
+        client();
+        if (!account.repository().equals(gitea.repositoryName(repository))) {
+            throw new Failure("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
+        }
+    }
+
+    Map<String, Object> branches(int page) { return client().branches(account.repository(), page); }
+
+    Snapshot snapshot(String branch) { return snapshot(account.repository(), branch); }
 
     record Target(String repository, String branch) { }
 
     synchronized Snapshot snapshot(String repository, String branch) {
+        requireRepository(repository);
         List<String> missing = new ArrayList<>(2);
         if (repository == null || repository.isBlank()) missing.add("repository");
         if (branch == null || branch.isBlank()) missing.add("branch");
@@ -47,9 +76,10 @@ public final class GitRepository {
         snapshots.remove(new Target(repository, branch));
     }
 
-    static final class Failure extends RuntimeException {
+    public static final class Failure extends RuntimeException {
         final String code;
         final List<String> missingFields;
+        public String code() { return code; }
         Failure(String code, String message) {
             super(message);
             this.code = code;

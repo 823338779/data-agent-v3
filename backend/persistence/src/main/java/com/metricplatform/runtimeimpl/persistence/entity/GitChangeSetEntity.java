@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
+
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -8,6 +10,8 @@ import lombok.Data;
 @Data
 @TableName("git_change_set")
 public class GitChangeSetEntity {
+    private UUID userId;
+
     @TableId
     private String sessionId;
     private String changeSetId;

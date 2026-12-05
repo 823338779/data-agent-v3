@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 
@@ -16,6 +17,8 @@ import lombok.Setter;
 @Setter
 @TableName(value = "agent_memory", autoResultMap = true)
 public class MemoryItemEntity {
+    private UUID userId;
+
     @TableId(type = IdType.AUTO)
     private Long pkId;
     private String id;

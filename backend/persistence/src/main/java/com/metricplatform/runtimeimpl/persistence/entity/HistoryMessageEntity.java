@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.entity;
 
+import java.util.UUID;
 import java.time.LocalDateTime;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -15,6 +16,8 @@ import lombok.Setter;
 @Setter
 @TableName("ai_session_event")
 public class HistoryMessageEntity {
+    private UUID userId;
+
     @TableId(type = IdType.INPUT)
     private String id;
     private String sessionId;

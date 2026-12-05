@@ -22,11 +22,10 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GitChangeSetService {
     private final GitChangeSetStore store;
-    private final GiteaClient gitea;
 
-    Map<String, Object> begin(String session, GitRepository repository, String remote, String branch) {
-        GitRepository.Snapshot snapshot = repository.snapshot(remote, branch);
-        GitChangeSet existing = store.find(session).orElse(null);
+    Map<String, Object> begin(String session, GitRepository repository, String branch) {
+        GitRepository.Snapshot snapshot = repository.snapshot(branch);
+        GitChangeSet existing = store.find(repository.userId(), session).orElse(null);
         if (existing != null && existing.getStatus() != Status.COMMITTED) {
             if (!existing.getRepository().equals(snapshot.target.repository()) || !existing.getBranch().equals(snapshot.target.branch())) {
                 throw failure("ACTIVE_CHANGE_SET", "当前会话已有其他仓库或分支的修改集，请先提交或放弃草稿。");
@@ -39,12 +38,12 @@ public class GitChangeSetService {
         changes.setRepository(snapshot.target.repository());
         changes.setBranch(snapshot.target.branch());
         changes.setBaseCommitSha(snapshot.sha);
-        store.save(changes);
+        store.save(repository.userId(), changes);
         return describe(changes);
     }
 
     Map<String, Object> edit(String session, GitRepository repository, String path, String operation, String oldText, String newText) {
-        GitChangeSet changes = draft(session);
+        GitChangeSet changes = draft(session, repository);
         requirePath(path);
         GitRepository.Snapshot view = repository.snapshot(changes.getRepository(), changes.getBranch());
         String current = view.content(path);
@@ -53,7 +52,7 @@ public class GitChangeSetService {
             if (current != null) throw failure("FILE_EXISTS", "文件已经存在，请使用 replace。");
             view.requireParentDirectories(path);
             // Gitea 批量写入按提交前的树校验父路径，不能在同一批中把文件转换为目录。
-            base(changes).requireParentDirectories(path);
+            base(changes, repository).requireParentDirectories(path);
             requireText(newText);
             updated = newText;
         } else if ("replace".equals(operation)) {
@@ -73,18 +72,18 @@ public class GitChangeSetService {
         }
         FileChange previous = changes.getFiles().get(path);
         if (previous == null) {
-            GitRepository.Snapshot base = base(changes);
+            GitRepository.Snapshot base = base(changes, repository);
             GiteaClient.Entry entry = base.findFile(path);
             previous = new FileChange(entry == null ? null : entry.sha(), current, current);
         }
         if (Objects.equals(previous.originalContent(), updated)) changes.getFiles().remove(path);
         else changes.getFiles().put(path, new FileChange(previous.originalBlobSha(), previous.originalContent(), updated));
-        store.save(changes);
+        store.save(repository.userId(), changes);
         return describe(changes);
     }
 
-    Map<String, Object> diff(String session, String path) {
-        GitChangeSet changes = current(session);
+    Map<String, Object> diff(String session, GitRepository repository, String path) {
+        GitChangeSet changes = current(session, repository);
         if (path != null) requirePath(path);
         Map<String, Object> result = describe(changes);
         List<Map<String, Object>> diffs = new ArrayList<>();
@@ -101,40 +100,41 @@ public class GitChangeSetService {
     }
 
     Map<String, Object> discard(String session, GitRepository repository, String path) {
-        GitChangeSet changes = draft(session);
+        GitChangeSet changes = draft(session, repository);
         if (path == null) {
-            store.delete(session);
+            store.delete(repository.userId(), session);
             repository.refresh(changes.getRepository(), changes.getBranch());
             return Map.of("message", "已放弃草稿，远端未改变。");
         }
         requirePath(path);
         changes.getFiles().remove(path);
-        store.save(changes);
+        store.save(repository.userId(), changes);
         return describe(changes);
     }
 
     Map<String, Object> commit(String session, GitRepository repository, String message) {
-        GitChangeSet changes = current(session);
+        GitChangeSet changes = current(session, repository);
         if (changes.getStatus() == Status.COMMITTED) {
             repository.useCommit(changes.getRepository(), changes.getBranch(), changes.getCommittedSha());
             return describe(changes);
         }
+        repository.requireRepository(changes.getRepository());
         GiteaClient.Commit result;
         if (changes.getStatus() == Status.SUBMITTING) {
-            result = gitea.findCommit(changes);
+            result = repository.client().findCommit(changes);
             if (result == null) throw failure("COMMIT_UNKNOWN", "提交结果待确认，草稿已冻结；稍后再次调用 git_commit 查询，不会重复提交。");
         } else {
             if (changes.getFiles().isEmpty()) throw failure("NO_CHANGES", "没有需要提交的修改。");
             if (message == null || message.isBlank()) throw failure("INVALID_ARGUMENT", "提交说明不能为空。");
             changes.setCommitMessage(message.strip() + "\n\nAgent-Change-Set: " + changes.getId());
             changes.setStatus(Status.SUBMITTING);
-            store.save(changes);
+            store.save(repository.userId(), changes);
             try {
-                result = gitea.commit(changes);
+                result = repository.client().commit(changes);
             } catch (GitRepository.Failure failure) {
                 if ("COMMIT_REJECTED".equals(failure.code)) {
                     changes.setStatus(Status.DRAFT);
-                    store.save(changes);
+                    store.save(repository.userId(), changes);
                 }
                 throw failure;
             }
@@ -142,25 +142,25 @@ public class GitChangeSetService {
         changes.setCommittedSha(result.sha());
         changes.setCommitUrl(result.url());
         changes.setStatus(Status.COMMITTED);
-        store.save(changes);
+        store.save(repository.userId(), changes);
         repository.useCommit(changes.getRepository(), changes.getBranch(), result.sha());
         return describe(changes);
     }
 
-    private GitChangeSet current(String session) {
-        return store.find(session).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 指定仓库和已有分支。"));
+    private GitChangeSet current(String session, GitRepository repository) {
+        return store.find(repository.userId(), session).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 指定仓库和已有分支。"));
     }
 
-    private GitChangeSet draft(String session) {
-        GitChangeSet changes = current(session);
+    private GitChangeSet draft(String session, GitRepository repository) {
+        GitChangeSet changes = current(session, repository);
         if (changes.getStatus() != Status.DRAFT) {
             throw failure("CHANGE_SET_FROZEN", "当前修改集为 " + changes.getStatus() + "；SUBMITTING 时请用 git_commit 确认结果，COMMITTED 后用 git_begin_edit 开始新修改。");
         }
         return changes;
     }
 
-    private GitRepository.Snapshot base(GitChangeSet changes) {
-        return new GitRepository.Snapshot(gitea, new GitRepository.Target(changes.getRepository(), changes.getBranch()), changes.getBaseCommitSha());
+    private GitRepository.Snapshot base(GitChangeSet changes, GitRepository repository) {
+        return new GitRepository.Snapshot(repository.client(), new GitRepository.Target(changes.getRepository(), changes.getBranch()), changes.getBaseCommitSha());
     }
 
     private static Map<String, Object> describe(GitChangeSet changes) {

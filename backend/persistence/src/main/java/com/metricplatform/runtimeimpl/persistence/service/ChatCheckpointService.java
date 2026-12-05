@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.util.UUID;
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,19 +34,19 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     private final SessionEventCodec codec = new SessionEventCodec(JSON);
 
     @Override
-    public Optional<Checkpoint> getLatest(String sessionId) {
-        return lambdaQuery().eq(ChatCheckpointEntity::getSessionId, sessionId)
+    public Optional<Checkpoint> getLatest(UUID userId, String sessionId) {
+        return lambdaQuery().eq(ChatCheckpointEntity::getUserId, userId).eq(ChatCheckpointEntity::getSessionId, sessionId)
                 .orderByDesc(ChatCheckpointEntity::getCheckpointId).last("LIMIT 1").oneOpt().map(this::decode);
     }
 
     @Override
     @Transactional
-    public Checkpoint put(String sessionId, String runId, Map<String, Object> state) {
+    public Checkpoint put(UUID userId, String sessionId, String runId, Map<String, Object> state) {
         LinkedHashMap<String, Object> encoded = new LinkedHashMap<>(state);
         List<?> messages = (List<?>) state.get("messages");
         encoded.put("messages", messages.stream().map(Message.class::cast)
                 .map(message -> codec.encode(SessionEvent.builder().sessionId(sessionId).message(message).build())).toList());
-        return decode(getBaseMapper().insertSnapshot(sessionId, runId, JSON.writeValueAsString(encoded)));
+        return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId, JSON.writeValueAsString(encoded)));
     }
 
     private Checkpoint decode(ChatCheckpointEntity row) {

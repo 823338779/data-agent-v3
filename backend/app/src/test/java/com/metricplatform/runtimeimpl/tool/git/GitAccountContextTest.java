@@ -1,0 +1,146 @@
+package com.metricplatform.runtimeimpl.tool.git;
+
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
+import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
+import com.metricplatform.runtimeimpl.git.GitChangeSet;
+import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ToolContext;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.*;
+
+class GitAccountContextTest {
+    @Test
+    void invalidTokenNeverEntersAReceiptOrFreezesAnUnsentCommit() {
+        UUID user = UUID.randomUUID();
+        String secret = "secret-first-line\nsecret-second-line";
+        AccountToolContext account = new AccountToolContext(user, "team/shared", secret, 2, null);
+        GitRepository repository = new GitRepository(new GiteaClient("http://127.0.0.1:1/api/v1"), account, () -> null);
+        ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
+                ToolCallRequestContext.SESSION_ID, "session", GiteaTool.REPOSITORY_CONTEXT_KEY, repository));
+        GitChangeSet draft = draft("session", "a".repeat(40));
+        GitChangeSetStore store = mock(GitChangeSetStore.class);
+        when(store.find(user, "session")).thenReturn(Optional.of(draft));
+        assertThatThrownBy(() -> new GitCommitTool(new GitChangeSetService(store)).call("{\"message\":\"update\"}", context))
+                .hasMessageContaining("INVALID_TOKEN").hasMessageNotContaining("secret-first-line")
+                .hasMessageNotContaining("secret-second-line");
+        assertThat(draft.getStatus()).isEqualTo(GitChangeSet.Status.DRAFT);
+        verify(store, never()).save(any(), any());
+    }
+
+    @Test
+    void concurrentAccountsUseTheirOwnTokenForBranchesReadsAndCommitsInTheSameRepository() throws Exception {
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String sha = "a".repeat(40);
+        server.createContext("/api/v1/repos/team/shared/", exchange -> {
+            try (exchange) {
+                String path = exchange.getRequestURI().getPath();
+                requests.add(exchange.getRequestHeaders().getFirst("Authorization") + " " + exchange.getRequestMethod() + " " + path);
+                boolean post = "POST".equals(exchange.getRequestMethod());
+                String body = post ? "{\"commit\":{\"sha\":\"" + sha + "\",\"html_url\":\"https://git.example/commit\"}}"
+                        : path.endsWith("/branches") ? "[{\"name\":\"main\"}]"
+                        : path.contains("/branches/") ? "{\"commit\":{\"id\":\"" + sha + "\"}}"
+                        : path.contains("/git/trees/") ? "{\"tree\":[{\"path\":\"guide.txt\",\"mode\":\"100644\",\"sha\":\"" + sha + "\"}]}"
+                        : "hello";
+                exchange.getRequestBody().readAllBytes();
+                byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(post ? 201 : 200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            GiteaClient base = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1", "unused-global-token");
+            GitChangeSetStore store = mock(GitChangeSetStore.class);
+            GitCommitTool commit = new GitCommitTool(new GitChangeSetService(store));
+            List<CompletableFuture<Void>> calls = List.of("alice", "bob").stream().map(name -> {
+                UUID user = UUID.randomUUID();
+                AccountToolContext account = new AccountToolContext(user, "team/shared", name + "-token", 1, null);
+                GitChangeSet draft = draft(name, sha);
+                when(store.find(user, name)).thenReturn(Optional.of(draft));
+                ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
+                        ToolCallRequestContext.SESSION_ID, name, GiteaTool.REPOSITORY_CONTEXT_KEY,
+                        new GitRepository(base, account, () -> null)));
+                return CompletableFuture.runAsync(() -> {
+                    assertThat(new GitBranchesTool().call("{}", context)).contains("main");
+                    assertThat(new GitReadTool().call("{\"branch\":\"main\",\"path\":\"guide.txt\"}", context)).contains("hello");
+                    assertThat(commit.call("{\"message\":\"update\"}", context)).contains("COMMITTED");
+                });
+            }).toList();
+            CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).join();
+            for (String name : List.of("alice", "bob")) {
+                assertThat(requests).contains("token " + name + "-token GET /api/v1/repos/team/shared/branches",
+                        "token " + name + "-token GET /api/v1/repos/team/shared/raw/guide.txt",
+                        "token " + name + "-token POST /api/v1/repos/team/shared/contents");
+            }
+            assertThat(requests).noneMatch(value -> value.contains("unused-global-token"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void modelCannotOverrideBoundRepositoryAndLocalDraftToolsWorkWithoutCredentials() {
+        UUID user = UUID.randomUUID();
+        AccountToolContext account = new AccountToolContext(user, null, null, 0, "凭据不可用");
+        GitRepository repository = new GitRepository(new GiteaClient("http://127.0.0.1:1/api/v1"), account, () -> null);
+        ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
+                ToolCallRequestContext.SESSION_ID, "session", GiteaTool.REPOSITORY_CONTEXT_KEY, repository));
+        assertThatThrownBy(() -> new GitBranchesTool().call("{\"repository\":\"someone/else\"}", context))
+                .hasMessageContaining("INVALID_ARGUMENT");
+        GitChangeSetStore store = mock(GitChangeSetStore.class);
+        when(store.find(user, "session")).thenReturn(Optional.of(draft("session", "a".repeat(40))));
+        GitChangeSetService service = new GitChangeSetService(store);
+        assertThat(new GitDiffTool(service).call("{}", context)).contains("guide.txt");
+        assertThat(new GitDiscardTool(service).call("{}", context)).contains("已放弃草稿");
+        verify(store).delete(user, "session");
+    }
+
+    private static GitChangeSet draft(String session, String sha) {
+        GitChangeSet draft = new GitChangeSet();
+        draft.setSessionId(session);
+        draft.setId(UUID.randomUUID().toString());
+        draft.setRepository("team/shared");
+        draft.setBranch("main");
+        draft.setBaseCommitSha(sha);
+        draft.getFiles().put("guide.txt", new GitChangeSet.FileChange(sha, "hello", "updated"));
+        return draft;
+    }
+
+    @Test
+    void branchesCannotUseGlobalCredentialsWithoutAccountContext() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            try (exchange) {
+                byte[] body = "[]".getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            GiteaClient client = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1", "global-secret");
+            GitBranchesTool tool = new GitBranchesTool();
+            assertThatThrownBy(() -> tool.call("{\"repository\":\"team/docs\"}", new ToolContext(Map.of())))
+                    .hasMessageContaining("MISSING_TOOL_CONTEXT");
+            assertThat(requests).hasValue(0);
+        } finally {
+            server.stop(0);
+        }
+    }
+}

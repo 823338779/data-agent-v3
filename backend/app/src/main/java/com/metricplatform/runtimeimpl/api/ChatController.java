@@ -1,6 +1,8 @@
 package com.metricplatform.runtimeimpl.api;
 
 import java.util.List;
+import com.metricplatform.runtimeimpl.account.AccountPrincipal;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.persistence.ConversationSummary;
@@ -40,30 +42,30 @@ public class ChatController {
     }
 
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@Valid @RequestBody ChatRequest request) {
-        Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(request)
+    public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody ChatRequest request) {
+        Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(account.userId(), request)
                 .map(event -> ServerSentEvent.builder(event).event(event.getType().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
     }
 
     @GetMapping("/conversations")
-    public ResponseEntity<List<ConversationSummary>> recent() {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent());
+    public ResponseEntity<List<ConversationSummary>> recent(@AuthenticationPrincipal AccountPrincipal account) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent(account.userId()));
     }
 
     @GetMapping("/conversations/{sessionId}")
-    public ResponseEntity<ObjectNode> history(
+    public ResponseEntity<ObjectNode> history(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        return this.service.history(sessionId).map(body -> ResponseEntity.ok()
+        return this.service.history(account.userId(), sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @DeleteMapping("/conversations/{sessionId}")
-    public ResponseEntity<Void> clearMemory(
+    public ResponseEntity<Void> clearMemory(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        this.service.clearMemory(sessionId);
+        this.service.clearMemory(account.userId(), sessionId);
         return ResponseEntity.noContent().build();
     }
 }

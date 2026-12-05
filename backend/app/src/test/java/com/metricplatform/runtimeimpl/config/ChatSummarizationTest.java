@@ -19,6 +19,10 @@ import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.account.AccountService;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
+import java.util.UUID;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
 import org.junit.jupiter.api.Test;
@@ -51,6 +55,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatSummarizationTest {
+    private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     @Test
     void mergesHookUpdatesBeforeTheNextHookAndRetainsThemAcrossToolRounds() {
         ChatModel model = mock(ChatModel.class);
@@ -239,14 +244,18 @@ class ChatSummarizationTest {
     private static void runChat(ChatProperties properties, ChatModel model, ModelHook... hooks) {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
-        PostgresSaver saver = mock(PostgresSaver.class);
+        PostgresSaver persistence = mock(PostgresSaver.class);
+        Saver saver = mock(Saver.class);
+        when(persistence.forUser(USER)).thenReturn(saver);
         when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run",
                 Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
+        AccountService accounts = mock(AccountService.class);
+        when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
-                saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class),
-                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), List.of(hooks), List.of(), List.of(), 1, 1);
-        AgentEvent terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
+                persistence, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class),
+                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(), 1, 1);
+        AgentEvent terminal = chat.stream(USER, new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);

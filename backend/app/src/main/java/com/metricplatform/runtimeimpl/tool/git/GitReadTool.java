@@ -11,7 +11,7 @@ import java.util.Objects;
 @Component
 public final class GitReadTool extends GiteaTool {
     static final String NAME = "git_read";
-    private record Input(String repository, String branch, String path, @ToolParam(required = false) Integer startLine,
+    private record Input(String branch, String path, @ToolParam(required = false) Integer startLine,
                          @ToolParam(required = false) Integer endLine) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -26,7 +26,7 @@ public final class GitReadTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = repository(context).snapshot(input.repository(), input.branch());
+            snapshot = repository(context).snapshot(input.branch());
             return JSON.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
         } catch (GitRepository.Failure failure) {
             throw error(failure, snapshot);

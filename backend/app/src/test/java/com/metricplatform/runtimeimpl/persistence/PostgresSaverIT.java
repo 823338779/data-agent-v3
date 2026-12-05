@@ -1,5 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
+import static com.metricplatform.runtimeimpl.persistence.MultiAccountMigrationIT.ADMIN;
+
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -59,13 +61,13 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                RunStartContext run = app.getBean(PostgresSaver.class).begin("numbers", new UserMessage("问题"));
+                RunStartContext run = app.getBean(PostgresSaver.class).begin(ADMIN, "numbers", new UserMessage("问题"));
                 CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
                 List<Double> numbers = List.of(10_000_000d, 1.25e20, 1.25e-20,
                         Double.MIN_VALUE, Double.MAX_VALUE, 1d, -1e8);
-                checkpoints.put("numbers", run.getRunId(), Map.of("messages", List.of(), "numbers", numbers,
+                checkpoints.put(ADMIN, "numbers", run.getRunId(), Map.of("messages", List.of(), "numbers", numbers,
                         "float", 10_000_000f, "ratio", 10_000_000d));
-                Map<String, Object> restored = checkpoints.getLatest("numbers").orElseThrow().state();
+                Map<String, Object> restored = checkpoints.getLatest(ADMIN, "numbers").orElseThrow().state();
                 assertThat(restored.get("numbers")).isEqualTo(numbers);
                 assertThat(restored).containsEntry("float", 10_000_000d).containsEntry("ratio", 10_000_000d);
             }
@@ -77,24 +79,24 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                RunStartContext run = app.getBean(PostgresSaver.class).begin("direct", new UserMessage("问题"));
+                RunStartContext run = app.getBean(PostgresSaver.class).begin(ADMIN, "direct", new UserMessage("问题"));
                 CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
                 TransactionTemplate transactions = new TransactionTemplate(
                         app.getBean(PlatformTransactionManager.class));
                 transactions.executeWithoutResult(transaction -> {
-                    assertThat(checkpoints.getLatest("direct")).isEmpty();
-                    Checkpoint first = checkpoints.put("direct", run.getRunId(),
+                    assertThat(checkpoints.getLatest(ADMIN, "direct")).isEmpty();
+                    Checkpoint first = checkpoints.put(ADMIN, "direct", run.getRunId(),
                             Map.of("messages", List.of(), "round", 1));
                     assertThat(first.checkpointId()).isPositive();
                     assertThat(first.createdAt()).isNotNull();
-                    assertThat(checkpoints.getLatest("direct")).contains(first);
-                    Checkpoint second = checkpoints.put("direct", run.getRunId(),
+                    assertThat(checkpoints.getLatest(ADMIN, "direct")).contains(first);
+                    Checkpoint second = checkpoints.put(ADMIN, "direct", run.getRunId(),
                             Map.of("messages", List.of(), "round", 2));
                     assertThat(second.checkpointId()).isGreaterThan(first.checkpointId());
-                    assertThat(checkpoints.getLatest("direct")).contains(second);
-                    Checkpoint third = checkpoints.put("direct", run.getRunId(), second.state());
+                    assertThat(checkpoints.getLatest(ADMIN, "direct")).contains(second);
+                    Checkpoint third = checkpoints.put(ADMIN, "direct", run.getRunId(), second.state());
                     assertThat(third.checkpointId()).isGreaterThan(second.checkpointId());
-                    assertThat(checkpoints.getLatest("direct")).contains(third);
+                    assertThat(checkpoints.getLatest(ADMIN, "direct")).contains(third);
                 });
             }
         }
@@ -105,7 +107,7 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
                 UserMessage question = UserMessage.builder().text("查订单")
                         .metadata(Map.of("messageId", "question-1", "details", Map.of("source", "订单"))).build();
@@ -114,7 +116,7 @@ class PostgresSaverIT {
                         .properties(Map.of("messageId", "answer-1")).build();
                 String runId = saver.begin("orders", question).getRunId();
                 saver.finishCompleted(runId, 1, 1, Map.of("messages", List.of(question, answer), "checkedRound", 1), answer);
-                Checkpoint previous = checkpoints.getLatest("orders").orElseThrow();
+                Checkpoint previous = checkpoints.getLatest(ADMIN, "orders").orElseThrow();
                 assertThat(previous.sessionId()).isEqualTo("orders");
                 assertThat(previous.runId()).isEqualTo(runId);
                 assertThat(previous.createdAt()).isNotNull();
@@ -133,7 +135,7 @@ class PostgresSaverIT {
                 state.put("optional", null);
                 state.put("details", Map.of("items", Arrays.asList("first", null, true)));
                 saver.finishCompleted(next.getRunId(), 1, 1, state, answer);
-                Checkpoint latest = checkpoints.getLatest("orders").orElseThrow();
+                Checkpoint latest = checkpoints.getLatest(ADMIN, "orders").orElseThrow();
                 assertThat(latest.checkpointId()).isGreaterThan(previous.checkpointId());
                 assertThat(latest.runId()).isEqualTo(next.getRunId());
                 assertThat(latest.state()).containsEntry("checkedRound", 2).containsEntry("smallLong", 2)
@@ -141,9 +143,9 @@ class PostgresSaverIT {
                         .containsEntry("ratio", 1.25d).containsEntry("optional", null)
                         .containsEntry("details", state.get("details"));
                 assertThat(messages(latest.state())).containsExactly(question, answer);
-                assertThat(checkpoints.getLatest("other")).isEmpty();
+                assertThat(checkpoints.getLatest(ADMIN, "other")).isEmpty();
                 latest.state().put("checkedRound", 99);
-                assertThat(checkpoints.getLatest("orders").orElseThrow().state()).containsEntry("checkedRound", 2);
+                assertThat(checkpoints.getLatest(ADMIN, "orders").orElseThrow().state()).containsEntry("checkedRound", 2);
             }
         }
     }
@@ -168,7 +170,7 @@ class PostgresSaverIT {
             SummarizationHook hook = new SummarizationHook(prompt -> new ChatResponse(List.of(
                     new Generation(new AssistantMessage("{\"进度\":\"摘要" + count.incrementAndGet() + "\"}")))), 1, 1);
             try (ConfigurableApplicationContext app = startApp(db)) {
-                ReactAgent.Builder agent = new ReactAgent.Builder().saver(app.getBean(PostgresSaver.class)).model(model)
+                ReactAgent.Builder agent = new ReactAgent.Builder().saver(app.getBean(PostgresSaver.class).forUser(ADMIN)).model(model)
                         .systemPrompt("固定指令").hooks(List.of(hook, beforeModel((state, config) -> CompletableFuture.completedFuture(
                                 Map.of("checkedRound", state.value("checkedRound", Integer.class).orElse(0) + 1)))));
                 for (int i = 1; i <= 4; i++) {
@@ -182,7 +184,7 @@ class PostgresSaverIT {
                         .isZero();
             }
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 ModelHook restoredState = beforeModel((state, config) -> {
                     assertThat(state.value("checkedRound", Integer.class)).contains(4);
                     assertThat(state.value(ConversationTranscript.MODEL_ITERATION, Integer.class)).contains(1);
@@ -220,7 +222,7 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 UserMessage question = new UserMessage("查订单");
                 String runId = saver.begin("tools", question).getRunId();
                 AssistantMessage lookup = AssistantMessage.builder().toolCalls(List.of(
@@ -269,7 +271,7 @@ class PostgresSaverIT {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
                 JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 ChatModel model = mock(ChatModel.class);
                 ArrayList<Integer> countsDuringInference = new ArrayList<>();
                 AssistantMessage toolCall = AssistantMessage.builder().toolCalls(List.of(
@@ -292,7 +294,7 @@ class PostgresSaverIT {
                 assertThat(agents.maxIterations(1).build().stream("限一次", "tools").blockLast(Duration.ofSeconds(10)).getTerminalStatus())
                         .isEqualTo(AgentTerminalStatus.ITERATION_LIMIT);
                 assertThat(countsDuringInference).containsExactly(0, 0, 0, 1, 1);
-                Checkpoint checkpoint = app.getBean(CheckpointSaver.class).getLatest("tools").orElseThrow();
+                Checkpoint checkpoint = app.getBean(CheckpointSaver.class).getLatest(ADMIN, "tools").orElseThrow();
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_checkpoint", Integer.class)).isOne();
                 assertThat(messages(checkpoint.state())).extracting(Message::getText)
                         .containsOnlyOnce("完成查询").doesNotContain("再查", "限一次");
@@ -306,7 +308,7 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 UserMessage question = new UserMessage("提问");
                 String runId = saver.begin("atomic", question).getRunId();
                 JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
@@ -332,7 +334,7 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 for (ConversationRunStatus status : List.of(ConversationRunStatus.FAILED,
                         ConversationRunStatus.CANCELLED, ConversationRunStatus.ITERATION_LIMIT)) {
                     String session = status.name();
@@ -371,7 +373,7 @@ class PostgresSaverIT {
             Map<String, Object> state = Map.of("messages", List.of(question, answer), "checkedRound", 7,
                     ConversationTranscript.MODEL_ITERATION, 3);
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 RunStartContext first = saver.begin("restart", question);
                 saver.finishCompleted(first.getRunId(), 1, 3, state, answer);
                 for (String session : List.of("restart", "empty")) {
@@ -380,7 +382,7 @@ class PostgresSaverIT {
                 }
             }
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 List<ConversationRun> history = saver.snapshot("restart").orElseThrow().getRuns();
                 assertThat(history.get(1).getRunStatus()).isEqualTo(ConversationRunStatus.INTERRUPTED);
                 assertThat(history.get(1).getMessages()).hasSize(2);
@@ -402,7 +404,7 @@ class PostgresSaverIT {
                 assertThat(new ReactAgent.Builder().saver(saver).model(model).hooks(List.of(hook)).build()
                         .stream("继续", "restart").blockLast(Duration.ofSeconds(10)).getTerminalStatus())
                         .isEqualTo(AgentTerminalStatus.COMPLETED);
-                assertThat(app.getBean(CheckpointSaver.class).getLatest("restart").orElseThrow().state())
+                assertThat(app.getBean(CheckpointSaver.class).getLatest(ADMIN, "restart").orElseThrow().state())
                         .containsEntry("checkedRound", 8);
             }
         }
@@ -413,13 +415,13 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 UserMessage question = new UserMessage("成功问题");
                 AssistantMessage answer = new AssistantMessage("成功回答");
                 String runId = saver.begin("atomic", question).getRunId();
                 saver.finishCompleted(runId, 1, 1, Map.of("messages", List.of(question, answer)), answer);
                 CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
-                Checkpoint previous = checkpoints.getLatest("atomic").orElseThrow();
+                Checkpoint previous = checkpoints.getLatest(ADMIN, "atomic").orElseThrow();
                 JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
                 jdbc.execute("ALTER TABLE chat_checkpoint ADD CONSTRAINT reject_new_snapshot CHECK (session_id <> 'atomic') NOT VALID");
                 ChatModel model = mock(ChatModel.class);
@@ -427,7 +429,7 @@ class PostgresSaverIT {
                         new Generation(new AssistantMessage("本轮正文"))))));
                 assertThat(new ReactAgent.Builder().saver(saver).model(model).build().stream("失败问题", "atomic")
                         .blockLast(Duration.ofSeconds(10)).getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
-                assertThat(checkpoints.getLatest("atomic")).contains(previous);
+                assertThat(checkpoints.getLatest(ADMIN, "atomic")).contains(previous);
                 ConversationRun failed = saver.snapshot("atomic").orElseThrow().getRuns().get(1);
                 assertThat(failed.getRunStatus()).isEqualTo(ConversationRunStatus.FAILED);
                 assertThat(failed.getMessages().get(1).getMetadata()).containsEntry(ConversationTranscript.PARTIAL_CONTENT, true);
@@ -450,7 +452,7 @@ class PostgresSaverIT {
                 assertThat(jdbc.queryForList("""
                         SELECT column_name FROM information_schema.columns
                         WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'
-                        """, String.class)).containsExactlyInAnyOrder("checkpoint_id", "session_id", "run_id", "state_data", "created_at");
+                        """, String.class)).containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "state_data", "created_at");
                 assertThat(jdbc.queryForObject("""
                         SELECT is_nullable FROM information_schema.columns
                         WHERE table_schema = 'public' AND table_name = 'chat_checkpoint' AND column_name = 'state_data'
@@ -465,7 +467,7 @@ class PostgresSaverIT {
         try (PostgreSQLContainer db = new PostgreSQLContainer("postgres:16-alpine")) {
             db.start();
             try (ConfigurableApplicationContext app = startApp(db)) {
-                PostgresSaver saver = app.getBean(PostgresSaver.class);
+                Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
                 for (String session : List.of("first", "second")) {
                     UserMessage question = new UserMessage(session);
                     RunStartContext run = saver.begin(session, question);
@@ -480,15 +482,15 @@ class PostgresSaverIT {
                             Map.of("messages", List.of(question, answer)), answer)).isInstanceOf(IllegalStateException.class);
                 }
                 CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
-                assertThat(checkpoints.getLatest("first").orElseThrow().state()).containsEntry("session", "first");
-                assertThat(checkpoints.getLatest("second").orElseThrow().state()).containsEntry("session", "second");
+                assertThat(checkpoints.getLatest(ADMIN, "first").orElseThrow().state()).containsEntry("session", "first");
+                assertThat(checkpoints.getLatest(ADMIN, "second").orElseThrow().state()).containsEntry("session", "second");
                 saver.clear("first");
-                assertThat(checkpoints.getLatest("first")).isEmpty();
+                assertThat(checkpoints.getLatest(ADMIN, "first")).isEmpty();
                 assertThat(saver.snapshot("first")).isEmpty();
-                assertThat(app.getBean(HistorySessionService.class).getById("first")).isNull();
-                assertThat(app.getBean(HistoryMessageService.class).messagesByRun("first")).isEmpty();
+                assertThat(app.getBean(HistorySessionService.class).find(ADMIN, "first")).isNull();
+                assertThat(app.getBean(HistoryMessageService.class).messagesByRun(ADMIN, "first")).isEmpty();
                 assertThat(saver.begin("first", new UserMessage("重新开始")).getState()).isEmpty();
-                assertThat(checkpoints.getLatest("second")).isPresent();
+                assertThat(checkpoints.getLatest(ADMIN, "second")).isPresent();
             }
         }
     }
@@ -501,6 +503,7 @@ class PostgresSaverIT {
     private static ConfigurableApplicationContext startApp(PostgreSQLContainer db, String... properties) {
         return new SpringApplicationBuilder(RuntimeImplApplication.class).properties(properties).web(WebApplicationType.NONE)
                 .run("--spring.datasource.url=" + db.getJdbcUrl(), "--spring.datasource.username=" + db.getUsername(),
-                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=");
+                        "--spring.datasource.password=" + db.getPassword(), "--spring.config.import=",
+                        "--spring.flyway.placeholders.bootstrapAdminPasswordHash=" + MultiAccountMigrationIT.TEST_HASH);
     }
 }

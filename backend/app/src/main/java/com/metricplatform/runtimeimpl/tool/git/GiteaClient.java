@@ -3,6 +3,7 @@ package com.metricplatform.runtimeimpl.tool.git;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -46,18 +47,33 @@ public final class GiteaClient {
     private static final int METADATA_LIMIT = 256 * 1024, TREE_LIMIT = 16 * 1024 * 1024;
     private static final int BLOB_LIMIT = 100 * 1024 * 1024;
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+    private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper json = new ObjectMapper();
     private final URI api;
     private final String token;
 
-    GiteaClient(@Value("${app.chat.gitea.api-url}") String apiUrl, @Value("${app.chat.gitea.token:}") String token) {
+    @Autowired
+    public GiteaClient(@Value("${app.chat.gitea.api-url}") String apiUrl) {
+        this(apiUrl, "");
+    }
+
+    GiteaClient(String apiUrl, String token) {
         this.api = URI.create(apiUrl.strip().replaceFirst("/+$", ""));
         if (!httpUrl(api) || api.getRawQuery() != null || !api.getRawPath().endsWith("/api/v1")) {
             throw new IllegalArgumentException("Gitea API 地址应为实例的 HTTP(S) 地址并以 /api/v1 结尾");
         }
         this.token = token.strip();
+    }
+
+    /** 凭据只属于本次账号客户端，连接池不保存认证信息。 */
+    public GiteaClient forToken(String accountToken) {
+        return new GiteaClient(api.toString(), accountToken);
+    }
+
+    /** Token 必须能安全作为认证头传输，错误信息不包含凭据原文。 */
+    public static boolean validToken(String token) {
+        return token != null && token.strip().matches("[\\x21-\\x7e]+");
     }
 
     static long deadline() {
@@ -148,9 +164,14 @@ public final class GiteaClient {
                     .timeout(TIMEOUT).header("Accept", JSON).header("Content-Type", JSON)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             if (!token.isEmpty()) request.header("Authorization", "token " + token);
-            HttpResponse<byte[]> response = http.send(request.build(), info ->
+            HttpResponse<byte[]> response = HTTP.send(request.build(), info ->
                     new BoundedBody<>(HttpResponse.BodySubscribers.ofByteArray(), TREE_LIMIT));
             int status = response.statusCode();
+            if (status == 401 || status == 403) {
+                throw new GitRepository.Failure("COMMIT_REJECTED", status == 401
+                        ? "Gitea 认证失败（HTTP 401），草稿已保留。请在账号设置中更新 Gitea token。"
+                        : "Gitea 拒绝写入（HTTP 403），草稿已保留。请检查 token 的 write:repository 权限及账号的仓库写权限。");
+            }
             if (status == 400 || status == 401 || status == 403 || status == 404 || status == 409 || status == 422 || status == 423) {
                 throw new GitRepository.Failure("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
                         + "），草稿已保留。请核对文件是否变化、已有分支及写入权限；冲突时放弃草稿并基于新版本重新编辑。");
@@ -239,7 +260,7 @@ public final class GiteaClient {
         }
     }
 
-    String repositoryName(String repository) {
+    public String repositoryName(String repository) {
         if (repository == null || repository.isBlank()) throw new GitRepository.Failure(List.of("repository"));
         String name = repository.strip();
         if (name.contains("://")) {
@@ -281,9 +302,11 @@ public final class GiteaClient {
             HttpRequest.Builder request = HttpRequest.newBuilder(uri).timeout(Duration.ofNanos(remaining))
                     .header("Accept", accept);
             if (!token.isEmpty() && sameOrigin(api, uri)) request.header("Authorization", "token " + token);
-            CompletableFuture<HttpResponse<byte[]>> future = http.sendAsync(request.GET().build(), info -> {
+            CompletableFuture<HttpResponse<byte[]>> future = HTTP.sendAsync(request.GET().build(), info -> {
                 int status = info.statusCode();
                 if (redirect(status)) return new BoundedBody<>(HttpResponse.BodySubscribers.<byte[]>replacing(null), METADATA_LIMIT);
+                if (status == 401) throw unavailable("Gitea 认证失败（HTTP 401），请在账号设置中更新 token。");
+                if (status == 403) throw unavailable("Gitea 拒绝访问（HTTP 403），请检查当前账号 token 的仓库权限。");
                 if (status != 200) throw unavailable("Gitea 返回 HTTP " + status + "，请核对仓库、分支、令牌权限和请求额度。");
                 if (info.headers().firstValueAsLong("Content-Length").orElse(0) > limit) throw tooLarge();
                 return new BoundedBody<>(HttpResponse.BodySubscribers.ofByteArray(), limit);

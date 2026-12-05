@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
+import com.metricplatform.runtimeimpl.account.AccountToolContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -51,7 +52,9 @@ public abstract class GiteaTool implements ToolCallback {
     }
 
     static GitRepository repository(ToolContext context) {
-        if (context != null && context.getContext().get(REPOSITORY_CONTEXT_KEY) instanceof GitRepository repository) {
+        if (context != null && context.getContext().get(AccountToolContext.KEY) instanceof AccountToolContext account
+                && context.getContext().get(REPOSITORY_CONTEXT_KEY) instanceof GitRepository repository
+                && repository.userId().equals(account.userId())) {
             return repository;
         }
         throw missingToolContext();

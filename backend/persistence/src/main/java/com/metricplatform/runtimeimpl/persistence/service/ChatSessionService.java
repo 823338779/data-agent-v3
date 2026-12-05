@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.persistence.service;
 
+import java.util.UUID;
 import java.util.List;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
@@ -15,20 +16,30 @@ public class ChatSessionService extends ServiceImpl<ChatSessionMapper, ChatSessi
     /** 最近会话接口最多返回 50 项。 */
     private static final String RECENT_LIMIT = "LIMIT 50";
 
-    public boolean createIfAbsent(String sessionId, String title) {
-        return getBaseMapper().createIfAbsent(sessionId, title) == 1;
+    public boolean createIfAbsent(UUID userId, String sessionId, String title) {
+        return getBaseMapper().createIfAbsent(userId, sessionId, title) == 1;
     }
 
-    public boolean lock(String sessionId) {
-        return getBaseMapper().lock(sessionId) != null;
+    public boolean lock(UUID userId, String sessionId) {
+        return getBaseMapper().lock(userId, sessionId) != null;
     }
 
-    public void touch(String sessionId) {
-        lambdaUpdate().eq(ChatSessionEntity::getSessionId, sessionId).setSql(TOUCH_TIMESTAMP).update();
+    public ChatSessionEntity find(UUID userId, String sessionId) {
+        return lambdaQuery().eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId).one();
     }
 
-    public List<ChatSessionEntity> recent() {
-        return lambdaQuery().orderByDesc(ChatSessionEntity::getUpdatedAt)
+    public void delete(UUID userId, String sessionId) {
+        lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId).remove();
+    }
+
+    public void touch(UUID userId, String sessionId) {
+        lambdaUpdate().eq(ChatSessionEntity::getUserId, userId).eq(ChatSessionEntity::getSessionId, sessionId).setSql(TOUCH_TIMESTAMP).update();
+    }
+
+    public List<ChatSessionEntity> recent(UUID userId) {
+        return lambdaQuery().eq(ChatSessionEntity::getUserId, userId).orderByDesc(ChatSessionEntity::getUpdatedAt)
                 .orderByAsc(ChatSessionEntity::getSessionId).last(RECENT_LIMIT).list();
     }
 }

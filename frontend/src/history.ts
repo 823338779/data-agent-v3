@@ -1,13 +1,12 @@
 import type { Conversation } from './types';
+import { apiJson } from './api';
 
 const CONVERSATIONS = '/api/conversations';
 
 export type RecentConversation = { sessionId: string; title: string };
 
 async function get(path: string, signal: AbortSignal) {
-  const response = await fetch(path, { signal, headers: { Accept: 'application/json' } });
-  if (!response.ok) throw new Error('暂时无法读取对话记录。');
-  return await response.json();
+  return await apiJson<any>(path, { signal, headers: { Accept: 'application/json' } });
 }
 
 export async function fetchRecent(signal: AbortSignal): Promise<RecentConversation[]> {

@@ -8,6 +8,9 @@ import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
 import type { AgentConfig, AssistantMessage, Conversation, MessagePart } from './types';
+import { ApiError, apiFetch, apiJson } from './api';
+import type { Account } from './api';
+import RepositorySettings from './RepositorySettings';
 
 type Connection =
   | { state: 'checking' }
@@ -99,7 +102,8 @@ function ConnectionNotice({ connection, retry }: { connection: Connection; retry
   </section>;
 }
 
-export default function App() {
+export default function App({ account, onLogout }: { account: Account; onLogout: () => void }) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspace, setWorkspace] = useState(() => {
     const first = newConversation();
     return { conversations: [first], selectedId: first.id };
@@ -137,9 +141,7 @@ export default function App() {
     configRequest.current = controller;
     setConnection({ state: 'checking' });
     try {
-      const response = await fetch('/api/config', { signal: controller.signal, headers: { Accept: 'application/json' } });
-      if (!response.ok) throw new Error('无法读取模型配置。');
-      const config = parseAgentConfig(await response.json());
+      const config = parseAgentConfig(await apiJson('/api/config', { signal: controller.signal }));
       if (!controller.signal.aborted) setConnection({ state: config.configured ? 'ready' : 'unconfigured', config });
     } catch (error) {
       if (!controller.signal.aborted) setConnection({ state: 'offline', message: error instanceof TypeError ? '请确认本地后端已启动。' : error instanceof Error ? error.message : '无法读取模型配置。' });
@@ -152,6 +154,7 @@ export default function App() {
     return () => {
       configRequest.current?.abort();
       activeRequests.forEach(run => run.controller.abort());
+      activeRequests.clear();
     };
   }, [loadConfig]);
 
@@ -269,15 +272,15 @@ export default function App() {
       ? { ...item, title: item.messages.length ? item.title : message.replace(/\s+/g, ' ').slice(0, 28), messages: [...item.messages, userMessage, answer] }
       : item) }));
     try {
-      const response = await fetch('/api/chat/stream', {
+      const response = await apiFetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         body: JSON.stringify({ sessionId, message }), signal: run.controller.signal,
       });
-      if (response.status === 503) void loadConfig();
       await readAgentStream(response, sessionId, agentEvent => {
         if (activeRequestsBySession.current.get(sessionId) === run) updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent));
       }, run.controller.signal);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 503) void loadConfig();
       if (activeRequestsBySession.current.get(sessionId) === run) {
         const stopped = run.controller.signal.aborted;
         const note = stopped ? '已停止，已保留收到的内容。' : error instanceof TypeError
@@ -327,7 +330,8 @@ export default function App() {
           return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
         })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="sidebar-footer"><span className="local-indicator" />对话保存在本地服务的数据库</div>
+      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>仓库设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
+      <div className="sidebar-footer"><span className="local-indicator" />对话保存在当前账号中</div>
     </aside>
 
     <main className="main-panel" inert={isMobile && sidebarOpen}>
@@ -359,5 +363,10 @@ export default function App() {
 
       <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span>{running && activeRequestsBySession.current.has(selected.id) ? <button className="stop-button" type="button" onClick={stop}><Icon name="stop" />停止</button> : <button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button>}</div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
+    {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
+      setSettingsOpen(false);
+      setWorkspace(current => ({ ...current, conversations: mergeRecent(current.conversations, [{ sessionId: id, title }]), selectedId: id }));
+      setHistoryRevision(value => value + 1);
+    }} /> : null}
   </div>;
 }
