@@ -22,8 +22,8 @@ public final class OverAllState {
 
     public OverAllState(Map<String, Object> state) {
         values = ConversationTranscript.copyValues(state);
-        values.remove(AgentHook.MESSAGES);
-        List<?> restoredMessages = (List<?>) state.getOrDefault(AgentHook.MESSAGES, List.of());
+        values.remove(Hook.MESSAGES);
+        List<?> restoredMessages = (List<?>) state.getOrDefault(Hook.MESSAGES, List.of());
         messages = List.copyOf(ConversationTranscript.copyMessages(
                 restoredMessages.stream().map(Message.class::cast).toList()));
     }
@@ -31,7 +31,7 @@ public final class OverAllState {
     /** 导出消息与业务状态的独立副本，后续运行修改不会改变本次快照。 */
     public Map<String, Object> data() {
         Map<String, Object> snapshot = ConversationTranscript.copyValues(values);
-        snapshot.put(AgentHook.MESSAGES, ConversationTranscript.copyMessages(messages));
+        snapshot.put(Hook.MESSAGES, ConversationTranscript.copyMessages(messages));
         return snapshot;
     }
 
@@ -40,14 +40,14 @@ public final class OverAllState {
     }
 
     public <T> Optional<T> value(String key, Class<T> type) {
-        Object value = AgentHook.MESSAGES.equals(key) ? messages : values.get(key);
+        Object value = Hook.MESSAGES.equals(key) ? messages : values.get(key);
         return Optional.ofNullable(value).map(type::cast);
     }
 
     /** 普通键覆盖旧值，消息默认追加。整批替换由 Hook 显式指定。 */
     void updateState(Map<String, Object> updates) {
         updates.forEach((key, value) -> {
-            if (AgentHook.MESSAGES.equals(key)) {
+            if (Hook.MESSAGES.equals(key)) {
                 messages = mergeMessages(value);
             } else {
                 values.put(key, value);

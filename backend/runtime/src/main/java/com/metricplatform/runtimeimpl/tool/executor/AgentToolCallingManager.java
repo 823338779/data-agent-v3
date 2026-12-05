@@ -10,13 +10,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
 import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
+import com.metricplatform.runtimeimpl.agent.ToolCallExecutionContext;
 import com.metricplatform.runtimeimpl.agent.ToolCallOutcome;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
+import com.metricplatform.runtimeimpl.agent.ToolInterceptor;
+import com.metricplatform.runtimeimpl.agent.ToolCallRequest;
+import com.metricplatform.runtimeimpl.agent.ToolCallResponse;
+import com.metricplatform.runtimeimpl.agent.InterceptorChain;
 import com.metricplatform.runtimeimpl.helper.AgentRunHelper;
 import com.metricplatform.runtimeimpl.agent.ToolCallOutcome.Status;
 import lombok.extern.slf4j.Slf4j;
@@ -36,6 +43,8 @@ import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.support.ToolUtils;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
@@ -52,6 +61,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     private final Map<String, ToolCallback> toolCallbacksByName;
     /** 在每个调用前后按顺序同步通知。 */
     private final List<ToolCallLifecycleListener> lifecycleListeners;
+    private final ToolExecutionExceptionProcessor toolExecutionExceptionProcessor;
 
     private AgentToolCallingManager(Builder builder) {
         Map<String, ToolCallback> callbacksByName = new LinkedHashMap<>();
@@ -66,6 +76,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
         toolCallbacksByName = Collections.unmodifiableMap(callbacksByName);
         lifecycleListeners = List.copyOf(builder.toolCallListeners);
+        toolExecutionExceptionProcessor = builder.toolExecutionExceptionProcessor;
     }
 
     /** 配置端点和模型使用同一份注册清单。 */
@@ -120,7 +131,20 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     /** 按模型顺序执行已绑定回执写入位置的批次。 */
     @Override
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response) {
+        return executeToolCalls(prompt, response, List.of());
+    }
+
+    public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response, List<ToolInterceptor> interceptors) {
+        return executeToolCalls(prompt, response, interceptors, null);
+    }
+
+    public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response, List<ToolInterceptor> interceptors,
+            ToolCallExecutionContext executionContext) {
         ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+        Map<String, ToolCallback> availableTools = new LinkedHashMap<>();
+        for (ToolCallback tool : options.getToolCallbacks()) {
+            availableTools.put(tool.getToolDefinition().name(), tool);
+        }
         HashMap<String, Object> publicContext = new HashMap<>(options.getToolContext());
         @SuppressWarnings("unchecked")
         FluxSink<AgentEvent> sink = (FluxSink<AgentEvent>) publicContext.remove(EVENT_SINK);
@@ -149,7 +173,8 @@ public final class AgentToolCallingManager implements ToolCallingManager {
                 throw cancellation;
             }
             try {
-                receipts.add(executeAndCommit(request, context, started, saveReceipt, listeners));
+                receipts.add(executeAndCommit(request, context, started, saveReceipt, listeners, interceptors,
+                        availableTools, sink, executionContext));
             } catch (RuntimeException failure) {
                 skipRemaining(listeners, context, requests, index + 1, failure);
                 throw failure;
@@ -169,28 +194,56 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     }
 
     private ToolResultPart executeAndCommit(ToolCallRequestContext request, ToolContext context, long started,
-            ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners) {
+            ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners,
+            List<ToolInterceptor> interceptors, Map<String, ToolCallback> availableTools, FluxSink<AgentEvent> sink,
+            ToolCallExecutionContext executionContext) {
         AssistantMessage.ToolCall call = request.getToolCall();
-        ToolCallback tool = toolCallbacksByName.get(call.name());
-        String text;
-        RuntimeException toolFailure = null;
-        if (tool == null) {
-            text = "工具未注册：" + call.name();
-            toolFailure = new IllegalArgumentException(text);
-        } else {
-            try {
-                String arguments = StringUtils.hasText(call.arguments()) ? call.arguments() : "{}";
-                text = Objects.toString(tool.call(arguments, context), "");
-            } catch (ToolExecutionException failure) {
-                toolFailure = failure;
-                text = failure.getMessage();
-            } catch (RuntimeException failure) {
-                toolFailure = failure;
-                text = "工具执行失败：" + failure.getMessage();
+        ToolCallResponse result;
+        AtomicReference<Throwable> toolFailure = new AtomicReference<>();
+        AtomicBoolean callbackStarted = new AtomicBoolean();
+        try {
+            ToolCallRequest invocation = ToolCallRequest.builder().toolName(call.name()).toolCallId(call.id())
+                    .arguments(call.arguments())
+                    .context(executionContext == null ? Map.of() : executionContext.config().metadata().orElse(Map.of()))
+                    .executionContext(executionContext).build();
+            result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
+                if (AgentRunHelper.isCancelled(sink)) throw new CancellationException("工具调用已取消");
+                ToolCallback tool = availableTools.get(next.getToolName());
+                if (tool == null) {
+                    IllegalArgumentException failure = new IllegalArgumentException("工具未注册：" + next.getToolName());
+                    toolFailure.set(failure);
+                    return ToolCallResponse.error(next.getToolCallId(), next.getToolName(), failure);
+                }
+                String arguments = StringUtils.hasText(next.getArguments()) ? next.getArguments() : "{}";
+                Map<String, Object> callbackContext = new HashMap<>(context.getContext());
+                callbackContext.putAll(next.getContext());
+                callbackStarted.set(true);
+                toolFailure.set(null);
+                try {
+                    String text = Objects.toString(tool.call(arguments, new ToolContext(callbackContext)), "");
+                    return ToolCallResponse.success(next.getToolCallId(), next.getToolName(), text);
+                } catch (ToolExecutionException failure) {
+                    toolFailure.set(failure);
+                    return ToolCallResponse.of(next.getToolCallId(), next.getToolName(),
+                            toolExecutionExceptionProcessor.process(failure));
+                } catch (Exception failure) {
+                    toolFailure.set(failure);
+                    return ToolCallResponse.error(next.getToolCallId(), next.getToolName(), failure);
+                }
+            }).call(invocation);
+        } catch (RuntimeException failure) {
+            if (failure instanceof CancellationException && !callbackStarted.get()) {
+                afterToolCall(listeners, context, new ToolCallOutcome(request, Status.SKIPPED_BEFORE_EXECUTION,
+                        null, null, failure));
+                throw failure;
             }
+            toolFailure.set(failure);
+            String text = failure instanceof ToolExecutionException ? failure.getMessage() : "工具执行失败：" + failure.getMessage();
+            result = ToolCallResponse.error(call.id(), call.name(), text);
         }
-        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(text)),
-                toolFailure != null, null, Map.of());
+        // 拦截器可以改写执行参数和结果，回执仍与模型发起的原始调用配对。
+        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(result.getResult())),
+                result.isError(), null, Map.of());
         long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         try {
             saveReceipt.accept(receipt, durationMs);
@@ -198,7 +251,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
             afterToolCall(listeners, context, new ToolCallOutcome(request, Status.RECEIPT_WRITE_FAILED, receipt, durationMs, storageFailure));
             throw storageFailure;
         }
-        afterToolCall(listeners, context, new ToolCallOutcome(request, Status.RECEIPT_COMMITTED, receipt, durationMs, toolFailure));
+        afterToolCall(listeners, context, new ToolCallOutcome(request, Status.RECEIPT_COMMITTED, receipt, durationMs, toolFailure.get()));
         return receipt;
     }
 
@@ -224,8 +277,16 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         private List<ToolCallback> toolCallbacks = List.of();
         /** 顺序接收每个工具请求前后通知的监听器。 */
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
+        private ToolExecutionExceptionProcessor toolExecutionExceptionProcessor =
+                DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build();
 
         public Builder() {}
+
+        /** ToolExecutionException 按 Spring AI 的处理器语义生成工具响应。 */
+        public synchronized Builder toolExecutionExceptionProcessor(ToolExecutionExceptionProcessor processor) {
+            this.toolExecutionExceptionProcessor = processor;
+            return this;
+        }
 
         /** 同一个运行使用固定的监听器清单。 */
         public synchronized Builder toolCallListeners(List<ToolCallLifecycleListener> listeners) {

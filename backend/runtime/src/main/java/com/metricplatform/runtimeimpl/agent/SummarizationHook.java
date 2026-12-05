@@ -27,7 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** 在模型输入达到 token 阈值时，用一条摘要替换较早的工作消息。 */
 @Slf4j
-public final class SummarizationHook implements AgentHook {
+public final class SummarizationHook extends ModelHook {
     private static final SystemMessage SUMMARY_INSTRUCTION = new SystemMessage(
             "从新增历史中提取值得后续轮次使用的事实。仅返回扁平 JSON 对象，键是具体且稳定的事项，值是简短字符串。"
                     + "每个独立事实单列一个键，原样保留用户要求记住的值、标识符、工具返回的名称和错误码。"
@@ -39,7 +39,6 @@ public final class SummarizationHook implements AgentHook {
     private final ChatModel model;
     private final int maxTokensBeforeSummary;
     private final int messagesToKeep;
-
     public SummarizationHook(ChatModel model, int maxTokensBeforeSummary, int messagesToKeep) {
         Assert.isTrue(maxTokensBeforeSummary > 0, "摘要触发阈值必须大于 0");
         Assert.isTrue(messagesToKeep > 0, "至少保留一条最近消息");
@@ -49,6 +48,9 @@ public final class SummarizationHook implements AgentHook {
     }
 
     @Override
+    public String getName() { return "summarization"; }
+
+    @Override
     public CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config) {
         ChatOptions options = (ChatOptions) config.context().get(MODEL_OPTIONS);
         return CompletableFuture.completedFuture(compress(new Prompt(state.messages(), options)));
@@ -56,7 +58,9 @@ public final class SummarizationHook implements AgentHook {
 
     private Map<String, Object> compress(Prompt prompt) {
         List<Message> messages = prompt.getInstructions();
-        if (SummarizationHelper.estimateTokens(prompt) < maxTokensBeforeSummary || messages.size() <= messagesToKeep) {
+        // beforeModel 只估算当前工作消息和工具定义，不执行有副作用的拦截器链。
+        if (messages.size() <= messagesToKeep
+                || SummarizationHelper.estimateTokens(prompt) < maxTokensBeforeSummary) {
             return Map.of();
         }
 

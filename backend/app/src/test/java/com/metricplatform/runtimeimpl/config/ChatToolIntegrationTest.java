@@ -49,7 +49,7 @@ class ChatToolIntegrationTest {
                     .containsExactlyInAnyOrder("calculate", "currentTime", "current_time", "convert_time_zone",
                             "days_between", "git_branches", "git_list", "git_read", "git_search",
                             "git_begin_edit", "git_edit", "git_diff", "git_commit", "git_discard",
-                            "getMemory", "saveMemory");
+                            "getMemory", "saveMemory", "read_skill");
         }
     }
 
@@ -83,7 +83,7 @@ class ChatToolIntegrationTest {
     }
 
     @Test
-    void pinsTheGiteaCommitPerQuestionAndReportsMissingBranchAsAnError() throws Exception {
+    void pinsTheGiteaCommitPerQuestionAndProcessesMissingBranchThroughExceptionProcessor() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicInteger heads = new AtomicInteger();
         String first = "a".repeat(40);
@@ -119,7 +119,8 @@ class ChatToolIntegrationTest {
             assertThat(turn.get(3).getResult()).contains(first, "matches", "hello");
             List<AgentToolCall> next = run(chat, "same-session");
             assertThat(next.get(0).getResult()).contains(second);
-            assertThat(next.get(1).isError()).isTrue();
+            // Alibaba 将 ToolExecutionException 处理后的文本包装为普通工具响应。
+            assertThat(next.get(1).isError()).isFalse();
             assertThat(next.get(1).getResult()).contains("MISSING_REMOTE_INFO", "branch");
             assertThat(heads.get()).isEqualTo(2);
         } finally {
@@ -141,7 +142,7 @@ class ChatToolIntegrationTest {
         context.registerBean(PostgresSaver.class, () -> saver);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
         context.register(ChatConfiguration.class);
-        context.scan("com.metricplatform.runtimeimpl.tool");
+        context.scan("com.metricplatform.runtimeimpl.tool", "com.metricplatform.runtimeimpl.skills");
         context.refresh();
         return context;
     }

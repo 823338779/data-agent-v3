@@ -124,15 +124,15 @@ class OverAllStateTest {
         UserMessage followUp = new UserMessage("继续");
         OverAllState state = new OverAllState(List.of(first, original, followUp));
 
-        state.updateState(Map.of(AgentHook.MESSAGES, revised, "round", 1));
-        state.updateState(Map.of(AgentHook.MESSAGES, List.of(followUp), "round", 2));
+        state.updateState(Map.of(Hook.MESSAGES, revised, "round", 1));
+        state.updateState(Map.of(Hook.MESSAGES, List.of(followUp), "round", 2));
         assertThat(state.messages()).containsExactly(first, original, followUp, revised, followUp);
         assertThat(state.value("round", Integer.class)).contains(2);
 
-        state.updateState(Map.of(AgentHook.MESSAGES, new OverAllState.ReplaceAllWith(List.of(revised, original, followUp))));
+        state.updateState(Map.of(Hook.MESSAGES, new OverAllState.ReplaceAllWith(List.of(revised, original, followUp))));
         assertThat(state.messages()).containsExactly(revised, original, followUp);
 
-        state.updateState(Map.of(AgentHook.MESSAGES, new OverAllState.ReplaceAllWith(List.of())));
+        state.updateState(Map.of(Hook.MESSAGES, new OverAllState.ReplaceAllWith(List.of())));
         assertThat(state.messages()).isEmpty();
         assertThat(state.value("round", Integer.class)).contains(2);
     }

@@ -12,7 +12,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.metricplatform.runtimeimpl.agent.AgentEvent;
-import com.metricplatform.runtimeimpl.agent.AgentHook;
+import com.metricplatform.runtimeimpl.agent.ModelHook;
+import static com.metricplatform.runtimeimpl.agent.TestHooks.beforeModel;
 import com.metricplatform.runtimeimpl.agent.AgentTerminalStatus;
 import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.api.ChatRequest;
@@ -57,7 +58,7 @@ class ChatSummarizationTest {
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(calculate("first")))
                 .thenReturn(Flux.just(response(new AssistantMessage("最终答案"))));
 
-        AgentHook inspectSummary = (state, config) -> {
+        ModelHook inspectSummary = beforeModel((state, config) -> {
             assertThat(config.threadId()).isEqualTo("session");
             assertThat(config.metadata(ToolCallRequestContext.RUN_ID)).contains("run");
             List<Message> messages = state.messages();
@@ -69,12 +70,12 @@ class ChatSummarizationTest {
                 assertThat(messages.get(messages.size() - 1)).isInstanceOf(ToolResponseMessage.class);
             }
             return CompletableFuture.supplyAsync(() -> Map.of("checkedRound", round));
-        };
-        AgentHook appendInstruction = (state, config) -> {
+        });
+        ModelHook appendInstruction = beforeModel((state, config) -> {
             int round = state.value("checkedRound", Integer.class).orElseThrow();
             return CompletableFuture.completedFuture(round == 1
-                    ? Map.of(AgentHook.MESSAGES, List.of(new SystemMessage("保留单位"))) : Map.of());
-        };
+                    ? Map.of(ModelHook.MESSAGES, List.of(new SystemMessage("保留单位"))) : Map.of());
+        });
         runChat(new ChatProperties(null, null, null, 2), model, inspectSummary, appendInstruction);
 
         ArgumentCaptor<Prompt> requests = ArgumentCaptor.forClass(Prompt.class);
@@ -235,7 +236,7 @@ class ChatSummarizationTest {
         }
     }
 
-    private static void runChat(ChatProperties properties, ChatModel model, AgentHook... hooks) {
+    private static void runChat(ChatProperties properties, ChatModel model, ModelHook... hooks) {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
         PostgresSaver saver = mock(PostgresSaver.class);
@@ -244,14 +245,14 @@ class ChatSummarizationTest {
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 saver, config.agentToolCallingManager(List.of(), List.of()), mock(GiteaClient.class),
-                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), List.of(hooks), 1, 1);
+                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), List.of(hooks), List.of(), List.of(), 1, 1);
         AgentEvent terminal = chat.stream(new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);
         verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
         @SuppressWarnings("unchecked")
-        List<Message> savedMessages = (List<Message>) finalState.getValue().get(AgentHook.MESSAGES);
+        List<Message> savedMessages = (List<Message>) finalState.getValue().get(ModelHook.MESSAGES);
         assertThat(savedMessages).extracting(Message::getText).containsOnlyOnce("最终答案");
         if (hooks.length > 0) assertThat(finalState.getValue()).containsEntry("checkedRound", 2);
     }

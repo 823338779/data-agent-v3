@@ -7,7 +7,9 @@ import java.util.List;
 
 import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
-import com.metricplatform.runtimeimpl.agent.AgentHook;
+import com.metricplatform.runtimeimpl.agent.Hook;
+import com.metricplatform.runtimeimpl.agent.Interceptor;
+import com.metricplatform.runtimeimpl.agent.StreamingModelInterceptor;
 import com.metricplatform.runtimeimpl.agent.SummarizationHook;
 import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
 import com.metricplatform.runtimeimpl.api.ChatService;
@@ -49,7 +51,8 @@ public class ChatConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            AgentToolCallingManager tools, GiteaClient gitea, GitChangeSetStore changes, List<AgentHook> agentHooks,
+            AgentToolCallingManager tools, GiteaClient gitea, GitChangeSetStore changes, List<Hook> hooks,
+            List<Interceptor> interceptors, List<StreamingModelInterceptor> streamingInterceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
         ChatModel model = models.getIfAvailable();
@@ -57,7 +60,7 @@ public class ChatConfiguration {
         if (model == null && chat.configured()) {
             model = createModel(properties.getProvider(), chat, null);
         }
-        ArrayList<AgentHook> hooks = new ArrayList<>(agentHooks);
+        ArrayList<Hook> configuredHooks = new ArrayList<>(hooks);
         if (model != null) {
             SummaryModelProperties summary = properties.getSummary();
             ChatProperties.ModelEndpoint endpoint = properties.summaryEndpoint();
@@ -65,11 +68,11 @@ public class ChatConfiguration {
             if (summary.explicitlyConfigured() || endpoint.configured()) {
                 summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
             }
-            hooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
+            configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
-        return new ChatService(properties, model, saver, tools, hooks, gitea, changes);
+        return new ChatService(properties, model, saver, tools, configuredHooks, interceptors, streamingInterceptors, gitea, changes);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

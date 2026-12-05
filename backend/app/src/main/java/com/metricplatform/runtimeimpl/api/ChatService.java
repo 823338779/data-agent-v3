@@ -10,7 +10,9 @@ import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import com.metricplatform.runtimeimpl.tool.git.GitRepository;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
 import com.metricplatform.runtimeimpl.tool.git.GiteaTool;
-import com.metricplatform.runtimeimpl.agent.AgentHook;
+import com.metricplatform.runtimeimpl.agent.Hook;
+import com.metricplatform.runtimeimpl.agent.Interceptor;
+import com.metricplatform.runtimeimpl.agent.StreamingModelInterceptor;
 import com.metricplatform.runtimeimpl.agent.ReactAgent;
 import com.metricplatform.runtimeimpl.config.ChatProperties;
 import com.metricplatform.runtimeimpl.persistence.Saver;
@@ -46,14 +48,17 @@ public class ChatService {
     private final GitChangeSetStore changes;
 
     public ChatService(ChatProperties properties, ChatModel model, Saver saver,
-            AgentToolCallingManager agentToolCallingManager, List<AgentHook> agentHooks, GiteaClient gitea, GitChangeSetStore changes) {
+            AgentToolCallingManager agentToolCallingManager, List<Hook> hooks, List<Interceptor> interceptors,
+            List<StreamingModelInterceptor> streamingInterceptors,
+            GiteaClient gitea, GitChangeSetStore changes) {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
         this.gitea = gitea;
         this.changes = changes;
         this.agentBuilder = model == null ? null : new ReactAgent.Builder().name("runtime-assistant")
-                .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).agentHooks(agentHooks)
+                .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).hooks(hooks)
+                .interceptors(interceptors).streamingInterceptors(streamingInterceptors)
                 .maxIterations(properties.getMaxIterations())
                 .systemPrompt("你是一个中文对话助手。计算、查询或换算时间时调用对应工具。"
                         + "查询分支时用 git_branches；查源码时用 git_list、git_search、git_read，缺少仓库或分支时向用户询问。"

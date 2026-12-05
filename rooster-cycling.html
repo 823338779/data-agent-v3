@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f8efd8">
+<title>公鸡的晨骑</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #faf5e9; color: #253c37; font-family: "Microsoft YaHei", sans-serif }
+  main { min-height: 100svh; display: grid; place-items: center; padding: clamp(12px, 3vw, 44px) }
+  figure { position: relative; width: min(100%, 1400px); margin: 0; overflow: hidden; border: 1px solid #354239 }
+  #scene { display: block; width: 100%; height: auto; background: #f8efd8 }
+  h1 { position: absolute; top: 6%; left: 5%; margin: 0; font: 900 clamp(32px, 4.2vw, 66px)/1.25 "STZhongsong", "Songti SC", SimSun, serif; letter-spacing: .06em }
+  button { position: absolute; bottom: 5%; right: 4%; display: flex; align-items: center; gap: 9px; padding: 10px 17px; min-height: 44px; border: 1px solid #354239; border-radius: 24px; background: #fff5dc; color: #253c37; font: inherit; font-size: 14px; cursor: pointer }
+  button:hover { background: #ffdf9a } button:focus-visible { outline: 3px solid #aa3f27; outline-offset: 3px }
+  button svg { width: 12px; height: 14px; fill: currentColor }
+  @media (max-width: 650px) {
+    #scene { width: 175%; max-width: none; margin-left: -37.5% }
+    h1 { top: 5% }
+  }
+</style>
+<main><figure>
+  <h1>公鸡的晨骑</h1>
+  <svg id="scene" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 695" role="img" aria-labelledby="description">
+    <title id="description">红冠公鸡骑着朱红色自行车，在晨光下穿过田野。</title>
+    <defs>
+      <pattern id="hills" width="1200" height="500" patternUnits="userSpaceOnUse">
+        <path fill="#d9d9ad" d="M0 398Q80 348 168 365T355 360Q486 296 600 354T814 352Q923 313 1026 369T1200 398V500H0Z"/>
+        <path fill="#b7c6a0" d="M0 437Q159 397 303 413T577 401Q687 364 830 404T1077 404Q1150 387 1200 437V500H0Z"/>
+      </pattern>
+      <pattern id="field" width="900" height="550" patternUnits="userSpaceOnUse">
+        <path fill="#a0b68a" d="M0 470Q130 434 302 459T622 445Q765 415 900 470V550H0Z"/>
+        <g fill="#617f67">
+          <path d="M158 455q-12-9 0-47 14 38 2 47v5h-2zM174 452q-9-8 0-32 10 24 2 32v6h-2z"/>
+          <path d="M716 437q-12-9 0-45 13 36 2 45v5h-2zM730 438q-8-7 0-28 9 21 2 28v5h-2z"/>
+        </g>
+        <path fill="#f9e6bd" d="M225 452v-16l18-12 18 12v16z"/>
+        <path fill="#aa5c42" d="m219 438 24-17 24 17h-7l-17-11-17 11z"/>
+        <path fill="#66745b" d="M242 452v-10h6v10z"/>
+        <path fill="#e0be79" d="M0 494q175-38 342-10t325-7q120-25 233 17v56H0z"/>
+        <path fill="#bd9658" d="M77 506q95-28 203-26-87 6-160 30zM178 507q58-23 134-23-65 8-102 26z"/>
+      </pattern>
+      <pattern id="road" width="220" height="120" patternUnits="userSpaceOnUse">
+        <path fill="#c89760" d="m18 20 31-2 8 2-36 2zm118 27 47-2 6 2-49 2zM75 95l25-2 4 2-25 2z"/>
+      </pattern>
+      <g id="wheel">
+        <circle r="80" fill="none" stroke="#243a38" stroke-width="10"/>
+        <circle r="74" fill="none" stroke="#fff4d6" stroke-width="4"/>
+        <g stroke="#536961" stroke-width="2">
+          <path id="spokePair" d="M0-72V72M-72 0H72"/>
+          <use href="#spokePair" transform="rotate(22.5)"/><use href="#spokePair" transform="rotate(45)"/><use href="#spokePair" transform="rotate(67.5)"/>
+        </g>
+        <path d="M49-52l5-5" stroke="#b24b31" stroke-width="4"/>
+      </g>
+    </defs>
+    <circle cx="933" cy="182" r="80" fill="#f5bc66"/>
+    <g fill="none" stroke="#8c927a" stroke-width="2.3" stroke-linecap="round">
+      <path d="M866 183q9-3 14 5 4-10 14-11m59 28q6-2 11 4 3-7 10-8"/>
+    </g>
+    <rect y="294" width="1200" height="204" fill="url(#hills)"/>
+    <rect y="485" width="1200" height="70" fill="#b7c6a0"/>
+    <rect y="390" width="1200" height="151" fill="url(#field)"/>
+    <path d="M0 514q330-13 589 0t611-3v184H0z" fill="#eed3a2"/>
+    <rect y="543" width="1200" height="152" fill="url(#road)"/>
+    <ellipse cx="592" cy="591" rx="223" ry="8" fill="#c19c6b" opacity=".54"/>
+    <g stroke-linecap="round" stroke-linejoin="round">
+      <g transform="translate(465 505)"><use id="rearWheel" href="#wheel"/></g>
+      <g transform="translate(723 505)"><use id="frontWheel" href="#wheel"/></g>
+      <g fill="none">
+        <path id="farLeg" stroke="#a76b36" stroke-width="10"/><path id="farFoot" stroke="#a76b36" stroke-width="5"/>
+        <path id="farPedal" stroke="#394b43" stroke-width="7"/>
+        <path d="M465 505l76-107 46 105zM541 398l137-19-91 124m91-124 45 126" stroke="#a43e2d" stroke-width="11"/>
+        <path d="m545 396 128-18m-1 12-78 105" stroke="#e46e43" stroke-width="3"/>
+        <path d="m541 399-9-26m146 6-8-30 24-8" stroke="#394b43" stroke-width="7"/>
+        <path d="m687 342 14-4" stroke="#844d34" stroke-width="9"/>
+        <path d="M465 499l122-10a14 14 0 0 1 0 28l-122-7a6 6 0 0 1 0-11z" fill="#b4bf9d" stroke="#384c44" stroke-width="3"/>
+        <path d="M514 372q9-5 20-2l16 2" stroke="#3b4136" stroke-width="10"/>
+      </g>
+      <circle cx="723" cy="505" r="6" fill="#efe1b6"/><circle cx="465" cy="505" r="4" fill="#435048"/>
+      <circle cx="587" cy="503" r="13" fill="#e8d4a3" stroke="#46534a" stroke-width="3"/>
+      <path id="crank" stroke="#46534a" stroke-width="6"/>
+      <path id="nearPedal" stroke="#2e413c" stroke-width="8"/>
+      <path id="nearLeg" stroke="#cf8538" stroke-width="11" fill="none"/>
+      <path id="nearFoot" stroke="#d78b3c" stroke-width="5" fill="none"/>
+      <g id="bird">
+        <g id="tail">
+          <path fill="#263e40" d="M548 317C513 306 496 226 451 201c-37-20-72-4-84 30 41-34 68-11 83 23-32-33-73-29-92 8 44-17 59 4 84 32-34-16-57-8-69 16 37-8 63 18 92 29 33 13 59 4 83-22Z"/>
+          <path fill="#337b70" d="M527 321c-34-25-40-102-79-132-27-22-57-15-71 7 36-17 59 8 77 43 23 46 37 74 73 82Z"/>
+          <path fill="#478578" d="M490 326c-47-15-60-76-99-74 28 10 37 47 62 68-22-9-47-28-71-19 38 0 66 45 108 25Z"/>
+          <path fill="none" stroke="#91a882" stroke-width="2" d="M493 292q-38-92-74-100m39 100q-28-44-54-52"/>
+        </g>
+        <path fill="#843f31" d="M463 275c42 23 72-1 111-21 31-15 64 3 66 38 3 43-37 79-72 84-43 7-74-12-86-46z"/>
+        <path fill="#b65332" d="M466 274c41 22 75-7 106-20 17-6 34-5 47 5-4 56-41 87-83 88-35 1-53-19-70-73Z"/>
+        <path fill="#ebaa43" d="M527 278c31-22 43-47 56-80 8-20 20-45 52-43 27 2 41 24 37 50-2 14-9 25-15 36-10 19-12 38-14 61l-13-15-3 20-11-17-7 20-8-18-11 17-3-21-14 13 1-19-18 12 6-17-28 10z"/>
+        <path fill="#c88332" d="m573 262 20-36-11 35zm21 8 16-39-8 39zm23-3 10-35-4 39z"/>
+        <path fill="#bd3b29" d="M601 169c-12-6-13-14-11-24 9 1 15 6 18 10-2-12-1-23 4-28 8 4 12 14 13 23 3-14 8-23 14-25 6 7 7 16 4 25 8-10 16-14 22-13 3 9-2 20-10 27-14-9-34-8-54 5Z"/>
+        <path fill="#c8482e" d="M650 196q9-5 14 4c8 11 6 24-2 28-11 5-17-11-12-32z"/>
+        <path fill="#e39a32" d="m664 179 30 13-30 8z"/><path fill="#955e32" d="m665 193 29-1-30 8z"/>
+        <circle cx="650" cy="177" r="9" fill="#fff0c4"/><circle cx="652" cy="177" r="4.6" fill="#253b35"/>
+        <circle cx="653.5" cy="175.5" r="1.4" fill="#fff6d9"/>
+        <path fill="#923f2b" d="M516 291c19-23 50-19 75 0 30 22 55 39 103 46-9 10-23 11-38 7l7 6c-26 1-54-13-73-20-34 3-72-7-74-39Z"/>
+        <path fill="#c86436" d="M520 289c22-18 47-12 75 8 23 16 46 32 74 40-42-4-61-21-90-29 5 7 12 13 21 18-31-5-66-11-80-37Z"/>
+        <path fill="none" stroke="#edac57" stroke-width="2.4" d="M534 290q19-4 39 9m-33-1q13 9 29 12"/>
+      </g>
+    </g>
+  </svg>
+  <button type="button" id="toggle"><svg viewBox="0 0 12 14" aria-hidden="true"><path id="icon"/></svg><span></span></button>
+</figure></main>
+<script>
+  const part = id => document.getElementById(id);
+  const toggle = part('toggle');
+  let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let elapsed = 0;
+  let previous = null;
+  let frame;
+
+  function drawLeg(side, angle, bob) {
+    const x = 587 + 26 * Math.cos(angle);
+    const y = 503 + 26 * Math.sin(angle);
+    const hipX = side === 'near' ? 566 : 548;
+    const hipY = 361 + bob;
+    // 两段腿在跗关节处后折，脚趾始终抓住水平踏板。
+    const dx = x - hipX;
+    const dy = y - hipY;
+    const length = Math.hypot(dx, dy);
+    const bend = Math.sqrt(88 ** 2 - (length / 2) ** 2);
+    const jointX = (hipX + x) / 2 - dy * bend / length;
+    const jointY = (hipY + y) / 2 + dx * bend / length;
+    part(side + 'Leg').setAttribute('d', `M${hipX} ${hipY} L${jointX} ${jointY} L${x} ${y - 5}`);
+    part(side + 'Foot').setAttribute('d', `M${x-7} ${y-1}l7-4 14 1 4 4m-18-5 8 4`);
+    part(side + 'Pedal').setAttribute('d', `M${x-10} ${y+2}h29`);
+  }
+
+  function draw(seconds) {
+    const angle = seconds * 3.5;
+    const bob = 2.5 * Math.sin(angle * 2);
+    const distance = seconds * 200;
+    part('bird').setAttribute('transform', `translate(0 ${bob})`);
+    part('tail').setAttribute('transform', `rotate(${2 * Math.sin(angle * 2 - .5)} 495 305)`);
+    drawLeg('near', angle, bob);
+    drawLeg('far', angle + Math.PI, bob);
+    part('crank').setAttribute('d', 'M561 503h52');
+    part('crank').setAttribute('transform', `rotate(${angle * 180 / Math.PI} 587 503)`);
+    for (const wheel of ['frontWheel', 'rearWheel']) {
+      part(wheel).setAttribute('transform', `rotate(${distance / 85 * 180 / Math.PI})`);
+    }
+    for (const [layer, speed, width] of [['road', 1, 220], ['field', .18, 900], ['hills', .05, 1200]]) {
+      part(layer).setAttribute('patternTransform', `translate(${-(distance * speed % width)} 0)`);
+    }
+  }
+
+  function tick(now) {
+    if (previous !== null) elapsed += (now - previous) / 1000;
+    previous = now;
+    draw(elapsed);
+    frame = requestAnimationFrame(tick);
+  }
+
+  function playback() {
+    cancelAnimationFrame(frame);
+    previous = null;
+    toggle.querySelector('span').textContent = playing ? '暂停' : '播放';
+    part('icon').setAttribute('d', playing ? 'M1 1h3v12H1zM8 1h3v12H8z' : 'M1 0l11 7-11 7z');
+    if (playing && !document.hidden) frame = requestAnimationFrame(tick);
+  }
+
+  toggle.onclick = () => { playing = !playing; playback(); };
+  document.addEventListener('visibilitychange', playback);
+  draw(0);
+  playback();
+</script>
+</html>

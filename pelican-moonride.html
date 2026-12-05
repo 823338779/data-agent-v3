@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>月下骑行 · 鹈鹕的海岸夜游</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100svh;display:grid;place-items:center;background:#191e2b;color:#fff0c9;font-family:system-ui,sans-serif}
+main{width:min(100%,1220px);padding:clamp(12px,3vw,42px)}
+.ride-caption strong{font-size:clamp(20px,3vw,34px)}
+button{font:inherit;color:inherit;border:1px solid #827965;background:transparent;border-radius:24px;padding:10px 20px;cursor:pointer}
+button:hover{background:#373b44}
+button:focus-visible{outline:2px solid #ffca79;outline-offset:4px}
+</style>
+</head>
+<body><main>
+<section id="moonlit-ride" aria-label="月下骑行">
+  <canvas role="img" aria-label="一只戴水手帽的白鹈鹕蹬着金黄色自行车，沿星空下的海岸经过灯塔。"></canvas>
+  <div class="ride-caption"><strong>月下骑行</strong><button class="btn" type="button">暂停骑行</button></div>
+</section>
+<style>
+  #moonlit-ride { width:100%; }
+  #moonlit-ride canvas { display:block; width:100%; aspect-ratio:1040/514; }
+  #moonlit-ride .ride-caption { display:flex; align-items:center; justify-content:space-between; padding:12px 2px; }
+  #moonlit-ride strong { font-family:"Songti SC",SimSun,serif; letter-spacing:.14em; }
+  @media(max-width:600px) { #moonlit-ride canvas { aspect-ratio:1.16; } }
+</style>
+<script>
+(() => {
+  const root = document.getElementById('moonlit-ride');
+  const canvas = root.querySelector('canvas');
+  const button = root.querySelector('button');
+  const ctx = canvas.getContext('2d');
+  const tau = Math.PI * 2;
+  const ink = '#19263a', cream = '#fff0c9', orange = '#f7ae53';
+  const paths = new Map();
+  function shape(d, fill, stroke, width=1) {
+    if (!paths.has(d)) paths.set(d, new Path2D(d));
+    const p = paths.get(d);
+    if (fill) { ctx.fillStyle=fill; ctx.fill(p); }
+    if (stroke) { ctx.strokeStyle=stroke; ctx.lineWidth=width; ctx.stroke(p); }
+  }
+  function line(points, color, width) {
+    ctx.beginPath();
+    points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke();
+  }
+  function dot(x,y,r,color) {
+    ctx.beginPath(); ctx.arc(x,y,r,0,tau); ctx.fillStyle=color; ctx.fill();
+  }
+  function at(x,y,draw) { ctx.save(); ctx.translate(x,y); draw(); ctx.restore(); }
+  function star(x,y,r) {
+    at(x,y,() => { ctx.scale(r,r); shape('M0 -1 Q.1 -.13 .7 0 Q.1 .12 0 1 Q-.1 .13 -.7 0 Q-.1 -.13 0 -1Z','#ffe5aa'); });
+  }
+  function landscape(t) {
+    const sky=ctx.createLinearGradient(0,0,0,364);
+    sky.addColorStop(0,'#192039'); sky.addColorStop(.58,'#424262'); sky.addColorStop(1,'#ba838a');
+    ctx.fillStyle=sky; ctx.fillRect(0,0,1040,515);
+    for(let i=0;i<76;i++) {
+      const x=(i*173+i*i*13)%1040, y=(i*79+i*i*7)%226+9;
+      if(i%11===0) star(x,y,3.8); else dot(x,y,i%3===0?1.25:.7,'#d3c8bc');
+    }
+    at(272,90,()=>shape('M16 -38 C-7 -35 -19 -16 -14 5 C-10 22 4 34 22 33 C-2 48 -32 35 -40 12 C-49 -16 -24 -48 5 -43Z','#ffdf97'));
+    shape('M0 324L61 293 115 301 215 247 253 257 291 243 390 302 503 266 546 274 640 236 738 287 804 268 891 291 960 251 1040 282V371H0Z','#655d77');
+    shape('M0 334L103 304 162 316 260 289 354 329 439 306 547 326 629 299 722 328 810 304 875 318 940 298 1040 320V365H0Z','#474b67');
+    ctx.fillStyle='#395568';ctx.fillRect(0,344,1040,84);
+    for(let i=0;i<75;i++) {
+      const x=1080-((i*191+t*12)%1080), y=349+(i*37)%64;
+      line([[x,y],[x+5+i%17,y]],i%5===0?'#c8a69b':'#607482',1.4);
+    }
+    const towerX=1120-((t*13+273)%1310);
+    at(towerX,337,()=>{
+      const beam=ctx.createLinearGradient(-200,0,0,0);
+      beam.addColorStop(0,'rgba(255,217,152,0)'); beam.addColorStop(1,'rgba(255,217,152,.26)');
+      ctx.save();ctx.translate(0,-78);ctx.scale(1,.65+.32*Math.sin(t*.7));
+      shape('M0 -2L-224 -34V14L0 2Z',beam);ctx.restore();
+      shape('M-93 9L-59 -2 -23 -5 -7 -13 34 -8 68 1 110 9Z','#303d55');
+      shape('M-12 -6L-6 -70H6L13 -6Z','#dbb9a6');
+      shape('M-9 -37L9 -45 10 -32 -10 -24Z','#965863');
+      shape('M-9 -83H9V-71H-9Z',ink);shape('M-5 -81H5V-73H-5Z','#ffdf92');
+      shape('M-13 -83L0 -91 13 -83ZM-12 -70H12V-67H-12Z',ink);
+    });
+    shape('M0 419Q170 395 320 410T639 404Q815 392 1040 411V515H0Z','#263c4a');
+    ctx.fillStyle='#394450'; ctx.fillRect(0,443,1040,71);
+    line([[0,444],[1040,444]],'#878188',2);
+    for(let i=0;i<12;i++){
+      const x=i*108-(t*145)%108;
+      line([[x,484],[x+53,484]],'#8c8580',2.5);
+      line([[x+22,457],[x+30,457]],'#626875',1);
+    }
+  }
+  function wheel(x,rotation) {
+    at(x,396,()=>{
+      ctx.rotate(rotation);
+      for(let i=0;i<16;i++) {
+        const a=i*tau/16; line([[0,0],[Math.cos(a)*60,Math.sin(a)*60]],'#b5b7a7',1.6);
+      }
+      for(const [r,w,c] of [[63,9,'#152432'],[61,3,'#e6d4ae'],[57,1,'#9aa6a2']]) {
+        ctx.beginPath();ctx.arc(0,0,r,0,tau);ctx.strokeStyle=c;ctx.lineWidth=w;ctx.stroke();
+      }
+      line([[0,-52],[0,-59]],cream,3); dot(0,0,6,'#cfac75');
+    });
+  }
+  function leg(phase,far,bob) {
+    const x=527+23*Math.cos(phase), y=392+23*Math.sin(phase);
+    const hx=far?478:493, hy=303+bob, dx=x-hx,dy=y-8-hy, span=Math.hypot(dx,dy);
+    const along=(65**2-70**2+span**2)/(2*span), bend=Math.sqrt(65**2-along**2);
+    const knee=[hx+(along*dx+bend*dy)/span,hy+(along*dy-bend*dx)/span];
+    line([[hx,hy],knee,[x-5,y-8]],far?'#b37554':'#eab470',8);
+    at(x,y,()=>{shape('M-8 -12Q-2 -14 1 -8L18 -3 12 0 2 -1 -8 0Z',far?'#c78959':'#ffbf72');});
+    line([[x-10,y+2],[x+16,y+2]],ink,5);
+  }
+  function pelican(bob) {
+    at(0,bob,()=>{
+      // The neck folds back into the chest, leaving the pouch a separate silhouette.
+      shape('M491 308Q457 317 427 296L384 255 417 263 389 242 443 250Q472 239 508 229Q541 215 541 190Q539 171 529 159Q511 139 524 115Q535 93 563 99Q585 101 591 122L587 150Q574 151 568 163Q561 175 571 192Q587 219 578 246Q568 270 540 287Q516 306 491 308Z',cream);
+      shape('M384 255L431 276 410 260 390 243 442 260 467 288 432 289Z','#ccd1c1');
+      shape('M539 162Q558 176 551 198Q545 219 526 231Q563 221 565 203Q563 187 558 176Q553 169 539 162Z','#d7d5bc');
+      // Long upper bill, pleated salmon pouch and a small hooked tip.
+      shape('M580 133L719 144Q699 158 674 178Q648 195 617 181Q597 170 582 151Z','#e98960');
+      shape('M594 151Q627 182 654 180M602 150Q642 172 665 172',null,'#d47855',1.7);
+      shape('M579 128Q615 129 650 134L716 141Q726 141 722 151L718 155Q718 148 713 147L583 145Z','#ffca79');
+      shape('M590 143L714 145',null,'#a6684f',2);
+      dot(574,124,7,'#eed3a0');dot(575,124,3.8,ink);dot(576,123,1,cream);
+      shape('M515 105Q505 92 516 86Q527 78 536 82Q548 69 560 76Q575 68 582 80Q586 88 576 96L533 111Z','#f9e7c3');
+      shape('M524 104Q549 94 578 88L582 97Q558 103 532 115Z','#28445b');
+      shape('M530 110Q551 101 578 96',null,'#ca8f68',2);
+      shape('M450 249Q488 244 518 225Q538 240 574 238Q572 275 531 300Q499 318 465 303Q441 295 428 277Z','#ba5548');
+      shape('M448 269Q491 283 536 253M449 281Q491 296 533 269',null,'#e6a779',4);
+      shape('M475 249Q493 237 517 243Q540 253 552 258Q578 256 610 238Q621 230 629 234Q632 239 622 245Q583 277 551 281Q518 281 483 268Z','#f2e4c4');
+      shape('M484 254Q502 255 518 263M489 262L508 268',null,'#c6c6b3',2);
+    });
+  }
+  function bicycle(t) {
+    const phase=t*3.3, bob=Math.sin(phase*2)*1.9;
+    ctx.fillStyle='#283641';ctx.beginPath();ctx.ellipse(526,463,194,5,0,0,tau);ctx.fill();
+    wheel(404,t*145/63); wheel(649,t*145/63);
+    leg(phase+Math.PI,true,bob);
+    shape('M342 383A65 65 0 0 1 448 347M604 347A66 66 0 0 1 711 382',null,'#d18b66',4);
+    shape('M404 396L470 311 527 392 404 396M470 311L615 293 527 392M607 268L649 396',null,'#e8ac54',8);
+    shape('M470 311L459 287M615 293L602 251Q599 244 608 242L625 237',null,'#cfcbc0',5);
+    shape('M444 286Q454 284 479 287L475 293 453 295Q445 295 444 286Z','#714939');
+    shape('M617 241L628 236',null,ink,7);
+    shape('M404 391L527 378A14 14 0 1 1 527 406L404 401Q397 396 404 391Z',null,'#84958e',2.5);
+    dot(527,392,14,'#93a098');dot(527,392,9,ink);
+    const cx=23*Math.cos(phase),cy=23*Math.sin(phase);
+    line([[527-cx,392-cy],[527+cx,392+cy]],'#d7d3b7',5);
+    pelican(bob); leg(phase,false,bob);
+  }
+  let elapsed=.22, frame=0, previous;
+  let playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function draw() {
+    const ratio=canvas.width/canvas.height;
+    const width=Math.min(1040,514*ratio);
+    const scale=canvas.width/width;
+    ctx.setTransform(scale,0,0,scale,-(1040-width)*scale/2,0);
+    ctx.lineJoin='round';ctx.lineCap='round';
+    landscape(elapsed); bicycle(elapsed);
+  }
+  function resize() {
+    const box=canvas.getBoundingClientRect(), dpr=Math.min(devicePixelRatio,2);
+    canvas.width=Math.round(box.width*dpr); canvas.height=Math.round(box.height*dpr); draw();
+  }
+  function tick(now) {
+    if(previous!==undefined) elapsed+=(now-previous)/1000;
+    previous=now;draw();frame=requestAnimationFrame(tick);
+  }
+  function updatePlayback() {
+    cancelAnimationFrame(frame);previous=undefined;
+    button.textContent=playing?'暂停骑行':'继续骑行';
+    if(playing && !document.hidden) frame=requestAnimationFrame(tick);
+  }
+  button.addEventListener('click',()=>{ playing=!playing;updatePlayback(); });
+  document.addEventListener('visibilitychange',updatePlayback);
+  new ResizeObserver(resize).observe(canvas);
+  resize();updatePlayback();
+})();
+</script>
+</main></body></html>

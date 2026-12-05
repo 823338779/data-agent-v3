@@ -146,15 +146,15 @@ class SummarizationHookTest {
         }
     }
 
-    private static Map<String, Object> beforeModel(AgentHook hook, Prompt prompt) {
+    private static Map<String, Object> beforeModel(ModelHook hook, Prompt prompt) {
         OverAllState state = new OverAllState(prompt.getInstructions());
         RunnableConfig config = new RunnableConfig("session", Map.of());
-        if (prompt.getOptions() != null) config.context().put(AgentHook.MODEL_OPTIONS, prompt.getOptions());
+        if (prompt.getOptions() != null) config.context().put(ModelHook.MODEL_OPTIONS, prompt.getOptions());
         return hook.beforeModel(state, config).join();
     }
 
     private static List<Message> replacement(Map<String, Object> update) {
-        return ((ReplaceAllWith) update.get(AgentHook.MESSAGES)).messages();
+        return ((ReplaceAllWith) update.get(ModelHook.MESSAGES)).messages();
     }
 
     private static ToolResponseMessage receipt(String id, String text) {
