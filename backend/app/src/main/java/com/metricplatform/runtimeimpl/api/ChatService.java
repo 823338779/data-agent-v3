@@ -85,10 +85,10 @@ public class ChatService {
         List<String> missing = new ArrayList<>();
         if (this.agents == null) {
             if (!StringUtils.hasText(chat.apiKey())) {
-                missing.add("openai".equals(this.properties.getProvider()) ? "AI_API_KEY" : "CHAT_API_KEY");
+                missing.add("openrouter".equals(this.properties.getProvider()) ? "OPENROUTER_API_KEY" : "APP_CHAT_APIKEY");
             }
             if (!StringUtils.hasText(chat.model())) {
-                missing.add("AI_MODEL");
+                missing.add("APP_CHAT_MODEL");
             }
         }
         return new ChatConfigResponse(this.agents != null,

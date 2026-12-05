@@ -97,7 +97,7 @@ function ConnectionNotice({ connection, retry }: { connection: Connection; retry
   if (connection.state === 'checking') return <div className="connection-check" role="status"><span className="activity-dot" />正在检查模型连接…</div>;
   return <section className="connection-notice" aria-labelledby="connection-title">
     <div className="connection-notice-heading"><Icon name={connection.state === 'offline' ? 'alert' : 'tool'} /><h2 id="connection-title">{connection.state === 'offline' ? '暂时无法连接后端服务' : '连接模型后，即可开始对话'}</h2></div>
-    {connection.state === 'offline' ? <p>{connection.message}启动后端服务后，重新检查连接。</p> : <><p>请在后端运行环境中配置以下变量，然后重启服务。</p><div className="missing-variables">{(connection.config.missing.length ? connection.config.missing : ['AI_API_KEY', 'AI_MODEL']).map(variable => <code key={variable}>{variable}</code>)}</div><p className="connection-help">密钥仅在服务端配置，不会在浏览器中保存。</p></>}
+    {connection.state === 'offline' ? <p>{connection.message}启动后端服务后，重新检查连接。</p> : <><p>请补全后端模型配置，然后重启服务。</p><div className="missing-variables">{connection.config.missing.map(variable => <code key={variable}>{variable}</code>)}</div><p className="connection-help">密钥仅在服务端配置，不会在浏览器中保存。</p></>}
     <button type="button" className="text-button retry-button" onClick={retry}><Icon name="refresh" />重新检查连接</button>
   </section>;
 }

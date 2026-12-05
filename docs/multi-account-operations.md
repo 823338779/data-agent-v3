@@ -12,13 +12,15 @@
 
 账号、仓库配置、会话、检查点、记忆和 Git 草稿统一保存在 PostgreSQL。`AccountService` 通过 MyBatis-Plus 访问同一个数据源，账号行锁和配置变更在同一数据库事务中执行。
 
-默认连接为 `jdbc:postgresql://127.0.0.1:5432/runtime_impl`，数据库用户为 `runtime_impl`。在环境变量或项目根目录 `.env` 中设置 `CHAT_DB_URL`、`CHAT_DB_USER` 和 `CHAT_DB_PASSWORD`。Flyway 使用 `classpath:db/migration` 的 PostgreSQL 迁移脚本。
+默认连接为 `jdbc:postgresql://127.0.0.1:5432/runtime_impl`，数据库用户为 `runtime_impl`。连接配置位于 `application.properties` 的 `spring.datasource.*`，可通过环境变量 `CHAT_DB_URL`、`CHAT_DB_USER` 和 `CHAT_DB_PASSWORD` 覆盖。Flyway 使用 `classpath:db/migration` 的 PostgreSQL 迁移脚本。
 
 旧的 `data/runtime.mv.db` 文件保留，但正式应用不会读取它，也不会自动将其中的数据导入 PostgreSQL。若 H2 中有需要保留的新增数据，应单独核对并迁移，不能将切换连接地址当作数据迁移。H2 驱动仅用于旧 H2 初始化脚本的测试，不包含在正式运行依赖中。
 
 ## 服务端配置
 
-应用读取本机 `~/.config/runtime-impl/database.properties` 和项目根目录的 `.env`（已被 Git 忽略），也支持环境变量：
+模型、数据库、账号、Gitea、Agent、技能目录和 HTTP 会话的配置集中在 [application.properties](../backend/app/src/main/resources/application.properties)。文件中的默认值随 JAR 打包，部署时可通过对应环境变量覆盖。
+
+对话和摘要共用 `app.chat.providers.openrouter.model` 指定的模型。项目根目录的 `.env` 只保存两者共用的 `OPENROUTER_API_KEY`，已被 Git 忽略。首次配置时复制 [.env.example](../.env.example) 为 `.env` 并填写密钥。服务启动时从工作目录读取该文件。也可以直接设置同名环境变量。
 
 | 配置 | 用途 |
 | --- | --- |
@@ -32,7 +34,7 @@
 ## PostgreSQL 的 V13 升级
 
 1. 确认没有进行中的运行，对 PostgreSQL 做完整备份，并保存升级前数据计数。
-2. 配置初始 admin 密码哈希及加密主密钥；不要将它们提交到仓库。
+2. 核对初始 admin 密码哈希及加密主密钥。已有账号 token 的部署需沿用原加密主密钥。
 3. 启动应用，Flyway V13 在事务中创建账号表，将十张业务表的存量数据归入 admin，并建立包含 userId 的归属约束。
 4. 如未完成修改集涉及多个仓库，迁移会中止，需先明确处理这些草稿。只有一个仓库时自动保留该仓库绑定，token 仍需在页面配置。
 5. 验证 admin 登录、升级前后数据计数及归属，再检查历史会话和仓库设置。

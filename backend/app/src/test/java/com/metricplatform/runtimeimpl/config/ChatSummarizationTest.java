@@ -181,8 +181,9 @@ class ChatSummarizationTest {
         try {
             String host = "http://127.0.0.1:" + server.getAddress().getPort();
             MockEnvironment env = new MockEnvironment()
-                    .withProperty("AI_PROVIDER", "openrouter").withProperty("AI_MODEL", "chat-model")
-                    .withProperty("SUMMARY_PROVIDER", "openai").withProperty("app.chat.summary.model", "short-model")
+                    .withProperty("app.chat.model", "chat-model")
+                    .withProperty("app.chat.summary.provider", "openai").withProperty("app.chat.summary.model", "short-model")
+                    .withProperty("app.chat.providers.openai.protocol", "responses")
                     .withProperty("app.chat.providers.openai.base-url", host + "/openai")
                     .withProperty("app.chat.providers.openai.api-key", "summary-key")
                     .withProperty("app.chat.providers.openrouter.base-url", host + "/router")
@@ -203,13 +204,24 @@ class ChatSummarizationTest {
     }
 
     @Test
+    void chatAndSummaryUseTheSameOpenRouterModelAndKeyByDefault() throws Exception {
+        ChatProperties properties = bindProperties(new MockEnvironment()
+                .withProperty("OPENROUTER_API_KEY", "shared-key")
+                .withProperty("app.chat.providers.openrouter.model", "shared-model"));
+        ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
+        assertThat(chat.model()).isEqualTo("shared-model");
+        assertThat(chat.apiKey()).isEqualTo("shared-key");
+        assertThat(properties.summaryEndpoint()).isEqualTo(chat);
+    }
+
+    @Test
     void bothRolesCanUseDifferentModelsAtTheSameCustomProvider() throws Exception {
         ChatProperties properties = bindProperties(new MockEnvironment()
                 .withProperty("app.chat.providers.local.protocol", "chat-completions")
                 .withProperty("app.chat.providers.local.base-url", "http://127.0.0.1:11434/v1")
                 .withProperty("app.chat.providers.local.api-key", "local-key")
-                .withProperty("AI_PROVIDER", "local").withProperty("AI_MODEL", "large")
-                .withProperty("SUMMARY_PROVIDER", "local").withProperty("app.chat.summary.model", "small"));
+                .withProperty("app.chat.provider", "local").withProperty("app.chat.model", "large")
+                .withProperty("app.chat.summary.provider", "local").withProperty("app.chat.summary.model", "small"));
         ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
         ChatProperties.ModelEndpoint summary = properties.summaryEndpoint();
         assertThat(chat.model()).isEqualTo("large");
@@ -221,7 +233,7 @@ class ChatSummarizationTest {
 
     @Test
     void anExplicitSummaryProviderRequiresItsOwnCredentials() throws Exception {
-        ChatProperties properties = bindProperties(new MockEnvironment().withProperty("SUMMARY_PROVIDER", "openai")
+        ChatProperties properties = bindProperties(new MockEnvironment().withProperty("app.chat.summary.provider", "openai")
                 .withProperty("app.chat.summary.model", "short-model").withProperty("OPENROUTER_API_KEY", "other-provider-key")
                 .withProperty("app.chat.summary.base-url", "http://127.0.0.1:1/v1"));
         assertThatThrownBy(() -> runChat(properties, mock(ChatModel.class)))

@@ -32,10 +32,10 @@ description: 用户要求审查仓库源码、查找代码问题或评估改动�
 
 ## 配置目录
 
-通过 Spring 配置指定根目录：
+在 [application.properties](../backend/app/src/main/resources/application.properties) 中设置技能目录的默认值：
 
 ```properties
-app.chat.skills.directory=E:/agent-skills
+app.chat.skills.directory=${AGENT_SKILLS_DIRECTORY:E:/agent-skills}
 ```
 
 或者在启动服务的 PowerShell 会话中设置环境变量：
