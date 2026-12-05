@@ -5,13 +5,22 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient.Entry;
 import java.util.*;
+import java.util.function.Supplier;
+import com.metricplatform.runtimeimpl.git.GitChangeSet;
+import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 
 /** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
 public final class GitRepository {
     private final GiteaClient gitea;
     private final Map<Target, Snapshot> snapshots = new HashMap<>();
+    private final Supplier<GitChangeSet> changes;
 
-    public GitRepository(GiteaClient gitea) { this.gitea = gitea; }
+    public GitRepository(GiteaClient gitea) { this(gitea, () -> null); }
+
+    public GitRepository(GiteaClient gitea, Supplier<GitChangeSet> changes) {
+        this.gitea = gitea;
+        this.changes = changes;
+    }
 
     record Target(String repository, String branch) { }
 
@@ -21,7 +30,21 @@ public final class GitRepository {
         if (branch == null || branch.isBlank()) missing.add("branch");
         if (!missing.isEmpty()) throw new Failure(missing);
         Target target = new Target(gitea.repositoryName(repository), branch.strip());
+        GitChangeSet draft = changes.get();
+        if (draft != null && draft.getStatus() != GitChangeSet.Status.COMMITTED
+                && target.repository().equals(draft.getRepository()) && target.branch().equals(draft.getBranch())) {
+            return new Snapshot(gitea, target, draft.getBaseCommitSha(), draft.getFiles());
+        }
         return snapshots.computeIfAbsent(target, key -> new Snapshot(gitea, key, gitea.head(key)));
+    }
+
+    void useCommit(String repository, String branch, String commit) {
+        Target target = new Target(repository, branch);
+        snapshots.put(target, new Snapshot(gitea, target, commit));
+    }
+
+    void refresh(String repository, String branch) {
+        snapshots.remove(new Target(repository, branch));
     }
 
     static final class Failure extends RuntimeException {
@@ -44,18 +67,83 @@ public final class GitRepository {
         final Target target;
         private final GiteaClient gitea;
         private final Entry root;
+        private final Map<String, FileChange> changes;
         // 仅在本轮复用目录元数据；文件正文按需读取。
         private final Map<String, List<Entry>> directories = new java.util.concurrent.ConcurrentHashMap<>();
 
         Snapshot(GiteaClient gitea, Target target, String commit) {
+            this(gitea, target, commit, null);
+        }
+
+        Snapshot(GiteaClient gitea, Target target, String commit, Map<String, FileChange> changes) {
             this.gitea = gitea;
+            this.changes = changes;
             sha = commit;
             this.target = target;
             root = new Entry("", "directory", commit);
         }
 
         private List<Entry> children(Entry directory, long deadline) {
-            return directories.computeIfAbsent(directory.path(), path -> gitea.children(target.repository(), directory, deadline));
+            List<Entry> original = directory.sha() == null ? List.of()
+                    : directories.computeIfAbsent(directory.path(), path -> gitea.children(target.repository(), directory, deadline));
+            if (changes == null || changes.isEmpty()) return original;
+            Map<String, Entry> entries = new LinkedHashMap<>();
+            original.forEach(entry -> entries.put(entry.path(), entry));
+            String prefix = directory.path().isEmpty() ? "" : directory.path() + "/";
+            changes.forEach((path, change) -> {
+                if (!path.startsWith(prefix)) return;
+                String relative = path.substring(prefix.length());
+                int slash = relative.indexOf('/');
+                if (slash < 0) {
+                    if (change.currentContent() == null) entries.remove(path);
+                    else entries.put(path, new Entry(path, "file", change.originalBlobSha()));
+                } else if (change.currentContent() != null) {
+                    String parent = prefix + relative.substring(0, slash);
+                    entries.putIfAbsent(parent, new Entry(parent, "directory", null));
+                }
+            });
+            // Git 不保存空目录；删除最后一个文件时，查询视图也移除对应目录。
+            entries.values().removeIf(entry -> entry.directory()
+                    && changes.keySet().stream().anyMatch(path -> path.startsWith(entry.path() + "/"))
+                    && children(entry, deadline).isEmpty());
+            List<Entry> result = new ArrayList<>(entries.values());
+            result.sort(Comparator.comparing(entry -> entry.path() + (entry.directory() ? "/" : "")));
+            return result;
+        }
+
+        Entry findFile(String path) {
+            try { return resolve(path, "file", GiteaClient.deadline()); }
+            catch (Failure failure) {
+                if ("NOT_FOUND".equals(failure.code)) return null;
+                throw failure;
+            }
+        }
+
+        void requireParentDirectories(String path) {
+            for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
+                try { resolve(path.substring(0, slash), "directory", GiteaClient.deadline()); }
+                catch (Failure failure) {
+                    if ("NOT_FOUND".equals(failure.code)) return;
+                    throw failure;
+                }
+            }
+        }
+
+        String content(String path) {
+            Entry entry = findFile(path);
+            if (entry == null) return null;
+            try (InputStream input = openFile(entry, GiteaClient.deadline())) {
+                byte[] bytes = input.readAllBytes();
+                // 复用读取工具的 UTF-8 文本规则，但保存完整原文及原始换行。
+                GitText.scan(new ByteArrayInputStream(bytes), null, line -> {});
+                return new String(bytes, StandardCharsets.UTF_8);
+            } catch (IOException failure) { throw unavailable(); }
+        }
+
+        private InputStream openFile(Entry entry, long deadline) {
+            FileChange change = changes == null ? null : changes.get(entry.path());
+            return change == null ? gitea.file(target.repository(), sha, entry.path(), deadline)
+                    : new ByteArrayInputStream(change.currentContent().getBytes(StandardCharsets.UTF_8));
         }
 
         private Entry resolve(String path, String required, long deadline) {
@@ -146,7 +234,7 @@ public final class GitRepository {
                 }
             }
             Context context = new Context();
-            try (InputStream input = gitea.file(target.repository(), sha, entry.path(), deadline)) {
+            try (InputStream input = openFile(entry, deadline)) {
                 GitText.scan(input, query, context::accept);
                 context.accept(null);
                 page.copyFrom(candidate);
@@ -181,7 +269,7 @@ public final class GitRepository {
                 }
             }
             Range range = new Range();
-            try (InputStream input = gitea.file(target.repository(), sha, file.path(), deadline)) {
+            try (InputStream input = openFile(file, deadline)) {
                 GitText.scan(input, null, range::accept);
             } catch (IOException failure) {
                 throw unavailable();
@@ -198,6 +286,10 @@ public final class GitRepository {
         }
 
         private Map<String, Object> result(Map<String, Object> data) {
+            if (changes != null) {
+                return Map.of("repository", target.repository(), "baseCommitSha", sha, "branch", target.branch(),
+                        "view", "draft", "data", data);
+            }
             return Map.of("repository", target.repository(), "commitSha", sha, "branch", target.branch(), "data", data);
         }
     }

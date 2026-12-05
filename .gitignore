@@ -10,7 +10,6 @@ frontend/.vite/
 .playwright-cli/
 .env
 .env.local
-
 ### STS ###
 .apt_generated
 .classpath
@@ -41,4 +40,4 @@ out/
 
 ### VS Code ###
 .vscode/
-/backend/persistence/target/
+/backend/*/target/

@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -28,6 +29,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import com.metricplatform.runtimeimpl.git.GitChangeSet;
+import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 
 /** 通过 Gitea REST 读取分支、目录树和文件对象，响应仅在内存中处理。 */
 @Component
@@ -122,6 +125,84 @@ public final class GiteaClient {
         String encoded = URLEncoder.encode(path, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
         return new ByteArrayInputStream(request(repository, "/raw/" + encoded + "?ref=" + commit,
                 "application/octet-stream", BLOB_LIMIT, deadline).body());
+    }
+
+    record Commit(String sha, String url) {}
+
+    /** 单次请求提交所有文件；发生通信异常时不重试写入。 */
+    Commit commit(GitChangeSet changes) {
+        List<Map<String, Object>> files = new ArrayList<>();
+        changes.getFiles().forEach((path, change) -> {
+            Map<String, Object> file = new LinkedHashMap<>();
+            file.put("path", path);
+            file.put("operation", change.operation());
+            if (change.originalBlobSha() != null) file.put("sha", change.originalBlobSha());
+            if (change.currentContent() != null) {
+                file.put("content", Base64.getEncoder().encodeToString(change.currentContent().getBytes(StandardCharsets.UTF_8)));
+            }
+            files.add(file);
+        });
+        try {
+            byte[] body = json.writeValueAsBytes(Map.of("branch", changes.getBranch(), "message", changes.getCommitMessage(), "files", files));
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + changes.getRepository() + "/contents"))
+                    .timeout(TIMEOUT).header("Accept", JSON).header("Content-Type", JSON)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+            if (!token.isEmpty()) request.header("Authorization", "token " + token);
+            HttpResponse<byte[]> response = http.send(request.build(), info ->
+                    new BoundedBody<>(HttpResponse.BodySubscribers.ofByteArray(), TREE_LIMIT));
+            int status = response.statusCode();
+            if (status == 400 || status == 401 || status == 403 || status == 404 || status == 409 || status == 422 || status == 423) {
+                throw new GitRepository.Failure("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
+                        + "），草稿已保留。请核对文件是否变化、已有分支及写入权限；冲突时放弃草稿并基于新版本重新编辑。");
+            }
+            if (status != 201) throw unknownCommit();
+            JsonNode commit = parseJson(response.body()).path("commit");
+            return new Commit(objectId(commit.path("sha")), commit.path("html_url").asText());
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw unknownCommit();
+        } catch (IOException failure) {
+            throw unknownCommit();
+        } catch (GitRepository.Failure failure) {
+            if ("COMMIT_REJECTED".equals(failure.code)) throw failure;
+            throw unknownCommit();
+        }
+    }
+
+    /** 核对提交标记、父版本文件 SHA 和提交后的内容；查不到时保持 SUBMITTING。 */
+    Commit findCommit(GitChangeSet changes) {
+        String head = head(new GitRepository.Target(changes.getRepository(), changes.getBranch()));
+        long deadline = deadline();
+        for (int page = 1; ; page++) {
+            HttpResponse<byte[]> response = request(changes.getRepository(), "/commits?sha=" + head + "&limit=30&page=" + page,
+                    JSON, TREE_LIMIT, deadline);
+            JsonNode commits = parseJson(response.body());
+            for (JsonNode item : commits) {
+                if (!changes.getCommitMessage().equals(item.path("commit").path("message").asText().stripTrailing())) continue;
+                if (item.path("parents").size() != 1) continue;
+                String commit = objectId(item.path("sha"));
+                String parent = objectId(item.path("parents").get(0).path("sha"));
+                GitRepository.Target target = new GitRepository.Target(changes.getRepository(), changes.getBranch());
+                GitRepository.Snapshot before = new GitRepository.Snapshot(this, target, parent);
+                GitRepository.Snapshot after = new GitRepository.Snapshot(this, target, commit);
+                boolean matches = true;
+                for (Map.Entry<String, FileChange> entry : changes.getFiles().entrySet()) {
+                    Entry original = before.findFile(entry.getKey());
+                    if (!java.util.Objects.equals(original == null ? null : original.sha(), entry.getValue().originalBlobSha())
+                            || !java.util.Objects.equals(after.content(entry.getKey()), entry.getValue().currentContent())) {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) return new Commit(commit, item.path("html_url").asText());
+            }
+            if (response.headers().allValues("Link").stream().noneMatch(link -> link.contains("rel=\"next\""))) break;
+        }
+        return null;
+    }
+
+    private static GitRepository.Failure unknownCommit() {
+        return new GitRepository.Failure("COMMIT_UNKNOWN", "提交结果待确认，草稿保持 SUBMITTING；再次调用 git_commit 只查询结果，不会重复提交。");
     }
 
     private static String objectId(JsonNode value) {

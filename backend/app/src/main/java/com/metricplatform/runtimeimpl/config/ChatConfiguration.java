@@ -13,6 +13,7 @@ import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.api.ChatTools;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
+import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -48,7 +49,7 @@ public class ChatConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            AgentToolCallingManager tools, GiteaClient gitea, List<AgentHook> agentHooks,
+            AgentToolCallingManager tools, GiteaClient gitea, GitChangeSetStore changes, List<AgentHook> agentHooks,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
         ChatModel model = models.getIfAvailable();
@@ -68,7 +69,7 @@ public class ChatConfiguration {
         }
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
-        return new ChatService(properties, model, saver, tools, hooks, gitea);
+        return new ChatService(properties, model, saver, tools, hooks, gitea, changes);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

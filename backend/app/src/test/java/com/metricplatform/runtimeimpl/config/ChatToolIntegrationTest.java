@@ -19,6 +19,7 @@ import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.entity.MemoryItemEntity;
 import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
+import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -47,6 +48,7 @@ class ChatToolIntegrationTest {
                     .extracting(ChatToolDescriptor::getName)
                     .containsExactlyInAnyOrder("calculate", "currentTime", "current_time", "convert_time_zone",
                             "days_between", "git_branches", "git_list", "git_read", "git_search",
+                            "git_begin_edit", "git_edit", "git_diff", "git_commit", "git_discard",
                             "getMemory", "saveMemory");
         }
     }
@@ -133,6 +135,7 @@ class ChatToolIntegrationTest {
                 .withProperty("app.chat.gitea.api-url", apiUrl)
                 .withProperty("app.chat.messages-to-keep", "20"));
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
+        context.getBeanFactory().registerSingleton("gitChangeSetStore", mock(GitChangeSetStore.class));
         PostgresSaver saver = mock(PostgresSaver.class);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
         context.registerBean(PostgresSaver.class, () -> saver);

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -54,6 +55,15 @@ public abstract class GiteaTool implements ToolCallback {
             return repository;
         }
         throw missingToolContext();
+    }
+
+    static String session(ToolContext context) {
+        repository(context);
+        Object session = context.getContext().get(ToolCallRequestContext.SESSION_ID);
+        if (!(session instanceof String value) || value.isBlank()) {
+            throw new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天会话调用编辑工具。");
+        }
+        return value;
     }
 
     private static GitRepository.Failure missingToolContext() {
