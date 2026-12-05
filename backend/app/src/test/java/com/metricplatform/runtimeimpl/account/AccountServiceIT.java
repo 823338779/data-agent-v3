@@ -1,6 +1,5 @@
 package com.metricplatform.runtimeimpl.account;
 
-import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
@@ -10,13 +9,19 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
-import com.metricplatform.runtimeimpl.persistence.H2TestDatabase;
+import com.baomidou.mybatisplus.autoconfigure.MybatisPlusAutoConfiguration;
+import com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase;
+import com.metricplatform.runtimeimpl.persistence.UuidTypeHandler;
+import com.metricplatform.runtimeimpl.persistence.mapper.UserAccountMapper;
+import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
+import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.mybatis.spring.annotation.MapperScan;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -31,16 +36,17 @@ import static org.mockito.Mockito.when;
 import static org.awaitility.Awaitility.await;
 
 class AccountServiceIT {
-    @TempDir
-    Path directory;
+    @RegisterExtension
+    final PostgresTestDatabase database = new PostgresTestDatabase();
 
-    @Configuration
-    @EnableTransactionManagement
+    @TestConfiguration
+    @MapperScan(basePackageClasses = UserAccountMapper.class)
+    @EnableTransactionManagement(proxyTargetClass = true)
     static class Transactions { }
 
     @Test
     void registrationsCredentialsAndConfigConflictsRemainAccountScoped() {
-        try (AccountDatabase fixture = new AccountDatabase(directory)) {
+        try (AccountDatabase fixture = new AccountDatabase(database.dataSource())) {
             JdbcTemplate jdbc = fixture.jdbc;
             AccountService service = fixture.service;
             var alice = service.register(" Alice ", " pass ");
@@ -90,7 +96,7 @@ class AccountServiceIT {
 
     @Test
     void malformedTokensAreRejectedWithoutChangingStoredCredentials() {
-        try (AccountDatabase fixture = new AccountDatabase(directory)) {
+        try (AccountDatabase fixture = new AccountDatabase(database.dataSource())) {
             AccountService service = fixture.service;
             var alice = service.register("alice", "pass");
             service.saveConfiguration(alice.userId(), "org/repo", "original-token", 0);
@@ -116,7 +122,7 @@ class AccountServiceIT {
 
     @Test
     void configWaitsForRunAdmissionWhileAnotherAccountCanSave() throws Exception {
-        try (AccountDatabase fixture = new AccountDatabase(directory)) {
+        try (AccountDatabase fixture = new AccountDatabase(database.dataSource())) {
             AccountService service = fixture.service;
             JdbcTemplate jdbc = fixture.jdbc;
             var alice = service.register("alice", "pass");
@@ -144,8 +150,8 @@ class AccountServiceIT {
                         alice.userId(), "org/repo", "must-not-save", 1));
                 // 等待配置事务确实阻塞在账号行锁上，再允许入场事务提交。
                 await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject("""
-                        SELECT EXISTS (SELECT 1 FROM information_schema.sessions
-                        WHERE blocker_id IS NOT NULL AND executing_statement LIKE 'SELECT user_id FROM user_account%')
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                        WHERE cardinality(pg_blocking_pids(pid)) > 0 AND query LIKE 'SELECT user_id FROM user_account%')
                         """, Boolean.class)));
                 var independent = executor.submit(() -> service.saveConfiguration(
                         bob.userId(), "org/repo", "bob-token", 0));
@@ -178,15 +184,15 @@ class AccountServiceIT {
         private final JdbcTemplate jdbc;
         private final AccountService service;
 
-        private AccountDatabase(Path directory) {
-            var source = H2TestDatabase.dataSource(directory);
-            Flyway.configure().dataSource(source).locations("classpath:db/h2")
-                    .placeholders(Map.of("bootstrapAdminPasswordHash", H2TestDatabase.TEST_HASH)).load().migrate();
+        private AccountDatabase(javax.sql.DataSource source) {
+            Flyway.configure().dataSource(source).locations("classpath:db/migration")
+                    .placeholders(Map.of("bootstrapAdminPasswordHash", PostgresTestDatabase.TEST_HASH)).load().migrate();
             jdbc = new JdbcTemplate(source);
             GiteaClient gitea = mock(GiteaClient.class);
             when(gitea.repositoryName(anyString())).thenAnswer(call -> call.getArgument(0));
-            app.register(Transactions.class);
-            app.registerBean(JdbcTemplate.class, () -> jdbc);
+            app.register(Transactions.class, MybatisPlusAutoConfiguration.class, UuidTypeHandler.class,
+                    ChatSessionService.class, ChatRunService.class);
+            app.registerBean(javax.sql.DataSource.class, () -> source);
             app.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(source));
             app.registerBean(BCryptPasswordEncoder.class, () -> encoder);
             app.registerBean(TokenCipher.class, () -> new TokenCipher(Base64.getEncoder().encodeToString(new byte[32])));

@@ -1,8 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import static com.metricplatform.runtimeimpl.persistence.H2TestDatabase.ADMIN;
+import static com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase.ADMIN;
 
-import java.nio.file.Path;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -24,7 +23,7 @@ import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
 import com.metricplatform.runtimeimpl.persistence.service.HistoryMessageService;
 import com.metricplatform.runtimeimpl.persistence.service.HistorySessionService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -52,12 +51,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class PostgresSaverIT {
-    @TempDir
-    Path directory;
+    @RegisterExtension
+    final PostgresTestDatabase database = new PostgresTestDatabase();
 
     @Test
     void preservesFloatingPointTypesInPersistedState() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             RunStartContext run = app.getBean(PostgresSaver.class).begin(ADMIN, "numbers", new UserMessage("问题"));
             CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
             List<Double> numbers = List.of(10_000_000d, 1.25e20, 1.25e-20,
@@ -72,7 +71,7 @@ class PostgresSaverIT {
 
     @Test
     void returnsStoredSnapshotsAndRefreshesLatestWithinTheSameTransaction() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             RunStartContext run = app.getBean(PostgresSaver.class).begin(ADMIN, "direct", new UserMessage("问题"));
             CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
             TransactionTemplate transactions = new TransactionTemplate(
@@ -97,7 +96,7 @@ class PostgresSaverIT {
 
     @Test
     void roundTripsCompleteStateAndSelectsLatestCheckpoint() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
             UserMessage question = UserMessage.builder().text("查订单")
@@ -143,7 +142,7 @@ class PostgresSaverIT {
     @Test
     void restoresTheThirdCompressionAfterRestartAndKeepsAllOriginalTurns() {
         JdbcTemplate jdbc = new JdbcTemplate(
-                H2TestDatabase.dataSource(directory));
+                database.dataSource());
         ArrayList<Prompt> requests = new ArrayList<>();
         ArrayList<Integer> checkpointsBeforeReply = new ArrayList<>();
         ChatModel model = mock(ChatModel.class);
@@ -157,7 +156,7 @@ class PostgresSaverIT {
         AtomicInteger count = new AtomicInteger();
         SummarizationHook hook = new SummarizationHook(prompt -> new ChatResponse(List.of(
                 new Generation(new AssistantMessage("{\"进度\":\"摘要" + count.incrementAndGet() + "\"}")))), 1, 1);
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             ReactAgent.Builder agent = new ReactAgent.Builder().saver(app.getBean(PostgresSaver.class).forUser(ADMIN)).model(model)
                     .systemPrompt("固定指令").hooks(List.of(hook, beforeModel((state, config) -> CompletableFuture.completedFuture(
                             Map.of("checkedRound", state.value("checkedRound", Integer.class).orElse(0) + 1)))));
@@ -171,7 +170,7 @@ class PostgresSaverIT {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_session_event WHERE message_type IS NULL", Integer.class))
                     .isZero();
         }
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             ModelHook restoredState = beforeModel((state, config) -> {
                 assertThat(state.value("checkedRound", Integer.class)).contains(4);
@@ -206,7 +205,7 @@ class PostgresSaverIT {
     @EnumSource(value = ConversationRunStatus.class,
             names = {"FAILED", "CANCELLED", "ITERATION_LIMIT"})
     void restoresOnlyTheLastCompletedStateAfterIncompleteRun(ConversationRunStatus status) {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             UserMessage question = new UserMessage("查订单");
             String runId = saver.begin("tools", question).getRunId();
@@ -251,7 +250,7 @@ class PostgresSaverIT {
 
     @Test
     void waitsForTheFinalReplyAcrossToolRoundsAndSkipsUnfinishedRuns() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             ChatModel model = mock(ChatModel.class);
@@ -286,7 +285,7 @@ class PostgresSaverIT {
 
     @Test
     void rollsBackTheFinalReplyAndRunStatusIfCheckpointPersistenceFails() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             UserMessage question = new UserMessage("提问");
             String runId = saver.begin("atomic", question).getRunId();
@@ -309,7 +308,7 @@ class PostgresSaverIT {
 
     @Test
     void startsEmptyWhenOnlyIncompleteHistoryExists() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             for (ConversationRunStatus status : List.of(ConversationRunStatus.FAILED,
                     ConversationRunStatus.CANCELLED, ConversationRunStatus.ITERATION_LIMIT)) {
@@ -345,7 +344,7 @@ class PostgresSaverIT {
         AssistantMessage answer = new AssistantMessage("成功回答");
         Map<String, Object> state = Map.of("messages", List.of(question, answer), "checkedRound", 7,
                 ConversationTranscript.MODEL_ITERATION, 3);
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             RunStartContext first = saver.begin("restart", question);
             saver.finishCompleted(first.getRunId(), 1, 3, state, answer);
@@ -354,7 +353,7 @@ class PostgresSaverIT {
                 saver.appendAssistant(interrupted.getRunId(), 1, 1, new AssistantMessage("中间结果"));
             }
         }
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             List<ConversationRun> history = saver.snapshot("restart").orElseThrow().getRuns();
             assertThat(history.get(1).getRunStatus()).isEqualTo(ConversationRunStatus.INTERRUPTED);
@@ -384,7 +383,7 @@ class PostgresSaverIT {
 
     @Test
     void preservesLastCheckpointWhenAgentCompletionFails() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             UserMessage question = new UserMessage("成功问题");
             AssistantMessage answer = new AssistantMessage("成功回答");
@@ -409,7 +408,7 @@ class PostgresSaverIT {
 
     @Test
     void requiresAnExistingAssistantMessageAndOneReceiptPerToolCall() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             String run = saver.begin("tools", new UserMessage("查询")).getRunId();
             ToolResultPart receipt = new ToolResultPart("first", "lookup", List.of(TextPart.of("完成")),
@@ -426,10 +425,10 @@ class PostgresSaverIT {
 
     @Test
     void seesCommittedEditsFromAnIndependentSqlClientWhileTheApplicationIsOpen() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             saver.begin("shared", new UserMessage("原始标题"));
-            JdbcTemplate client = new JdbcTemplate(H2TestDatabase.dataSource(directory));
+            JdbcTemplate client = new JdbcTemplate(database.dataSource());
             assertThat(client.queryForObject("SELECT title FROM chat_session WHERE session_id='shared'", String.class))
                     .isEqualTo("原始标题");
             client.update("UPDATE chat_session SET title='客户端修改' WHERE session_id='shared'");
@@ -439,8 +438,8 @@ class PostgresSaverIT {
 
     @Test
     void createsOnlyTheCompleteCheckpointSchema() {
-        JdbcTemplate jdbc = new JdbcTemplate(H2TestDatabase.dataSource(directory));
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
+        try (ConfigurableApplicationContext app = database.startApp()) {
             assertThat(jdbc.queryForList("""
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'
@@ -455,7 +454,7 @@ class PostgresSaverIT {
 
     @Test
     void keepsSessionsIsolatedAndClearsConversation() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
             for (String session : List.of("first", "second")) {
                 UserMessage question = new UserMessage(session);

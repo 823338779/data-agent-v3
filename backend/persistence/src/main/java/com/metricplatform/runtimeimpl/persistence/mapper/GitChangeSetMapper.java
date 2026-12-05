@@ -1,28 +1,44 @@
 package com.metricplatform.runtimeimpl.persistence.mapper;
 
 import java.util.UUID;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.metricplatform.runtimeimpl.persistence.entity.GitChangeSetEntity;
-import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Param;
-import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.Delete;
 
 @Mapper
-public interface GitChangeSetMapper {
-    @Select("SELECT * FROM git_change_set WHERE user_id = #{userId} AND session_id = #{sessionId}")
-    GitChangeSetEntity find(@Param("userId") UUID userId, @Param("sessionId") String sessionId);
+public interface GitChangeSetMapper extends BaseMapper<GitChangeSetEntity> {
+    default GitChangeSetEntity find(UUID userId, String sessionId) {
+        return selectOne(forSession(userId, sessionId));
+    }
 
-    @Delete("DELETE FROM git_change_set WHERE user_id = #{userId} AND session_id = #{sessionId}")
-    void delete(@Param("userId") UUID userId, @Param("sessionId") String sessionId);
+    default void deleteForSession(UUID userId, String sessionId) {
+        delete(forSession(userId, sessionId));
+    }
 
-    @Insert("""
-            MERGE INTO git_change_set (user_id, session_id, change_set_id, repository, branch, base_commit_sha,
-                status, commit_message, committed_sha, commit_url, updated_at)
-            KEY (session_id)
-            SELECT user_id, session_id, #{changeSetId}, #{repository}, #{branch}, #{baseCommitSha},
-                #{status}, #{commitMessage}, #{committedSha}, #{commitUrl}, CURRENT_TIMESTAMP
-            FROM chat_session WHERE user_id = #{userId} AND session_id = #{sessionId}
-            """)
-    int save(GitChangeSetEntity entity);
+    default void deleteDraft(UUID userId, String sessionId) {
+        delete(forSession(userId, sessionId).eq(GitChangeSetEntity::getStatus, "DRAFT"));
+    }
+
+    default int updateChangeSet(GitChangeSetEntity row) {
+        return update(Wrappers.lambdaUpdate(GitChangeSetEntity.class)
+                .eq(GitChangeSetEntity::getUserId, row.getUserId())
+                .eq(GitChangeSetEntity::getSessionId, row.getSessionId())
+                .set(GitChangeSetEntity::getChangeSetId, row.getChangeSetId())
+                .set(GitChangeSetEntity::getRepository, row.getRepository())
+                .set(GitChangeSetEntity::getBranch, row.getBranch())
+                .set(GitChangeSetEntity::getBaseCommitSha, row.getBaseCommitSha())
+                .set(GitChangeSetEntity::getStatus, row.getStatus())
+                .set(GitChangeSetEntity::getCommitMessage, row.getCommitMessage())
+                .set(GitChangeSetEntity::getCommittedSha, row.getCommittedSha())
+                .set(GitChangeSetEntity::getCommitUrl, row.getCommitUrl())
+                .setSql("updated_at = CURRENT_TIMESTAMP"));
+    }
+
+    private static LambdaQueryWrapper<GitChangeSetEntity> forSession(UUID userId, String sessionId) {
+        return Wrappers.lambdaQuery(GitChangeSetEntity.class)
+                .eq(GitChangeSetEntity::getUserId, userId)
+                .eq(GitChangeSetEntity::getSessionId, sessionId);
+    }
 }

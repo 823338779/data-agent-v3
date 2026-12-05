@@ -1,6 +1,5 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -10,7 +9,7 @@ import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -21,13 +20,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class MultiAccountIsolationIT {
-    @TempDir
-    Path directory;
+    @RegisterExtension
+    final PostgresTestDatabase database = new PostgresTestDatabase();
 
     @Test
     void scopesHistoryRunsCheckpointsDraftsAndSameKeyMemoryToTheBoundUser() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
-            UUID alice = H2TestDatabase.ADMIN;
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            UUID alice = PostgresTestDatabase.ADMIN;
             UUID bob = UUID.randomUUID();
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
             jdbc.update("INSERT INTO user_account(user_id,username,password_hash) VALUES (?,'bob','test')", bob);

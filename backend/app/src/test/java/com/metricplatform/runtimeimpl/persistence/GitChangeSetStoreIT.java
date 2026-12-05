@@ -1,15 +1,17 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import static com.metricplatform.runtimeimpl.persistence.H2TestDatabase.ADMIN;
+import static com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase.ADMIN;
 
-import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -18,8 +20,45 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GitChangeSetStoreIT {
-    @TempDir
-    Path directory;
+    @RegisterExtension
+    final PostgresTestDatabase database = new PostgresTestDatabase();
+
+    @Test
+    void concurrentFirstSavesKeepOneCompleteDraft() throws Exception {
+        try (var app = database.startApp()) {
+            app.getBean(ChatSessionService.class).createIfAbsent(ADMIN, "editing", "并发创建草稿");
+            GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
+            var start = new CyclicBarrier(2);
+            var writers = Executors.newFixedThreadPool(2);
+            try {
+                var first = writers.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return saveDraft(store, "first");
+                });
+                var second = writers.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    return saveDraft(store, "second");
+                });
+                GitChangeSet a = first.get(10, TimeUnit.SECONDS);
+                GitChangeSet b = second.get(10, TimeUnit.SECONDS);
+                assertThat(store.find(ADMIN, "editing").orElseThrow()).isIn(a, b);
+            } finally {
+                writers.shutdownNow();
+            }
+        }
+    }
+
+    private GitChangeSet saveDraft(GitChangeSetStore store, String id) {
+        GitChangeSet draft = new GitChangeSet();
+        draft.setId(id);
+        draft.setSessionId("editing");
+        draft.setRepository("team/docs");
+        draft.setBranch("main");
+        draft.setBaseCommitSha("a".repeat(40));
+        draft.getFiles().put(id, new FileChange(null, null, id));
+        store.save(ADMIN, draft);
+        return draft;
+    }
 
     @Test
     void restoresDraftAndUncertainSubmissionAcrossApplicationRestarts() {
@@ -32,7 +71,7 @@ class GitChangeSetStoreIT {
         draft.getFiles().put("中文.txt", new FileChange("b".repeat(40), "原文\r\n", "修改\r\n"));
         draft.getFiles().put("empty.txt", new FileChange(null, null, ""));
         draft.getFiles().put("deleted.txt", new FileChange("c".repeat(40), "删除", null));
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             app.getBean(ChatSessionService.class).createIfAbsent(ADMIN, "editing", "修改代码");
             app.getBean(GitChangeSetStore.class).save(ADMIN, draft);
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
@@ -41,7 +80,7 @@ class GitChangeSetStoreIT {
                     .doesNotContain("state_data");
             assertThat(jdbc.queryForObject("SELECT original_content FROM git_file_change WHERE path = '中文.txt'", String.class)).isEqualTo("原文\r\n");
         }
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             assertThat(store.find(ADMIN, "editing").orElseThrow().getFiles().keySet()).containsExactly("中文.txt", "empty.txt", "deleted.txt");
@@ -58,7 +97,7 @@ class GitChangeSetStoreIT {
             draft.setCommitMessage("update\n\nAgent-Change-Set: " + draft.getId());
             store.save(ADMIN, draft);
         }
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             draft.setStatus(GitChangeSet.Status.COMMITTED);
@@ -67,6 +106,13 @@ class GitChangeSetStoreIT {
             store.save(ADMIN, draft);
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_change_set", Integer.class)).isOne();
+            draft.setStatus(GitChangeSet.Status.DRAFT);
+            draft.setCommitMessage(null);
+            draft.setCommittedSha(null);
+            draft.setCommitUrl(null);
+            draft.getFiles().clear();
+            store.save(ADMIN, draft);
+            assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             draft.getFiles().put("large.txt", new FileChange("e".repeat(40), "x".repeat(21 * 1024 * 1024), null));
             store.save(ADMIN, draft);
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);

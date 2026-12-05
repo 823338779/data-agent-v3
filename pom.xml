@@ -15,7 +15,7 @@
     <artifactId>agent</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
-    <name>runtime-impl</name>
+    <name>agent</name>
     <description>React 对话前端与 Spring AI Agent 服务端聚合工程</description>
 
     <modules>

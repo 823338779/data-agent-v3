@@ -15,7 +15,8 @@ import com.metricplatform.runtimeimpl.agent.ToolCallRequestContext;
 import com.metricplatform.runtimeimpl.persistence.entity.GitChangeSetEntity;
 import com.metricplatform.runtimeimpl.persistence.entity.GitFileChangeEntity;
 import com.metricplatform.runtimeimpl.persistence.mapper.GitChangeSetMapper;
-import com.metricplatform.runtimeimpl.persistence.mapper.GitFileChangeMapper;
+import com.metricplatform.runtimeimpl.persistence.service.GitFileChangeService;
+import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -98,30 +99,37 @@ class GitEditingTest {
         server.start();
         GitChangeSetMapper mapper = mock(GitChangeSetMapper.class);
         when(mapper.find(any(), any())).thenAnswer(call -> rows.get(call.getArgument(1)));
-        doAnswer(call -> {
+        when(mapper.insert(any(GitChangeSetEntity.class))).thenAnswer(call -> {
+            GitChangeSetEntity value = call.getArgument(0);
+            rows.put(value.getSessionId(), value);
+            return 1;
+        });
+        when(mapper.updateChangeSet(any())).thenAnswer(call -> {
             GitChangeSetEntity value = call.getArgument(0);
             if (failCommittedSave && "COMMITTED".equals(value.getStatus())) {
                 failCommittedSave = false;
                 throw new IllegalStateException("database unavailable after remote commit");
             }
-            rows.put(value.getSessionId(), value);
-            return 1;
-        })
-                .when(mapper).save(any());
+            return rows.replace(value.getSessionId(), value) == null ? 0 : 1;
+        });
         doAnswer(call -> {
             fileRows.remove(call.getArgument(1));
             rows.remove(call.getArgument(1));
             return null;
-        }).when(mapper).delete(any(), any());
-        GitFileChangeMapper fileMapper = mock(GitFileChangeMapper.class);
-        when(fileMapper.find(any(), any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(1), List.of()));
-        doAnswer(call -> { fileRows.remove(call.getArgument(1)); return null; }).when(fileMapper).delete(any(), any());
-        doAnswer(call -> {
+        }).when(mapper).deleteForSession(any(), any());
+        GitFileChangeService fileChanges = mock(GitFileChangeService.class);
+        when(fileChanges.find(any(), any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(1), List.of()));
+        doAnswer(call -> { fileRows.remove(call.getArgument(1)); return null; }).when(fileChanges).deleteForSession(any(), any());
+        when(fileChanges.saveBatch(anyList())).thenAnswer(call -> {
             List<GitFileChangeEntity> entries = call.getArgument(0);
-            fileRows.computeIfAbsent(entries.get(0).getSessionId(), key -> new java.util.ArrayList<>()).addAll(entries);
-            return null;
-        }).when(fileMapper).insert(any());
-        store = new GitChangeSetStore(mapper, fileMapper);
+            for (GitFileChangeEntity file : entries) {
+                fileRows.computeIfAbsent(file.getSessionId(), key -> new java.util.ArrayList<>()).add(file);
+            }
+            return true;
+        });
+        ChatSessionService sessions = mock(ChatSessionService.class);
+        when(sessions.lock(eq(USER), anyString())).thenReturn(true);
+        store = new GitChangeSetStore(mapper, fileChanges, sessions);
         app = new AnnotationConfigApplicationContext();
         app.setEnvironment(new MockEnvironment().withProperty("app.chat.gitea.api-url",
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"));

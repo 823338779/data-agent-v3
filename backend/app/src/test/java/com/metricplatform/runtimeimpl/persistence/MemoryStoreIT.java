@@ -1,8 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import static com.metricplatform.runtimeimpl.persistence.H2TestDatabase.ADMIN;
+import static com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase.ADMIN;
 
-import java.nio.file.Path;
 import java.util.List;
 import com.metricplatform.runtimeimpl.account.AccountToolContext;
 import org.springframework.ai.chat.model.ToolContext;
@@ -12,7 +11,7 @@ import java.util.stream.IntStream;
 
 import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -20,17 +19,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class MemoryStoreIT {
-    @TempDir
-    Path directory;
+    @RegisterExtension
+    final PostgresTestDatabase database = new PostgresTestDatabase();
 
     private static final ToolContext CONTEXT = new ToolContext(Map.of(AccountToolContext.KEY,
             new AccountToolContext(ADMIN, null, null, 0, null)));
     @Test
     void readsAndReplacesMemoryThroughTheToolsAcrossRestarts() {
-        JdbcTemplate jdbc = new JdbcTemplate(H2TestDatabase.dataSource(directory));
+        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
         String query = """
                 {"namespace":["users","a/b"],"key":"prefs"}""";
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             app.getBean(MemoryStoreService.class).put(ADMIN, List.of("users", "a/b"), "prefs", Map.of("old", "旧偏好"));
             jdbc.update("UPDATE agent_memory SET created_at = TIMESTAMP '2025-01-01'");
             ToolCallback get = app.getBean("getMemory", ToolCallback.class);
@@ -41,7 +40,7 @@ class MemoryStoreIT {
                     {"namespace":["users","a/b"],"key":"prefs","value":{"rules":["简洁"],"nested":{"on":true}}}
                     """, CONTEXT)).contains("已保存");
         }
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             assertThat(app.getBean("getMemory", ToolCallback.class).call(query, CONTEXT)).contains("简洁", "nested").doesNotContain("old");
             assertThat(app.getBean(MemoryStoreService.class).find(ADMIN, List.of("users", "a/b"), "prefs").orElseThrow().getValue())
                     .isEqualTo(Map.of("rules", List.of("简洁"), "nested", Map.of("on", true)));
@@ -51,7 +50,7 @@ class MemoryStoreIT {
 
     @Test
     void concurrentSavesAtOneKeyLeaveOneCompleteValue() {
-        try (ConfigurableApplicationContext app = H2TestDatabase.startApp(directory)) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             MemoryStoreService store = app.getBean(MemoryStoreService.class);
             List<String> root = List.of();
             List<CompletableFuture<Void>> writes = IntStream.range(0, 8)

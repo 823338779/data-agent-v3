@@ -3,6 +3,9 @@ package com.metricplatform.runtimeimpl.config;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.Map;
@@ -30,6 +33,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -39,6 +43,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -47,14 +52,46 @@ import static org.mockito.Mockito.when;
 class ChatToolIntegrationTest {
     private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     @Test
-    void configurationAdvertisesEachSourceToolAndTheExistingTimeToolOnce() {
+    void configurationAdvertisesEachToolOnce() {
         try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
             assertThat(context.getBean(ChatService.class).configuration().getTools())
                     .extracting(ChatToolDescriptor::getName)
-                    .containsExactlyInAnyOrder("calculate", "currentTime", "current_time", "convert_time_zone",
+                    .containsExactlyInAnyOrder("calculate", "current_time", "convert_time_zone",
                             "days_between", "git_branches", "git_list", "git_read", "git_search",
                             "git_begin_edit", "git_edit", "git_diff", "git_commit", "git_discard",
                             "getMemory", "saveMemory", "read_skill");
+        }
+    }
+
+    @Test
+    void basicToolsAreCallbackBeansAndExecuteWithoutAccountContext() {
+        try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
+            assertThat(context.getBeansOfType(ToolCallback.class).values())
+                    .extracting(tool -> tool.getToolDefinition().name()).contains("calculate", "current_time");
+            ToolCallback calculator = context.getBean("calculateTool", ToolCallback.class);
+            var toolContext = new ToolContext(Map.of());
+            assertThat(calculator.call("""
+                    {"operation":"ADD","left":0.1,"right":0.2}""", toolContext)).isEqualTo("0.3");
+            assertThat(calculator.call("""
+                    {"operation":"SUBTRACT","left":2,"right":5}""")).isEqualTo("-3");
+            assertThat(calculator.call("""
+                    {"operation":"MULTIPLY","left":128,"right":36}""")).isEqualTo("4608");
+            assertThat(calculator.call("""
+                    {"operation":"DIVIDE","left":1,"right":3}"""))
+                    .isEqualTo("0.3333333333333333333333333333333333");
+            assertThatThrownBy(() -> calculator.call("""
+                    {"operation":"DIVIDE","left":1,"right":0}"""))
+                    .isInstanceOf(ArithmeticException.class);
+            var schema = JsonMapper.builder().build().readTree(calculator.getToolDefinition().inputSchema());
+            assertThat(schema.at("/properties/operation/enum").toString())
+                    .contains("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE");
+
+            var before = Instant.now();
+            String result = context.getBean("currentTimeTool", ToolCallback.class)
+                    .call("{\"zone\":\"Asia/Shanghai\"}", toolContext);
+            var time = ZonedDateTime.parse(JsonMapper.builder().build().readTree(result).asString());
+            assertThat(time.getZone()).isEqualTo(ZoneId.of("Asia/Shanghai"));
+            assertThat(time.toInstant()).isBetween(before, Instant.now());
         }
     }
 

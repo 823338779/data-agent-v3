@@ -34,7 +34,7 @@ function pretty(value: string): string {
 
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
-  const name = tool.name === 'calculate' ? '计算' : tool.name === 'currentTime' ? '查询时间' : tool.name;
+  const name = tool.name === 'calculate' ? '计算' : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间' : tool.name;
   const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', pending: '等待结果' }[state];
   return <details className={`tool-call tool-${state}`}>
     <summary>

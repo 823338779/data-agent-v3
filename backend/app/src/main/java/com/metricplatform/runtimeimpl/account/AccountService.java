@@ -1,9 +1,17 @@
 package com.metricplatform.runtimeimpl.account;
 
+import com.metricplatform.runtimeimpl.persistence.entity.GitChangeSetEntity;
+import com.metricplatform.runtimeimpl.persistence.entity.UserAccountEntity;
+import com.metricplatform.runtimeimpl.persistence.entity.UserRepositoryConfigEntity;
+import com.metricplatform.runtimeimpl.persistence.mapper.GitChangeSetMapper;
+import com.metricplatform.runtimeimpl.persistence.mapper.UserAccountMapper;
+import com.metricplatform.runtimeimpl.persistence.mapper.UserRepositoryConfigMapper;
+import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
+import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
 import com.metricplatform.runtimeimpl.tool.git.GiteaClient;
 import com.metricplatform.runtimeimpl.tool.git.GitRepository;
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -18,24 +26,21 @@ import java.util.UUID;
 
 /** 账号配置变更与运行入场共用用户行锁，凭据仅供本轮工具读取。 */
 @Service
+@RequiredArgsConstructor
 public class AccountService {
     public record Identity(UUID userId, String username) { }
     public record RepositoryConfiguration(String repository, boolean tokenConfigured, long configVersion,
                                            Instant updatedAt) { }
     public record Blocker(String sessionId, String title, String repository, String status) { }
-    private record StoredConfiguration(String repository, String ciphertext, long version, Instant updatedAt) { }
 
-    private final JdbcTemplate jdbc;
+    private final UserAccountMapper accounts;
+    private final UserRepositoryConfigMapper configurations;
+    private final ChatSessionService sessions;
+    private final ChatRunService runs;
+    private final GitChangeSetMapper changeSets;
     private final PasswordEncoder passwords;
     private final TokenCipher cipher;
     private final GiteaClient gitea;
-
-    public AccountService(JdbcTemplate jdbc, PasswordEncoder passwords, TokenCipher cipher, GiteaClient gitea) {
-        this.jdbc = jdbc;
-        this.passwords = passwords;
-        this.cipher = cipher;
-        this.gitea = gitea;
-    }
 
     @Transactional
     public Identity register(String username, String password) {
@@ -47,17 +52,13 @@ public class AccountService {
         if (bytes < 4 || bytes > 72) throw invalid("密码须为 4–72 个 UTF-8 字节。");
         UUID userId = UUID.randomUUID();
         try {
-            jdbc.update("""
-                    INSERT INTO user_account(user_id, username, password_hash, created_at, updated_at)
-                    VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-                    """, userId, normalized, passwords.encode(password));
+            accounts.insert(new UserAccountEntity(userId, normalized, passwords.encode(password)));
         } catch (DuplicateKeyException exception) {
             throw new AccountFailure(409, "USERNAME_TAKEN", "用户名已被使用。");
         }
-        jdbc.update("""
-                INSERT INTO user_repository_config(user_id, config_version, updated_at)
-                VALUES (?, 0, CURRENT_TIMESTAMP)
-                """, userId);
+        UserRepositoryConfigEntity configuration = new UserRepositoryConfigEntity();
+        configuration.setUserId(userId);
+        configurations.insert(configuration);
         return new Identity(userId, normalized);
     }
 
@@ -68,29 +69,27 @@ public class AccountService {
     /** 调用方必须先开启短事务，再锁账号、读取配置并登记运行。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void lock(UUID userId) {
-        List<UUID> found = jdbc.query("SELECT user_id FROM user_account WHERE user_id = ? FOR UPDATE",
-                (row, index) -> row.getObject("user_id", UUID.class), userId);
-        if (found.isEmpty()) throw notFound();
+        if (accounts.lock(userId) == null) throw notFound();
     }
 
     public RepositoryConfiguration configuration(UUID userId) {
-        StoredConfiguration stored = storedConfiguration(userId);
-        return new RepositoryConfiguration(stored.repository(), stored.ciphertext() != null,
-                stored.version(), stored.updatedAt());
+        UserRepositoryConfigEntity stored = storedConfiguration(userId);
+        return new RepositoryConfiguration(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
+                stored.getConfigVersion(), stored.getUpdatedAt());
     }
 
     public AccountToolContext toolContext(UUID userId) {
-        StoredConfiguration stored = storedConfiguration(userId);
+        UserRepositoryConfigEntity stored = storedConfiguration(userId);
         String token = null;
         String error = null;
-        if (stored.ciphertext() != null) {
+        if (stored.getGiteaTokenCiphertext() != null) {
             try {
-                token = cipher.decrypt(userId, stored.ciphertext());
+                token = cipher.decrypt(userId, stored.getGiteaTokenCiphertext());
             } catch (AccountFailure failure) {
                 error = failure.getMessage();
             }
         }
-        return new AccountToolContext(userId, stored.repository(), token, stored.version(), error);
+        return new AccountToolContext(userId, stored.getMetricStoreRepository(), token, stored.getConfigVersion(), error);
     }
 
     @Transactional
@@ -107,77 +106,51 @@ public class AccountService {
             throw invalid("token 格式无效，只能包含非空的可见 ASCII 字符；保留现有 token 请省略该字段。");
         }
         lock(userId);
-        StoredConfiguration current = storedConfiguration(userId);
-        if (expectedVersion != current.version()) {
+        UserRepositoryConfigEntity current = storedConfiguration(userId);
+        if (expectedVersion != current.getConfigVersion()) {
             throw new AccountFailure(409, "CONFIG_VERSION_CONFLICT", "配置已更新，请刷新后重新提交。");
         }
         List<Blocker> blockers = blockers(userId);
         if (blockers.stream().anyMatch(item -> "RUNNING".equals(item.status()))) {
             throw new ConfigurationBlocked("ACCOUNT_HAS_ACTIVE_RUN", "请等待当前账号的运行结束。", blockers);
         }
-        boolean changingRepository = !Objects.equals(current.repository(), normalized);
+        boolean changingRepository = !Objects.equals(current.getMetricStoreRepository(), normalized);
         if (changingRepository && !blockers.isEmpty()) {
             throw new ConfigurationBlocked("PENDING_GIT_CHANGES", "更换仓库前请先处理草稿或确认提交结果。", blockers);
         }
-        if (token == null && (changingRepository || current.ciphertext() == null)) {
+        if (token == null && (changingRepository || current.getGiteaTokenCiphertext() == null)) {
             throw invalid("首次配置或更换仓库时必须提供 token。");
         }
-        String ciphertext = token == null ? current.ciphertext() : cipher.encrypt(userId, token);
-        jdbc.update("""
-                UPDATE user_repository_config
-                SET metric_store_repository = ?, gitea_token_ciphertext = ?,
-                    config_version = config_version + 1, updated_at = CURRENT_TIMESTAMP
-                WHERE user_id = ? AND config_version = ?
-                """, normalized, ciphertext, userId, expectedVersion);
+        String ciphertext = token == null ? current.getGiteaTokenCiphertext() : cipher.encrypt(userId, token);
+        configurations.updateConfiguration(userId, normalized, ciphertext, expectedVersion);
         return configuration(userId);
     }
 
     public List<Blocker> blockers(UUID userId) {
-        return jdbc.query("""
-                SELECT r.session_id, s.title, CAST(NULL AS VARCHAR) AS repository, r.status
-                FROM chat_run r JOIN chat_session s ON s.user_id = r.user_id AND s.session_id = r.session_id
-                WHERE r.user_id = ? AND r.status = 'RUNNING'
-                UNION ALL
-                SELECT g.session_id, s.title, g.repository, g.status
-                FROM git_change_set g JOIN chat_session s ON s.user_id = g.user_id AND s.session_id = g.session_id
-                WHERE g.user_id = ? AND g.status IN ('DRAFT', 'SUBMITTING')
-                ORDER BY session_id, status
-                """, (row, index) -> new Blocker(row.getString("session_id"), row.getString("title"),
-                row.getString("repository"), row.getString("status")), userId, userId);
+        return configurations.blockers(userId).stream()
+                .map(row -> new Blocker(row.sessionId(), row.title(), row.repository(), row.status())).toList();
     }
 
     @Transactional
     public void discardDraft(UUID userId, String sessionId) {
         lock(userId);
-        List<String> sessions = jdbc.queryForList("""
-                SELECT session_id FROM chat_session WHERE user_id = ? AND session_id = ? FOR UPDATE
-                """, String.class, userId, sessionId);
-        if (sessions.isEmpty()) throw notFound();
-        boolean running = Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS(SELECT 1 FROM chat_run WHERE user_id = ? AND session_id = ? AND status = 'RUNNING')
-                """, Boolean.class, userId, sessionId));
-        if (running) throw new AccountFailure(409, "ACCOUNT_HAS_ACTIVE_RUN", "请等待当前会话运行结束。");
-        List<String> states = jdbc.queryForList("""
-                SELECT status FROM git_change_set WHERE user_id = ? AND session_id = ?
-                """, String.class, userId, sessionId);
-        if (states.isEmpty()) throw notFound();
-        if ("SUBMITTING".equals(states.get(0))) {
+        if (!sessions.lock(userId, sessionId)) throw notFound();
+        if (runs.hasActive(userId, sessionId)) {
+            throw new AccountFailure(409, "ACCOUNT_HAS_ACTIVE_RUN", "请等待当前会话运行结束。");
+        }
+        GitChangeSetEntity changeSet = changeSets.find(userId, sessionId);
+        if (changeSet == null) throw notFound();
+        if ("SUBMITTING".equals(changeSet.getStatus())) {
             throw new AccountFailure(409, "COMMIT_PENDING", "提交结果尚待确认，不能放弃修改集。");
         }
-        if (!"DRAFT".equals(states.get(0))) throw notFound();
-        jdbc.update("DELETE FROM git_change_set WHERE user_id = ? AND session_id = ? AND status = 'DRAFT'",
-                userId, sessionId);
+        if (!"DRAFT".equals(changeSet.getStatus())) throw notFound();
+        changeSets.deleteDraft(userId, sessionId);
     }
 
-    private StoredConfiguration storedConfiguration(UUID userId) {
-        List<StoredConfiguration> values = jdbc.query("""
-                SELECT metric_store_repository, gitea_token_ciphertext, config_version, updated_at
-                FROM user_repository_config WHERE user_id = ?
-                """, (row, index) -> new StoredConfiguration(row.getString("metric_store_repository"),
-                row.getString("gitea_token_ciphertext"), row.getLong("config_version"),
-                row.getTimestamp("updated_at").toInstant()), userId);
-        if (values.isEmpty()) throw notFound();
-        return values.get(0);
+    private UserRepositoryConfigEntity storedConfiguration(UUID userId) {
+        UserRepositoryConfigEntity configuration = configurations.selectById(userId);
+        if (configuration == null) throw notFound();
+        return configuration;
     }
 
     private static AccountFailure invalid(String message) { return new AccountFailure(400, "INVALID_REQUEST", message); }

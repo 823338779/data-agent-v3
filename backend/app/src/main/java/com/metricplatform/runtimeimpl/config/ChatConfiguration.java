@@ -14,7 +14,6 @@ import com.metricplatform.runtimeimpl.agent.SummarizationHook;
 import com.metricplatform.runtimeimpl.agent.ToolCallLifecycleListener;
 import com.metricplatform.runtimeimpl.api.ChatService;
 import com.metricplatform.runtimeimpl.account.AccountService;
-import com.metricplatform.runtimeimpl.api.ChatTools;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
 import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
 
@@ -23,7 +22,6 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
-import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -44,7 +42,6 @@ public class ChatConfiguration {
     @Bean
     AgentToolCallingManager agentToolCallingManager(List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners) {
         ArrayList<ToolCallback> callbacks = new ArrayList<>(tools);
-        callbacks.addAll(List.of(ToolCallbacks.from(new ChatTools())));
         callbacks.sort(Comparator.comparing(tool -> tool.getToolDefinition().name()));
         return new AgentToolCallingManager.Builder().toolCallbacks(callbacks).toolCallListeners(listeners).build();
     }

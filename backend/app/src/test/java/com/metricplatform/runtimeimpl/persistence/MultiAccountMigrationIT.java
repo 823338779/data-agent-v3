@@ -1,7 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
-import static com.metricplatform.runtimeimpl.persistence.H2TestDatabase.ADMIN;
-import static com.metricplatform.runtimeimpl.persistence.H2TestDatabase.TEST_HASH;
+import static com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase.ADMIN;
+import static com.metricplatform.runtimeimpl.persistence.PostgresTestDatabase.TEST_HASH;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
@@ -67,7 +67,7 @@ class MultiAccountMigrationIT {
             jdbc.update("INSERT INTO git_file_change(session_id,file_sequence,path,original_content,current_content) VALUES ('legacy',0,'empty.txt',NULL,'')");
             jdbc.update("INSERT INTO agent_memory(id,id_hash,namespace,key_name,value_json) VALUES ('old','hash','[\"users\",\"local-user\"]','prefs','{\"language\":\"中文\"}')");
 
-            Flyway migration = Flyway.configure().dataSource(source)
+            Flyway migration = Flyway.configure().dataSource(source).target("13")
                     .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load();
             migration.migrate();
             assertThat(jdbc.queryForList("SELECT table_name FROM information_schema.columns WHERE column_name='user_id' AND is_nullable='NO'", String.class))
