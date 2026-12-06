@@ -1,10 +1,12 @@
 # 从 Datus 到当前 Agent 的 Skill 建议
 
-调研基线为本机 Datus `f0eb08152`、Agent `a20e093` 和 `metrics_store` 检出 `8d13ee7`。本轮选择完善 [dbt 模型开发](../skills/dbt-model-development/SKILL.md)，并新增 [MetricFlow 指标开发](../skills/metricflow-metric-development/SKILL.md)。下表中的模型审查和口径查询保留为后续候选。
+调研基线为本机 Datus `f0eb08152`、Agent `a20e093` 和 `metrics_store` 检出 `8d13ee7`。工程沿用 Datus 的物理与语义分工。[dbt 模型开发](../skills/dbt-model-development/SKILL.md)负责物理表、视图、输出列及配套测试。[MetricFlow 语义建模](../skills/metricflow-metric-development/SKILL.md)负责数据集、字段角色、实体关系和指标，保留原调用名 `metricflow-metric-development`。
 
 **落地验证。** 使用项目配置的模型对两类开发请求各运行五次基线对照与五次最终版本复测。模型改名用例的最终五次回答都先用 `dbt ls` 核对下游范围；指标用例的最终五次回答均在表达式中显式处理零分母。真实聊天分别验证了字段改名影响分析、指标开发及口径查询的路由。指标开发首次会把缺失退款擅自补零；修订后，同一问题的真实会话保留了输入缺失的 NULL 语义。将其生成的 YAML 放入目标仓库基线 `d6fca988` 的临时检出，实际运行 `dbt parse`，并在两份 manifest 中核对了派生类型、输入指标和表达式。本次验证到语义产物解析，未执行该示例指标的数值查询，也未改动绑定仓库。
 
-优先新增 **MetricFlow 指标开发**，让“新增一个可按维度查询的指标”有自己的入口。现有 **dbt 模型开发**继续交付有固定行粒度的 SQL 模型、YAML 和数据测试。其次可增加只读的模型变更审查，让用户检查人工改动或已有草稿。三者都可以使用当前 Git 工具。[现有 Skill](../skills/dbt-model-development/SKILL.md) · [首版设计与验收案例](superpowers/specs/2026-12-06-dbt-model-development-design.md) · [Git 工具实现](../backend/app/src/main/java/com/metricplatform/runtimeimpl/tool/git/)
+同一个退款需求可以交付不同对象。要求生成“每店每日一行，只含成功退款”的表时，dbt 模型负责筛选、分组及行粒度测试。要求让已有退款数据按门店地区查询时，语义建模负责核对实体路径和分类维度。只改结构时保留所有指标定义；同时要求新增指标时，在同一份草稿中补齐它依赖的语义结构。[Datus 物理建模](../../Datus-agent/datus/resources/skills/gen-table/SKILL.md) · [Datus 语义建模](../../Datus-agent/datus/resources/skills/dosi-semantic-authoring/SKILL.md) · [首版验收案例](superpowers/specs/2026-12-06-dbt-model-development-design.md)
+
+语义建模扩展后，用四类请求各做五次目录选择复测，只改字段、同时开发指标、新建无指标的数据集都选中了语义 Skill，固定粒度建表选中了 dbt Skill。真实聊天在 `d6fca988` 上生成的两份独立草稿都通过了 `dbt parse`：仅加 `refund_status` 时，差异只有一行分类维度声明，原有指标完整保留；同时要求 `refund_event_count` 时，新增指标按 `refund_id` 计数。语义清单中两份草稿都复用了门店实体及省份维度。本次检查覆盖结构，未执行仓库数据上的数值对账。
 
 ## Datus 哪些做法适合迁移
 
@@ -12,11 +14,11 @@ Datus 默认扫描项目、用户和随包 Skill 目录。本地版本的 `datus
 
 当前 Agent 默认从 `./skills` 注册，模型按名称调用 `read_skill` 取正文。Git 工具可以列目录、逐字搜索、分段读取、编辑和检查差异；同仓同分支的读取能看到会话草稿。新增 Skill 可直接写成单个 `SKILL.md` 并重启加载。附属参考文件、脚本、`kind: validator`、`allowed_agents` 都不会因写进 Skill 而获得相应的执行能力。运行时举例应让 Agent 到绑定仓库读实际文件，本文的相邻检出仅用于调研。[运行时说明](skills.md) · [默认配置](../backend/app/src/main/resources/application.properties) · [草稿读取实现](../backend/app/src/main/java/com/metricplatform/runtimeimpl/tool/git/GitRepository.java)
 
-## 可以新增的 Skill
+## 已采用的语义建模 Skill 与后续候选
 
 | 优先级与建议名称 | 触发与可交付结果 | 借鉴与依据 |
 | --- | --- | --- |
-| 先做 `metricflow-metric-development` | 用户要求定义或修改可复用指标。先查名称及同义口径、基础指标、时间轴、实体和可达维度。复用能满足需求的定义，确有缺口时按目标仓库格式编辑 YAML 并给出验证用例。例如定义发生期退款成交金额比，分别按退款发生日和下单日聚合已有指标，再按共同期间相除。 | Datus 的 `dosi-semantic-authoring` 将语义建模独立出来，建模规则服从活动引擎；此处应沿用 MetricFlow 项目已有的 simple、ratio 或 derived 写法。[Datus 语义编写](../../Datus-agent/datus/resources/skills/dosi-semantic-authoring/SKILL.md) · [基础退款指标](../../metrics_store/models/ecommerce/refunds.yml) · [经营指标示例](../../metrics_store/models/ecommerce/operating_metrics.yml) |
+| 已采用 `metricflow-metric-development` | 在已有物理模型上绑定语义数据集、声明字段角色和维度、核对实体关系，或定义可复用指标。例如让退款按地区分组时，复用流水到门店的实体关系；开发发生期退款成交金额比时，再核对两个输入指标的业务日期和共同维度。 | Datus 的 `dosi-semantic-authoring` 同时覆盖数据集与指标。当前工程沿用绑定仓库的 MetricFlow 语法，通过 Skill 指令限定本轮编辑范围。[Datus 语义编写](../../Datus-agent/datus/resources/skills/dosi-semantic-authoring/SKILL.md) · [基础退款指标](../../metrics_store/models/ecommerce/refunds.yml) · [经营指标示例](../../metrics_store/models/ecommerce/operating_metrics.yml) |
 | 次做 `dbt-model-review` | 用户要求审查指定模型或会话草稿。读取 diff、上游、相关 YAML 和测试；按“文件行号、会产生哪种错误、哪个用例能检出”交付问题。例：库存快照的唯一键应覆盖店铺、商品和日期。单纯完成开发后的自查仍留在现有 Skill。 | 借用 Datus 区分列契约与数据内容的做法；本项目可从声明和 SQL 静态判断，实际数据质量需运行测试。[Datus 表校验](../../Datus-agent/datus/resources/skills/table-validation/SKILL.md) · [快照粒度测试](../../metrics_store/tests/ecommerce_stock_snapshot_grain.sql) · [现有只读审查样例](../examples/skills/source-review/SKILL.md) |
 | 有口径咨询需求时再做 `metric-definition-lookup` | 用户问“退款金额算在哪天”“上周环比如何处理前周为零”。沿 YAML 引用回到基础指标及 SQL，返回口径、单位、业务日期、空值规则与文件行号；用户要实际数值时须有对应查询结果。 | 借用 `init` 从项目材料提取已确认事实的做法。对于查询已有定义，Git 读取已经足够。[Datus 项目初始化](../../Datus-agent/datus/resources/skills/init/SKILL.md) · [环比与退款口径](../../metrics_store/models/ecommerce/operating_metrics.yml) · [带行号读取](../backend/app/src/main/java/com/metricplatform/runtimeimpl/tool/git/GitReadTool.java) |
 
