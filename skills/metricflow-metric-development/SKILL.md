@@ -1,6 +1,6 @@
 ---
 name: metricflow-metric-development
-description: 当用户在 dbt Semantic Layer / MetricFlow 中定义或修改语义数据集、字段角色、时间或分类维度、实体及关联路径，或开发可按维度查询的指标（含比率、派生、累计、快照）时使用。
+description: 设计、新增或修改 dbt Semantic Layer / MetricFlow 的业务定义，包括指标公式与聚合规则、语义模型、实体关系、时间维度和分类维度。
 ---
 # MetricFlow 语义建模
 
@@ -12,7 +12,7 @@ description: 当用户在 dbt Semantic Layer / MetricFlow 中定义或修改语�
 | 指标，或指标连同所需维度 | 先复用已有数据集与关系；仅补齐请求所需的语义结构，再定义或修改指定指标。 |
 | 固定粒度的物理表、视图或 SQL 输出列 | 使用 `dbt-model-development`。语义请求缺少必要物理字段时指出缺口；用户同时要求两层时，先完成物理草稿，再基于同一草稿定义语义。 |
 
-用户只问口径或数值时保持只读；只请求方案时给出可评审的片段。
+解释已有指标公式时用 `dbt-asset-discovery`；查指标数值或了解它当前能按哪些维度分组时用 `dbt-metric-query`。用户要求设计新口径或改变可用维度时进入本技能，只请求方案时给出可评审的片段。
 
 ## 数据集、字段与关系
 

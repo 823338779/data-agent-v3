@@ -12,7 +12,7 @@ public final class GitDiscardTool extends GiteaTool {
     private record Input(@ToolParam(required = false) String path) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", Input.class);
+            "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", Input.class);
     private final GitChangeSetService service;
 
     public GitDiscardTool(GitChangeSetService service) {

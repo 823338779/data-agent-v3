@@ -31,7 +31,7 @@ class MemoryTools {
                         store.findValue(userId(context), request.namespace(), request.key())
                                 .map(value -> new MemoryResponse("找到", value))
                                 .orElseGet(() -> new MemoryResponse("未找到", Map.of())))
-                .description("按 namespace 和 key 获取长期记忆。")
+                .description("按 namespace 和 key 获取长期记忆。跨会话偏好默认使用 namespace=[\"users\",\"local-user\",\"memories\"]、key=preferences。")
                 .inputType(GetMemoryRequest.class).build();
     }
 
@@ -41,7 +41,7 @@ class MemoryTools {
                     store.put(userId(context), request.namespace(), request.key(), request.value());
                     return new MemoryResponse("已保存", request.value());
                 })
-                .description("按 namespace 和 key 保存长期记忆；value 会替换该键的完整内容。")
+                .description("按 namespace 和 key 保存长期记忆。用户要求保存或更正偏好时，先通过 getMemory 读取再写入完整 value。")
                 .inputType(SaveMemoryRequest.class).build();
     }
 }

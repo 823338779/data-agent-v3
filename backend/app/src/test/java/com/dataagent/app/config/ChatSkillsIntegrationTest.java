@@ -167,9 +167,13 @@ class ChatSkillsIntegrationTest {
             assertThat(text(requests.get(2))).contains("审查正文：");
             assertThat(text(requests.get(3))).doesNotContain("审查正文：");
             for (Prompt prompt : requests) {
+                assertThat(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks())
+                        .extracting(tool -> tool.getToolDefinition().name()).contains("read_skill", "query_metrics");
                 assertThat(prompt.getInstructions().stream().filter(message -> message instanceof SystemMessage
                         && message.getText().contains("source-review"))).hasSize(1);
-                assertThat(text(prompt)).contains("你是一个中文对话助手");
+                assertThat(prompt.getSystemMessage().getText()).startsWith(
+                        "你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
+                                + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。\n\n可用技能目录");
             }
         }
     }

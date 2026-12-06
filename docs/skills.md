@@ -54,7 +54,17 @@ $env:AGENT_SKILLS_DIRECTORY = 'E:\agent-skills'
 
 1. 模型先看到名称、描述和 SKILL.md 路径，不会收到全部技能正文。
 2. 模型选择技能并调用 `read_skill({"skill_name":"source-review"})`。
-3. 工具返回去掉 YAML 头部的完整 Markdown 正文，随后模型按正文使用已有工具。
+3. 工具返回去掉 YAML 头部的完整 Markdown 正文，模型按技能指引选择工具。
+
+普通聊天从首轮起提供已注册的业务工具。Skill 描述任务流程，读取正文前后使用同一份业务工具清单。
+
+| 技能 | 任务中使用的工具 |
+| --- | --- |
+| `dbt-asset-discovery` | 用 `git_branches`、`git_list`、`git_search`、`git_read` 盘点指定分支中的数据集、指标和字段，解释已有定义。 |
+| `dbt-metric-query` | 用四个 Git 只读工具核对本次查询的指标，用 `query_metrics` 取数或查看生成的 SQL。分组、过滤所需的维度选项取自上下文或由用户提供。 |
+| `dbt-model-development`、`metricflow-metric-development` | 同样的四个 Git 只读工具，以及 `git_begin_edit`、`git_edit`、`git_diff`、`git_discard`、`git_commit`。仅在用户明确要求提交时使用 `git_commit`。 |
+| `dbt-metric-analysis` | 分析已有结果时直接使用数据，需要取数时读取 `dbt-metric-query`。 |
+| `source-review` 样例 | 四个 Git 只读工具。 |
 
 是否使用技能由模型根据任务判断，不是服务端关键词匹配。未知名称作为工具错误回执返回，模型可以改用正确名称继续。`read_skill` 与其他工具一样产生事件并保存调用/回执；恢复会话时技能目录不会重复，另一个会话不会继承已经读取的正文。旧正文可能被历史摘要压缩，模型可重新读取。
 

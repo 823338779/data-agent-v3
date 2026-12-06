@@ -87,7 +87,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     @Override
     public List<ToolDefinition> resolveToolDefinitions(ToolCallingChatOptions options) {
-        return toolDefinitions();
+        return options.getToolCallbacks().stream().map(ToolCallback::getToolDefinition).toList();
     }
 
     /** 将注册的工具和本次提问的身份写入模型请求选项。 */
