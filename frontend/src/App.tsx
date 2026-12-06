@@ -357,7 +357,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
           return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
         })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>仓库设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
+      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
       <div className="sidebar-footer"><span className="local-indicator" />对话保存在当前账号中</div>
     </aside>
 

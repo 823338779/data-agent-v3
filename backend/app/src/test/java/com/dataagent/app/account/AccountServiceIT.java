@@ -97,6 +97,27 @@ class AccountServiceIT {
     }
 
     @Test
+    void platformTokenIsIndependentOfGitAndScopedToItsOwner() {
+        try (AccountDatabase fixture = new AccountDatabase(database.dataSource())) {
+            AccountService service = fixture.service;
+            AccountService.Identity alice = service.register("alice", "pass");
+            AccountService.Identity bob = service.register("bob", "pass");
+            service.savePlatformToken(alice.userId(), "platform-one", 0);
+            assertThat(service.configuration(alice.userId()).platformTokenConfigured()).isTrue();
+            assertThat(service.configuration(alice.userId()).tokenConfigured()).isFalse();
+            assertFailure(() -> service.platformToken(bob.userId()), "PLATFORM_TOKEN_REQUIRED");
+            assertFailure(() -> service.savePlatformToken(alice.userId(), "stale", 0), "CONFIG_VERSION_CONFLICT");
+            service.saveConfiguration(alice.userId(), "org/repo", "git-token", 1);
+            service.savePlatformToken(alice.userId(), "platform-two", 2);
+            assertThat(service.platformToken(alice.userId())).isEqualTo("platform-two");
+            assertThat(service.toolContext(alice.userId()).token()).isEqualTo("git-token");
+            assertThat(fixture.jdbc.queryForObject(
+                    "SELECT platform_token_ciphertext FROM user_repository_config WHERE user_id=?",
+                    String.class, alice.userId())).doesNotContain("platform-two");
+        }
+    }
+
+    @Test
     void malformedTokensAreRejectedWithoutChangingStoredCredentials() {
         try (AccountDatabase fixture = new AccountDatabase(database.dataSource())) {
             AccountService service = fixture.service;

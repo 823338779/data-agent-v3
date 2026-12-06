@@ -3,6 +3,7 @@ package com.dataagent.app.config;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.SummaryModelProperties;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -10,6 +11,7 @@ import java.util.List;
 
 import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
 import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.runtime.agent.Hook;
 import com.dataagent.runtime.agent.Interceptor;
 import com.dataagent.runtime.agent.StreamingModelInterceptor;
@@ -41,6 +43,12 @@ import org.springframework.util.Assert;
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(ChatProperties.class)
 public class ChatConfiguration {
+
+    @Bean
+    QueryMetricsTool queryMetricsTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
+            AccountService accounts) throws IOException {
+        return new QueryMetricsTool(platformUrl, accounts::platformToken);
+    }
 
     /** 只为本应用的 Agent 组装带持久化生命周期的工具管理器。 */
     @Bean

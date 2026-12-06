@@ -43,7 +43,9 @@ class AccountSecurityTest {
             AccountService accounts = mock(AccountService.class);
             when(accounts.register("alice", "pass")).thenReturn(new AccountService.Identity(USER, "alice"));
             when(accounts.configuration(USER)).thenReturn(new AccountService.RepositoryConfiguration(
-                    "org/repo", true, 1, Instant.parse("2026-12-05T00:00:00Z")));
+                    "org/repo", true, false, 1, Instant.parse("2026-12-05T00:00:00Z")));
+            when(accounts.savePlatformToken(USER, "personal-platform-token", 1)).thenReturn(
+                    new AccountService.RepositoryConfiguration("org/repo", true, true, 2, Instant.EPOCH));
             return accounts;
         }
         @Bean UserDetailsService users(PasswordEncoder encoder) {
@@ -105,6 +107,12 @@ class AccountSecurityTest {
                     .andExpect(jsonPath("$.tokenConfigured").value(true))
                     .andExpect(jsonPath("$.token").doesNotExist())
                     .andExpect(jsonPath("$.ciphertext").doesNotExist());
+            http.perform(put("/api/account/metric-platform-token").session(session).with(csrf())
+                    .contentType("application/json").content("""
+                            {"token":"personal-platform-token","expectedVersion":1}
+                            """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.platformTokenConfigured").value(true))
+                    .andExpect(jsonPath("$.configVersion").value(2)).andExpect(jsonPath("$.token").doesNotExist());
             http.perform(put("/api/account/repository").session(session).header(csrfHeader, csrfToken)
                     .contentType("application/json").content("{\"repository\":\"org/repo\",\"expectedVersion\":1}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));

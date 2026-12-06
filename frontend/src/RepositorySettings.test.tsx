@@ -3,12 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import RepositorySettings from './RepositorySettings';
-import { ApiError, discardDraft, fetchBlockers, fetchRepository, saveRepository } from './api';
+import { ApiError, discardDraft, fetchBlockers, fetchRepository, savePlatformToken, saveRepository } from './api';
 
-vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), discardDraft: vi.fn(), fetchBlockers: vi.fn(), fetchRepository: vi.fn(), saveRepository: vi.fn() }));
+vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), discardDraft: vi.fn(), fetchBlockers: vi.fn(), fetchRepository: vi.fn(), saveRepository: vi.fn(), savePlatformToken: vi.fn() }));
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-const config = { repository: 'team/metrics', tokenConfigured: true, configVersion: 2, updatedAt: '2026-12-05' };
+const config = { repository: 'team/metrics', tokenConfigured: true, platformTokenConfigured: false, configVersion: 2, updatedAt: '2026-12-05' };
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -20,6 +20,22 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 const button = (label: string) => [...container.querySelectorAll('button')].find(item => item.textContent === label)!;
+
+it('账号可以单独保存平台令牌，成功后只显示配置状态', async () => {
+  vi.mocked(fetchRepository).mockResolvedValue({ ...config, repository: null, tokenConfigured: false });
+  vi.mocked(savePlatformToken).mockResolvedValue({ ...config, repository: null, tokenConfigured: false, platformTokenConfigured: true, configVersion: 3 });
+  await act(async () => root.render(<RepositorySettings onClose={vi.fn()} onOpenConversation={vi.fn()} />));
+  const field = container.querySelector<HTMLInputElement>('#platform-token')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'personal-token');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('保存平台令牌').click());
+  expect(savePlatformToken).toHaveBeenCalledWith('personal-token', 2, expect.any(AbortSignal));
+  expect(saveRepository).not.toHaveBeenCalled();
+  expect(field.value).toBe('');
+  expect(container.textContent).toContain('已配置，可更换');
+});
 
 it('不回显 token，放弃草稿需明确确认，SUBMITTING 无删除入口', async () => {
   await act(async () => root.render(<RepositorySettings onClose={vi.fn()} onOpenConversation={vi.fn()} />));

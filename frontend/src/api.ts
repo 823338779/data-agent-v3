@@ -1,5 +1,5 @@
 export type Account = { userId: string; username: string };
-export type RepositoryConfig = { repository: string | null; tokenConfigured: boolean; configVersion: number; updatedAt: string };
+export type RepositoryConfig = { repository: string | null; tokenConfigured: boolean; platformTokenConfigured: boolean; configVersion: number; updatedAt: string };
 export type RepositoryBlocker = { sessionId: string; title: string; repository: string | null; status: 'RUNNING' | 'DRAFT' | 'SUBMITTING' };
 type Csrf = { token: string; headerName: string };
 
@@ -90,6 +90,10 @@ export async function logout() {
 
 export const fetchRepository = (signal?: AbortSignal) => apiJson<RepositoryConfig>('/api/account/repository', { signal });
 export const fetchBlockers = (signal?: AbortSignal) => apiJson<RepositoryBlocker[]>('/api/account/repository/blockers', { signal });
+export const savePlatformToken = (token: string, expectedVersion: number, signal?: AbortSignal) => apiJson<RepositoryConfig>('/api/account/metric-platform-token', {
+  method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ token, expectedVersion }),
+});
 export const saveRepository = (repository: string, token: string, expectedVersion: number, signal?: AbortSignal) => apiJson<RepositoryConfig>('/api/account/repository', {
   method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ repository, ...(token ? { token } : {}), expectedVersion }),

@@ -59,7 +59,7 @@ class ChatToolIntegrationTest {
                     .containsExactlyInAnyOrder("calculate", "current_time", "convert_time_zone",
                             "days_between", "git_branches", "git_list", "git_read", "git_search",
                             "git_begin_edit", "git_edit", "git_diff", "git_commit", "git_discard",
-                            "getMemory", "saveMemory", "read_skill");
+                            "getMemory", "saveMemory", "read_skill", "query_metrics");
         }
     }
 

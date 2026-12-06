@@ -1,0 +1,204 @@
+{
+  "type": "object",
+  "properties": {
+    "environmentId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "expectedBuildId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "\\S"
+      },
+      "minItems": 1,
+      "maxItems": 100,
+      "description": "dbt 语义指标的查询名，例如 sales_amount。"
+    },
+    "mode": {
+      "type": "string",
+      "enum": [
+        "QUERY",
+        "EXPLAIN"
+      ],
+      "default": "QUERY"
+    },
+    "groupBy": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "optionId": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "grain": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "optionId"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "bindings": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "properties": {
+                    "optionId": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    },
+                    "grain": {
+                      "type": "string",
+                      "pattern": "\\S"
+                    }
+                  },
+                  "required": [
+                    "optionId"
+                  ],
+                  "additionalProperties": false
+                },
+                "minProperties": 1
+              }
+            },
+            "required": [
+              "name",
+              "bindings"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "maxItems": 100,
+      "description": "公共维度用 optionId。逐指标对齐时 bindings 以各指标查询名为键，name 为对齐后的列名。"
+    },
+    "filters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "optionId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "operator": {
+            "type": "string",
+            "enum": [
+              "=",
+              "!=",
+              ">",
+              ">=",
+              "<",
+              "<=",
+              "IN"
+            ]
+          },
+          "value": {}
+        },
+        "required": [
+          "optionId",
+          "operator",
+          "value"
+        ],
+        "additionalProperties": false,
+        "if": {
+          "properties": {
+            "operator": {
+              "const": "IN"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "value": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean"
+                ]
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            }
+          }
+        }
+      },
+      "maxItems": 100,
+      "description": "使用当前构建和指标集合的维度 optionId。IN 接受值列表。"
+    },
+    "startTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endTime": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "limit": {
+      "maximum": 10000,
+      "minimum": 1,
+      "default": 1000,
+      "type": "integer"
+    },
+    "orderBy": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "fieldId": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "ASC",
+              "DESC"
+            ]
+          }
+        },
+        "required": [
+          "fieldId",
+          "direction"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100,
+      "description": "fieldId 使用指标查询名、共享 optionId 或绑定分组的 name。"
+    }
+  },
+  "required": [
+    "environmentId",
+    "metrics"
+  ],
+  "additionalProperties": false
+}

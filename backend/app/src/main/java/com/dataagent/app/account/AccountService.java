@@ -32,7 +32,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AccountService {
     public record Identity(UUID userId, String username) { }
-    public record RepositoryConfiguration(String repository, boolean tokenConfigured, long configVersion,
+    public record RepositoryConfiguration(String repository, boolean tokenConfigured, boolean platformTokenConfigured, long configVersion,
                                            Instant updatedAt) { }
     public record Blocker(String sessionId, String title, String repository, String status) { }
 
@@ -78,7 +78,25 @@ public class AccountService {
     public RepositoryConfiguration configuration(UUID userId) {
         UserRepositoryConfigEntity stored = storedConfiguration(userId);
         return new RepositoryConfiguration(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
-                stored.getConfigVersion(), stored.getUpdatedAt());
+                stored.getPlatformTokenCiphertext() != null, stored.getConfigVersion(), stored.getUpdatedAt());
+    }
+
+    /** 仅在执行指标查询时解密当前账号的平台令牌。 */
+    public String platformToken(UUID userId) {
+        String ciphertext = storedConfiguration(userId).getPlatformTokenCiphertext();
+        if (ciphertext == null) {
+            throw new AccountFailure(400, "PLATFORM_TOKEN_REQUIRED", "请先在账号设置中保存指标平台登录令牌。");
+        }
+        return cipher.decrypt(userId, ciphertext);
+    }
+
+    @Transactional
+    public RepositoryConfiguration savePlatformToken(UUID userId, String token, long expectedVersion) {
+        if (token == null || !token.matches("[!-~]+")) throw invalid("平台令牌须为非空的可见 ASCII 字符。");
+        lock(userId);
+        checkVersion(storedConfiguration(userId), expectedVersion);
+        configurations.updatePlatformToken(userId, cipher.encrypt(userId, token));
+        return configuration(userId);
     }
 
     public AccountToolContext toolContext(UUID userId) {
@@ -110,9 +128,7 @@ public class AccountService {
         }
         lock(userId);
         UserRepositoryConfigEntity current = storedConfiguration(userId);
-        if (expectedVersion != current.getConfigVersion()) {
-            throw new AccountFailure(409, "CONFIG_VERSION_CONFLICT", "配置已更新，请刷新后重新提交。");
-        }
+        checkVersion(current, expectedVersion);
         List<Blocker> blockers = blockers(userId);
         if (blockers.stream().anyMatch(item -> "RUNNING".equals(item.status()))) {
             throw new ConfigurationBlocked("ACCOUNT_HAS_ACTIVE_RUN", "请等待当前账号的运行结束。", blockers);
@@ -154,6 +170,12 @@ public class AccountService {
         UserRepositoryConfigEntity configuration = configurations.selectById(userId);
         if (configuration == null) throw notFound();
         return configuration;
+    }
+
+    private static void checkVersion(UserRepositoryConfigEntity current, long expectedVersion) {
+        if (expectedVersion != current.getConfigVersion()) {
+            throw new AccountFailure(409, "CONFIG_VERSION_CONFLICT", "配置已更新，请刷新后重新提交。");
+        }
     }
 
     private static AccountFailure invalid(String message) { return new AccountFailure(400, "INVALID_REQUEST", message); }

@@ -26,6 +26,10 @@ public class AccountController {
     }
     private final AccountService accounts;
 
+    public record PlatformTokenRequest(@NotBlank String token, @NotNull Long expectedVersion) {
+        @Override public String toString() { return "PlatformTokenRequest[token=[REDACTED]]"; }
+    }
+
     public AccountController(AccountService accounts) { this.accounts = accounts; }
 
     @GetMapping("/api/account/repository")
@@ -42,6 +46,12 @@ public class AccountController {
     @GetMapping("/api/account/repository/blockers")
     public List<AccountService.Blocker> blockers(@AuthenticationPrincipal AccountPrincipal principal) {
         return accounts.blockers(principal.userId());
+    }
+
+    @PutMapping("/api/account/metric-platform-token")
+    public AccountService.RepositoryConfiguration savePlatformToken(@AuthenticationPrincipal AccountPrincipal principal,
+            @Valid @RequestBody PlatformTokenRequest request) {
+        return accounts.savePlatformToken(principal.userId(), request.token(), request.expectedVersion());
     }
 
     @DeleteMapping("/api/conversations/{sessionId}/git-draft")

@@ -18,6 +18,7 @@ public class UserRepositoryConfigEntity {
     private UUID userId;
     private String metricStoreRepository;
     private String giteaTokenCiphertext;
+    private String platformTokenCiphertext;
     private Long configVersion;
     private Instant updatedAt;
 }

@@ -9,10 +9,18 @@ import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface UserRepositoryConfigMapper extends BaseMapper<UserRepositoryConfigEntity> {
     record Blocker(String sessionId, String title, String repository, String status) { }
+
+    @Update("""
+            UPDATE user_repository_config SET platform_token_ciphertext = #{ciphertext},
+                config_version = config_version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE user_id = #{userId}
+            """)
+    void updatePlatformToken(@Param("userId") UUID userId, @Param("ciphertext") String ciphertext);
 
     default void updateConfiguration(UUID userId, String repository, String ciphertext, long expectedVersion) {
         update(Wrappers.lambdaUpdate(UserRepositoryConfigEntity.class)
