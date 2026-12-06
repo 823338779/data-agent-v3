@@ -1,6 +1,7 @@
 package com.metricplatform.runtimeimpl.api;
 
 import com.metricplatform.runtimeimpl.persistence.ActiveConversationRunException;
+import com.metricplatform.runtimeimpl.workflow.StaleWorkflowFeedbackException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionException;
@@ -36,6 +37,12 @@ public class ChatExceptionHandler {
     public ResponseEntity<ApiError> activeConversation(ActiveConversationRunException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("ACTIVE_RUN", exception.getMessage()));
+    }
+
+    @ExceptionHandler(StaleWorkflowFeedbackException.class)
+    public ResponseEntity<ApiError> staleFeedback(StaleWorkflowFeedbackException exception) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiError("STALE_FEEDBACK", exception.getMessage()));
     }
 
     @ExceptionHandler({DataAccessException.class, TransactionException.class})

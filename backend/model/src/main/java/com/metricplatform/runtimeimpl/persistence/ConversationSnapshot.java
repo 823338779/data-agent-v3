@@ -1,6 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
 import java.util.List;
+import com.metricplatform.runtimeimpl.workflow.PendingQuestion;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -15,4 +16,5 @@ public class ConversationSnapshot {
     private ConversationSummary sessionSummary;
     /** 该会话的所有运行，包含读取时仍在进行的运行。 */
     private List<ConversationRun> runs;
+    private PendingQuestion pendingQuestion;
 }

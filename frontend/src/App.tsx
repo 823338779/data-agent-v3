@@ -112,6 +112,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [historyError, setHistoryError] = useState<string>();
   const [historyRevision, setHistoryRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [feedbackConflicts, setFeedbackConflicts] = useState<Record<string, boolean>>({});
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
@@ -132,7 +133,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
-  const canSend = ready && !selected.unloaded && !running && draft.trim().length > 0 && draft.length <= 16000;
+  const canReply = ready && !selected.unloaded && !running;
+  const canSend = canReply && draft.trim().length > 0 && draft.length <= 16000;
+  const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
 
   const loadConfig = useCallback(async () => {
@@ -253,35 +256,54 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     textarea.current?.focus();
   }
 
-  function updateMessage(sessionId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage) {
-    setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update) }));
+  function updateMessage(sessionId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage,
+    questionUpdate?: Pick<Conversation, 'pendingQuestion'>) {
+    setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update, questionUpdate) }));
   }
 
-  async function send(event?: FormEvent) {
+  async function send(event?: FormEvent, option?: string) {
     event?.preventDefault();
-    if (!canSend || activeRequestsBySession.current.has(selected.id)) return;
+    if (!(option === undefined ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
-    const message = draft.trim();
+    const message = option ?? draft.trim();
+    const feedback = pendingQuestion
+      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId }
+      : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
     const run = { assistantMessageId: answer.id, controller: new AbortController() };
     activeRequestsBySession.current.set(sessionId, run);
     followBottom.current = true;
-    setDrafts(current => ({ ...current, [sessionId]: '' }));
+    setFeedbackConflicts(current => ({ ...current, [sessionId]: false }));
+    if (!feedback) setDrafts(current => ({ ...current, [sessionId]: '' }));
     setWorkspace(current => ({ ...current, conversations: current.conversations.map(item => item.id === sessionId
       ? { ...item, title: item.messages.length ? item.title : message.replace(/\s+/g, ' ').slice(0, 28), messages: [...item.messages, userMessage, answer] }
       : item) }));
     try {
       const response = await apiFetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ sessionId, message }), signal: run.controller.signal,
+        body: JSON.stringify({ sessionId, message, feedback }), signal: run.controller.signal,
       });
       await readAgentStream(response, sessionId, agentEvent => {
-        if (activeRequestsBySession.current.get(sessionId) === run) updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent));
+        if (activeRequestsBySession.current.get(sessionId) !== run) return;
+        const completed = agentEvent.type === 'COMPLETED' && agentEvent.status === 'COMPLETED';
+        updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent),
+          completed ? { pendingQuestion: agentEvent.pendingQuestion } : undefined);
+        if (completed && feedback && option === undefined) {
+          setDrafts(current => current[sessionId] === draft ? { ...current, [sessionId]: '' } : current);
+        }
       }, run.controller.signal);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 503) void loadConfig();
       if (activeRequestsBySession.current.get(sessionId) === run) {
+        if (error instanceof ApiError && error.status === 503) void loadConfig();
+        if (feedback && (!(error instanceof ApiError) || error.status === 409)) {
+          setFeedbackConflicts(current => ({ ...current, [sessionId]: true }));
+          setWorkspace(current => ({
+            ...current, conversations: current.conversations.map(item => item.id === sessionId
+              ? { ...selected, unloaded: true } : item),
+          }));
+          return;
+        }
         const stopped = run.controller.signal.aborted;
         const note = stopped ? '已停止，已保留收到的内容。' : error instanceof TypeError
           ? '连接中断，已保留收到的内容。请检查后端服务后重新发送。'
@@ -298,7 +320,12 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     if (!run) return;
     run.controller.abort();
     activeRequestsBySession.current.delete(selected.id);
-    updateMessage(selected.id, run.assistantMessageId, message => finishResponse(message, 'stopped', '已停止，已保留收到的内容。'));
+    if (pendingQuestion) {
+      setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+        item.id === selected.id ? { ...item, unloaded: true } : item) }));
+    } else {
+      updateMessage(selected.id, run.assistantMessageId, message => finishResponse(message, 'stopped', '已停止，已保留收到的内容。'));
+    }
     textarea.current?.focus();
   }
 
@@ -345,6 +372,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
           setShowJump(!followBottom.current);
         }}>
           <div className={`conversation-body ${selected.messages.length ? '' : 'is-empty'}`}>
+            {feedbackConflicts[selected.id] && <p role="status">请核对最新对话后再回复。草稿已保留。</p>}
             {historyError && <p role="alert">{historyError} <button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
             {selected.unloaded ? (!historyError && <p role="status">正在读取对话记录…</p>) : selected.messages.length ? <>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
@@ -356,6 +384,13 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="examples"><p>{ready ? '试着问问' : '连接后，可以试试'}</p><button type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}><span>帮我计算 128 × 36</span><Icon name="chevron" /></button><button type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}><span>上海现在是几点？</span><Icon name="chevron" /></button></div>
             </div>}
+            {pendingQuestion && <section className="pending-question" aria-label={pendingQuestion.question}>
+              <div className="pending-options">
+                {[...new Set([...pendingQuestion.options, '退出分析'])].map(option => (
+                  <button key={option} type="button" className="text-button" disabled={!canReply} onClick={() => void send(undefined, option)}>{option}</button>
+                ))}
+              </div>
+            </section>}
           </div>
         </div>
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}

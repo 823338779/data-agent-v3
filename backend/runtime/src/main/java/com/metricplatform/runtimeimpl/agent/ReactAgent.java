@@ -4,10 +4,12 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -20,6 +22,10 @@ import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
 import com.metricplatform.runtimeimpl.persistence.RunStartContext;
 import com.metricplatform.runtimeimpl.persistence.ConversationRunStatus;
 import com.metricplatform.runtimeimpl.persistence.Saver;
+import com.metricplatform.runtimeimpl.workflow.ChatWorkflow;
+import com.metricplatform.runtimeimpl.workflow.StateGraph;
+import com.metricplatform.runtimeimpl.workflow.PendingQuestion;
+import com.metricplatform.runtimeimpl.workflow.WorkflowFeedback;
 import com.metricplatform.runtimeimpl.tool.executor.AgentToolCallingManager;
 import lombok.Setter;
 import lombok.experimental.Accessors;
@@ -40,6 +46,7 @@ import org.springframework.ai.chat.model.MessageAggregator;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -99,6 +106,8 @@ public final class ReactAgent {
 
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
     private final Saver saver;
+    private final ChatWorkflow workflow;
+    private final UUID userId;
 
     /** 本实例唯一受理的持久化运行 ID，登记前为空。 */
     private String runId;
@@ -114,6 +123,8 @@ public final class ReactAgent {
         Assert.notNull(builder.model, "必须提供 ChatModel");
         Assert.notNull(builder.saver, "必须提供对话存储");
         this.saver = builder.saver;
+        this.workflow = builder.workflow;
+        this.userId = builder.userId;
         this.name = builder.name;
         this.model = builder.model;
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
@@ -150,13 +161,19 @@ public final class ReactAgent {
     }
 
     /** 同一次提问的所有工具调用共享上下文，下一次提问重新传入。 */
-    public synchronized Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext) {
+    public Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext) {
+        return stream(input, sessionId, toolContext, null);
+    }
+
+    public synchronized Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext,
+            WorkflowFeedback feedback) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(sessionId, "会话标识不能为空");
         Assert.state(this.runId == null, "每个 ReactAgent 只能受理一次提问");
         // 入场在 HTTP 返回 SSE 前完成，重复提交同一活动会话立即返回冲突。
         UserMessage question = new UserMessage(input);
-        RunStartContext runStart = this.saver.begin(sessionId, question);
+        Instant receivedAt = Instant.now();
+        RunStartContext runStart = feedback == null ? saver.begin(sessionId, question) : saver.begin(sessionId, question, feedback);
         this.runId = runStart.getRunId();
         // 订阅执行和订阅前取消竞争同一运行的收尾权，避免重复启动或重复提交终态。
         AtomicBoolean executionClaimed = new AtomicBoolean();
@@ -165,7 +182,7 @@ public final class ReactAgent {
                 sink.complete();
                 return;
             }
-            execute(question, sessionId, runStart, sink, toolContext);
+            execute(question, receivedAt, sessionId, runStart, sink, toolContext, feedback);
         }).subscribeOn(Schedulers.boundedElastic(), false).doOnCancel(() -> {
             if (executionClaimed.compareAndSet(false, true)) {
                 Schedulers.boundedElastic().schedule(this::finishStopped);
@@ -173,8 +190,8 @@ public final class ReactAgent {
         });
     }
 
-    private void execute(UserMessage question, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
-            Map<String, Object> toolContext) {
+    private void execute(UserMessage question, Instant receivedAt, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
+            Map<String, Object> toolContext, WorkflowFeedback feedback) {
         try {
             OverAllState state = new OverAllState(runStart.getState());
             if (!runStart.isCheckpointRestored() && StringUtils.hasText(this.systemPrompt)) {
@@ -187,31 +204,57 @@ public final class ReactAgent {
             AgentRunHelper.publish(sink, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             runHooks(HookPosition.BEFORE_AGENT, state, config, sink);
             while (modelIteration < this.maxIterations && !AgentRunHelper.isCancelled(sink)) {
-                modelIteration++;
-                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration));
+                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration + 1));
                 ToolCallingChatOptions options = agentToolCallingManager.modelOptions(
                         model.getOptions(), name, sessionId, toolContext);
+                var checkpoint = state.workflow();
+                boolean awaitingFeedback = !checkpoint.isEmpty() && !StateGraph.END.equals(checkpoint.get("nextNode"));
+                if (workflow != null && !awaitingFeedback) {
+                    var actions = new ArrayList<ToolCallback>(options.getToolCallbacks());
+                    actions.add(workflow.offerAction());
+                    options = options.mutate().toolCallbacks(actions).build();
+                }
                 config.context().put(Hook.MODEL_OPTIONS, options);
                 runHooks(HookPosition.BEFORE_MODEL, state, config, sink);
                 if (AgentRunHelper.isCancelled(sink)) break;
-                Prompt prompt = new Prompt(ConversationTranscript.copyMessages(state.messages()), options);
-                AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
                 Map<String, Object> requestContext = new LinkedHashMap<>(state.data());
                 requestContext.putAll(config.metadata().orElseGet(Map::of));
-                ModelRequest modelRequest = ModelRequest.fromPrompt(prompt, requestContext);
-                AtomicReference<ModelRequest> executedRequest = new AtomicReference<>(modelRequest);
-                ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, request -> {
-                    Flux<ChatResponse> source = Flux.defer(() -> {
-                        executedRequest.set(request);
-                        return model.stream(SummarizationHelper.forInference(request.toPrompt()));
+                AtomicReference<ModelRequest> executedRequest = new AtomicReference<>();
+                Prompt prompt = new Prompt(ConversationTranscript.copyMessages(state.messages()), options);
+                ChatResponse response;
+                AssistantMessage reply;
+                if (awaitingFeedback) {
+                    var updates = new LinkedHashMap<String, Object>();
+                    updates.put("userReply", question.getText());
+                    updates.put("receivedAt", receivedAt.toString());
+                    if (feedback != null) {
+                        updates.put("interruptionId", feedback.interruptionId());
+                        updates.put("toolCallId", feedback.toolCallId());
+                    }
+                    var saved = StateGraph.Checkpoint.restore(checkpoint).updateState(updates);
+                    var nodeOptions = options;
+                    var result = workflow.resume(saved, userId, state.messages(), (messages, tools) -> {
+                        var childPrompt = new Prompt(messages, nodeOptions.mutate().toolCallbacks(tools).build());
+                        var output = callModel(childPrompt, requestContext, executedRequest, sessionId, sink, false);
+                        var assistant = requireAssistant(output);
+                        agentToolCallingManager.validateToolCalls(assistant);
+                        return assistant;
                     });
-                    return ModelResponse.of(InterceptorChain.applyStreamingInterceptors(streamingInterceptors, source, request));
-                });
-                ChatResponse response = streamModel(handler.call(modelRequest), sessionId, sink);
-                if (AgentRunHelper.isCancelled(sink)) {
-                    break;
+                    state.saveWorkflow(result.checkpoint());
+                    reply = new AssistantMessage(result.text());
+                    response = new ChatResponse(List.of(new Generation(reply)));
+                } else {
+                    response = callModel(prompt, requestContext, executedRequest, sessionId, sink, true);
+                    if (AgentRunHelper.isCancelled(sink)) break;
+                    reply = requireAssistant(response);
+                    if (isWorkflowOffer(reply)) {
+                        var invitation = workflow.offer(question.getText(), receivedAt);
+                        state.saveWorkflow(invitation.checkpoint());
+                        reply = new AssistantMessage(invitation.text());
+                    }
                 }
-                AssistantMessage reply = requireAssistant(response);
+                if (AgentRunHelper.isCancelled(sink)) break;
+                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration));
                 state.updateState(Map.of(Hook.MESSAGES, reply));
                 runHooks(HookPosition.AFTER_MODEL, state, config, sink);
                 if (AgentRunHelper.isCancelled(sink)) break;
@@ -224,8 +267,8 @@ public final class ReactAgent {
                     reply = latestAssistant(state);
                     saver.finishCompleted(runId, nextMessageSequence, modelIteration, state.data(), reply);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
-                    AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
-                            AgentTerminalStatus.COMPLETED);
+                    sink.next(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
+                            AgentTerminalStatus.COMPLETED, PendingQuestion.fromWorkflow(state.workflow())));
                     return;
                 }
                 int assistantMessageSequence = appendAssistant(reply);
@@ -244,11 +287,9 @@ public final class ReactAgent {
             }
             if (AgentRunHelper.isCancelled(sink)) {
                 finishStopped();
-            } else {
-                finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
-                AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
-                        AgentTerminalStatus.ITERATION_LIMIT);
-            }
+            } else finishAtIterationLimit(sessionId, sink);
+        } catch (ModelIterationLimit limit) {
+            finishAtIterationLimit(sessionId, sink);
         } catch (RuntimeException failure) {
             if (AgentRunHelper.isCancelled(sink)) {
                 finishStopped();
@@ -261,6 +302,44 @@ public final class ReactAgent {
         } finally {
             sink.complete();
         }
+    }
+
+    private static final class ModelIterationLimit extends RuntimeException {}
+
+    private void finishAtIterationLimit(String sessionId, FluxSink<AgentEvent> sink) {
+        finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
+        AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
+                AgentTerminalStatus.ITERATION_LIMIT);
+    }
+
+    private boolean isWorkflowOffer(AssistantMessage reply) {
+        if (workflow == null || !reply.hasToolCalls()) return false;
+        String expected = workflow.offerAction().getToolDefinition().name();
+        var calls = reply.getToolCalls();
+        if (calls.stream().noneMatch(call -> expected.equals(call.name()))) return false;
+        agentToolCallingManager.validateToolCalls(reply);
+        Assert.state(calls.size() == 1, "工作流邀请需要单独发起");
+        return true;
+    }
+
+    private ChatResponse callModel(Prompt prompt, Map<String, Object> context, AtomicReference<ModelRequest> executedRequest,
+            String sessionId, FluxSink<AgentEvent> sink, boolean streamText) {
+        if (AgentRunHelper.isCancelled(sink)) throw new java.util.concurrent.CancellationException();
+        if (modelIteration >= maxIterations) throw new ModelIterationLimit();
+        context.put(ToolCallRequestContext.MODEL_ITERATION, ++modelIteration);
+        var request = ModelRequest.fromPrompt(prompt, context);
+        executedRequest.set(request);
+        AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
+        ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, effective -> {
+            Flux<ChatResponse> source = Flux.defer(() -> {
+                executedRequest.set(effective);
+                return model.stream(SummarizationHelper.forInference(effective.toPrompt()));
+            });
+            return ModelResponse.of(InterceptorChain.applyStreamingInterceptors(streamingInterceptors, source, effective));
+        });
+        var response = streamModel(handler.call(request), sessionId, sink, streamText);
+        if (AgentRunHelper.isCancelled(sink)) throw new java.util.concurrent.CancellationException();
+        return response;
     }
 
     private void runHooks(HookPosition position, OverAllState state, RunnableConfig config, FluxSink<AgentEvent> sink) {
@@ -300,7 +379,7 @@ public final class ReactAgent {
         }
     }
 
-    private ChatResponse streamModel(ModelResponse modelResponse, String sessionId, FluxSink<AgentEvent> sink) {
+    private ChatResponse streamModel(ModelResponse modelResponse, String sessionId, FluxSink<AgentEvent> sink, boolean streamText) {
         AtomicReference<ChatResponse> response = new AtomicReference<>();
         Flux<ChatResponse> source;
         if (modelResponse.getMessage() instanceof AssistantMessage assistant) {
@@ -315,7 +394,7 @@ public final class ReactAgent {
         Flux<ChatResponse> visible = source.map(this::separateLegacyReasoning);
         if (!streamingOutputFilters.isEmpty()) visible = filterCompleteReply(visible);
         Flux<ChatResponse> chunks = visible.doOnNext(chunk -> {
-            if (chunk.getResult() == null) {
+            if (!streamText || chunk.getResult() == null) {
                 return;
             }
             AssistantMessage output = chunk.getResult().getOutput();
@@ -445,6 +524,15 @@ public final class ReactAgent {
 
         /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
         private Saver saver;
+
+        private ChatWorkflow workflow;
+        private UUID userId;
+
+        public Builder workflow(ChatWorkflow workflow, UUID userId) {
+            this.workflow = workflow;
+            this.userId = userId;
+            return this;
+        }
 
         /** 应用于新建 Agent 的系统指令。 */
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;

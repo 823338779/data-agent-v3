@@ -1,0 +1,22 @@
+package com.metricplatform.runtimeimpl.workflow;
+
+import java.util.Map;
+import java.time.Instant;
+import java.util.List;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.AssistantMessage;
+
+import java.util.UUID;
+import org.springframework.ai.tool.ToolCallback;
+
+/** 聊天入口持有 run，工作流只返回本轮可见答复及下次恢复的位置。 */
+public interface ChatWorkflow {
+    record Reply(String text, Map<String, Object> checkpoint) {}
+
+    interface NodeAgent { AssistantMessage call(List<Message> messages, List<ToolCallback> tools); }
+
+    ToolCallback offerAction();
+    Reply offer(String question, Instant receivedAt);
+    Reply resume(StateGraph.Checkpoint checkpoint, UUID userId, List<Message> conversation,
+            NodeAgent nodeAgent);
+}

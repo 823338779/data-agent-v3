@@ -267,7 +267,8 @@ class ChatSummarizationTest {
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 persistence, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()), mock(GiteaClient.class),
-                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(), 1, 1);
+                mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(),
+                beans.getBeanProvider(com.metricplatform.runtimeimpl.analysis.SalesEvidenceSource.class), 1, 1);
         AgentEvent terminal = chat.stream(USER, new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")

@@ -39,6 +39,16 @@ public final class OverAllState {
         return messages;
     }
 
+    @SuppressWarnings("unchecked")
+    Map<String, Object> workflow() {
+        return (Map<String, Object>) values.getOrDefault("workflow", Map.of());
+    }
+
+    void saveWorkflow(Map<String, Object> checkpoint) {
+        if (checkpoint.isEmpty()) values.remove("workflow");
+        else values.put("workflow", checkpoint);
+    }
+
     public <T> Optional<T> value(String key, Class<T> type) {
         Object value = Hook.MESSAGES.equals(key) ? messages : values.get(key);
         return Optional.ofNullable(value).map(type::cast);

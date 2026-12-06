@@ -64,9 +64,11 @@ export function updateResponse(
   sessionId: string,
   messageId: string,
   update: (message: AssistantMessage) => AssistantMessage,
+  questionUpdate?: Pick<Conversation, 'pendingQuestion'>,
 ): Conversation[] {
   return conversations.map(conversation => conversation.id === sessionId ? {
     ...conversation,
+    ...questionUpdate,
     messages: conversation.messages.map(message => message.id === messageId && message.role === 'assistant'
       ? update(message) : message),
   } : conversation);

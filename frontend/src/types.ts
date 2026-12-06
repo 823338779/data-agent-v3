@@ -14,6 +14,13 @@ export interface AgentToolCall {
   durationMs: number | null;
 }
 
+export interface PendingQuestion {
+  interruptionId: string;
+  toolCallId: string;
+  question: string;
+  options: string[];
+}
+
 /** 一次提问的 SSE 事件，字段名与服务端 JSON 一致。 */
 export interface AgentEvent {
   /** 与 SSE event 行相同的事件类型。 */
@@ -29,6 +36,7 @@ export interface AgentEvent {
   tool: AgentToolCall | null;
   /** 整次运行的终态，过程事件中为 null。 */
   status: 'COMPLETED' | 'ITERATION_LIMIT' | 'FAILED' | 'CANCELLED' | null;
+  pendingQuestion?: PendingQuestion | null;
 }
 
 /** 配置接口返回的公开模型设置和工具清单。 */
@@ -91,4 +99,5 @@ export interface Conversation {
   title: string;
   /** 按时间排序的提问和助手回复。 */
   messages: (UserMessage | AssistantMessage)[];
+  pendingQuestion?: PendingQuestion | null;
 }

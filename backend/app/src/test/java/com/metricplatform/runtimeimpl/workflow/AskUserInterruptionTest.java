@@ -1,0 +1,123 @@
+package com.metricplatform.runtimeimpl.workflow;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class AskUserInterruptionTest {
+    private final AtomicInteger reads = new AtomicInteger();
+    private final AtomicInteger asks = new AtomicInteger();
+    private final List<ToolCallback> tools = List.of(tool("read", reads), tool("ask_user", asks),
+            tool("finish", new AtomicInteger()));
+    private final ArrayDeque<AssistantMessage> script = new ArrayDeque<>();
+    private final List<List<Message>> prompts = new ArrayList<>();
+    private final ChildAgent child = new ChildAgent((messages, available) -> {
+        prompts.add(messages);
+        return script.remove();
+    }, tools, "finish");
+
+    @Test
+    void pausesWholeBatchBeforeAnyCallbackAndSettlesOriginalCallOnce() {
+        script.add(batch(call("R1","read","{}"), question("K7")));
+        var waiting = child.run("analyze",List.of(new UserMessage("分析")),Map.of(),List.of());
+        assertThat(reads).hasValue(0);
+        assertThat(asks).hasValue(0);
+        script.add(batch(call("F1","finish","{}")));
+        var state = respond(waiting);
+        var done = child.run("analyze",List.of(new UserMessage("重复消息")),state,List.of());
+        assertThat(done.arguments()).isEqualTo("{}");
+        assertThat(reads).hasValue(1);
+        assertThat(asks).hasValue(0);
+        var messages = prompts.get(1);
+        assertThat(messages).hasSize(3);
+        var batch = (AssistantMessage) messages.get(1);
+        assertThat(batch.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("R1","K7");
+        var results = ((ToolResponseMessage) messages.get(2)).getResults();
+        assertThat(results).extracting(r -> r.id()).containsExactly("R1","K7");
+        assertThat(results.get(1).toToolResponse().responseData()).isEqualTo("用户原文");
+        assertThat(results.get(1).isError()).isFalse();
+    }
+
+    @Test
+    void twoAsksRegenerateOneQuestionWithoutExecutingSiblings() {
+        script.add(batch(question("K1"),call("R","read","{}"),question("K2")));
+        script.add(batch(question("K7")));
+        var result = child.run("analyze",List.of(new UserMessage("分析")),Map.of(),List.of());
+        assertThat(((Map<?,?>) result.waiting().get("pendingQuestion")).get("toolCallId")).isEqualTo("K7");
+        assertThat(prompts).hasSize(2);
+        assertThat(reads).hasValue(0);
+        assertThat(asks).hasValue(0);
+    }
+
+    @Test
+    void restoredInterruptionUsesSavedPolicyEvenWhenNewAgentCannotAsk() {
+        script.add(batch(question("K7")));
+        var waiting = child.run("analyze", List.of(new UserMessage("分析")), Map.of(), List.of());
+        var finish = tool("finish", new AtomicInteger());
+        var restarted = new ChildAgent((messages, available) -> {
+            assertThat(available).containsExactly(finish);
+            var result = (ToolResponseMessage) messages.get(messages.size() - 1);
+            assertThat(result.getResults().get(0).toToolResponse().responseData()).isEqualTo("用户原文");
+            return batch(call("F", "finish", "{}"));
+        }, List.of(finish), "finish");
+        assertThat(restarted.run("analyze", List.of(), respond(waiting), List.of()).arguments()).isEqualTo("{}");
+        assertThat(asks).hasValue(0);
+    }
+
+    @Test
+    void validatesChildVersionSavedPolicyAndCallBeforeResuming() {
+        script.add(batch(question("K7")));
+        var state = respond(child.run("analyze",List.of(new UserMessage("分析")),Map.of(),List.of()));
+        state.put("nextNode","analyze");
+        ChildAgent.verifyCheckpoint(state);
+        var wrongRef = new LinkedHashMap<>(state);
+        wrongRef.put("childRef",Map.of("childThreadId","other","childCheckpointId","C1"));
+        assertThatThrownBy(() -> ChildAgent.verifyCheckpoint(wrongRef)).isInstanceOf(IllegalStateException.class);
+        @SuppressWarnings("unchecked")
+        var snapshot = new LinkedHashMap<>((Map<String,Object>) state.get("child"));
+        @SuppressWarnings("unchecked")
+        var interruption = new LinkedHashMap<>((Map<String,Object>) snapshot.get("interruption"));
+        interruption.put("allowedDecisions",List.of("APPROVED"));
+        snapshot.put("interruption",interruption);
+        state.put("child",snapshot);
+        assertThatThrownBy(() -> ChildAgent.verifyCheckpoint(state)).isInstanceOf(IllegalStateException.class);
+        assertThat(prompts).hasSize(1);
+    }
+
+    private static Map<String,Object> respond(ChildAgent.Result result) {
+        var state = new LinkedHashMap<>(result.waiting());
+        var question = (Map<?,?>) state.get("pendingQuestion");
+        state.put("interruptionId",question.get("interruptionId"));
+        state.put("toolCallId",question.get("toolCallId"));
+        state.put("userReply","用户原文");
+        return state;
+    }
+
+    private static AssistantMessage.ToolCall question(String id) { return call(id,"ask_user","{\"question\":\"哪周？\"}"); }
+    private static AssistantMessage.ToolCall call(String id,String name,String args) {
+        return new AssistantMessage.ToolCall(id,"function",name,args);
+    }
+    private static AssistantMessage batch(AssistantMessage.ToolCall... calls) {
+        return AssistantMessage.builder().toolCalls(List.of(calls)).content("").build();
+    }
+    private static ToolCallback tool(String name,AtomicInteger count) {
+        var definition = ToolDefinition.builder().name(name).description(name).inputSchema("{\"type\":\"object\"}").build();
+        return new ToolCallback() {
+            public ToolDefinition getToolDefinition() { return definition; }
+            public String call(String input) { count.incrementAndGet(); return "ok"; }
+        };
+    }
+}

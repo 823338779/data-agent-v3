@@ -3,6 +3,8 @@ package com.metricplatform.runtimeimpl.api;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.Valid;
+import com.metricplatform.runtimeimpl.workflow.WorkflowFeedback;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -21,4 +23,11 @@ public class ChatRequest {
     @NotBlank
     @Size(max = 16000)
     private String message;
+
+    @Valid
+    private WorkflowFeedback feedback;
+
+    public ChatRequest(String sessionId, String message) {
+        this(sessionId, message, null);
+    }
 }

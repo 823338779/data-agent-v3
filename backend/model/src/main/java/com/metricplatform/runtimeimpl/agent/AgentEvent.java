@@ -1,6 +1,8 @@
 package com.metricplatform.runtimeimpl.agent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.metricplatform.runtimeimpl.workflow.PendingQuestion;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -25,4 +27,6 @@ public class AgentEvent {
     /** 终止事件中的运行结果；过程事件取 null。 */
     @JsonProperty("status")
     private AgentTerminalStatus terminalStatus;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private PendingQuestion pendingQuestion;
 }

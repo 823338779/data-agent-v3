@@ -7,6 +7,10 @@ import java.util.UUID;
 
 import com.metricplatform.runtimeimpl.account.AccountFailure;
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
+import com.metricplatform.runtimeimpl.workflow.PendingQuestion;
+import com.metricplatform.runtimeimpl.workflow.ChildAgent;
+import com.metricplatform.runtimeimpl.workflow.WorkflowFeedback;
+import com.metricplatform.runtimeimpl.workflow.StaleWorkflowFeedbackException;
 import com.metricplatform.runtimeimpl.persistence.entity.ChatSessionEntity;
 import com.metricplatform.runtimeimpl.persistence.service.ChatRunService;
 import com.metricplatform.runtimeimpl.persistence.service.ChatSessionService;
@@ -45,14 +49,24 @@ public class PostgresSaver {
 
     @Transactional
     public RunStartContext begin(UUID userId, String sessionId, UserMessage question) {
+        return begin(userId, sessionId, question, null);
+    }
+
+    @Transactional
+    public RunStartContext begin(UUID userId, String sessionId, UserMessage question, WorkflowFeedback feedback) {
         lockAccount(userId);
         if (sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()))) {
             historySessions.createIfAbsent(userId, sessionId);
         }
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
-        Optional<Checkpoint> checkpoint = checkpoints.getLatest(userId, sessionId);
+        Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         Map<String, Object> state = checkpoint.map(Checkpoint::state).orElseGet(Map::of);
+        PendingQuestion pending = PendingQuestion.fromWorkflow(state.get("workflow"));
+        if (pending == null ? feedback != null : !pending.matches(feedback)) {
+            throw new StaleWorkflowFeedbackException();
+        }
+        if (pending != null) ChildAgent.verifyCheckpoint((Map<?, ?>) state.get("workflow"));
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
@@ -107,7 +121,9 @@ public class PostgresSaver {
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId) {
         return Optional.ofNullable(sessions.find(userId, sessionId))
-                .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId)));
+                .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
+                        checkpoints.getLatestCompleted(userId, sessionId)
+                                .map(saved -> PendingQuestion.fromWorkflow(saved.state().get("workflow"))).orElse(null)));
     }
 
     @Transactional
@@ -159,6 +175,11 @@ public class PostgresSaver {
         @Override
         public RunStartContext begin(String sessionId, UserMessage question) {
             return delegate.begin(userId, sessionId, question);
+        }
+
+        @Override
+        public RunStartContext begin(String sessionId, UserMessage question, WorkflowFeedback feedback) {
+            return delegate.begin(userId, sessionId, question, feedback);
         }
 
         @Override

@@ -32,7 +32,7 @@ public final class AgentRunHelper {
     public static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String sessionId, int modelIteration,
                                String text, AgentToolCall tool, AgentTerminalStatus status) {
         if (!sink.isCancelled()) {
-            sink.next(new AgentEvent(type, sessionId, modelIteration, text, tool, status));
+            sink.next(new AgentEvent(type, sessionId, modelIteration, text, tool, status, null));
         }
     }
 

@@ -8,5 +8,7 @@ import java.util.Optional;
 public interface CheckpointSaver {
     Optional<Checkpoint> getLatest(UUID userId, String sessionId);
 
+    Optional<Checkpoint> getLatestCompleted(UUID userId, String sessionId);
+
     Checkpoint put(UUID userId, String sessionId, String runId, Map<String, Object> state);
 }

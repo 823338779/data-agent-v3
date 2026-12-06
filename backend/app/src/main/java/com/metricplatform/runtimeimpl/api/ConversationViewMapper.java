@@ -27,6 +27,7 @@ final class ConversationViewMapper {
         ConversationSummary session = snapshot.getSessionSummary();
         ObjectNode view = JSON.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
+        if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON.valueToTree(snapshot.getPendingQuestion()));
         for (ConversationRun run : snapshot.getRuns()) {
             ArrayNode parts = JSON.createArrayNode();
             Map<Integer, Map<String, ToolResponseMessage>> receipts = ConversationTranscript.indexToolResults(run);

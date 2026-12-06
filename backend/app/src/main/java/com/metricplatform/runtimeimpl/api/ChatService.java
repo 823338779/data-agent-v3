@@ -5,7 +5,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
+import java.util.function.BiFunction;
+import com.metricplatform.runtimeimpl.workflow.ChatWorkflow;
 import com.metricplatform.runtimeimpl.account.AccountService;
 import com.metricplatform.runtimeimpl.account.AccountToolContext;
 import com.metricplatform.runtimeimpl.persistence.PostgresSaver;
@@ -45,7 +46,7 @@ public class ChatService {
     private final AgentToolCallingManager agentToolCallingManager;
 
     /** 每次提问使用相同的模型和工具配置创建独立的 Agent。模型未配置时为空。 */
-    private final Function<Saver, ReactAgent> agents;
+    private final BiFunction<Saver, UUID, ReactAgent> agents;
 
     /** 在多次提问间共享的持久化会话历史。 */
     private final PostgresSaver saver;
@@ -57,14 +58,15 @@ public class ChatService {
     public ChatService(ChatProperties properties, ChatModel model, PostgresSaver saver,
             AgentToolCallingManager agentToolCallingManager, List<Hook> hooks, List<Interceptor> interceptors,
             List<StreamingModelInterceptor> streamingInterceptors,
-            GiteaClient gitea, GitChangeSetStore changes, AccountService accounts) {
+            GiteaClient gitea, GitChangeSetStore changes, AccountService accounts, ChatWorkflow workflow) {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
         this.gitea = gitea;
         this.changes = changes;
         this.accounts = accounts;
-        this.agents = model == null ? null : scopedSaver -> new ReactAgent.Builder().name("runtime-assistant")
+        this.agents = model == null ? null : (scopedSaver, userId) -> new ReactAgent.Builder().name("runtime-assistant")
+                .workflow(workflow, userId)
                 .model(model).saver(scopedSaver).agentToolCallingManager(agentToolCallingManager).hooks(hooks)
                 .interceptors(interceptors).streamingInterceptors(streamingInterceptors)
                 .maxIterations(properties.getMaxIterations())
@@ -77,6 +79,7 @@ public class ChatService {
                         + "提交成功后报告真实 commit 和链接，说明未执行编译测试。git_discard 用于用户要求撤销草稿。"
                         + "跨会话偏好默认使用 namespace=[\"users\",\"local-user\",\"memories\"]、key=preferences。"
                         + "查询偏好时用 getMemory；用户要求保存或更正时先读取，再用 saveMemory 写入完整 value。"
+                        + "用户请求分析销售额变化原因时，单独调用 offer_sales_analysis 征求同意。"
                         + "请简洁清晰地回答，不编造未查询的信息，也不输出隐藏推理过程。").build();
     }
 
@@ -108,8 +111,8 @@ public class ChatService {
         AccountToolContext account = accounts.toolContext(userId);
         GitRepository repository = new GitRepository(gitea, account,
                 () -> changes.find(userId, request.getSessionId()).orElse(null));
-        return this.agents.apply(saver.forUser(userId)).stream(request.getMessage(), request.getSessionId(),
-                Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository));
+        return this.agents.apply(saver.forUser(userId), userId).stream(request.getMessage(), request.getSessionId(),
+                Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository), request.getFeedback());
     }
 
     public List<ConversationSummary> recent(UUID userId) {
