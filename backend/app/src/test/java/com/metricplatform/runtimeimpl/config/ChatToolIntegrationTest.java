@@ -181,7 +181,7 @@ class ChatToolIntegrationTest {
         context.getBeanFactory().registerSingleton("gitChangeSetStore", mock(GitChangeSetStore.class));
         PostgresSaver persistence = mock(PostgresSaver.class);
         Saver saver = mock(Saver.class);
-        when(persistence.forUser(USER)).thenReturn(saver);
+        when(persistence.forUser(USER, false)).thenReturn(saver);
         when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
         context.registerBean(PostgresSaver.class, () -> persistence);
         context.registerBean(Saver.class, () -> saver);

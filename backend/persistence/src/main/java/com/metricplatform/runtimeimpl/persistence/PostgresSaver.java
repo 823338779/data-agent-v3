@@ -1,6 +1,7 @@
 package com.metricplatform.runtimeimpl.persistence;
 
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -8,6 +9,7 @@ import java.util.UUID;
 import com.metricplatform.runtimeimpl.account.AccountFailure;
 import com.metricplatform.runtimeimpl.helper.ConversationTranscript;
 import com.metricplatform.runtimeimpl.workflow.PendingQuestion;
+import com.metricplatform.runtimeimpl.workflow.ChatWorkflow;
 import com.metricplatform.runtimeimpl.workflow.ChildAgent;
 import com.metricplatform.runtimeimpl.workflow.WorkflowFeedback;
 import com.metricplatform.runtimeimpl.workflow.StaleWorkflowFeedbackException;
@@ -44,7 +46,11 @@ public class PostgresSaver {
 
     /** 捕获已认证身份；通过 Spring 代理进入每个短事务，异步任务不读取登录线程。 */
     public Saver forUser(UUID userId) {
-        return new UserSaver(userId, self.getObject());
+        return forUser(userId, true);
+    }
+
+    public Saver forUser(UUID userId, boolean workflowRegistered) {
+        return new UserSaver(userId, self.getObject(), workflowRegistered);
     }
 
     @Transactional
@@ -54,6 +60,11 @@ public class PostgresSaver {
 
     @Transactional
     public RunStartContext begin(UUID userId, String sessionId, UserMessage question, WorkflowFeedback feedback) {
+        return begin(userId, sessionId, question, feedback, true);
+    }
+
+    @Transactional
+    public RunStartContext begin(UUID userId, String sessionId, UserMessage question, WorkflowFeedback feedback, boolean workflowRegistered) {
         lockAccount(userId);
         if (sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()))) {
             historySessions.createIfAbsent(userId, sessionId);
@@ -61,7 +72,7 @@ public class PostgresSaver {
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
-        Map<String, Object> state = checkpoint.map(Checkpoint::state).orElseGet(Map::of);
+        Map<String, Object> state = checkpoint.map(saved -> resumableState(saved, workflowRegistered)).orElseGet(Map::of);
         PendingQuestion pending = PendingQuestion.fromWorkflow(state.get("workflow"));
         if (pending == null ? feedback != null : !pending.matches(feedback)) {
             throw new StaleWorkflowFeedbackException();
@@ -120,10 +131,25 @@ public class PostgresSaver {
 
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId) {
+        return snapshot(userId, sessionId, true);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
+    public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId, boolean workflowRegistered) {
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> PendingQuestion.fromWorkflow(saved.state().get("workflow"))).orElse(null)));
+                                .map(saved -> PendingQuestion.fromWorkflow(resumableState(saved, workflowRegistered).get("workflow"))).orElse(null)));
+    }
+
+    private static Map<String, Object> resumableState(Checkpoint saved, boolean workflowRegistered) {
+        Map<String, Object> state = saved.state();
+        if (!workflowRegistered && state.get("workflow") instanceof Map<?, ?> graph && !ChatWorkflow.isIndependentChatWait(graph)) {
+            Map<String, Object> chat = new HashMap<>(state);
+            chat.remove("workflow");
+            return chat;
+        }
+        return state;
     }
 
     @Transactional
@@ -171,15 +197,15 @@ public class PostgresSaver {
         return new ConversationSummary(row.getSessionId(), row.getTitle(), row.getUpdatedAt());
     }
 
-    private record UserSaver(UUID userId, PostgresSaver delegate) implements Saver {
+    private record UserSaver(UUID userId, PostgresSaver delegate, boolean workflowRegistered) implements Saver {
         @Override
         public RunStartContext begin(String sessionId, UserMessage question) {
-            return delegate.begin(userId, sessionId, question);
+            return delegate.begin(userId, sessionId, question, null, workflowRegistered);
         }
 
         @Override
         public RunStartContext begin(String sessionId, UserMessage question, WorkflowFeedback feedback) {
-            return delegate.begin(userId, sessionId, question, feedback);
+            return delegate.begin(userId, sessionId, question, feedback, workflowRegistered);
         }
 
         @Override
@@ -211,7 +237,7 @@ public class PostgresSaver {
 
         @Override
         public Optional<ConversationSnapshot> snapshot(String sessionId) {
-            return delegate.snapshot(userId, sessionId);
+            return delegate.snapshot(userId, sessionId, workflowRegistered);
         }
 
         @Override

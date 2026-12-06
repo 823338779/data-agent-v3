@@ -65,7 +65,6 @@ import reactor.core.scheduler.Schedulers;
  */
 public final class ReactAgent {
 
-    private static final String CHAT_WAIT = "__chat_ask_user__";
     private static final ToolCallback START_ACTION = new StartWorkflowTool();
 
     /** 模型执行或保存本轮结果失败时向客户端返回的说明。 */
@@ -210,7 +209,7 @@ public final class ReactAgent {
                 state.updateState(Map.of(Hook.MESSAGES, new SystemMessage(this.systemPrompt)));
             }
             Map<String, Object> waiting = state.workflow();
-            boolean chatReply = CHAT_WAIT.equals(waiting.get("nextNode"));
+            boolean chatReply = ChatWorkflow.CHAT_WAIT.equals(waiting.get("nextNode"));
             if (!chatReply) state.updateState(Map.of(Hook.MESSAGES, question));
             RunnableConfig config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name,
@@ -237,10 +236,13 @@ public final class ReactAgent {
                         model.getOptions(), name, sessionId, toolContext);
                 var checkpoint = state.workflow();
                 boolean awaitingFeedback = !checkpoint.isEmpty() && !StateGraph.END.equals(checkpoint.get("nextNode"));
-                if (workflow != null && !awaitingFeedback) {
+                if (!awaitingFeedback) {
                     List<ToolCallback> actions = new ArrayList<>(options.getToolCallbacks());
-                    actions.add(new AskUserTool("向用户提问。适用于「" + workflow.description()
-                            + "」的请求，先询问用户是否启动该工作流，并设置 confirmWorkflowStart=true。普通追问省略该字段。"));
+                    if (actions.stream().noneMatch(tool -> AskUserTool.NAME.equals(tool.getToolDefinition().name()))) {
+                        actions.add(workflow == null ? new AskUserTool("向用户提出问题，等待回答后继续聊天。")
+                                : new AskUserTool("向用户提问。适用于「" + workflow.description()
+                                        + "」的请求，先询问用户是否启动该工作流，并设置 confirmWorkflowStart=true。普通追问省略该字段。"));
+                    }
                     if (canStart) actions.add(START_ACTION);
                     options = options.mutate().toolCallbacks(actions).build();
                 }
@@ -305,11 +307,11 @@ public final class ReactAgent {
                 if (reply.hasToolCalls()) {
                     List<Message> history = new ArrayList<>(prompt.getInstructions());
                     history.add(reply);
-                    Map<String, Object> waitingForHuman = humanReview.interrupt(CHAT_WAIT, sessionId, modelIteration,
+                    Map<String, Object> waitingForHuman = humanReview.interrupt(ChatWorkflow.CHAT_WAIT, sessionId, modelIteration,
                             history, executedRequest.get().getOptions().getToolCallbacks(), List.of());
                     if (!waitingForHuman.isEmpty()) {
                         Map<String, Object> pause = new LinkedHashMap<>(waitingForHuman);
-                        pause.put("nextNode", CHAT_WAIT);
+                        pause.put("nextNode", ChatWorkflow.CHAT_WAIT);
                         pause.put("originalQuestion", chatReply ? waiting.get("originalQuestion") : question.getText());
                         pause.put("askedAt", chatReply ? waiting.get("askedAt") : receivedAt.toString());
                         if (reply.getToolCalls().stream().anyMatch(call -> StartWorkflowTool.NAME.equals(call.name()))) {
@@ -394,7 +396,7 @@ public final class ReactAgent {
         List<ToolCallback> available = new ArrayList<>(options.getToolCallbacks());
         if (workflow != null && workflow.description().equals(saved.state().get("requestedWorkflow"))) available.add(START_ACTION);
         AtomicBoolean approvedStart = new AtomicBoolean();
-        List<Message> messages = humanReview.resume(CHAT_WAIT, saved.state(), available, (calls, approved) -> {
+        List<Message> messages = humanReview.resume(ChatWorkflow.CHAT_WAIT, saved.state(), available, (calls, approved) -> {
             if (calls.size() == 1 && StartWorkflowTool.NAME.equals(calls.get(0).name())) {
                 Assert.state(available.contains(START_ACTION) && approved.contains(calls.get(0)), "缺少工作流启动审批");
                 approvedStart.set(true);

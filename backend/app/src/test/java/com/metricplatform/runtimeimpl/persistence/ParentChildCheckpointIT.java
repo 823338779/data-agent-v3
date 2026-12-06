@@ -2,6 +2,10 @@ package com.metricplatform.runtimeimpl.persistence;
 
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import com.metricplatform.runtimeimpl.workflow.ChatWorkflow;
+import com.metricplatform.runtimeimpl.workflow.StaleWorkflowFeedbackException;
+import org.springframework.context.ConfigurableApplicationContext;
 import com.metricplatform.runtimeimpl.workflow.WorkflowFeedback;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -17,6 +21,37 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ParentChildCheckpointIT {
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();
+
+    @Test
+    void missingWorkflowDropsOnlyItsResumeStateAndPreservesChatHistory() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            PostgresSaver store = app.getBean(PostgresSaver.class);
+            Saver previous = store.forUser(ADMIN);
+            Saver chat = store.forUser(ADMIN, false);
+            for (Map<String, String> cursor : List.of(Map.of("nextNode", "node"),
+                    Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "startWorkflow", "removed"),
+                    Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "requestedWorkflow", "removed"))) {
+                String session = java.util.UUID.randomUUID().toString();
+                UserMessage original = new UserMessage("原始消息");
+                RunStartContext run = previous.begin(session, original);
+                Map<String, Object> checkpoint = new HashMap<>(cursor);
+                checkpoint.put("pendingQuestion", Map.of("interruptionId", "I", "toolCallId", "K", "question", "继续？"));
+                previous.finishCompleted(run.getRunId(), 1, 1, Map.of("workflow", checkpoint, "messages", List.of(original)),
+                        new AssistantMessage("继续？"));
+                ConversationSnapshot history = chat.snapshot(session).orElseThrow();
+                assertThat(history.getPendingQuestion()).isNull();
+                assertThat(history.getRuns()).hasSize(1);
+                assertThatThrownBy(() -> chat.begin(session, new UserMessage("旧回复"), new WorkflowFeedback("I", "K")))
+                        .isInstanceOf(StaleWorkflowFeedbackException.class);
+                assertThat(previous.snapshot(session).orElseThrow().getPendingQuestion()).isNotNull();
+                RunStartContext next = chat.begin(session, new UserMessage("继续聊天"));
+                assertThat(next.getState()).doesNotContainKey("workflow");
+                assertThat(((org.springframework.ai.chat.messages.Message) ((List<?>) next.getState().get("messages")).get(0)).getText())
+                        .isEqualTo("原始消息");
+                chat.finishCompleted(next.getRunId(), 1, 1, next.getState(), new AssistantMessage("好的"));
+            }
+        }
+    }
 
     @Test
     void publishesTypedChildTranscriptAndRequiresMatchingFeedback() {

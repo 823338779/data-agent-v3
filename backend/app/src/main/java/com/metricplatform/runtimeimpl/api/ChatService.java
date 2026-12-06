@@ -50,6 +50,7 @@ public class ChatService {
 
     /** 在多次提问间共享的持久化会话历史。 */
     private final PostgresSaver saver;
+    private final boolean workflowRegistered;
     private final AccountService accounts;
 
     private final GiteaClient gitea;
@@ -62,6 +63,7 @@ public class ChatService {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
+        this.workflowRegistered = workflow != null;
         this.gitea = gitea;
         this.changes = changes;
         this.accounts = accounts;
@@ -110,7 +112,7 @@ public class ChatService {
         AccountToolContext account = accounts.toolContext(userId);
         GitRepository repository = new GitRepository(gitea, account,
                 () -> changes.find(userId, request.getSessionId()).orElse(null));
-        return this.agents.apply(saver.forUser(userId), userId).stream(request.getMessage(), request.getSessionId(),
+        return this.agents.apply(saver.forUser(userId, workflowRegistered), userId).stream(request.getMessage(), request.getSessionId(),
                 Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository), request.getFeedback());
     }
 
@@ -119,7 +121,7 @@ public class ChatService {
     }
 
     public Optional<ObjectNode> history(UUID userId, String sessionId) {
-        return this.saver.forUser(userId).snapshot(sessionId).map(ConversationViewMapper::from);
+        return this.saver.forUser(userId, workflowRegistered).snapshot(sessionId).map(ConversationViewMapper::from);
     }
 
     public void clearMemory(UUID userId, String sessionId) {

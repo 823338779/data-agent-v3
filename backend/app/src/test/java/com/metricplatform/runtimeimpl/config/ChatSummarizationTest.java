@@ -259,7 +259,7 @@ class ChatSummarizationTest {
         if (model != null) beans.registerSingleton("model", model);
         PostgresSaver persistence = mock(PostgresSaver.class);
         Saver saver = mock(Saver.class);
-        when(persistence.forUser(USER)).thenReturn(saver);
+        when(persistence.forUser(USER, false)).thenReturn(saver);
         when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run",
                 Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
         AccountService accounts = mock(AccountService.class);
@@ -268,7 +268,7 @@ class ChatSummarizationTest {
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 persistence, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()), mock(GiteaClient.class),
                 mock(com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(),
-                beans.getBeanProvider(com.metricplatform.runtimeimpl.analysis.SalesEvidenceSource.class), 1, 1);
+                beans.getBeanProvider(com.metricplatform.runtimeimpl.workflow.ChatWorkflow.class), 1, 1);
         AgentEvent terminal = chat.stream(USER, new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")
