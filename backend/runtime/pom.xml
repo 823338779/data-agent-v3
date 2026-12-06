@@ -39,8 +39,9 @@
             <artifactId>slf4j-api</artifactId>
         </dependency>
         <dependency>
-            <groupId>org.yaml</groupId>
-            <artifactId>snakeyaml</artifactId>
+            <groupId>com.data-agent</groupId>
+            <artifactId>tool</artifactId>
+            <version>${project.version}</version>
         </dependency>
 
     </dependencies>

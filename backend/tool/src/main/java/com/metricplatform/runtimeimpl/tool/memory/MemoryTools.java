@@ -6,7 +6,7 @@ import java.util.UUID;
 import com.metricplatform.runtimeimpl.account.AccountToolContext;
 import org.springframework.ai.chat.model.ToolContext;
 
-import com.metricplatform.runtimeimpl.persistence.service.MemoryStoreService;
+import com.metricplatform.runtimeimpl.memory.MemoryStore;
 import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,17 +26,17 @@ class MemoryTools {
     }
 
     @Bean
-    FunctionToolCallback<GetMemoryRequest, MemoryResponse> getMemory(MemoryStoreService store) {
+    FunctionToolCallback<GetMemoryRequest, MemoryResponse> getMemory(MemoryStore store) {
         return FunctionToolCallback.<GetMemoryRequest, MemoryResponse>builder("getMemory", (request, context) ->
-                        store.find(userId(context), request.namespace(), request.key())
-                                .map(item -> new MemoryResponse("找到", item.getValue()))
+                        store.findValue(userId(context), request.namespace(), request.key())
+                                .map(value -> new MemoryResponse("找到", value))
                                 .orElseGet(() -> new MemoryResponse("未找到", Map.of())))
                 .description("按 namespace 和 key 获取长期记忆。")
                 .inputType(GetMemoryRequest.class).build();
     }
 
     @Bean
-    FunctionToolCallback<SaveMemoryRequest, MemoryResponse> saveMemory(MemoryStoreService store) {
+    FunctionToolCallback<SaveMemoryRequest, MemoryResponse> saveMemory(MemoryStore store) {
         return FunctionToolCallback.<SaveMemoryRequest, MemoryResponse>builder("saveMemory", (request, context) -> {
                     store.put(userId(context), request.namespace(), request.key(), request.value());
                     return new MemoryResponse("已保存", request.value());

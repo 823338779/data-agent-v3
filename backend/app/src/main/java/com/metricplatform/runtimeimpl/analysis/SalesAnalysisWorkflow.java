@@ -14,14 +14,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import com.metricplatform.runtimeimpl.workflow.ChildAgent;
-import org.springframework.ai.tool.ToolCallback;
+import com.metricplatform.runtimeimpl.tool.analysis.SalesAnalysisTools;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import com.metricplatform.runtimeimpl.helper.SummarizationHelper;
-import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
 
@@ -30,20 +29,6 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final ZoneId SHANGHAI = ZoneId.of("Asia/Shanghai");
     private static final String INVITATION = "要我对比销售数据，帮你查降幅主要集中在哪里吗？";
-    private static final String FEEDBACK_SCHEMA = """
-            {"type":"object","properties":{
-              %s
-              "answer":{"type":"string","description":"针对本轮追问的解释"},
-              "metric":{"type":"string","description":"用户明确选定的指标"},
-              "targetStart":{"type":"string"},"targetEnd":{"type":"string"},
-              "comparisonStart":{"type":"string"},"comparisonEnd":{"type":"string"},
-              "period":{"type":"string","enum":["last_week","original_last_week"]},
-              "comparison":{"type":"string","enum":["preceding_week"]},
-              "group":{"type":"string","description":"从已查分组中选定的下钻对象"}
-            },"required":[%s],"additionalProperties":false}
-            """;
-    private static final ToolCallback CONSENT = action("sales_analysis_consent", "记录用户对分析邀请的决定及明确的指标、日期。",
-            FEEDBACK_SCHEMA.formatted("\"decision\":{\"type\":\"string\",\"enum\":[\"accept\",\"decline\"]},", ""));
 
     private final SalesEvidenceSource source;
 
@@ -51,22 +36,7 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
         this.source = source;
     }
 
-    private static ToolCallback action(String name, String description, String schema) {
-        var definition = ToolDefinition.builder().name(name).description(description).inputSchema(schema).build();
-        return new ToolCallback() {
-            public ToolDefinition getToolDefinition() { return definition; }
-            public String call(String arguments) { return arguments; }
-        };
-    }
-
     public String description() { return "分析销售额变化原因"; }
-
-    private static final ToolCallback ASK = action("ask_user", "记录本轮已确认的口径和周期，再向用户询问缺项。",
-            FEEDBACK_SCHEMA.formatted("""
-                    "question":{"type":"string"},"options":{"type":"array","items":{"type":"string"}},
-                    """, "\"question\""));
-    private static final ToolCallback COMPLETE = action("complete_sales_node", "按已确认的口径查询或完成当前节点。",
-            FEEDBACK_SCHEMA.formatted("\"decision\":{\"type\":\"string\",\"enum\":[\"QUERY\",\"EXIT\",\"SUMMARIZE\"]},", "\"decision\""));
 
     @Override
     public Reply start(StartRequest request, UUID userId, List<Message> conversation, NodeAgent model) {
@@ -81,8 +51,8 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
 
     public Reply resume(StateGraph.Checkpoint checkpoint, UUID userId, List<Message> conversation, NodeAgent model) {
         if ("consent".equals(checkpoint.nextNode())) {
-            var response = model.call(prompt("consent", checkpoint.state(), userId, conversation), List.of(CONSENT));
-            JsonNode consent = response.getToolCalls().size() == 1 && response.getToolCalls().get(0).name().equals(CONSENT.getToolDefinition().name())
+            var response = model.call(prompt("consent", checkpoint.state(), userId, conversation), List.of(SalesAnalysisTools.CONSENT));
+            JsonNode consent = response.getToolCalls().size() == 1 && response.getToolCalls().get(0).name().equals(SalesAnalysisTools.CONSENT.getToolDefinition().name())
                     ? JSON.readTree(response.getToolCalls().get(0).arguments()) : JSON.createObjectNode().put("answer", response.getText());
             String decision = consent.path("decision").asString("");
             if ("decline".equals(decision) || "cancel".equals(decision)) return new Reply("好的。", Map.of());
@@ -143,7 +113,7 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
 
     private Map<String,Object> interact(String node, Map<String,Object> state, UUID userId, List<Message> conversation, NodeAgent model) {
         var child = new ChildAgent((messages, tools) -> model.call(withReplyDates(messages), tools),
-                List.of(ASK, COMPLETE), COMPLETE.getToolDefinition().name());
+                List.of(SalesAnalysisTools.ASK, SalesAnalysisTools.COMPLETE), SalesAnalysisTools.COMPLETE.getToolDefinition().name());
         var actions = node.equals("drilldown") ? List.of("不再下钻，直接总结", "退出分析") : List.of("退出分析");
         var result = child.run(node, state.containsKey("child") ? List.of() : prompt(node,state,userId,conversation), state, actions);
         var input = JSON.readTree(result.arguments());

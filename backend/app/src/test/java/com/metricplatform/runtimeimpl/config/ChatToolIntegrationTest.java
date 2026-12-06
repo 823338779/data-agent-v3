@@ -107,7 +107,7 @@ class ChatToolIntegrationTest {
             MemoryStoreService store = context.getBean(MemoryStoreService.class);
             MemoryItemEntity item = new MemoryItemEntity();
             item.setValue(Map.of("rules", List.of("简洁")));
-            when(store.find(USER, List.of("a"), "preferences")).thenReturn(Optional.of(item));
+            when(store.findValue(USER, List.of("a"), "preferences")).thenReturn(Optional.of(item.getValue()));
             when(model.stream(any(Prompt.class)))
                     .thenReturn(calls(call("saveMemory", """
                             {"namespace":["a"],"key":"preferences","value":{"rules":["简洁"]}}""")), done(),

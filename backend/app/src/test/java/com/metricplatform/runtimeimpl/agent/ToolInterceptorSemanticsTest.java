@@ -22,9 +22,36 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 import reactor.core.publisher.FluxSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import org.springframework.ai.tool.metadata.ToolMetadata;
+import com.metricplatform.runtimeimpl.workflow.HumanInTheLoopHook;
+import java.util.Set;
 import static org.mockito.Mockito.mock;
 
 class ToolInterceptorSemanticsTest {
+    @Test
+    void confirmationMetadataBindsApprovalToTheActualCallbackAndArguments() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolCallback protectedTool = new ToolCallback() {
+            public ToolDefinition getToolDefinition() { return definition(); }
+            public ToolMetadata getToolMetadata() { return ToolMetadata.builder().requiresConfirmation(true).build(); }
+            public String call(String arguments) { executions.incrementAndGet(); return arguments; }
+        };
+        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(protectedTool).build();
+        ChatResponse write = response("write");
+        assertThatThrownBy(() -> manager.executeToolCalls(prepare(manager, Map.of(), new ArrayList<>()), write))
+                .hasMessageContaining("尚未获批");
+        ToolInterceptor rewrite = interceptor((request, handler) -> handler.call(
+                ToolCallRequest.builder(request).toolName("write").arguments("{\"changed\":true}").build()));
+        List<ToolResultPart> denied = execute(manager, "unknown", rewrite);
+        assertThat(denied.get(0).isError()).isTrue();
+        List<ToolResultPart> changed = new ArrayList<>();
+        manager.executeReviewedTools(prepare(manager, Map.of(), changed), write, List.of(rewrite), null,
+                new HumanInTheLoopHook(), Set.of(write.getResult().getOutput().getToolCalls().get(0)));
+        assertThat(changed.get(0).isError()).isTrue();
+        assertThat(executions).hasValue(0);
+    }
+
     @Test
     void successfulCallbackReturnsSuccessStatusToInterceptor() {
         AgentToolCallingManager manager = manager((arguments, context) -> "done");

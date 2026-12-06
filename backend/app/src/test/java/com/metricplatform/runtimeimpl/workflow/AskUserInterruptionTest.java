@@ -156,6 +156,40 @@ class AskUserInterruptionTest {
         assertThat(prompts).hasSize(1);
     }
 
+    @Test
+    void childValidatesWholeReviewBeforeDispatchAndReturnsHumanResultsInOrder() {
+        HumanInTheLoopHook review = new HumanInTheLoopHook(Map.of("read", List.of(WorkflowFeedback.Result.EDITED,
+                WorkflowFeedback.Result.APPROVED, WorkflowFeedback.Result.REJECTED)));
+        ChildAgent reviewed = new ChildAgent((messages, available) -> {
+            prompts.add(messages);
+            return script.remove();
+        }, tools, "finish", review);
+        script.add(batch(call("R1", "read", "{}"), question("Q"), call("R2", "read", "{}")));
+        ChildAgent.Result waiting = reviewed.run("node", List.of(new UserMessage("开始")), Map.of(), List.of());
+        Map<String, Object> state = respond(waiting);
+        WorkflowFeedback.Decision approve = new WorkflowFeedback.Decision("R1", "read", WorkflowFeedback.Result.APPROVED, null, null);
+        WorkflowFeedback.Decision answer = new WorkflowFeedback.Decision("Q", "ask_user", WorkflowFeedback.Result.RESPONDED, null, "回答");
+        WorkflowFeedback.Decision reject = new WorkflowFeedback.Decision("R2", "read", WorkflowFeedback.Result.REJECTED, null, "跳过");
+        List<List<WorkflowFeedback.Decision>> invalid = List.of(List.of(approve, answer), List.of(approve, answer, approve),
+                List.of(approve, reject, new WorkflowFeedback.Decision("Q", "ask_user", WorkflowFeedback.Result.APPROVED, null, null)),
+                List.of(approve, answer, new WorkflowFeedback.Decision("R2", "read", WorkflowFeedback.Result.EDITED, "{} {}", null)));
+        for (List<WorkflowFeedback.Decision> decisions : invalid) {
+            state.put("reviewDecisions", decisions);
+            assertThatThrownBy(() -> reviewed.run("node", List.of(), state, List.of())).isInstanceOf(RuntimeException.class);
+            assertThat(reads).hasValue(0);
+            assertThat(prompts).hasSize(1);
+        }
+        state.put("reviewDecisions", List.of(reject, approve, answer));
+        script.add(batch(call("F", "finish", "{}")));
+        reviewed.run("node", List.of(), state, List.of());
+        assertThat(reads).hasValue(1);
+        assertThat(asks).hasValue(0);
+        ToolResponseMessage result = (ToolResponseMessage) prompts.get(1).get(2);
+        assertThat(result.getResults()).extracting(r -> r.id()).containsExactly("R1", "Q", "R2");
+        assertThat(result.getResponses().get(1).responseData()).isEqualTo("回答");
+        assertThat(result.getResults().get(2).isError()).isTrue();
+    }
+
     private static Map<String,Object> respond(ChildAgent.Result result) {
         var state = new LinkedHashMap<>(result.waiting());
         var question = (Map<?,?>) state.get("pendingQuestion");

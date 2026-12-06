@@ -18,8 +18,14 @@ public final class ChildAgent {
     private final ChatWorkflow.NodeAgent model;
     private final List<ToolCallback> tools;
     private final String completionTool;
+    private final HumanInTheLoopHook humanReview;
 
     public ChildAgent(ChatWorkflow.NodeAgent model, List<ToolCallback> tools, String completionTool) {
+        this(model, tools, completionTool, new HumanInTheLoopHook());
+    }
+
+    public ChildAgent(ChatWorkflow.NodeAgent model, List<ToolCallback> tools, String completionTool, HumanInTheLoopHook humanReview) {
+        this.humanReview = humanReview;
         this.model = model;
         this.tools = List.copyOf(tools);
         this.completionTool = completionTool;
@@ -30,13 +36,13 @@ public final class ChildAgent {
         String thread;
         int iteration;
         if (state.get("child") instanceof Map<?,?> child) {
-            Map<?,?> interruption = (Map<?,?>) child.get("interruption");
             thread = (String) child.get("childThreadId");
-            if (!interruption.get("interruptionId").equals(state.get("interruptionId"))
-                    || !interruption.get("toolCallId").equals(state.get("toolCallId")))
-                throw new IllegalStateException("反馈与当前子检查点不匹配");
-            ((List<?>) child.get("messages")).forEach(message -> messages.add((Message) message));
-            settle(messages, pendingBatch(state, node), (String) state.get("userReply"), (String) state.get("receivedAt"));
+            List<AssistantMessage.ToolCall> completion = new ArrayList<>();
+            messages.addAll(humanReview.resume(node, state, tools, (calls, approved) -> {
+                calls.stream().filter(call -> call.name().equals(completionTool)).forEach(completion::add);
+                return execute(calls);
+            }));
+            if (!completion.isEmpty()) return new Result(completion.get(0).arguments(), Map.of());
             iteration = ((Number) child.get("iteration")).intValue();
         } else {
             messages.addAll(initial);
@@ -58,55 +64,31 @@ public final class ChildAgent {
                 continue;
             }
             messages.add(assistant);
-            if (!asks.isEmpty()) {
-                Map<String, Object> waiting = AskUserTool.pause(node, thread, iteration, messages, asks.get(0), actions);
-                return new Result(asks.get(0).arguments(), waiting);
+            Map<String, Object> waiting = humanReview.interrupt(node, thread, iteration, messages, tools, actions);
+            if (!waiting.isEmpty()) {
+                String arguments = asks.isEmpty() ? "{}" : asks.get(0).arguments();
+                return new Result(arguments, waiting);
             }
             if (calls.get(0).name().equals(completionTool)) return new Result(calls.get(0).arguments(), Map.of());
-            settle(messages, calls, null, null);
+            messages.add(ToolResponseMessage.builder().results(execute(calls)).build());
         }
     }
 
     /** 受理回复前核对父游标、子版本、公开提问与原工具批次。 */
     public static void verifyCheckpoint(Map<?, ?> workflow) {
-        pendingBatch(workflow, (String) workflow.get("nextNode"));
-    }
-
-    private static List<AssistantMessage.ToolCall> pendingBatch(Map<?, ?> state, String node) {
-        var child = (Map<?, ?>) state.get("child");
-        var ref = (Map<?, ?>) state.get("childRef");
-        var interruption = (Map<?, ?>) child.get("interruption");
-        var pending = PendingQuestion.fromWorkflow(state);
-        if (!node.equals(child.get("agentName")) || !"settleToolBatch".equals(child.get("cursor"))
-                || !child.get("childThreadId").equals(ref.get("childThreadId"))
-                || !child.get("childCheckpointId").equals(ref.get("childCheckpointId"))
-                || !pending.interruptionId().equals(interruption.get("interruptionId"))
-                || !pending.toolCallId().equals(interruption.get("toolCallId"))
-                || !List.of("RESPONDED").equals(interruption.get("allowedDecisions"))) {
-            throw new IllegalStateException("反馈与当前子检查点不匹配");
-        }
-        var messages = (List<?>) child.get("messages");
-        var batch = ((AssistantMessage) messages.get(messages.size() - 1)).getToolCalls();
-        var ask = batch.get(((Number) interruption.get("position")).intValue());
-        if (!ask.name().equals(AskUserTool.NAME) || !ask.name().equals(interruption.get("toolName"))
-                || !ask.id().equals(pending.toolCallId()) || !ask.arguments().equals(interruption.get("arguments"))) {
-            throw new IllegalStateException("待答调用与工具批次不匹配");
-        }
-        return batch;
+        HumanInTheLoopHook.verifyCheckpoint(workflow);
     }
 
     private ToolCallback tool(String name) {
         return tools.stream().filter(t -> t.getToolDefinition().name().equals(name)).findFirst().orElseThrow();
     }
 
-    private void settle(List<Message> messages, List<AssistantMessage.ToolCall> calls, String answer, String receivedAt) {
-        var receipts = new ArrayList<ToolResultPart>();
-        for (var call : calls) {
-            String result = call.name().equals(AskUserTool.NAME) ? answer : tool(call.name()).call(call.arguments());
+    private List<ToolResultPart> execute(List<AssistantMessage.ToolCall> calls) {
+        List<ToolResultPart> receipts = new ArrayList<>();
+        for (AssistantMessage.ToolCall call : calls) {
+            String result = call.name().equals(completionTool) ? call.arguments() : tool(call.name()).call(call.arguments());
             receipts.add(ToolResultPart.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), result)));
         }
-        var response = ToolResponseMessage.builder().results(receipts);
-        if (receivedAt != null) response.metadata(Map.of("receivedAt", receivedAt));
-        messages.add(response.build());
+        return receipts;
     }
 }

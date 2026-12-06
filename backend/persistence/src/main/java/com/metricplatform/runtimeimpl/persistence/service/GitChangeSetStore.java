@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.metricplatform.runtimeimpl.account.AccountFailure;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
+import com.metricplatform.runtimeimpl.git.GitChangeSetRepository;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 import com.metricplatform.runtimeimpl.persistence.entity.GitChangeSetEntity;
 import com.metricplatform.runtimeimpl.persistence.entity.GitFileChangeEntity;
@@ -18,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 每次工具修改独立提交，不依赖聊天成功结束时的 checkpoint。 */
 @Service
 @RequiredArgsConstructor
-public class GitChangeSetStore {
+public class GitChangeSetStore implements GitChangeSetRepository {
     private final GitChangeSetMapper mapper;
     private final GitFileChangeService files;
     private final ChatSessionService sessions;

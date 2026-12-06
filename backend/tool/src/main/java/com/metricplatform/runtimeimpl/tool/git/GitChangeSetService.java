@@ -13,7 +13,7 @@ import java.util.UUID;
 import com.metricplatform.runtimeimpl.git.GitChangeSet;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.FileChange;
 import com.metricplatform.runtimeimpl.git.GitChangeSet.Status;
-import com.metricplatform.runtimeimpl.persistence.service.GitChangeSetStore;
+import com.metricplatform.runtimeimpl.git.GitChangeSetRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class GitChangeSetService {
-    private final GitChangeSetStore store;
+    private final GitChangeSetRepository store;
 
     Map<String, Object> begin(String session, GitRepository repository, String branch) {
         GitRepository.Snapshot snapshot = repository.snapshot(branch);

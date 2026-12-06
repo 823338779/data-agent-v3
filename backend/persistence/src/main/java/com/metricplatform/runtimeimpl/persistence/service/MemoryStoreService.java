@@ -15,13 +15,14 @@ import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.metricplatform.runtimeimpl.persistence.entity.MemoryItemEntity;
+import com.metricplatform.runtimeimpl.memory.MemoryStore;
 import com.metricplatform.runtimeimpl.persistence.mapper.MemoryItemMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.util.Assert;
 
 /** 按命名空间和键读取或替换跨会话记忆。 */
 @Service
-public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItemEntity> {
+public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItemEntity> implements MemoryStore {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public Optional<MemoryItemEntity> find(UUID userId, List<String> namespace, String key) {
@@ -29,6 +30,12 @@ public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItem
         return lambdaQuery().eq(MemoryItemEntity::getUserId, userId).eq(MemoryItemEntity::getIdHash, item.getIdHash()).oneOpt();
     }
 
+    @Override
+    public Optional<Map<String, Object>> findValue(UUID userId, List<String> namespace, String key) {
+        return find(userId, namespace, key).map(MemoryItemEntity::getValue);
+    }
+
+    @Override
     public void put(UUID userId, List<String> namespace, String key, Map<String, Object> value) {
         MemoryItemEntity item = memoryKey(namespace, key);
         item.setUserId(userId);

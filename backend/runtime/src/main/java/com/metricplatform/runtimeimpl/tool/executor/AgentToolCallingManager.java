@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Set;
+import com.metricplatform.runtimeimpl.workflow.HumanInTheLoopHook;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -69,7 +71,6 @@ public final class AgentToolCallingManager implements ToolCallingManager {
             String name = tool.getToolDefinition().name();
             Assert.hasText(name, "工具名称不能为空");
             Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + name);
-            Assert.isTrue(!tool.getToolMetadata().requiresConfirmation(), "当前版本不支持需要确认的工具：" + name);
             callbacksByName.put(name, tool);
         }
         List<String> duplicates = ToolUtils.getDuplicateToolNames(builder.toolCallbacks);
@@ -140,6 +141,11 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response, List<ToolInterceptor> interceptors,
             ToolCallExecutionContext executionContext) {
+        return executeReviewedTools(prompt, response, interceptors, executionContext, new HumanInTheLoopHook(), Set.of());
+    }
+
+    public ToolExecutionResult executeReviewedTools(Prompt prompt, ChatResponse response, List<ToolInterceptor> interceptors,
+            ToolCallExecutionContext executionContext, HumanInTheLoopHook review, Set<AssistantMessage.ToolCall> approved) {
         ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
         Map<String, ToolCallback> availableTools = new LinkedHashMap<>();
         for (ToolCallback tool : options.getToolCallbacks()) {
@@ -156,6 +162,12 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         ArrayList<ToolCallLifecycleListener> listeners = new ArrayList<>(lifecycleListeners);
         listeners.add(AgentRunHelper.sseToolListener(sink));
         AssistantMessage assistant = response.getResult().getOutput();
+        for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+            ToolCallback tool = availableTools.get(call.name());
+            if (tool != null && !review.allowedDecisions(tool).isEmpty() && !approved.contains(call)) {
+                throw new IllegalStateException("工具调用尚未获批：" + call.name());
+            }
+        }
         List<ToolCallRequestContext> requests = assistant.getToolCalls().stream()
                 .map(call -> ToolCallRequestContext.from(context, call))
                 .toList();
@@ -174,7 +186,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
             }
             try {
                 receipts.add(executeAndCommit(request, context, started, saveReceipt, listeners, interceptors,
-                        availableTools, sink, executionContext));
+                        availableTools, sink, executionContext, review, approved));
             } catch (RuntimeException failure) {
                 skipRemaining(listeners, context, requests, index + 1, failure);
                 throw failure;
@@ -196,7 +208,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
     private ToolResultPart executeAndCommit(ToolCallRequestContext request, ToolContext context, long started,
             ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners,
             List<ToolInterceptor> interceptors, Map<String, ToolCallback> availableTools, FluxSink<AgentEvent> sink,
-            ToolCallExecutionContext executionContext) {
+            ToolCallExecutionContext executionContext, HumanInTheLoopHook review, Set<AssistantMessage.ToolCall> approved) {
         AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
@@ -209,6 +221,11 @@ public final class AgentToolCallingManager implements ToolCallingManager {
             result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
                 if (AgentRunHelper.isCancelled(sink)) throw new CancellationException("工具调用已取消");
                 ToolCallback tool = availableTools.get(next.getToolName());
+                if (approved.contains(call) || (tool != null && !review.allowedDecisions(tool).isEmpty())) {
+                    boolean unchanged = call.id().equals(next.getToolCallId()) && call.name().equals(next.getToolName())
+                            && Objects.equals(call.arguments(), next.getArguments());
+                    if (!approved.contains(call) || !unchanged) throw new IllegalStateException("调用与已批准的工具或参数不匹配");
+                }
                 if (tool == null) {
                     IllegalArgumentException failure = new IllegalArgumentException("工具未注册：" + next.getToolName());
                     toolFailure.set(failure);
