@@ -32,7 +32,7 @@ class SalesAnalysisWorkflowTest {
 
     @Test
     void refusalLeavesOrdinaryChatAndAcceptanceStartsAnalyze() {
-        var invited = flow.offer("分析销售额", SUNDAY);
+        var invited = legacyInvitation("分析销售额");
         assertThat(turn(flow, invited, "会查什么", SUNDAY, feedback("{\"answer\":\"比较两期\"}")).checkpoint())
                 .containsEntry("nextNode", "consent").doesNotContainKey("analysisId");
         assertThat(turn(flow, invited, "拒绝", SUNDAY, feedback("{\"decision\":\"decline\"}")).checkpoint()).isEmpty();
@@ -88,7 +88,7 @@ class SalesAnalysisWorkflowTest {
     @Test
     void persistsPeriodConfirmedInAnIntermediateReplyAcrossTheWeekBoundary() {
         var monday = Instant.parse("2026-12-07T03:00:00Z");
-        var invitation = flow.offer("请分析销售", SUNDAY);
+        var invitation = legacyInvitation("请分析销售");
         var waiting = turn(flow, invitation, "同意", SUNDAY, feedback("{\"decision\":\"accept\"}"), ask("目标期？"));
         var partial = turn(flow, waiting, "查上周的净销售额", SUNDAY, call("ask_user", """
                 {"question":"和哪周比？","metric":"net_sales","period":"last_week"}
@@ -104,7 +104,7 @@ class SalesAnalysisWorkflowTest {
     @Test
     void relativeWeekUsesTheDateOfTheQuestionAndExplicitComparisonOverridesPreviousWeek() {
         var offline = new SalesAnalysisWorkflow(null);
-        var invitation = offline.offer("上周销售额", SUNDAY);
+        var invitation = legacyInvitation("上周销售额");
         var monday = Instant.parse("2026-12-07T03:00:00Z");
         for (String period : List.of("last_week","original_last_week")) {
             var result = turn(offline, invitation, "同意", monday,
@@ -115,8 +115,13 @@ class SalesAnalysisWorkflowTest {
         }
     }
 
+    private static ChatWorkflow.Reply legacyInvitation(String question) {
+        return new ChatWorkflow.Reply("历史邀请", Map.of("flow", "sales-analysis", "nextNode", "consent",
+                "originalQuestion", question, "askedOn", "2026-12-06"));
+    }
+
     private ChatWorkflow.Reply start(SalesAnalysisWorkflow workflow) {
-        return turn(workflow,workflow.offer("上周销售额为什么下降？",SUNDAY),"同意按净销售额",SUNDAY,
+        return turn(workflow,legacyInvitation("上周销售额为什么下降？"),"同意按净销售额",SUNDAY,
                 feedback("{\"decision\":\"accept\",\"metric\":\"net_sales\",\"period\":\"original_last_week\"}"),ask("和哪个周期比？"));
     }
 

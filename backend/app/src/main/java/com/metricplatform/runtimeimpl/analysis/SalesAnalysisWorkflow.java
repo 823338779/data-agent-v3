@@ -42,9 +42,6 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
               "group":{"type":"string","description":"从已查分组中选定的下钻对象"}
             },"required":[%s],"additionalProperties":false}
             """;
-    private static final ToolCallback OFFER = action("offer_sales_analysis", "用户希望分析销售变化原因时，提出启动分析的邀请。", """
-            {"type":"object","properties":{}}
-            """);
     private static final ToolCallback CONSENT = action("sales_analysis_consent", "记录用户对分析邀请的决定及明确的指标、日期。",
             FEEDBACK_SCHEMA.formatted("\"decision\":{\"type\":\"string\",\"enum\":[\"accept\",\"decline\"]},", ""));
 
@@ -62,7 +59,7 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
         };
     }
 
-    public ToolCallback offerAction() { return OFFER; }
+    public String description() { return "分析销售额变化原因"; }
 
     private static final ToolCallback ASK = action("ask_user", "记录本轮已确认的口径和周期，再向用户询问缺项。",
             FEEDBACK_SCHEMA.formatted("""
@@ -71,9 +68,15 @@ public final class SalesAnalysisWorkflow implements ChatWorkflow {
     private static final ToolCallback COMPLETE = action("complete_sales_node", "按已确认的口径查询或完成当前节点。",
             FEEDBACK_SCHEMA.formatted("\"decision\":{\"type\":\"string\",\"enum\":[\"QUERY\",\"EXIT\",\"SUMMARIZE\"]},", "\"decision\""));
 
-    public Reply offer(String question, Instant receivedAt) {
-        return new Reply(INVITATION, Map.of("flow", "sales-analysis", "nextNode", "consent",
-                "originalQuestion", question, "askedOn", receivedAt.atZone(SHANGHAI).toLocalDate().toString()));
+    @Override
+    public Reply start(StartRequest request, UUID userId, List<Message> conversation, NodeAgent model) {
+        StateGraph.Checkpoint entry = new StateGraph.Checkpoint("analyze", Map.of(
+                "flow", "sales-analysis", "analysisId", UUID.randomUUID().toString(), "status", "RUNNING",
+                "originalQuestion", request.question(), "askedOn", request.askedAt().atZone(SHANGHAI).toLocalDate().toString(),
+                "userReply", request.confirmation(), "receivedAt", request.confirmedAt().toString()));
+        List<Message> input = new ArrayList<>(conversation);
+        input.add(new UserMessage(request.confirmation()));
+        return resume(entry, userId, input, model);
     }
 
     public Reply resume(StateGraph.Checkpoint checkpoint, UUID userId, List<Message> conversation, NodeAgent model) {

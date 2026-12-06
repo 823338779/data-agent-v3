@@ -1,5 +1,6 @@
 package com.metricplatform.runtimeimpl.workflow;
 
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -28,6 +29,64 @@ class AskUserInterruptionTest {
         prompts.add(messages);
         return script.remove();
     }, tools, "finish");
+
+    @Test
+    void resumesTheSameQuestionOnARebuiltGraphAndRoutesOnlyAfterCompletion() {
+        AtomicInteger entries = new AtomicInteger();
+        AtomicInteger routes = new AtomicInteger();
+        Instant now = Instant.parse("2026-12-06T00:00:00Z");
+        script.add(batch(question("same-id")));
+        script.add(batch(question("same-id")));
+        script.add(batch(call("done", "finish", "{}")));
+
+        StateGraph.Checkpoint first = echoGraph(entries, routes).invoke(Map.of("input", "你好"));
+        WorkflowFeedback firstId = feedback(first);
+        StateGraph.CompiledGraph rebuilt = echoGraph(entries, routes);
+        StateGraph.Checkpoint restored = StateGraph.Checkpoint.restore(first.snapshot());
+        assertThat(rebuilt.resume(restored)).isEqualTo(restored);
+        StateGraph.Checkpoint second = rebuilt.resume(restored.withReply(firstId, "再解释一下", now));
+        assertThat(second.nextNode()).isEqualTo("ask");
+        assertThat(routes).hasValue(0);
+        assertThat(feedback(second).toolCallId()).isEqualTo(firstId.toolCallId());
+        assertThatThrownBy(() -> second.withReply(firstId, "旧回复", now))
+                .isInstanceOf(StaleWorkflowFeedbackException.class);
+        assertThat(rebuilt.resume(second)).isEqualTo(second);
+
+        StateGraph.Checkpoint done = rebuilt.resume(second.withReply(feedback(second), "确认", now));
+        assertThat(done.nextNode()).isEqualTo(StateGraph.END);
+        assertThat(done.state()).containsEntry("output", "{}").doesNotContainKeys("child", "childRef", "pendingQuestion");
+        assertThatThrownBy(() -> StateGraph.Checkpoint.restore(done.snapshot()).withReply(feedback(second), "重发", now))
+                .isInstanceOf(StaleWorkflowFeedbackException.class);
+        assertThat(entries).hasValue(1);
+        assertThat(routes).hasValue(1);
+        assertThat(prompts).hasSize(3);
+        ToolResponseMessage result = (ToolResponseMessage) prompts.get(2).get(4);
+        assertThat(result.getResults().get(0).id()).isEqualTo("same-id");
+        assertThat(result.getResults().get(0).toToolResponse().responseData()).isEqualTo("确认");
+    }
+
+    private StateGraph.CompiledGraph echoGraph(AtomicInteger entries, AtomicInteger routes) {
+        ChildAgent echo = new ChildAgent((messages, available) -> {
+            prompts.add(messages);
+            return script.remove();
+        }, List.of(new AskUserTool(), tool("finish", new AtomicInteger())), "finish");
+        return new StateGraph()
+                .addEdge(StateGraph.START, "ask")
+                .addNode("ask", echo, state -> {
+                    entries.incrementAndGet();
+                    return List.of(new UserMessage((String) state.get("input")));
+                }, "output")
+                .addConditionalEdges("ask", state -> {
+                    routes.incrementAndGet();
+                    return (String) state.get("output");
+                }, Map.of("{}", StateGraph.END))
+                .compile();
+    }
+
+    private static WorkflowFeedback feedback(StateGraph.Checkpoint checkpoint) {
+        PendingQuestion question = PendingQuestion.fromWorkflow(checkpoint.state());
+        return new WorkflowFeedback(question.interruptionId(), question.toolCallId());
+    }
 
     @Test
     void pausesWholeBatchBeforeAnyCallbackAndSettlesOriginalCallOnce() {

@@ -15,8 +15,10 @@ public interface ChatWorkflow {
 
     interface NodeAgent { AssistantMessage call(List<Message> messages, List<ToolCallback> tools); }
 
-    ToolCallback offerAction();
-    Reply offer(String question, Instant receivedAt);
+    record StartRequest(String question, Instant askedAt, String confirmation, Instant confirmedAt) {}
+
+    String description();
+    Reply start(StartRequest request, UUID userId, List<Message> conversation, NodeAgent nodeAgent);
     Reply resume(StateGraph.Checkpoint checkpoint, UUID userId, List<Message> conversation,
             NodeAgent nodeAgent);
 }

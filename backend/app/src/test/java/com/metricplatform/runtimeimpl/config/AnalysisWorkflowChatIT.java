@@ -95,12 +95,36 @@ class AnalysisWorkflowChatIT {
                 System.getenv("TEST_DB_PASS"));
         var browserCache = Path.of(args[1]);
         try (var app = new RunningApp(db, args[2], args[0].equals("wait"))) {
+            Path invitationFile = browserCache.resolveSibling("invitation.json");
+            String sessionId = "chat-confirmation";
+            switch (args[0]) {
+                case "wait" -> {
+                    JsonNode invite = app.question(sessionId, app.send(sessionId, "启动工作流", null));
+                    Files.writeString(invitationFile, invite.toString());
+                    assertThat(workflow(app.checkpoint(sessionId)).has("analysisId")).isFalse();
+                    JsonNode accept = app.question("accept-on-restart", app.send("accept-on-restart", "启动工作流", null));
+                    Files.writeString(browserCache.resolveSibling("accept.json"), accept.toString());
+                }
+                case "respond" -> {
+                    JsonNode invite = JSON.readTree(Files.readString(invitationFile));
+                    JsonNode again = app.question(sessionId, app.respond(sessionId, "会做什么？", invite));
+                    app.reject(sessionId, "同意", invite);
+                    app.respond(sessionId, "先不用", again);
+                    assertThat(app.checkpoint(sessionId).state()).doesNotContainKey("workflow");
+                    Files.writeString(invitationFile, again.toString());
+                    JsonNode accept = JSON.readTree(Files.readString(browserCache.resolveSibling("accept.json")));
+                    app.respond("accept-on-restart", "同意，按净销售额", accept);
+                    assertThat(workflow(app.checkpoint("accept-on-restart")).has("analysisId")).isTrue();
+                    app.reject("accept-on-restart", "同意，按净销售额", accept);
+                }
+                case "replay" -> app.reject(sessionId, "同意", JSON.readTree(Files.readString(invitationFile)));
+            }
             for (String session : List.of("exit", "summary")) {
                 Path oldQuestion = browserCache.resolveSibling(session + "-" + browserCache.getFileName());
                 switch (args[0]) {
                     case "wait" -> {
-                        app.send(session, "上周销售额为什么下降？", null);
-                        var period = app.question(session, app.send(session, "同意，按净销售额", null));
+                        JsonNode invitation = app.question(session, app.send(session, "上周销售额为什么下降？", null));
+                        var period = app.question(session, app.respond(session, "同意，按净销售额", invitation));
                         var drill = app.question(session, app.respond(session, PERIOD, period));
                         Files.writeString(oldQuestion, drill.toString());
                     }
@@ -149,16 +173,21 @@ class AnalysisWorkflowChatIT {
         var finalQuestions = new LinkedHashMap<String, JsonNode>();
         var finalText = new LinkedHashMap<String, String>();
         try (var app = new RunningApp(db, migrations, true)) {
+            assertThat(app.chat("early-start", "跳过确认", null).body()).contains("event:ERROR");
+            JsonNode mixed = app.question("plain-chat", app.send("plain-chat", "先问再计算", null));
+            assertThat(app.history("plain-chat").toString()).doesNotContain("calculate");
+            app.send("plain-chat", "确认", mixed);
+            assertThat(app.checkpoint("plain-chat").state()).doesNotContainKey("workflow");
             for (String session : scenarios) {
-                app.send(session, "上周销售额为什么下降？", null);
+                JsonNode invite = app.question(session, app.send(session, "上周销售额为什么下降？", null));
                 if (session.equals("analyze-exit")) {
                     long invitation = app.checkpoint(session).checkpointId();
                     app.onChildModel.set(() -> { throw new IllegalStateException("before publishing child"); });
-                    assertThat(app.chat(session, "同意，按净销售额", null).body()).contains("event:ERROR");
+                    assertThat(app.chat(session, "同意，按净销售额", invite).body()).contains("event:ERROR");
                     assertThat(app.checkpoint(session).checkpointId()).isEqualTo(invitation);
-                    assertThat(app.history(session).hasNonNull("pendingQuestion")).isFalse();
+                    assertThat(app.history(session).path("pendingQuestion")).isEqualTo(invite);
                 }
-                JsonNode result = app.send(session, "同意，按净销售额", null);
+                JsonNode result = app.respond(session, "同意，按净销售额", invite);
                 var question = app.question(session, result);
                 assertThat(question.path("question").asString()).contains("对比");
                 pending.put(session, question);
@@ -250,8 +279,8 @@ class AnalysisWorkflowChatIT {
             assertThat(app.prompts).isEmpty();
             assertThat(app.queries).isEmpty();
             assertThat(app.send("analyze-exit", "你好", null).path("text").asString()).isEqualTo("你好！");
-            app.send("analyze-exit", "上周销售额为什么下降？", null);
-            JsonNode next = app.question("analyze-exit", app.send("analyze-exit", "同意，按净销售额", null));
+            JsonNode invite = app.question("analyze-exit", app.send("analyze-exit", "上周销售额为什么下降？", null));
+            JsonNode next = app.question("analyze-exit", app.respond("analyze-exit", "同意，按净销售额", invite));
             assertThat(next.path("interruptionId")).isNotEqualTo(finalQuestions.get("analyze-exit").path("interruptionId"));
             app.reject("analyze-exit", EXIT, finalQuestions.get("analyze-exit"));
         }
@@ -285,7 +314,7 @@ class AnalysisWorkflowChatIT {
             doAnswer(invocation -> {
                 Prompt prompt = invocation.getArgument(0);
                 prompts.add(prompt);
-                if (tools(prompt).contains(ASK)) {
+                if (tools(prompt).contains("complete_sales_node")) {
                     Runnable hook = onChildModel.getAndSet(null);
                     if (hook != null) hook.run();
                 }
@@ -346,6 +375,12 @@ class AnalysisWorkflowChatIT {
 
         JsonNode respond(String session, String answer, JsonNode question) throws Exception {
             int before = prompts.size();
+            Map<?, ?> waiting = (Map<?, ?>) checkpoint(session).state().get("workflow");
+            Map<?, ?> owner = (Map<?, ?>) waiting.get("child");
+            List<?> frozen = (List<?>) owner.get("messages");
+            long priorAnswers = frozen.stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
+                    .flatMap(message -> message.getResponses().stream())
+                    .filter(r -> r.id().equals(CALL) && r.responseData().equals(answer)).count();
             JsonNode completed = send(session, answer, question);
             var messages = prompts.get(before).getInstructions();
             var receipt = (ToolResponseMessage) messages.get(messages.size() - 1);
@@ -361,7 +396,7 @@ class AnalysisWorkflowChatIT {
             });
             assertThat(messages.stream().filter(ToolResponseMessage.class::isInstance)
                     .map(ToolResponseMessage.class::cast).flatMap(message -> message.getResponses().stream())
-                    .filter(r -> r.id().equals(CALL) && r.responseData().equals(answer))).hasSize(1);
+                    .filter(r -> r.id().equals(CALL) && r.responseData().equals(answer))).hasSize(Math.toIntExact(priorAnswers + 1));
             assertThat(messages.stream().filter(UserMessage.class::isInstance).map(m -> m.getText())).doesNotContain(answer);
             return completed;
         }
@@ -421,11 +456,31 @@ class AnalysisWorkflowChatIT {
     private static AssistantMessage script(Prompt prompt) {
         var tools = tools(prompt);
         var last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
-        if (tools.contains("sales_analysis_consent")) return action("sales_analysis_consent",
-                Map.of("decision","accept","metric","net_sales","period","last_week"));
-        if (!tools.contains(ASK)) {
+        if (!tools.contains("complete_sales_node")) {
+            if (last instanceof ToolResponseMessage receipt) {
+                if (receipt.getResponses().size() == 2) {
+                    assertThat(tools).doesNotContain("start_workflow");
+                    assertThat(receipt.getResponses()).extracting(r -> r.name()).containsExactly("calculate", ASK);
+                    assertThat(receipt.getResponses().get(1).responseData()).isEqualTo("确认");
+                    assertThat(receipt.getResults().get(0).isError()).isFalse();
+                    return new AssistantMessage("完成计算");
+                }
+                assertThat(tools).contains("start_workflow");
+                String answer = receipt.getResponses().get(0).responseData();
+                if (answer.equals("先不用")) return new AssistantMessage("好的，继续聊天。");
+                if (answer.equals("会做什么？")) return invitation("可以先了解步骤。要启动工作流吗？");
+                assertThat(answer).isEqualTo("同意，按净销售额");
+                return action("start_workflow", Map.of());
+            }
+            assertThat(tools).contains(ASK).doesNotContain("start_workflow");
+            if ("跳过确认".equals(last.getText())) return action("start_workflow", Map.of());
+            if ("先问再计算".equals(last.getText())) {
+                return AssistantMessage.builder().toolCalls(List.of(
+                        action("calculate", Map.of("operation", "ADD", "left", 1, "right", 2)).getToolCalls().get(0),
+                        ask("请确认计算参数", List.of()).getToolCalls().get(0))).build();
+            }
             if ("你好".equals(last.getText())) return new AssistantMessage("你好！");
-            return action("offer_sales_analysis", Map.of());
+            return invitation("要启动工作流吗？");
         }
         if (last instanceof ToolResponseMessage receipt) {
             String answer = receipt.getResponses().get(0).responseData();
@@ -443,6 +498,10 @@ class AnalysisWorkflowChatIT {
         return prompt.getSystemMessage().getText().contains("当前节点：drilldown")
                 ? ask("是否按华东门店下钻？", List.of(STORE, SUMMARY, EXIT))
                 : ask("要用哪个对比周期？", List.of(PERIOD, EXIT));
+    }
+
+    private static AssistantMessage invitation(String question) {
+        return action(ASK, Map.of("question", question, "confirmWorkflowStart", true));
     }
 
     private static AssistantMessage ask(String question, List<String> options) {

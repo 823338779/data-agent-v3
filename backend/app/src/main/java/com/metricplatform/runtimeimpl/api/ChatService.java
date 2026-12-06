@@ -79,7 +79,6 @@ public class ChatService {
                         + "提交成功后报告真实 commit 和链接，说明未执行编译测试。git_discard 用于用户要求撤销草稿。"
                         + "跨会话偏好默认使用 namespace=[\"users\",\"local-user\",\"memories\"]、key=preferences。"
                         + "查询偏好时用 getMemory；用户要求保存或更正时先读取，再用 saveMemory 写入完整 value。"
-                        + "用户请求分析销售额变化原因时，单独调用 offer_sales_analysis 征求同意。"
                         + "请简洁清晰地回答，不编造未查询的信息，也不输出隐藏推理过程。").build();
     }
 
