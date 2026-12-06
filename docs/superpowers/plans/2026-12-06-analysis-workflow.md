@@ -2,13 +2,13 @@
 
 > 已实施。下文保留原任务拆分。实际的工具批次与恢复校验在 `ChildAgent`；公开反馈标识在 model 模块；原计划中的恢复单测分别落在 `AskUserInterruptionTest`、`ParentChildCheckpointIT` 和 `AnalysisWorkflowChatIT`。
 
-**验收记录（2026-12-06）**　后端全量回归 148 项通过；随后新增的两项独立 JVM 重启测试也通过。PostgreSQL 16 和文件 H2 各使用三个进程，依次保存待答问题、恢复并提交终态、重放旧反馈。退出与总结两组旧标识在最后一个进程均返回 HTTP 409，检查点和历史保持一致。前端 17 项测试及生产构建通过。外部模型和销售数据源使用测试替身。
+**验收记录（2026-12-06）**　后端全量回归 148 项通过。随后在 PostgreSQL 16 上验证了独立 JVM 重启场景，使用三个进程，依次保存待答问题、恢复并提交终态、重放旧反馈。退出与总结两组旧标识在最后一个进程均返回 HTTP 409，检查点和历史保持一致。前端 17 项测试及生产构建通过。外部模型和销售数据源使用测试替身。
 
 **目标**　在已有聊天中运行销售分析。子 Agent 可在同一业务节点内多次提问，重启后能结算原来的提问，再继续执行。
 
 **架构**　沿用方案 B。父图编排分析降幅、下钻和总结。所有待答回复都经 `RESPONDED` 回到原 `ask_user`。当前子 Agent 完成节点后返回业务决定，父图读取 `decision` 选择条件边。
 
-**技术栈**　Java 17、Spring Boot 4.2.0、Spring AI 2.1.0、Reactor SSE、MyBatis、PostgreSQL、文件 H2、React。沿用项目现有依赖。
+**技术栈**　Java 17、Spring Boot 4.2.0、Spring AI 2.1.0、Reactor SSE、MyBatis、PostgreSQL、React。沿用项目现有依赖。
 
 **依据**　[工作流设计](../specs/2026-12-06-analysis-workflow-design.md)。本地参考库为 `E:\IdeaProjects\agent-root\spring-ai-alibaba`，以 `v2.1.0.1` 标签（`ca819dc54`）为准。父子恢复参考 [GraphRunnerContext](https://github.com/alibaba/spring-ai-alibaba/blob/v2.1.0.1/spring-ai-alibaba-graph-core/src/main/java/com/alibaba/cloud/ai/graph/GraphRunnerContext.java#L486)，反馈结算参考 [HumanInTheLoopHook](https://github.com/alibaba/spring-ai-alibaba/blob/v2.1.0.1/spring-ai-alibaba-agent-framework/src/main/java/com/alibaba/cloud/ai/graph/agent/hook/hip/HumanInTheLoopHook.java#L133)，验收语义参考 [工具调用恢复测试](https://github.com/alibaba/spring-ai-alibaba/blob/v2.1.0.1/spring-ai-alibaba-agent-framework/src/test/java/com/alibaba/cloud/ai/graph/agent/AgentToolCallingAdvisorBoundaryTest.java#L535)。
 
@@ -17,7 +17,7 @@
 - 一条用户消息登记一个聊天 run。等待用户时结束本轮 SSE，释放活动 run；分析实例、业务节点和未完成工具调用可跨 run 存在。
 - 普通聊天、启动邀请、已启动分析有独立入口语义。明确同意才开始分析；口径和两期日期齐全才可查数。生产销售数据源和授权另行确定，固定数据只用于验收。
 - 工作区已有未完成的上一版草稿。其 `StateGraph`、只读查询和数据库夹具可复用。实施时逐项替换 `clarify`、`sales_analysis_feedback` 和先写普通状态再重新调用模型的路径。已有草稿测试须改为验证本计划的调用顺序。先记录当前分支及构建基线，区分草稿与其他工作。
-- 首版一次只展示一个待答问题。不同缺项可在同一问题中询问。读写继续限定在当前账号和会话，保存器对 PostgreSQL 和文件 H2 提供相同行为。
+- 首版一次只展示一个待答问题。不同缺项可在同一问题中询问。读写继续限定在当前账号和会话，保存器使用 PostgreSQL。
 
 ## 审查重点
 
@@ -68,7 +68,7 @@
 
 ## 实施任务
 
-下列路径使用现有模块前缀。R、M、P、A、T 分别代表 `backend/runtime/src/main/java`、`backend/model/src/main/java`、`backend/persistence/src/main/java`、`backend/app/src/main/java`、`backend/app/src/test/java`，均再接 `com/metricplatform/runtimeimpl/`。F 代表 `frontend/src/`。每个任务先运行新增断言观察失败，再实现、复跑、单独提交。
+下列路径使用现有模块前缀。R、M、P、A、T 分别代表 `backend/runtime/src/main/java/com/dataagent/runtime`、`backend/model/src/main/java/com/dataagent/model`、`backend/persistence/src/main/java/com/dataagent/persistence`、`backend/app/src/main/java/com/dataagent/app`、`backend/app/src/test/java/com/dataagent/app`。F 代表 `frontend/src/`。每个任务先运行新增断言观察失败，再实现、复跑、单独提交。
 
 ### 1．让子 Agent 在工具调用处暂停
 
@@ -80,15 +80,15 @@
 
 ### 2．持久化可精确寻址的父子快照
 
-**文件**　R 下的 `workflow/StateGraph.java`、`persistence/Saver.java`；新增 `workflow/ChildCheckpoint.java`；P 下的 `persistence/PostgresSaver.java`、`persistence/service/ChatCheckpointService.java`；T 下新增 `persistence/ParentChildCheckpointIT.java`。
+**文件**　R 下的 `workflow/StateGraph.java`、`persistence/Saver.java`；新增 `workflow/ChildCheckpoint.java`；P 下的 `PostgresSaver.java`、`service/ChatCheckpointService.java`；T 下新增 `persistence/ParentChildCheckpointIT.java`。
 
 - [ ] 写 `publishesParentAndExactChildTogether`：保存父节点 analyze、(A,C1)、I1/K7 及含工具调用的子消息，用新 Spring 上下文从同一库读取；断言引用、自身 ID、子游标、消息类型、工具参数和已确认字段全部相符。
 - [ ] 运行 `Test-AgentCases 'ParentChildCheckpointIT'`。实现父图接收子中断及序列化映射；在同一事务完成公开问题、完整父快照、run 终态的提交。恢复时使用父快照内的 childRef 取匹配版本。父子版本不符则报告状态不一致，禁止从入口猜测性重跑。
-- [ ] 写入失败注入：在写父快照或更新 run 终态时抛错。确认数据库中没有可见的新问题或孤立引用，历史仍返回上次成功位置。复跑 `Test-AgentCases 'ParentChildCheckpointIT,PostgresSaverIT,H2BootstrapIT'`，提交持久化变更。
+- [ ] 写入失败注入：在写父快照或更新 run 终态时抛错。确认数据库中没有可见的新问题或孤立引用，历史仍返回上次成功位置。复跑 `Test-AgentCases 'ParentChildCheckpointIT,PostgresSaverIT'`，提交持久化变更。
 
 ### 3．将人工回复交给同一次 ask_user
 
-**文件**　M 下的 `api/ChatRequest.java`；A 下的 `api/ChatService.java`、`api/ChatExceptionHandler.java`；R 下的 `workflow/ChatWorkflow.java`、`agent/ReactAgent.java`；P 下的 `persistence/PostgresSaver.java`；T 下新增 `workflow/AskUserResumeTest.java`。
+**文件**　M 下的 `api/ChatRequest.java`；A 下的 `api/ChatService.java`、`api/ChatExceptionHandler.java`；R 下的 `workflow/ChatWorkflow.java`、`agent/ReactAgent.java`；P 下的 `PostgresSaver.java`；T 下新增 `workflow/AskUserResumeTest.java`。
 
 - [ ] 添加可选请求字段 `feedback: {interruptionId, toolCallId}`，回复文字复用已有 message；保留普通聊天请求形状。实现时用 `resume(parentSnapshot, feedback, message)` 表示语义：校验当前中断 → 恢复精确子快照 → 注入一次工具结果 → 从原批次继续执行。服务端从已存请求确定工具名和 RESPONDED 策略。
 - [ ] 先写 `responseBecomesExactlyOneResultOfOriginalCall` 和 `rejectsPreviousInterruptionWhenModelReusesCallId`。前者检查恢复后第一条模型请求含原助手调用和一个对应 ToolResponseMessage，回复文本作为新 UserMessage 的计数为 0；后者令 I1、I2 共用 K7，旧 I1/K7 得到 HTTP 409。
@@ -118,7 +118,7 @@
 
 ### 6．通过真实聊天入口完成两次重启验收
 
-**文件**　T 下重写 `config/AnalysisWorkflowChatIT.java`，复用 `persistence/PostgresTestDatabase.java` 和 `persistence/H2TestDatabase.java`。执行真实认证上下文下的 HTTP、SSE 和历史读取。外部模型与销售源用带调用记录的测试替身。
+**文件**　T 下重写 `config/AnalysisWorkflowChatIT.java`，复用 `persistence/PostgresTestDatabase.java`。执行真实认证上下文下的 HTTP、SSE 和历史读取。外部模型与销售源用带调用记录的测试替身。
 
 | 时点 | 操作 | 必查断言 |
 | --- | --- | --- |
@@ -128,8 +128,8 @@
 | 周期确认 | 带最新标识回“和前一周比” | 首次取得总体与区域证据；出现下钻问题时父节点为 drilldown，指向该节点的子检查点，保存新的问题标识 |
 | **重启二** | 再次重建应用，从历史取回下钻问题。两组独立会话分别回答“不用下钻”和“按华东门店查” | 前者直接总结且总额/分组查询计数不增；后者只增加华东门店查询。摘要中包含两期日期、口径和数据来源，结束后清空 pendingQuestion |
 
-- [ ] 分别以 PostgreSQL Testcontainers、文件 H2 跑完上表。把所有工作状态留在数据库；新模型替身按实际收到的历史判定如何应答。只允许测试进程保留观测计数和期望值。重启时改变新 Agent 默认审核策略，验证待答调用仍用原中断策略。
-- [ ] **终态前后的冷启动验收。** 在 `AnalysisWorkflowChatIT` 编写参数化用例 `completedDecisionRejectsOldFeedbackAfterRestart`。在 PostgreSQL 和文件 H2 上各跑三组：分析节点退出、下钻节点退出、下钻节点直接总结。
+- [ ] 使用 PostgreSQL Testcontainers 跑完上表。把所有工作状态留在数据库；新模型替身按实际收到的历史判定如何应答。只允许测试进程保留观测计数和期望值。重启时改变新 Agent 默认审核策略，验证待答调用仍用原中断策略。
+- [ ] **终态前后的冷启动验收。** 在 `AnalysisWorkflowChatIT` 编写参数化用例 `completedDecisionRejectsOldFeedbackAfterRestart`。在 PostgreSQL 上跑三组：分析节点退出、下钻节点退出、下钻节点直接总结。
   1. **保存等待点后重启。** 记录实例、父节点、子检查点及原 I1/K7。关闭应用，仅保留数据库。重建应用后从历史取回原问题和标识；首次刷新不调用模型。
   2. **恢复并核对路由。** 经真实聊天入口提交退出或总结。记录恢复的子检查点确为原版本；首个子模型请求包含原 K7 和唯一一条配对的 `RESPONDED` 工具结果，回复未作为新的 UserMessage 注入。验证执行顺序为子节点完成、父图计算出边、抵达终态。退出组总结次数为 0，直接总结组为 1 且引用已有证据。三组新增销售查询均为 0。
   3. **终态提交后再次重启。** 丢弃最终 SSE，关闭应用，仅保留数据库。新进程 GET 历史可见一次退出确认或一次总结；最新快照的父位置为 `END`，实例状态分别为 `CANCELLED` 或 `COMPLETED`，无活动子引用及待答问题。

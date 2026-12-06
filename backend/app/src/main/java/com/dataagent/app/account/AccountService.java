@@ -1,0 +1,172 @@
+package com.dataagent.app.account;
+
+import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountToolContext;
+
+import com.dataagent.persistence.entity.GitChangeSetEntity;
+import com.dataagent.persistence.entity.UserAccountEntity;
+import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
+import com.dataagent.persistence.mapper.GitChangeSetMapper;
+import com.dataagent.persistence.mapper.UserAccountMapper;
+import com.dataagent.persistence.mapper.UserRepositoryConfigMapper;
+import com.dataagent.persistence.service.ChatRunService;
+import com.dataagent.persistence.service.ChatSessionService;
+import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.GitRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.UUID;
+
+/** 账号配置变更与运行入场共用用户行锁，凭据仅供本轮工具读取。 */
+@Service
+@RequiredArgsConstructor
+public class AccountService {
+    public record Identity(UUID userId, String username) { }
+    public record RepositoryConfiguration(String repository, boolean tokenConfigured, long configVersion,
+                                           Instant updatedAt) { }
+    public record Blocker(String sessionId, String title, String repository, String status) { }
+
+    private final UserAccountMapper accounts;
+    private final UserRepositoryConfigMapper configurations;
+    private final ChatSessionService sessions;
+    private final ChatRunService runs;
+    private final GitChangeSetMapper changeSets;
+    private final PasswordEncoder passwords;
+    private final TokenCipher cipher;
+    private final GiteaClient gitea;
+
+    @Transactional
+    public Identity register(String username, String password) {
+        String normalized = normalizeUsername(username);
+        if (!normalized.matches("[a-z0-9_.-]{3,64}")) {
+            throw invalid("用户名须为 3–64 位字母、数字、下划线、点或短横线。");
+        }
+        int bytes = password == null ? 0 : password.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes < 4 || bytes > 72) throw invalid("密码须为 4–72 个 UTF-8 字节。");
+        UUID userId = UUID.randomUUID();
+        try {
+            accounts.insert(new UserAccountEntity(userId, normalized, passwords.encode(password)));
+        } catch (DuplicateKeyException exception) {
+            throw new AccountFailure(409, "USERNAME_TAKEN", "用户名已被使用。");
+        }
+        UserRepositoryConfigEntity configuration = new UserRepositoryConfigEntity();
+        configuration.setUserId(userId);
+        configurations.insert(configuration);
+        return new Identity(userId, normalized);
+    }
+
+    public static String normalizeUsername(String username) {
+        return username == null ? "" : username.strip().toLowerCase(Locale.ROOT);
+    }
+
+    /** 调用方必须先开启短事务，再锁账号、读取配置并登记运行。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lock(UUID userId) {
+        if (accounts.lock(userId) == null) throw notFound();
+    }
+
+    public RepositoryConfiguration configuration(UUID userId) {
+        UserRepositoryConfigEntity stored = storedConfiguration(userId);
+        return new RepositoryConfiguration(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
+                stored.getConfigVersion(), stored.getUpdatedAt());
+    }
+
+    public AccountToolContext toolContext(UUID userId) {
+        UserRepositoryConfigEntity stored = storedConfiguration(userId);
+        String token = null;
+        String error = null;
+        if (stored.getGiteaTokenCiphertext() != null) {
+            try {
+                token = cipher.decrypt(userId, stored.getGiteaTokenCiphertext());
+            } catch (AccountFailure failure) {
+                error = failure.getMessage();
+            }
+        }
+        return new AccountToolContext(userId, stored.getMetricStoreRepository(), token, stored.getConfigVersion(), error);
+    }
+
+    @Transactional
+    public RepositoryConfiguration saveConfiguration(UUID userId, String repository, String token,
+                                                     long expectedVersion) {
+        if (repository == null || repository.isBlank()) throw invalid("请提供仓库地址。");
+        String normalized;
+        try {
+            normalized = gitea.repositoryName(repository);
+        } catch (GitRepository.Failure failure) {
+            throw invalid("仓库地址须为 owner/repo 或当前 Gitea 实例的仓库 URL。");
+        }
+        if (token != null && !GiteaClient.validToken(token)) {
+            throw invalid("token 格式无效，只能包含非空的可见 ASCII 字符；保留现有 token 请省略该字段。");
+        }
+        lock(userId);
+        UserRepositoryConfigEntity current = storedConfiguration(userId);
+        if (expectedVersion != current.getConfigVersion()) {
+            throw new AccountFailure(409, "CONFIG_VERSION_CONFLICT", "配置已更新，请刷新后重新提交。");
+        }
+        List<Blocker> blockers = blockers(userId);
+        if (blockers.stream().anyMatch(item -> "RUNNING".equals(item.status()))) {
+            throw new ConfigurationBlocked("ACCOUNT_HAS_ACTIVE_RUN", "请等待当前账号的运行结束。", blockers);
+        }
+        boolean changingRepository = !Objects.equals(current.getMetricStoreRepository(), normalized);
+        if (changingRepository && !blockers.isEmpty()) {
+            throw new ConfigurationBlocked("PENDING_GIT_CHANGES", "更换仓库前请先处理草稿或确认提交结果。", blockers);
+        }
+        if (token == null && (changingRepository || current.getGiteaTokenCiphertext() == null)) {
+            throw invalid("首次配置或更换仓库时必须提供 token。");
+        }
+        String ciphertext = token == null ? current.getGiteaTokenCiphertext() : cipher.encrypt(userId, token);
+        configurations.updateConfiguration(userId, normalized, ciphertext, expectedVersion);
+        return configuration(userId);
+    }
+
+    public List<Blocker> blockers(UUID userId) {
+        return configurations.blockers(userId).stream()
+                .map(row -> new Blocker(row.sessionId(), row.title(), row.repository(), row.status())).toList();
+    }
+
+    @Transactional
+    public void discardDraft(UUID userId, String sessionId) {
+        lock(userId);
+        if (!sessions.lock(userId, sessionId)) throw notFound();
+        if (runs.hasActive(userId, sessionId)) {
+            throw new AccountFailure(409, "ACCOUNT_HAS_ACTIVE_RUN", "请等待当前会话运行结束。");
+        }
+        GitChangeSetEntity changeSet = changeSets.find(userId, sessionId);
+        if (changeSet == null) throw notFound();
+        if ("SUBMITTING".equals(changeSet.getStatus())) {
+            throw new AccountFailure(409, "COMMIT_PENDING", "提交结果尚待确认，不能放弃修改集。");
+        }
+        if (!"DRAFT".equals(changeSet.getStatus())) throw notFound();
+        changeSets.deleteDraft(userId, sessionId);
+    }
+
+    private UserRepositoryConfigEntity storedConfiguration(UUID userId) {
+        UserRepositoryConfigEntity configuration = configurations.selectById(userId);
+        if (configuration == null) throw notFound();
+        return configuration;
+    }
+
+    private static AccountFailure invalid(String message) { return new AccountFailure(400, "INVALID_REQUEST", message); }
+    private static AccountFailure notFound() { return new AccountFailure(404, "NOT_FOUND", "未找到请求的资源。"); }
+
+    static final class ConfigurationBlocked extends AccountFailure {
+        private final List<Blocker> blockers;
+
+        ConfigurationBlocked(String code, String message, List<Blocker> blockers) {
+            super(409, code, message);
+            this.blockers = List.copyOf(blockers);
+        }
+
+        List<Blocker> blockers() { return blockers; }
+    }
+}

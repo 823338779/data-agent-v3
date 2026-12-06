@@ -1,0 +1,46 @@
+package com.dataagent.persistence.entity;
+
+import java.util.UUID;
+import java.time.Instant;
+
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
+import lombok.Getter;
+import lombok.Setter;
+
+/** 一次用户提问对应一次运行。 */
+@Getter
+@Setter
+@TableName("chat_run")
+public class ChatRunEntity {
+    private UUID userId;
+
+    /** 本次运行的唯一 ID。 */
+    @TableId(type = IdType.INPUT)
+    private String runId;
+
+    /** 运行所属的会话标识。 */
+    private String sessionId;
+
+    /** 数据库生成的顺序，供同一会话的历史排序。 */
+    @TableField(value = "run_no", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long runSequence;
+
+    /** 运行当前状态，取值与持久化状态枚举一致。 */
+    @TableField("status")
+    private String runStatus;
+
+    /** 允许前端展示的终态说明。 */
+    @TableField("note")
+    private String statusNote;
+
+    /** 运行受理的时间。 */
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Instant startedAt;
+
+    /** 进入终态的时间，运行中为空。 */
+    private Instant finishedAt;
+}
