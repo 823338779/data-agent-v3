@@ -1,5 +1,6 @@
 package com.dataagent.runtime.persistence;
 
+import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
@@ -7,7 +8,6 @@ import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
 
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import com.dataagent.model.workflow.WorkflowFeedback;
 
@@ -30,7 +30,7 @@ public interface Saver {
 
     /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
     void finishCompleted(AccountIdentity identity, String runId, int sequence, int modelIteration,
-            Map<String, Object> state, AssistantMessage answer);
+            CheckpointState state, AssistantMessage answer);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,

@@ -1,5 +1,7 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.account.AccountIdentity;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -97,8 +99,8 @@ class ChatSkillsIntegrationTest {
                     new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
             when(model.stream(any(Prompt.class))).thenReturn(answer());
             when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                    Map.of("messages", List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
-                            new AssistantMessage("旧答案".repeat(200)))), true));
+                    CheckpointState.fromLegacy(Map.of("messages", List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
+                            new AssistantMessage("旧答案".repeat(200))))), true));
             run(context.getBean(ChatService.class), "restored");
             verify(model, never()).call(any(Prompt.class));
             ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
@@ -118,8 +120,8 @@ class ChatSkillsIntegrationTest {
             SystemMessage oldCatalog = SystemMessage.builder().text("已移除技能的旧目录。".repeat(1500))
                     .metadata(Map.of("skillCatalog", true)).build();
             when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                    Map.of("messages", List.of(oldCatalog, new SystemMessage("系统规则"), new UserMessage("旧问题"),
-                            new AssistantMessage("旧答案".repeat(200)))), true));
+                    CheckpointState.fromLegacy(Map.of("messages", List.of(oldCatalog, new SystemMessage("系统规则"), new UserMessage("旧问题"),
+                            new AssistantMessage("旧答案".repeat(200))))), true));
             run(context.getBean(ChatService.class), "restored");
             verify(model, never()).call(any(Prompt.class));
             ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
@@ -144,8 +146,7 @@ class ChatSkillsIntegrationTest {
             assertThat(loaded.getToolCall().getResult()).contains("审查正文：先查源码，再列出证据。");
 
             Saver saver = context.getBean(Saver.class);
-            @SuppressWarnings("unchecked")
-            ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
+            ArgumentCaptor<CheckpointState> checkpoint = ArgumentCaptor.forClass(CheckpointState.class);
             verify(saver).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
             assertNoSkillCatalog(checkpoint.getValue());
             when(saver.begin(eq(new AccountIdentity(USER)), eq("first"), any(), any(), eq(false))).thenReturn(new RunStartContext("continued", checkpoint.getValue(), true));
@@ -225,7 +226,7 @@ class ChatSkillsIntegrationTest {
         context.registerBean(GiteaClient.class, () -> mock(GiteaClient.class));
         context.registerBean(GitChangeSetStore.class, () -> mock(GitChangeSetStore.class));
         PostgresSaver saver = mock(PostgresSaver.class);
-        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
@@ -269,8 +270,8 @@ class ChatSkillsIntegrationTest {
                 : message.getText()).collect(java.util.stream.Collectors.joining("\n"));
     }
 
-    private static void assertNoSkillCatalog(Map<String, Object> checkpoint) {
-        List<?> messages = (List<?>) checkpoint.get("messages");
+    private static void assertNoSkillCatalog(CheckpointState checkpoint) {
+        List<?> messages = checkpoint.system().messages();
         assertThat(messages.stream().map(Message.class::cast).filter(SystemMessage.class::isInstance))
                 .allSatisfy(message -> {
                     assertThat(message.getMetadata()).doesNotContainKey("skillCatalog");
@@ -279,8 +280,7 @@ class ChatSkillsIntegrationTest {
     }
 
     private static void assertSavedWithoutCatalog(AnnotationConfigApplicationContext context) {
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<CheckpointState> checkpoint = ArgumentCaptor.forClass(CheckpointState.class);
         verify(context.getBean(Saver.class)).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class),
                 checkpoint.capture(), any());
         assertNoSkillCatalog(checkpoint.getValue());

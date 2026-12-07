@@ -1,5 +1,7 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -146,10 +148,9 @@ class AgentInterceptorParityTest {
                 .stream(IDENTITY, "question", "session", Map.of("tool-only", "configured")).blockLast(Duration.ofSeconds(10));
         assertThat(received.get()).containsEntry("business", "approved").containsEntry("runId", "run")
                 .containsEntry("sessionId", "session").containsKey("messages").doesNotContainKey("tool-only");
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<CheckpointState> state = ArgumentCaptor.forClass(CheckpointState.class);
         verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), anyInt(), state.capture(), any());
-        assertThat(state.getValue()).containsEntry("business", "approved");
+        assertThat(state.getValue().businessData()).containsEntry("business", "approved");
     }
 
     private static ModelInterceptor modelInterceptor(String name, String marker, List<String> calls) {
@@ -183,7 +184,7 @@ class AgentInterceptorParityTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
         return saver;
     }
 

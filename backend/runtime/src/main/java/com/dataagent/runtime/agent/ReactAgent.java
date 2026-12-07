@@ -236,7 +236,7 @@ public final class ReactAgent {
             }
             boolean canStart = chatReply && workflow != null && workflow.description().equals(waiting.get("startWorkflow"));
             while (modelIteration < this.maxIterations) {
-                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration + 1));
+                state.setModelIteration(modelIteration + 1);
                 ToolCallingChatOptions options = agentToolCallingManager.modelOptions(
                         model.getOptions(), name, sessionId, toolContext);
                 var checkpoint = state.workflow();
@@ -253,7 +253,7 @@ public final class ReactAgent {
                 }
                 config.context().put(Hook.MODEL_OPTIONS, options);
                 runHooks(HookPosition.BEFORE_MODEL, state, config);
-                Map<String, Object> requestContext = new LinkedHashMap<>(state.data());
+                Map<String, Object> requestContext = state.modelContext();
                 requestContext.putAll(config.metadata().orElseGet(Map::of));
                 AtomicReference<ModelRequest> executedRequest = new AtomicReference<>();
                 Prompt prompt = new Prompt(ConversationTranscript.copyMessages(state.messages()), options);
@@ -299,7 +299,7 @@ public final class ReactAgent {
                         }
                     }
                 }
-                state.updateState(Map.of(ToolCallRequestContext.MODEL_ITERATION, modelIteration));
+                state.setModelIteration(modelIteration);
                 state.updateState(Map.of(Hook.MESSAGES, reply));
                 runHooks(HookPosition.AFTER_MODEL, state, config);
                 reply = latestAssistant(state);
@@ -337,7 +337,7 @@ public final class ReactAgent {
                 if (!reply.hasToolCalls()) {
                     runHooks(HookPosition.AFTER_AGENT, state, config);
                     reply = latestAssistant(state);
-                    saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.data(), reply);
+                    saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
                     AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                     events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                             AgentTerminalStatus.COMPLETED, PendingQuestion.fromWorkflow(state.workflow())));

@@ -10,6 +10,8 @@ import java.util.function.Function;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
+import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
@@ -47,26 +49,44 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
 
     @Override
     @Transactional
-    public Checkpoint put(UUID userId, String sessionId, String runId, Map<String, Object> state) {
-        Map<String, Object> encoded = mapTranscripts(state, message -> codec.encode(
-                SessionEvent.builder().sessionId(sessionId).message((Message) message).build()));
+    public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
+        Map<String, Object> system = mapTranscripts(
+                Map.of("messages", state.system().messages(), "workflow", state.system().workflow()),
+                message -> codec.encode(SessionEvent.builder().sessionId(sessionId).message((Message) message).build()));
+        Map<String, Object> encoded = Map.of("version", 2, "system", system, "businessData", state.businessData());
         return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId, JSON.writeValueAsString(encoded)));
     }
 
     private Checkpoint decode(ChatCheckpointEntity row) {
-        // JSON 整数恢复为 Integer / Long / BigInteger，有限浮点值恢复为 Double。
-        var state = mapTranscripts(codec.fromJsonMap(row.getStateData()), value ->
-                codec.decode(JSON.convertValue(value, EncodedEvent.class)).sessionId(row.getSessionId()).build().getMessage());
+        Map<String, Object> stored = codec.fromJsonMap(row.getStateData());
+        Function<Object, Object> decodeMessage = value ->
+                codec.decode(JSON.convertValue(value, EncodedEvent.class)).sessionId(row.getSessionId()).build().getMessage();
+        CheckpointState state = decodeState(stored, decodeMessage);
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 
+    @SuppressWarnings("unchecked")
+    private static CheckpointState decodeState(Map<String, Object> stored, Function<Object, Object> decodeMessage) {
+        // 旧快照总是有顶层 messages。即使业务自定义过 version、system 也仍按旧格式解码。
+        if (stored.containsKey("messages")) {
+            return CheckpointState.fromLegacy(mapTranscripts(stored, decodeMessage));
+        }
+        if (!Integer.valueOf(2).equals(stored.get("version"))) {
+            throw new IllegalArgumentException("不支持的 checkpoint 状态格式");
+        }
+        Map<String, Object> system = mapTranscripts((Map<String, Object>) stored.get("system"), decodeMessage);
+        List<Message> messages = ((List<?>) system.get("messages")).stream().map(Message.class::cast).toList();
+        return new CheckpointState(new SystemState(messages, (Map<String, Object>) system.get("workflow")),
+                (Map<String, Object>) stored.get("businessData"));
+    }
+
     private static Map<String, Object> mapTranscripts(Map<String, Object> state, Function<Object, Object> convert) {
-        var snapshot = new LinkedHashMap<>(state);
+        Map<String, Object> snapshot = new LinkedHashMap<>(state);
         snapshot.put("messages", ((List<?>) state.get("messages")).stream().map(convert).toList());
         if (state.get("workflow") instanceof Map<?, ?> workflow && workflow.get("child") instanceof Map<?, ?> child) {
-            var savedChild = new LinkedHashMap<Object, Object>(child);
+            Map<Object, Object> savedChild = new LinkedHashMap<Object, Object>(child);
             savedChild.put("messages", ((List<?>) child.get("messages")).stream().map(convert).toList());
-            var savedWorkflow = new LinkedHashMap<Object, Object>(workflow);
+            Map<Object, Object> savedWorkflow = new LinkedHashMap<Object, Object>(workflow);
             savedWorkflow.put("child", savedChild);
             snapshot.put("workflow", savedWorkflow);
         }

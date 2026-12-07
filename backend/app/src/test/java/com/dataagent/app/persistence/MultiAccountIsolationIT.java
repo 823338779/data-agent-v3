@@ -1,5 +1,7 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.app.PostgresSaver;
 import com.dataagent.model.account.AccountIdentity;
@@ -40,7 +42,7 @@ class MultiAccountIsolationIT {
             AccountIdentity a = new AccountIdentity(alice);
             AccountIdentity b = new AccountIdentity(bob);
             String run = saver.begin(a, "a-session", new UserMessage("A 的问题"), null, true).getRunId();
-            saver.finishCompleted(a, run, 1, 1, Map.of("messages", List.of(), "secret", "A"), new AssistantMessage("A 的回答"));
+            saver.finishCompleted(a, run, 1, 1, CheckpointState.fromLegacy(Map.of("messages", List.of(), "secret", "A")), new AssistantMessage("A 的回答"));
             String bRun = saver.begin(b, "b-session", new UserMessage("B 的问题"), null, true).getRunId();
             assertThat(saver.recent(b)).extracting(ConversationSummary::getSessionId).containsExactly("b-session");
             assertThat(saver.snapshot(b, "a-session", true)).isEmpty();
@@ -53,12 +55,12 @@ class MultiAccountIsolationIT {
             assertThat(saver.snapshot(b, "b-session", true).orElseThrow().getRuns().get(0).getMessages()).hasSize(1);
             CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
             assertThat(checkpoints.getLatest(bob, "a-session")).isEmpty();
-            assertThatThrownBy(() -> checkpoints.put(bob, "a-session", run, Map.of("messages", List.of())))
+            assertThatThrownBy(() -> checkpoints.put(bob, "a-session", run, CheckpointState.fromLegacy(Map.of("messages", List.of()))))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThatThrownBy(() -> checkpoints.put(alice, "a-session", bRun, Map.of("messages", List.of())))
+            assertThatThrownBy(() -> checkpoints.put(alice, "a-session", bRun, CheckpointState.fromLegacy(Map.of("messages", List.of()))))
                     .isInstanceOf(DataIntegrityViolationException.class);
             String otherRun = saver.begin(a, "a-other-session", new UserMessage("同用户的其他会话"), null, true).getRunId();
-            assertThatThrownBy(() -> checkpoints.put(alice, "a-session", otherRun, Map.of("messages", List.of())))
+            assertThatThrownBy(() -> checkpoints.put(alice, "a-session", otherRun, CheckpointState.fromLegacy(Map.of("messages", List.of()))))
                     .isInstanceOf(DataIntegrityViolationException.class);
 
             GitChangeSetStore drafts = app.getBean(GitChangeSetStore.class);

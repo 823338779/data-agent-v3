@@ -8,6 +8,8 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 /** Hook 的状态更新参与 checkpoint；运行身份从 RunnableConfig 获取，不保存在共享组件中。 */
 public interface Hook {
     String MESSAGES = "messages";
+    /** 显式写入业务状态，可使用与系统同名的键而不改变系统状态。 */
+    String BUSINESS_DATA = "businessData";
     String MODEL_OPTIONS = "modelOptions";
 
     String getName();

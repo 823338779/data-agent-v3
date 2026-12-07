@@ -1,5 +1,7 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
@@ -79,10 +81,9 @@ class AgentExtensionsTest {
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("a.beforeAgent", "b.beforeAgent", "a.beforeModel", "b.beforeModel",
                 "model", "b.afterModel", "a.afterModel", "b.afterAgent", "a.afterAgent");
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> saved = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<CheckpointState> saved = ArgumentCaptor.forClass(CheckpointState.class);
         verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), saved.capture(), any());
-        assertThat(saved.getValue()).containsEntry("a.afterAgent", true).containsEntry("b.afterModel", true);
+        assertThat(saved.getValue().businessData()).containsEntry("a.afterAgent", true).containsEntry("b.afterModel", true);
     }
 
     @Test
@@ -221,7 +222,7 @@ class AgentExtensionsTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
         return saver;
     }
 

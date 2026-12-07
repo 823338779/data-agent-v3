@@ -1,5 +1,7 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.runtime.agent.OverAllState;
@@ -165,7 +167,7 @@ class ToolInterceptorSemanticsTest {
     @Test
     void typedExecutionContextSeparatesMetadataFromMergedCallbackContextAndSurvivesCopy() {
         RunnableConfig config = new RunnableConfig("session", Map.of("runId", "run", "shared", "metadata"));
-        OverAllState state = new OverAllState(Map.of("businessValue", "state value"));
+        OverAllState state = new OverAllState(CheckpointState.fromLegacy(Map.of("businessValue", "state value")));
         ToolCallExecutionContext executionContext = new ToolCallExecutionContext(config, state);
         AtomicReference<Map<String, Object>> callbackContext = new AtomicReference<>();
         AgentToolCallingManager manager = manager((arguments, context) -> {

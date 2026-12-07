@@ -19,7 +19,16 @@ Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式�
 
 异常和迭代耗尽沿用运行时的终止流程，`afterAgent` 不是 `finally` 清理回调。SSE 断开只结束客户端订阅，已受理的 Run 继续执行并保存结果。
 
-Hook 返回 `CompletableFuture<Map<String, Object>>`。普通键覆盖，`messages` 默认追加；整体替换使用 `OverAllState.ReplaceAllWith`。更新会被后续 Hook 看到，并进入成功运行的 checkpoint。`SummarizationHook` 现在继承 `ModelHook`，只在 `beforeModel` 压缩会话历史。
+Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_DATA` 返回业务字段，使用 `state.businessValue(key, type)` 读取。旧 Hook 返回的普通键仍写入业务区，后写覆盖先写。框架已有的 `Hook.MESSAGES` 操作用于追加或通过 `OverAllState.ReplaceAllWith` 替换工作消息；`SummarizationHook` 只在 `beforeModel` 压缩这部分。
+
+### Checkpoint 的状态边界
+
+- `state.system.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
+- `state.system.workflow` 是工作流引擎的恢复快照。运行时用 `nextNode`、`pendingQuestion`（及其标识和审批信息）、`childRef`、`child`（含游标、轮次和工具配对消息）定位恢复点。节点的数据仍由所属工作流解释，普通 Hook 不向该对象写值。
+- `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages`、`workflow` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
+- `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据中的历史轮次和工作流子 Agent 的恢复轮次不受此限制。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。
+
+数据库继续用 `chat_checkpoint.state_data`。新快照以 `version: 2` 保存，旧平面快照含顶层 `messages`，读取时拆为两个容器，不重写旧记录。启用新格式后，旧版应用不能读取新版快照，不应混跑。
 
 Hook 也可通过 `getModelInterceptors()`、`getToolInterceptors()` 提供配套拦截器。模型和工具分别按名称合并：显式注册优先，Hook 提供的同名项跳过，其余按 Hook 注册顺序追加。
 

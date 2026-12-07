@@ -2,6 +2,8 @@ package com.dataagent.app;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.persistence.Checkpoint;
+import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
@@ -12,7 +14,6 @@ import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.runtime.persistence.Saver;
 
 import java.util.List;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -61,12 +62,12 @@ public class PostgresSaver implements Saver {
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
-        Map<String, Object> state = checkpoint.map(saved -> resumableState(saved, workflowRegistered)).orElseGet(Map::of);
-        PendingQuestion pending = PendingQuestion.fromWorkflow(state.get("workflow"));
+        CheckpointState state = checkpoint.map(saved -> resumableState(saved, workflowRegistered)).orElseGet(CheckpointState::empty);
+        PendingQuestion pending = PendingQuestion.fromWorkflow(state.system().workflow());
         if (pending == null ? feedback != null : !pending.matches(feedback)) {
             throw new StaleWorkflowFeedbackException();
         }
-        if (pending != null) ChildAgent.verifyCheckpoint((Map<?, ?>) state.get("workflow"));
+        if (pending != null) ChildAgent.verifyCheckpoint(state.system().workflow());
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
@@ -95,7 +96,7 @@ public class PostgresSaver implements Saver {
     @Override
     @Transactional
     public void finishCompleted(AccountIdentity identity, String runId, int sequence, int modelIteration,
-            Map<String, Object> state, AssistantMessage answer) {
+            CheckpointState state, AssistantMessage answer) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, answer, false);
@@ -136,15 +137,14 @@ public class PostgresSaver implements Saver {
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> PendingQuestion.fromWorkflow(resumableState(saved, workflowRegistered).get("workflow"))).orElse(null)));
+                                .map(saved -> PendingQuestion.fromWorkflow(resumableState(saved, workflowRegistered).system().workflow())).orElse(null)));
     }
 
-    private static Map<String, Object> resumableState(Checkpoint saved, boolean workflowRegistered) {
-        Map<String, Object> state = saved.state();
-        if (!workflowRegistered && state.get("workflow") instanceof Map<?, ?> graph && !ChatWorkflow.isIndependentChatWait(graph)) {
-            Map<String, Object> chat = new HashMap<>(state);
-            chat.remove("workflow");
-            return chat;
+    private static CheckpointState resumableState(Checkpoint saved, boolean workflowRegistered) {
+        CheckpointState state = saved.state();
+        Map<String, Object> graph = state.system().workflow();
+        if (!workflowRegistered && !graph.isEmpty() && !ChatWorkflow.isIndependentChatWait(graph)) {
+            return new CheckpointState(new SystemState(state.system().messages(), Map.of()), state.businessData());
         }
         return state;
     }

@@ -1,7 +1,5 @@
 package com.dataagent.model.persistence;
 
-import java.util.Map;
-
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -14,7 +12,7 @@ public class RunStartContext {
     /** 本次新登记的运行 ID，后续写入均关联此 ID。 */
     private String runId;
     /** 最近成功调用的完整工作状态，本轮提问由 Agent 追加。 */
-    private Map<String, Object> state;
+    private CheckpointState state;
     /** 已恢复 checkpoint 时沿用快照中的系统指令。 */
     private boolean checkpointRestored;
 }

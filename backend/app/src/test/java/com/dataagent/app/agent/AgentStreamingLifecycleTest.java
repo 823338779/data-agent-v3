@@ -1,5 +1,7 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
@@ -182,7 +184,7 @@ class AgentStreamingLifecycleTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
         return saver;
     }
 }

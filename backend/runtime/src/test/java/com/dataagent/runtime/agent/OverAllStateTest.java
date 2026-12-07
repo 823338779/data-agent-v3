@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -17,6 +19,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.content.Media;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OverAllStateTest {
     @Test
@@ -30,8 +33,8 @@ class OverAllStateTest {
         ToolResultPart result = new ToolResultPart("call", "lookup", List.of(part),
                 true, null, Map.of("source", "lookup"));
         ToolResponseMessage tool = ToolResponseMessage.builder().result(result).build();
-        OverAllState state = new OverAllState(Map.of("messages", List.of(question, tool)));
-        Map<String, Object> snapshot = state.data();
+        OverAllState state = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", List.of(question, tool))));
+        CheckpointState snapshot = state.checkpoint();
         OverAllState restored = new OverAllState(snapshot);
 
         bytes[0] = 9;
@@ -39,7 +42,7 @@ class OverAllStateTest {
         ToolResponseMessage restoredTool = (ToolResponseMessage) restored.messages().get(1);
         ((MediaPart) restoredTool.getResults().get(0).content().get(0)).media().getDataAsByteArray()[2] = 7;
 
-        List<Message> savedMessages = (List<Message>) snapshot.get("messages");
+        List<Message> savedMessages = snapshot.system().messages();
         Media savedMedia = ((UserMessage) savedMessages.get(0)).getMedia().get(0);
         assertThat(savedMedia.getDataAsByteArray()).containsExactly(1, 2, 3);
         assertThat(savedMedia.getId()).isEqualTo("image");
@@ -61,7 +64,7 @@ class OverAllStateTest {
                 SystemMessage.builder().text("指令").metadata(metadata).build(),
                 AssistantMessage.builder().content("回答").properties(metadata).build(),
                 ToolResponseMessage.builder().metadata(metadata).build());
-        OverAllState restored = new OverAllState(Map.of("messages", source));
+        OverAllState restored = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", source)));
         assertThat(restored.messages()).containsExactlyElementsOf(source);
         for (int i = 0; i < source.size(); i++) {
             assertThat(restored.messages().get(i)).isNotSameAs(source.get(i));
@@ -75,13 +78,13 @@ class OverAllStateTest {
     void restoresAndExportsCompleteState() {
         UserMessage question = new UserMessage("问题");
         AssistantMessage answer = new AssistantMessage("回答");
-        OverAllState state = new OverAllState(Map.of("messages", List.of(question, answer), "checkedRound", 2,
-                "order", Map.of("status", "shipped")));
+        OverAllState state = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", List.of(question, answer), "checkedRound", 2,
+                "order", Map.of("status", "shipped"))));
 
         assertThat(state.messages()).containsExactly(question, answer);
         assertThat(state.value("checkedRound", Integer.class)).contains(2);
-        assertThat(state.data()).containsEntry("checkedRound", 2).containsEntry("order", Map.of("status", "shipped"));
-        assertThat(new OverAllState(Map.of()).messages()).isEmpty();
+        assertThat(state.checkpoint().businessData()).containsEntry("checkedRound", 2).containsEntry("order", Map.of("status", "shipped"));
+        assertThat(new OverAllState(CheckpointState.fromLegacy(Map.of())).messages()).isEmpty();
     }
 
     @Test
@@ -96,8 +99,8 @@ class OverAllStateTest {
         source.put("messages", List.of(question));
         source.put("details", details);
         source.put("optional", null);
-        OverAllState state = new OverAllState(source);
-        Map<String, Object> snapshot = state.data();
+        OverAllState state = new OverAllState(CheckpointState.fromLegacy(source));
+        CheckpointState snapshot = state.checkpoint();
 
         items.add("changed");
         messageDetails.put("source", "changed");
@@ -106,12 +109,29 @@ class OverAllStateTest {
         restored.updateState(Map.of("messages", new UserMessage("继续")));
         ((Map<String, Object>) restored.messages().get(0).getMetadata().get("details")).put("source", "restored");
 
-        assertThat(snapshot).containsEntry("optional", null)
+        assertThat(snapshot.businessData()).containsEntry("optional", null)
                 .containsEntry("details", Map.of("items", Arrays.asList("first", null)));
-        List<Message> savedMessages = (List<Message>) snapshot.get("messages");
+        List<Message> savedMessages = snapshot.system().messages();
         assertThat(savedMessages).hasSize(1);
         assertThat(savedMessages.get(0).getMetadata()).containsEntry("details", Map.of("source", "initial"));
         assertThat(state.messages().get(0).getMetadata()).containsEntry("details", Map.of("source", "initial"));
+    }
+
+    @Test
+    void sameNamedBusinessFieldsDoNotReplaceRuntimeFields() {
+        OverAllState state = new OverAllState(List.of(new UserMessage("工作消息")));
+        state.saveWorkflow(Map.of("nextNode", "system-node"));
+        state.setModelIteration(4);
+        state.updateState(Map.of(Hook.BUSINESS_DATA, Map.of(
+                "messages", "业务备注", "workflow", "业务分类", "modelIteration", 99)));
+        assertThat(state.businessValue("workflow", String.class)).contains("业务分类");
+        assertThat(state.value("modelIteration", Integer.class)).contains(4);
+        assertThat(state.checkpoint().system().workflow()).containsEntry("nextNode", "system-node");
+        assertThat(state.checkpoint().businessData()).containsEntry("modelIteration", 99);
+        assertThat(state.checkpoint().system().messages()).extracting(Message::getText).containsExactly("工作消息");
+        assertThat(new OverAllState(state.checkpoint()).value("modelIteration", Integer.class)).isEmpty();
+        assertThatThrownBy(() -> state.updateState(Map.of("workflow", Map.of("nextNode", "other"))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("系统状态");
     }
 
     @Test

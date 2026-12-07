@@ -1,5 +1,7 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.persistence.CheckpointState;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.config.ChatProperties;
 
@@ -261,7 +263,7 @@ class ChatSummarizationTest {
         if (model != null) beans.registerSingleton("model", model);
         PostgresSaver saver = mock(PostgresSaver.class);
         when(saver.begin(eq(new AccountIdentity(USER)), eq("session"), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
+                CheckpointState.fromLegacy(Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))))), true));
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
@@ -271,13 +273,11 @@ class ChatSummarizationTest {
                 beans.getBeanProvider(com.dataagent.runtime.workflow.ChatWorkflow.class), 1, 1);
         AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);
+        ArgumentCaptor<CheckpointState> finalState = ArgumentCaptor.forClass(CheckpointState.class);
         verify(saver).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
-        @SuppressWarnings("unchecked")
-        List<Message> savedMessages = (List<Message>) finalState.getValue().get(ModelHook.MESSAGES);
+        List<Message> savedMessages = finalState.getValue().system().messages();
         assertThat(savedMessages).extracting(Message::getText).containsOnlyOnce("最终答案");
-        if (hooks.length > 0) assertThat(finalState.getValue()).containsEntry("checkedRound", 2);
+        if (hooks.length > 0) assertThat(finalState.getValue().businessData()).containsEntry("checkedRound", 2);
     }
 
     private static ChatResponse calculate(String id) {
