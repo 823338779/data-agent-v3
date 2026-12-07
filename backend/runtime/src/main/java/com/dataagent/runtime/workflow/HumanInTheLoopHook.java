@@ -1,6 +1,8 @@
 package com.dataagent.runtime.workflow;
 
 import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.model.workflow.WorkflowFeedback;
+import java.time.Instant;
 import com.dataagent.tool.workflow.AskUserTool;
 
 import com.dataagent.runtime.hook.Hook;
@@ -150,7 +152,24 @@ public final class HumanInTheLoopHook implements Hook {
         if (!pending.interruptionId().equals(state.get("interruptionId")) || !pending.toolCallId().equals(state.get("toolCallId"))) {
             throw invalidCheckpoint();
         }
-        List<Decision> decisions = decisions(state, reviews);
+        Map<?, ?> owner = (Map<?, ?>) state.get("child");
+        List<?> saved = (List<?>) owner.get("messages");
+        List<Decision> decisions = state.get("reviewDecisions") instanceof List<?> items
+                ? items.stream().map(value -> value instanceof Decision decision ? decision : JSON.convertValue(value, Decision.class)).toList()
+                : textAnswer(reviews, (String) state.get("userReply"));
+        return settleBatch(saved.stream().map(Message.class::cast).toList(), reviews, decisions, state.get("receivedAt"), available, executor);
+    }
+
+    public List<Message> resumeChatBatch(List<Message> messages, PendingQuestion pending, WorkflowFeedback feedback,
+            String answer, Instant receivedAt, List<ToolCallback> available, BatchExecutor executor) {
+        if (!pending.matches(feedback)) throw new StaleWorkflowFeedbackException();
+        pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
+        List<Decision> decisions = feedback.decisions() == null ? textAnswer(pending.reviews(), answer) : feedback.decisions();
+        return settleBatch(messages, pending.reviews(), decisions, receivedAt.toString(), available, executor);
+    }
+
+    private List<Message> settleBatch(List<Message> history, List<Review> reviews, List<Decision> decisions,
+            Object receivedAt, List<ToolCallback> available, BatchExecutor executor) {
         Map<String, Decision> byId = new HashMap<>();
         for (Decision decision : decisions) {
             Review review = reviews.stream().filter(r -> r.toolCallId().equals(decision.toolCallId())).findFirst()
@@ -168,9 +187,7 @@ public final class HumanInTheLoopHook implements Hook {
         }
         if (byId.size() != reviews.size()) throw new IllegalArgumentException("请提交整个批次的审批决定");
 
-        Map<?, ?> owner = (Map<?, ?>) state.get("child");
-        List<?> saved = (List<?>) owner.get("messages");
-        List<Message> messages = new ArrayList<>(saved.stream().map(Message.class::cast).toList());
+        List<Message> messages = new ArrayList<>(history);
         AssistantMessage batch = (AssistantMessage) messages.remove(messages.size() - 1);
         List<MessagePart> parts = new ArrayList<>();
         List<ToolCall> dispatch = new ArrayList<>();
@@ -205,17 +222,15 @@ public final class HumanInTheLoopHook implements Hook {
         if (!dispatch.isEmpty()) executor.execute(List.copyOf(dispatch), Set.copyOf(approved)).forEach(r -> results.put(r.id(), r));
         List<ToolResultPart> ordered = batch.getToolCalls().stream().map(call -> results.get(call.id())).toList();
         ToolResponseMessage.Builder reply = ToolResponseMessage.builder().results(ordered);
-        if (state.get("receivedAt") != null) reply.metadata(Map.of("receivedAt", state.get("receivedAt")));
+        if (receivedAt != null) reply.metadata(Map.of("receivedAt", receivedAt));
         messages.add(reply.build());
         return messages;
     }
 
-    private static List<Decision> decisions(Map<String, Object> state, List<Review> reviews) {
-        if (state.get("reviewDecisions") instanceof List<?> decisions) return decisions.stream()
-                .map(value -> value instanceof Decision decision ? decision : JSON.convertValue(value, Decision.class)).toList();
+    private static List<Decision> textAnswer(List<Review> reviews, String answer) {
         if (reviews.size() != 1 || !reviews.get(0).toolName().equals(AskUserTool.NAME)) {
             throw new IllegalArgumentException("工具审批需要结构化决定");
         }
-        return List.of(new Decision(reviews.get(0).toolCallId(), AskUserTool.NAME, Result.RESPONDED, null, (String) state.get("userReply")));
+        return List.of(new Decision(reviews.get(0).toolCallId(), AskUserTool.NAME, Result.RESPONDED, null, answer));
     }
 }

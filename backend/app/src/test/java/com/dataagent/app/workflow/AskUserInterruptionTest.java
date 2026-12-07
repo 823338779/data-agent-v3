@@ -27,6 +27,44 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AskUserInterruptionTest {
+    @Test
+    void settlesChatBatchWithoutGraph() {
+        AssistantMessage.ToolCall write = call("W1", "write", "{}");
+        AssistantMessage.ToolCall ask = question("Q7");
+        PendingQuestion.Review questionReview = new PendingQuestion.Review(ask.id(), ask.name(), ask.arguments(), List.of("RESPONDED"));
+        PendingQuestion pending = new PendingQuestion("i","Q7","哪周？",List.of(),List.of(
+                new PendingQuestion.Review("W1","write","{}", List.of("APPROVED","EDITED","REJECTED")), questionReview));
+        List<Message> history = List.of(batch(write, ask));
+        List<ToolCallback> available = List.of(tool("write", new AtomicInteger()));
+        HumanInTheLoopHook hook = new HumanInTheLoopHook(Map.of("write", List.of(WorkflowFeedback.Result.APPROVED)));
+        List<AssistantMessage.ToolCall> dispatched = new ArrayList<>();
+        HumanInTheLoopHook.BatchExecutor execute = (calls, approved) -> {
+            assertThat(approved).containsExactlyElementsOf(calls);
+            dispatched.addAll(calls);
+            return calls.stream().map(c -> org.springframework.ai.chat.messages.part.ToolResultPart.of(
+                    new ToolResponseMessage.ToolResponse(c.id(),c.name(),"ok"))).toList();
+        };
+        WorkflowFeedback.Decision answer = new WorkflowFeedback.Decision("Q7","ask_user",WorkflowFeedback.Result.RESPONDED,null,"上周");
+        WorkflowFeedback.Decision edit = new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.EDITED,"{\"n\":2}",null);
+        for (List<WorkflowFeedback.Decision> invalid : List.of(List.of(answer), List.of(edit, answer, answer),
+                List.of(edit, new WorkflowFeedback.Decision("Q7","ask_user",WorkflowFeedback.Result.RESPONDED,null," ")),
+                List.of(answer, new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.EDITED,"[]",null)))) {
+            assertThatThrownBy(() -> hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",invalid),
+                    "",Instant.EPOCH,available,execute)).isInstanceOf(IllegalArgumentException.class);
+        }
+        PendingQuestion simple = new PendingQuestion("i","Q7","哪周？", List.of(), List.of(questionReview));
+        assertThatThrownBy(() -> hook.resumeChatBatch(history,simple,new WorkflowFeedback("i","Q7"),
+                "上周",Instant.EPOCH,available,execute)).hasMessageContaining("新的审批");
+        WorkflowFeedback.Decision reject = new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.REJECTED,null,null);
+        hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",List.of(reject,answer)),"",Instant.EPOCH,available,execute);
+        assertThat(dispatched).isEmpty();
+        List<Message> messages = hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",List.of(answer,edit)),
+                "",Instant.EPOCH,available,execute);
+        assertThat(dispatched).containsExactly(call("W1","write","{\"n\":2}"));
+        ToolResponseMessage result = (ToolResponseMessage) messages.get(messages.size()-1);
+        assertThat(result.getResults()).extracting(r -> r.id()).containsExactly("W1","Q7");
+        assertThat(result.getResponses().get(1).responseData()).isEqualTo("上周");
+    }
     private final AtomicInteger reads = new AtomicInteger();
     private final AtomicInteger asks = new AtomicInteger();
     private final List<ToolCallback> tools = List.of(tool("read", reads), tool("ask_user", asks),
