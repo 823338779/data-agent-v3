@@ -26,12 +26,12 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.dataagent.runtime.agent.ModelHook;
+import com.dataagent.runtime.hook.ModelHook;
 import static com.dataagent.app.agent.TestHooks.beforeModel;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.agent.hook.SummarizationHook;
+import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import com.dataagent.persistence.service.HistoryMessageService;

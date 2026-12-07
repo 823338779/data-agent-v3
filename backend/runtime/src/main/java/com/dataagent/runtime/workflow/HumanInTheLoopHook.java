@@ -3,7 +3,7 @@ package com.dataagent.runtime.workflow;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.tool.workflow.AskUserTool;
 
-import com.dataagent.runtime.agent.hook.Hook;
+import com.dataagent.runtime.hook.Hook;
 import com.dataagent.model.workflow.PendingQuestion.Review;
 import com.dataagent.model.workflow.WorkflowFeedback.Decision;
 import com.dataagent.model.workflow.WorkflowFeedback.Result;

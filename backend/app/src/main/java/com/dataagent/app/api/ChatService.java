@@ -19,13 +19,13 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.tool.git.GitRepository;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.git.GiteaTool;
-import com.dataagent.runtime.agent.hook.Hook;
-import com.dataagent.runtime.agent.interceptor.Interceptor;
-import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
+import com.dataagent.runtime.hook.Hook;
+import com.dataagent.runtime.interceptor.Interceptor;
+import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.runtime.persistence.Saver;

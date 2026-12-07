@@ -6,20 +6,20 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
-import com.dataagent.runtime.agent.hook.AgentHook;
+import com.dataagent.runtime.hook.AgentHook;
 import com.dataagent.runtime.agent.ModelCallHandler;
-import com.dataagent.runtime.agent.ModelHook;
+import com.dataagent.runtime.hook.ModelHook;
 import com.dataagent.runtime.agent.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunnableConfig;
-import com.dataagent.runtime.agent.hook.SummarizationHook;
+import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.agent.ToolCallHandler;
 import com.dataagent.runtime.agent.ToolCallRequest;
 import com.dataagent.runtime.agent.ToolCallResponse;
-import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
+import com.dataagent.runtime.interceptor.ToolInterceptor;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -29,7 +29,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.model.persistence.RunStartContext;
 import org.junit.jupiter.api.Test;
@@ -84,6 +84,30 @@ class AgentExtensionsTest {
         ArgumentCaptor<CheckpointState> saved = ArgumentCaptor.forClass(CheckpointState.class);
         verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), saved.capture(), any());
         assertThat(saved.getValue().businessData()).containsEntry("a.afterAgent", true).containsEntry("b.afterModel", true);
+    }
+
+    @Test
+    void modelHookCanOverrideJustBeforeModel() {
+        List<String> calls = new ArrayList<>();
+        ModelHook hook = new ModelHook() {
+            @Override
+            public String getName() { return "selected"; }
+
+            @Override
+            public CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config) {
+                calls.add("selected.beforeModel");
+                return CompletableFuture.completedFuture(Map.of());
+            }
+        };
+        ChatModel model = mock(ChatModel.class);
+        when(model.stream(any(Prompt.class))).thenReturn(
+                Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("answer"))))));
+
+        AgentEvent last = new ReactAgent.Builder().saver(saver()).model(model).hooks(hook)
+                .build().stream(IDENTITY, "question", "session").blockLast(Duration.ofSeconds(10));
+
+        assertThat(last.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
+        assertThat(calls).containsExactly("selected.beforeModel");
     }
 
     @Test

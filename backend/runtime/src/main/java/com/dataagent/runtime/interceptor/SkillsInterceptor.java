@@ -1,4 +1,4 @@
-package com.dataagent.runtime.skills;
+package com.dataagent.runtime.interceptor;
 
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 

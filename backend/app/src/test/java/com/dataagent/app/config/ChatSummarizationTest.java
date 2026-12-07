@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.runtime.agent.ModelHook;
+import com.dataagent.runtime.hook.ModelHook;
 import static com.dataagent.app.agent.TestHooks.beforeModel;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.ToolCallRequestContext;

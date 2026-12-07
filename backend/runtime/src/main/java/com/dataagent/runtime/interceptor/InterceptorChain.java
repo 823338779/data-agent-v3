@@ -1,4 +1,4 @@
-package com.dataagent.runtime.agent.interceptor;
+package com.dataagent.runtime.interceptor;
 
 import java.util.List;
 

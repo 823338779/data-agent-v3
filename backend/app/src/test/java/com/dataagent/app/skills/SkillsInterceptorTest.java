@@ -1,6 +1,6 @@
 package com.dataagent.app.skills;
 
-import com.dataagent.runtime.skills.SkillsInterceptor;
+import com.dataagent.runtime.interceptor.SkillsInterceptor;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import com.dataagent.tool.skills.SkillMetadata;
 

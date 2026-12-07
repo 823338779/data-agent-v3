@@ -7,6 +7,7 @@ import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.ToolCallRequestContext;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.time.Duration;
@@ -15,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -22,13 +24,13 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
-import com.dataagent.runtime.agent.hook.AgentHook;
-import com.dataagent.runtime.agent.hook.Hook;
-import com.dataagent.runtime.agent.hook.HookPosition;
-import com.dataagent.runtime.agent.interceptor.Interceptor;
-import com.dataagent.runtime.agent.interceptor.InterceptorChain;
-import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
-import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
+import com.dataagent.runtime.hook.AgentHook;
+import com.dataagent.runtime.hook.Hook;
+import com.dataagent.runtime.hook.ModelHook;
+import com.dataagent.runtime.interceptor.Interceptor;
+import com.dataagent.runtime.interceptor.InterceptorChain;
+import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
+import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
@@ -43,7 +45,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import com.dataagent.runtime.workflow.StateGraph;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowFeedback;
-import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import lombok.Setter;
 import lombok.experimental.Accessors;
 
@@ -102,6 +104,7 @@ public final class ReactAgent {
 
     /** before 正序执行，after 逆序执行；同优先级保持声明顺序。 */
     private final List<Hook> hooks;
+    private final List<Hook> afterHooks;
 
     /** 环绕模型请求和响应；临时请求增强不回写工作消息。 */
     private final List<ModelInterceptor> modelInterceptors;
@@ -144,6 +147,8 @@ public final class ReactAgent {
         this.name = builder.name;
         this.model = builder.model;
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
+        this.afterHooks = new ArrayList<>(hooks);
+        Collections.reverse(afterHooks);
         List<HumanInTheLoopHook> reviews = hooks.stream().filter(HumanInTheLoopHook.class::isInstance)
                 .map(HumanInTheLoopHook.class::cast).toList();
         Assert.isTrue(reviews.size() <= 1, "一个 Agent 只能注册一套人工审批规则");
@@ -227,7 +232,7 @@ public final class ReactAgent {
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name,
                             ToolCallRequestContext.SESSION_ID, sessionId));
             AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
-            runHooks(HookPosition.BEFORE_AGENT, state, config);
+            runHooks(hooks, AgentHook.class, state, hook -> hook.beforeAgent(state, config));
             boolean approvedStart = false;
             String confirmation = question.getText();
             if (chatReply) {
@@ -259,7 +264,7 @@ public final class ReactAgent {
                     options = options.mutate().toolCallbacks(actions).build();
                 }
                 config.context().put(Hook.MODEL_OPTIONS, options);
-                runHooks(HookPosition.BEFORE_MODEL, state, config);
+                runHooks(hooks, ModelHook.class, state, hook -> hook.beforeModel(state, config));
                 Map<String, Object> requestContext = state.modelContext();
                 requestContext.putAll(config.metadata().orElseGet(Map::of));
                 AtomicReference<ModelRequest> executedRequest = new AtomicReference<>();
@@ -308,7 +313,7 @@ public final class ReactAgent {
                 }
                 state.setModelIteration(modelIteration);
                 state.updateState(Map.of(Hook.MESSAGES, reply));
-                runHooks(HookPosition.AFTER_MODEL, state, config);
+                runHooks(afterHooks, ModelHook.class, state, hook -> hook.afterModel(state, config));
                 reply = latestAssistant(state);
                 response = new ChatResponse(List.of(new Generation(reply, response.getResult().getMetadata())), response.getMetadata());
                 agentToolCallingManager.validateToolCalls(reply);
@@ -342,7 +347,7 @@ public final class ReactAgent {
                 }
                 canStart = false;
                 if (!reply.hasToolCalls()) {
-                    runHooks(HookPosition.AFTER_AGENT, state, config);
+                    runHooks(afterHooks, AgentHook.class, state, hook -> hook.afterAgent(state, config));
                     reply = latestAssistant(state);
                     saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
                     AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
@@ -432,18 +437,12 @@ public final class ReactAgent {
         return response;
     }
 
-    private void runHooks(HookPosition position, OverAllState state, RunnableConfig config) {
-        boolean reverse = position == HookPosition.AFTER_AGENT || position == HookPosition.AFTER_MODEL;
-        for (int index = 0; index < hooks.size(); index++) {
-            Hook hook = hooks.get(reverse ? hooks.size() - index - 1 : index);
-            if (!hook.getHookPositions().contains(position)) continue;
-            var updates = switch (position) {
-                case BEFORE_AGENT -> ((AgentHook) hook).beforeAgent(state, config);
-                case AFTER_AGENT -> ((AgentHook) hook).afterAgent(state, config);
-                case BEFORE_MODEL -> ((ModelHook) hook).beforeModel(state, config);
-                case AFTER_MODEL -> ((ModelHook) hook).afterModel(state, config);
-            };
-            state.updateState(Mono.fromFuture(updates).block());
+    private <T extends Hook> void runHooks(List<Hook> orderedHooks, Class<T> hookType, OverAllState state,
+            Function<T, CompletableFuture<Map<String, Object>>> callback) {
+        for (Hook hook : orderedHooks) {
+            if (hookType.isInstance(hook)) {
+                state.updateState(Mono.fromFuture(callback.apply(hookType.cast(hook))).block());
+            }
         }
     }
 

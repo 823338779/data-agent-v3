@@ -1,4 +1,4 @@
-package com.dataagent.runtime.agent.interceptor;
+package com.dataagent.runtime.interceptor;
 
 import com.dataagent.runtime.agent.ToolCallHandler;
 import com.dataagent.runtime.agent.ToolCallRequest;

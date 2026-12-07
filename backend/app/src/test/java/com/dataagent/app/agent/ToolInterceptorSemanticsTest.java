@@ -12,7 +12,7 @@ import com.dataagent.runtime.agent.ToolCallHandler;
 import com.dataagent.runtime.agent.ToolCallLifecycleListener;
 import com.dataagent.runtime.agent.ToolCallRequest;
 import com.dataagent.runtime.agent.ToolCallResponse;
-import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
+import com.dataagent.runtime.interceptor.ToolInterceptor;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
 
-import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;

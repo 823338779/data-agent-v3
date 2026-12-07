@@ -4,9 +4,9 @@
 
 ## 注册与生命周期
 
-`ReactAgent.Builder.hooks(...)` 同时接收 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`；`streamingInterceptors(...)` 注册 `StreamingModelInterceptor`。三者支持列表和可变参数。Spring 配置会分别收集这三类扩展，因此自定义实现可以用 `@Component` 注册。
+`ReactAgent.Builder.hooks(...)` 接收 `Hook` 实现，包括 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`；`streamingInterceptors(...)` 注册 `StreamingModelInterceptor`。三者支持列表和可变参数。Spring 配置会分别收集这三类扩展，因此自定义实现可以用 `@Component` 注册。
 
-Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式拦截器与上游一样不要求名称。Hook 按 `getOrder()` 从小到大排序，同优先级保持注册顺序；默认值为 0。`@HookPositions` 可以选择所属类型中需要执行的位置。
+Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式拦截器与上游一样不要求名称。Hook 按 `getOrder()` 从小到大排序，同优先级保持注册顺序；默认值为 0。调度器按类型调用生命周期方法。`AgentHook` 提供 `beforeAgent()` 和 `afterAgent()`，`ModelHook` 提供 `beforeModel()` 和 `afterModel()`。子类只需重写关心的方法，默认实现返回空更新。
 
 一次正常完成的运行顺序：
 

@@ -1,4 +1,4 @@
-package com.dataagent.runtime.agent.hook;
+package com.dataagent.runtime.hook;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
-import com.dataagent.runtime.agent.ModelHook;
 import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
 import com.dataagent.runtime.agent.RunnableConfig;

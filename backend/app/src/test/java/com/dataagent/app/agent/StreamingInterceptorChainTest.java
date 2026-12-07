@@ -1,8 +1,8 @@
 package com.dataagent.app.agent;
 
-import com.dataagent.runtime.agent.interceptor.InterceptorChain;
+import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.agent.ModelRequest;
-import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
+import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
 
 import java.util.ArrayList;
 import java.util.List;
