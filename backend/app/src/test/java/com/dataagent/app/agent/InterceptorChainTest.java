@@ -1,6 +1,6 @@
 package com.dataagent.app.agent;
 
-import com.dataagent.runtime.agent.InterceptorChain;
+import com.dataagent.runtime.agent.interceptor.InterceptorChain;
 import com.dataagent.runtime.agent.ModelCallHandler;
 import com.dataagent.runtime.agent.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
@@ -8,7 +8,7 @@ import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.ToolCallHandler;
 import com.dataagent.runtime.agent.ToolCallRequest;
 import com.dataagent.runtime.agent.ToolCallResponse;
-import com.dataagent.runtime.agent.ToolInterceptor;
+import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
 
 import java.util.ArrayList;
 import java.util.HashMap;

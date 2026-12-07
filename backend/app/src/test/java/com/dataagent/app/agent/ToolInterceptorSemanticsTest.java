@@ -12,7 +12,7 @@ import com.dataagent.runtime.agent.ToolCallHandler;
 import com.dataagent.runtime.agent.ToolCallLifecycleListener;
 import com.dataagent.runtime.agent.ToolCallRequest;
 import com.dataagent.runtime.agent.ToolCallResponse;
-import com.dataagent.runtime.agent.ToolInterceptor;
+import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
 
 import java.util.ArrayList;
 import java.util.List;

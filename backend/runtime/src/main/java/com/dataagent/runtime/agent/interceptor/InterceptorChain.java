@@ -1,7 +1,8 @@
-package com.dataagent.runtime.agent;
+package com.dataagent.runtime.agent.interceptor;
 
 import java.util.List;
 
+import com.dataagent.runtime.agent.*;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
 import reactor.core.publisher.Flux;
@@ -12,7 +13,7 @@ public final class InterceptorChain {
     private InterceptorChain() {}
 
     public static ModelCallHandler chainModelInterceptors(List<ModelInterceptor> interceptors,
-                                                         ModelCallHandler baseHandler) {
+                                                          ModelCallHandler baseHandler) {
         ModelCallHandler current = baseHandler;
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
@@ -23,7 +24,7 @@ public final class InterceptorChain {
     }
 
     public static ToolCallHandler chainToolInterceptors(List<ToolInterceptor> interceptors,
-                                                       ToolCallHandler baseHandler) {
+                                                        ToolCallHandler baseHandler) {
         ToolCallHandler current = baseHandler;
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ToolInterceptor interceptor = interceptors.get(i);

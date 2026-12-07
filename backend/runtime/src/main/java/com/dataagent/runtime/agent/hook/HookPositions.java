@@ -1,4 +1,4 @@
-package com.dataagent.runtime.agent;
+package com.dataagent.runtime.agent.hook;
 
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;

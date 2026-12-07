@@ -103,19 +103,15 @@ class GitEditingTest {
         server.start();
         GitChangeSetMapper mapper = mock(GitChangeSetMapper.class);
         when(mapper.find(any(), any())).thenAnswer(call -> rows.get(call.getArgument(1)));
-        when(mapper.insert(any(GitChangeSetEntity.class))).thenAnswer(call -> {
-            GitChangeSetEntity value = call.getArgument(0);
-            rows.put(value.getSessionId(), value);
-            return 1;
-        });
-        when(mapper.updateChangeSet(any())).thenAnswer(call -> {
+        doAnswer(call -> {
             GitChangeSetEntity value = call.getArgument(0);
             if (failCommittedSave && "COMMITTED".equals(value.getStatus())) {
                 failCommittedSave = false;
                 throw new IllegalStateException("database unavailable after remote commit");
             }
-            return rows.replace(value.getSessionId(), value) == null ? 0 : 1;
-        });
+            rows.put(value.getSessionId(), value);
+            return null;
+        }).when(mapper).saveChangeSet(any());
         doAnswer(call -> {
             fileRows.remove(call.getArgument(1));
             rows.remove(call.getArgument(1));
@@ -123,14 +119,10 @@ class GitEditingTest {
         }).when(mapper).deleteForSession(any(), any());
         GitFileChangeService fileChanges = mock(GitFileChangeService.class);
         when(fileChanges.find(any(), any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(1), List.of()));
-        doAnswer(call -> { fileRows.remove(call.getArgument(1)); return null; }).when(fileChanges).deleteForSession(any(), any());
-        when(fileChanges.saveBatch(anyList())).thenAnswer(call -> {
-            List<GitFileChangeEntity> entries = call.getArgument(0);
-            for (GitFileChangeEntity file : entries) {
-                fileRows.computeIfAbsent(file.getSessionId(), key -> new java.util.ArrayList<>()).add(file);
-            }
-            return true;
-        });
+        doAnswer(call -> {
+            fileRows.put(call.getArgument(1), call.getArgument(2));
+            return null;
+        }).when(fileChanges).replace(any(), any(), anyList());
         ChatSessionService sessions = mock(ChatSessionService.class);
         when(sessions.lock(eq(USER), anyString())).thenReturn(true);
         store = new GitChangeSetStore(mapper, fileChanges, sessions);

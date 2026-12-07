@@ -1,6 +1,5 @@
 package com.dataagent.persistence.entity;
 
-import java.util.UUID;
 import java.time.LocalDateTime;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -14,10 +13,8 @@ import lombok.Setter;
 /** 历史事件中的消息正文、消息部分和运行归属。 */
 @Getter
 @Setter
-@TableName("ai_session_event")
-public class HistoryMessageEntity {
-    private UUID userId;
-
+@TableName("chat_message")
+public class HistoryMessageEntity extends BaseEntity {
     @TableId(type = IdType.INPUT)
     private String id;
     private String sessionId;

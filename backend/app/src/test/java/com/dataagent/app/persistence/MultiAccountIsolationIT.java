@@ -91,11 +91,11 @@ class MultiAccountIsolationIT {
             assertThatThrownBy(() -> jdbc.update("INSERT INTO git_file_change(user_id,session_id,file_sequence,path) VALUES (?,'a-session',99,'wrong')", bob))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThatThrownBy(() -> jdbc.update("""
-                    INSERT INTO ai_session_event(user_id,id,session_id,"timestamp",message_type,payload,metadata)
+                    INSERT INTO chat_message(user_id,id,session_id,"timestamp",message_type,payload,metadata)
                     VALUES (?,'wrong','b-session',CURRENT_TIMESTAMP,'USER','{}',?)
                     """, bob, "{\"runId\":\"" + run + "\"}"))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_session_event WHERE user_id=? AND session_id='a-session'", Integer.class, alice)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message WHERE user_id=? AND session_id='a-session'", Integer.class, alice)).isEqualTo(2);
         }
     }
 

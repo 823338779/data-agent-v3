@@ -13,7 +13,7 @@ public interface MemoryItemMapper extends BaseMapper<MemoryItemEntity> {
             VALUES (#{userId}, #{id}, #{idHash}, #{namespace,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler},
                     #{keyName}, COALESCE(#{value,typeHandler=com.baomidou.mybatisplus.extension.handlers.JacksonTypeHandler}, 'null'),
                     CURRENT_TIMESTAMP)
-            ON CONFLICT (user_id, id_hash) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at
+            ON CONFLICT (user_id, id_hash) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = EXCLUDED.updated_at, is_deleted=false
             """)
     void upsert(MemoryItemEntity item);
 }

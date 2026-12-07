@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import com.dataagent.runtime.agent.hook.Hook;
 import org.springframework.ai.chat.messages.Message;
 
 import com.dataagent.model.agent.ToolCallRequestContext;

@@ -51,12 +51,16 @@ class RemoveHistorySessionMigrationIT {
                         '{"parts":[{"type":"text","text":"旧回答","attributes":{}}],"metadata":{"messageType":"ASSISTANT","messageSequence":1,"modelIteration":1},"payload":{}}',
                         '{"runId":"legacy-run"}')
                 """, ADMIN, ADMIN);
-        String historySql = "SELECT * FROM ai_session_event WHERE session_id='legacy' ORDER BY seq";
-        List<Map<String, Object>> history = jdbc.queryForList(historySql);
+        List<Map<String, Object>> history = jdbc.queryForList("SELECT * FROM ai_session_event WHERE session_id='legacy' ORDER BY seq");
 
         try (ConfigurableApplicationContext app = database.startApp()) {
+            String historySql = "SELECT * FROM chat_message WHERE session_id='legacy' ORDER BY seq";
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.ai_session') IS NULL", Boolean.class)).isTrue();
-            assertThat(jdbc.queryForList(historySql)).isEqualTo(history);
+            List<Map<String, Object>> migrated = jdbc.queryForList(historySql);
+            assertThat(migrated).hasSameSizeAs(history);
+            for (int i = 0; i < history.size(); i++) {
+                assertThat(migrated.get(i)).containsAllEntriesOf(history.get(i)).containsEntry("is_deleted", false);
+            }
             Saver saver = app.getBean(PostgresSaver.class);
             AccountIdentity owner = new AccountIdentity(ADMIN);
             assertThat(saver.snapshot(owner, "legacy", true).orElseThrow().getRuns().get(0).getMessages())
@@ -65,7 +69,10 @@ class RemoveHistorySessionMigrationIT {
             assertThat(saver.recent(owner)).extracting(ConversationSummary::getTitle).containsExactly("新标题");
             verifyContinuation(saver, owner);
             saver.clear(owner, "legacy");
-            assertThat(jdbc.queryForList(historySql)).isEmpty();
+            assertThat(jdbc.queryForList(historySql)).hasSize(4).allSatisfy(row -> {
+                assertThat(row).containsEntry("is_deleted", true);
+                assertThat(row.get("deleted_at")).isNotNull();
+            });
         }
     }
 

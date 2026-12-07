@@ -1,5 +1,7 @@
-package com.dataagent.runtime.agent;
+package com.dataagent.runtime.agent.interceptor;
 
+import com.dataagent.runtime.agent.ModelInterceptor;
+import com.dataagent.runtime.agent.ModelRequest;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 

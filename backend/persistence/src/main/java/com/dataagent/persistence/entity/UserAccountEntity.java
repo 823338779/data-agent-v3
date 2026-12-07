@@ -2,19 +2,19 @@ package com.dataagent.persistence.entity;
 
 import java.util.UUID;
 
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 
 /** 注册账号时写入的身份和密码哈希。 */
 @Getter
-@RequiredArgsConstructor
 @TableName("user_account")
-public class UserAccountEntity {
-    @TableId(type = IdType.INPUT)
-    private final UUID userId;
+public class UserAccountEntity extends BaseEntity {
     private final String username;
     private final String passwordHash;
+
+    public UserAccountEntity(UUID userId, String username, String passwordHash) {
+        setUserId(userId);
+        this.username = username;
+        this.passwordHash = passwordHash;
+    }
 }

@@ -1,8 +1,11 @@
-package com.dataagent.runtime.agent;
+package com.dataagent.runtime.agent.hook;
 
 import java.util.List;
 import java.util.function.UnaryOperator;
 
+import com.dataagent.runtime.agent.ModelHook;
+import com.dataagent.runtime.agent.ModelInterceptor;
+import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 /** Hook 的状态更新参与 checkpoint；运行身份从 RunnableConfig 获取，不保存在共享组件中。 */

@@ -6,13 +6,13 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
-import com.dataagent.runtime.agent.Hook;
+import com.dataagent.runtime.agent.hook.Hook;
 import com.dataagent.runtime.agent.ModelHook;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunnableConfig;
-import com.dataagent.runtime.agent.StreamingModelInterceptor;
+import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
 
 import java.time.Duration;
 import java.util.ArrayList;

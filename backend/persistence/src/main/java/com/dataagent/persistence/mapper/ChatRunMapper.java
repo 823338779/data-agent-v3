@@ -12,6 +12,6 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface ChatRunMapper extends BaseMapper<ChatRunEntity> {
     // 与终态更新使用同一行锁，已经结束的 Run 不再接收追加消息。
-    @Select("SELECT session_id FROM chat_run WHERE user_id=#{userId} AND run_id=#{runId} AND status='RUNNING' FOR UPDATE")
+    @Select("SELECT session_id FROM chat_run WHERE user_id=#{userId} AND run_id=#{runId} AND status='RUNNING' AND NOT is_deleted FOR UPDATE")
     String lockActive(@Param("userId") UUID userId, @Param("runId") String runId);
 }

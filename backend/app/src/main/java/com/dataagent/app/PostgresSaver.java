@@ -164,7 +164,7 @@ public class PostgresSaver implements Saver {
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         if (Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM git_change_set WHERE user_id=? AND session_id=? AND status='SUBMITTING')",
+                "SELECT EXISTS(SELECT 1 FROM git_change_set WHERE user_id=? AND session_id=? AND status='SUBMITTING' AND NOT is_deleted)",
                 Boolean.class, userId, sessionId))) {
             throw new AccountFailure(409, "COMMIT_PENDING", "提交结果尚未确认");
         }
@@ -196,7 +196,7 @@ public class PostgresSaver implements Saver {
     }
 
     private void lockAccount(UUID userId) {
-        jdbc.queryForObject("SELECT user_id FROM user_account WHERE user_id=? FOR UPDATE", UUID.class, userId);
+        jdbc.queryForObject("SELECT user_id FROM user_account WHERE user_id=? AND NOT is_deleted FOR UPDATE", UUID.class, userId);
     }
 
     private static ConversationSummary summary(ChatSessionEntity row) {

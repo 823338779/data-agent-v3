@@ -58,9 +58,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         entity.setCommitMessage(changes.getCommitMessage());
         entity.setCommittedSha(changes.getCommittedSha());
         entity.setCommitUrl(changes.getCommitUrl());
-        if (mapper.updateChangeSet(entity) == 0) {
-            mapper.insert(entity);
-        }
+        mapper.saveChangeSet(entity);
         List<GitFileChangeEntity> entries = new ArrayList<>();
         changes.getFiles().forEach((path, change) -> {
             GitFileChangeEntity file = new GitFileChangeEntity();
@@ -73,8 +71,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
             file.setCurrentContent(change.currentContent());
             entries.add(file);
         });
-        files.deleteForSession(userId, changes.getSessionId());
-        files.saveBatch(entries);
+        files.replace(userId, changes.getSessionId(), entries);
     }
 
     public void delete(UUID userId, String sessionId) {

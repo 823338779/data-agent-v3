@@ -22,6 +22,13 @@ import java.util.function.Consumer;
 import java.util.function.UnaryOperator;
 
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
+import com.dataagent.runtime.agent.hook.AgentHook;
+import com.dataagent.runtime.agent.hook.Hook;
+import com.dataagent.runtime.agent.hook.HookPosition;
+import com.dataagent.runtime.agent.interceptor.Interceptor;
+import com.dataagent.runtime.agent.interceptor.InterceptorChain;
+import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
+import com.dataagent.runtime.agent.interceptor.ToolInterceptor;
 import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
@@ -153,7 +160,7 @@ public final class ReactAgent {
 
     /** 显式注册优先；Hook 提供的同名扩展只保留首次出现者，模型和工具各自合并。 */
     private static <T extends Interceptor> List<T> mergeInterceptors(Builder builder, Class<T> type,
-            Function<Hook, List<T>> suppliedByHook) {
+                                                                     Function<Hook, List<T>> suppliedByHook) {
         List<T> merged = new ArrayList<>(builder.interceptors.stream().filter(type::isInstance).map(type::cast).toList());
         Set<String> names = new HashSet<>();
         merged.forEach(interceptor -> names.add(interceptor.getName()));

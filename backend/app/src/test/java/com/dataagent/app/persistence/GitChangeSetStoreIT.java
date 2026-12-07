@@ -42,6 +42,10 @@ class GitChangeSetStoreIT {
                 GitChangeSet a = first.get(10, TimeUnit.SECONDS);
                 GitChangeSet b = second.get(10, TimeUnit.SECONDS);
                 assertThat(store.find(ADMIN, "editing").orElseThrow()).isIn(a, b);
+                store.delete(ADMIN, "editing");
+                assertThat(store.find(ADMIN, "editing")).isEmpty();
+                GitChangeSet replacement = saveDraft(store, "replacement");
+                assertThat(store.find(ADMIN, "editing")).contains(replacement);
             } finally {
                 writers.shutdownNow();
             }
@@ -92,7 +96,10 @@ class GitChangeSetStoreIT {
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             draft.getFiles().remove("empty.txt");
             store.save(ADMIN, draft);
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change", Integer.class)).isEqualTo(2);
+            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM git_file_change WHERE NOT is_deleted", Integer.class)).isEqualTo(2);
+            assertThat(jdbc.queryForObject("SELECT is_deleted AND deleted_at IS NOT NULL FROM git_file_change WHERE path='empty.txt'",
+                    Boolean.class)).isTrue();
             draft.setStatus(GitChangeSet.Status.SUBMITTING);
             draft.setCommitMessage("update\n\nAgent-Change-Set: " + draft.getId());
             store.save(ADMIN, draft);
@@ -124,7 +131,7 @@ class GitChangeSetStoreIT {
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             app.getBean(ChatSessionService.class).delete(ADMIN, "editing");
             assertThat(store.find(ADMIN, "editing")).isEmpty();
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change", Integer.class)).isZero();
+            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change WHERE NOT is_deleted", Integer.class)).isZero();
         }
     }
 }

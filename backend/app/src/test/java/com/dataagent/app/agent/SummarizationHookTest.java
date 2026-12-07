@@ -3,7 +3,7 @@ package com.dataagent.app.agent;
 import com.dataagent.runtime.agent.ModelHook;
 import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.RunnableConfig;
-import com.dataagent.runtime.agent.SummarizationHook;
+import com.dataagent.runtime.agent.hook.SummarizationHook;
 
 import java.util.List;
 import java.util.Map;

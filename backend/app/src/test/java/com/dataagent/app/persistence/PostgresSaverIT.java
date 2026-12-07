@@ -31,7 +31,7 @@ import static com.dataagent.app.agent.TestHooks.beforeModel;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.agent.SummarizationHook;
+import com.dataagent.runtime.agent.hook.SummarizationHook;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import com.dataagent.persistence.service.HistoryMessageService;
@@ -180,7 +180,7 @@ class PostgresSaverIT {
             assertThat(count.get()).isEqualTo(3);
             assertThat(checkpointsBeforeReply).containsExactly(0, 1, 2, 3);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_checkpoint", Integer.class)).isEqualTo(4);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_session_event WHERE message_type IS NULL", Integer.class))
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message WHERE message_type IS NULL", Integer.class))
                     .isZero();
         }
         try (ConfigurableApplicationContext app = database.startApp()) {
@@ -454,7 +454,7 @@ class PostgresSaverIT {
             assertThat(jdbc.queryForList("""
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'
-                    """, String.class)).containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "model_messages", "workflow_state", "business_data", "created_at");
+                    """, String.class)).containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "model_messages", "workflow_state", "business_data", "created_at", "updated_at", "is_deleted", "deleted_at");
             assertThat(jdbc.queryForList("""
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'

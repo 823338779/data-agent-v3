@@ -15,7 +15,7 @@ import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.runtime.agent.ModelRequest;
-import com.dataagent.runtime.agent.StreamingModelInterceptor;
+import com.dataagent.runtime.agent.interceptor.StreamingModelInterceptor;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.app.PostgresSaver;

@@ -100,7 +100,7 @@ class MultiAccountMigrationIT {
                     String.class)).contains("chat_checkpoint_check");
             Flyway.configure().dataSource(dataSource).placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
             assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='chat_checkpoint'", String.class))
-                    .containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "model_messages", "workflow_state", "business_data", "created_at");
+                    .containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "model_messages", "workflow_state", "business_data", "created_at", "updated_at", "is_deleted", "deleted_at");
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.chat_model_message') IS NULL", Boolean.class)).isTrue();
         }
     }

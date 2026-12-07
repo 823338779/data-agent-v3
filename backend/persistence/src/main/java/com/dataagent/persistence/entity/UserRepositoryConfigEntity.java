@@ -1,10 +1,5 @@
 package com.dataagent.persistence.entity;
 
-import java.time.Instant;
-import java.util.UUID;
-
-import com.baomidou.mybatisplus.annotation.IdType;
-import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Getter;
 import lombok.Setter;
@@ -13,12 +8,9 @@ import lombok.Setter;
 @Getter
 @Setter
 @TableName("user_repository_config")
-public class UserRepositoryConfigEntity {
-    @TableId(type = IdType.INPUT)
-    private UUID userId;
+public class UserRepositoryConfigEntity extends BaseEntity {
     private String metricStoreRepository;
     private String giteaTokenCiphertext;
     private String platformTokenCiphertext;
     private Long configVersion;
-    private Instant updatedAt;
 }

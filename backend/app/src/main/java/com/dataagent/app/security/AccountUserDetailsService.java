@@ -19,7 +19,7 @@ public class AccountUserDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String username) {
-        var users = jdbc.query("SELECT user_id, username, password_hash FROM user_account WHERE username = ?",
+        var users = jdbc.query("SELECT user_id, username, password_hash FROM user_account WHERE username = ? AND NOT is_deleted",
                 (row, index) -> new AccountPrincipal(row.getObject("user_id", UUID.class),
                         row.getString("username"), row.getString("password_hash")),
                 AccountService.normalizeUsername(username));

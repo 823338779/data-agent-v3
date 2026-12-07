@@ -1,6 +1,5 @@
 package com.dataagent.persistence.entity;
 
-import java.util.UUID;
 import java.time.Instant;
 
 import com.baomidou.mybatisplus.annotation.FieldStrategy;
@@ -15,9 +14,7 @@ import lombok.Setter;
 @Getter
 @Setter
 @TableName("chat_run")
-public class ChatRunEntity {
-    private UUID userId;
-
+public class ChatRunEntity extends BaseEntity {
     /** 本次运行的唯一 ID。 */
     @TableId(type = IdType.INPUT)
     private String runId;

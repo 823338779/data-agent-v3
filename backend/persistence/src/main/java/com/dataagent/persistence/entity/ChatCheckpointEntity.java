@@ -1,8 +1,5 @@
 package com.dataagent.persistence.entity;
 
-import java.util.UUID;
-import java.time.Instant;
-
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -13,9 +10,7 @@ import lombok.Setter;
 @Getter
 @Setter
 @TableName("chat_checkpoint")
-public class ChatCheckpointEntity {
-    private UUID userId;
-
+public class ChatCheckpointEntity extends BaseEntity {
     @TableId(type = IdType.AUTO)
     private Long checkpointId;
     private String sessionId;
@@ -23,5 +18,4 @@ public class ChatCheckpointEntity {
     private String modelMessages;
     private String workflowState;
     private String businessData;
-    private Instant createdAt;
 }

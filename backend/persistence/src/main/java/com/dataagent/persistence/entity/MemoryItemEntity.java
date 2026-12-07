@@ -1,6 +1,5 @@
 package com.dataagent.persistence.entity;
 
-import java.util.UUID;
 import java.util.List;
 import java.util.Map;
 
@@ -16,9 +15,7 @@ import lombok.Setter;
 @Getter
 @Setter
 @TableName(value = "agent_memory", autoResultMap = true)
-public class MemoryItemEntity {
-    private UUID userId;
-
+public class MemoryItemEntity extends BaseEntity {
     @TableId(type = IdType.AUTO)
     private Long pkId;
     private String id;

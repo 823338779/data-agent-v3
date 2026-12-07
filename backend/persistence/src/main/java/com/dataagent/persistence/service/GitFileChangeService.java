@@ -1,6 +1,8 @@
 package com.dataagent.persistence.service;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -17,8 +19,14 @@ public class GitFileChangeService extends ServiceImpl<GitFileChangeMapper, GitFi
         return list(forSession(userId, sessionId).orderByAsc(GitFileChangeEntity::getFileSequence));
     }
 
-    public void deleteForSession(UUID userId, String sessionId) {
-        remove(forSession(userId, sessionId));
+    /** 调用方已锁定会话行，只替换内容或序号发生变化的文件。 */
+    public void replace(UUID userId, String sessionId, List<GitFileChangeEntity> files) {
+        Set<GitFileChangeEntity> previous = new HashSet<>(find(userId, sessionId));
+        Set<GitFileChangeEntity> next = new HashSet<>(files);
+        List<Long> removed = previous.stream().filter(file -> !next.contains(file)).map(GitFileChangeEntity::getFileId).toList();
+        if (!removed.isEmpty()) removeBatchByIds(removed);
+        List<GitFileChangeEntity> added = files.stream().filter(file -> !previous.contains(file)).toList();
+        if (!added.isEmpty()) saveBatch(added);
     }
 
     private static LambdaQueryWrapper<GitFileChangeEntity> forSession(UUID userId, String sessionId) {
