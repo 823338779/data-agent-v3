@@ -1,0 +1,156 @@
+package com.dataagent.persistence.service;
+
+import java.math.BigDecimal;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
+import com.alibaba.fastjson2.JSONObject;
+import com.alibaba.fastjson2.JSONReader;
+import com.alibaba.fastjson2.JSONWriter;
+import org.springframework.ai.chat.messages.AbstractMessage;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.MessageType;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.MediaPart;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.OpaquePayload;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.chat.messages.part.UnknownPart;
+import org.springframework.ai.content.Media;
+import org.springframework.util.MimeType;
+
+/** Checkpoint 的 JSON 格式。消息和片段只按声明的类型恢复，不从 JSON 加载类。 */
+final class CheckpointJson {
+    private CheckpointJson() {}
+
+    static String write(Object value) {
+        Object normalized = mapDecimals(value, number -> {
+            BigDecimal decimal = new BigDecimal(number.toString());
+            return decimal.setScale(Math.max(1, decimal.scale()));
+        });
+        return JSON.toJSONString(normalized, JSONWriter.Feature.WriteNulls, JSONWriter.Feature.WriteBigDecimalAsPlain);
+    }
+
+    static Map<String, Object> readObject(String json) {
+        return (JSONObject) mapDecimals(JSON.parseObject(json, JSONReader.Feature.DisableReferenceDetect), Number::doubleValue);
+    }
+
+    static List<Message> readMessages(String json) {
+        return decodeMessages((JSONArray) mapDecimals(
+                JSON.parseArray(json, JSONReader.Feature.DisableReferenceDetect), Number::doubleValue));
+    }
+
+    static List<Message> decodeMessages(List<?> messages) {
+        return messages.stream().map(JSONObject.class::cast).map(CheckpointJson::decodeMessage).toList();
+    }
+
+    static JSONObject encodeMessage(Message message) {
+        JSONObject node = JSONObject.of("role", message.getMessageType().name(), "metadata", message.getMetadata());
+        if (message instanceof SystemMessage) node.put("text", message.getText());
+        else node.put("parts", ((AbstractMessage) message).getParts().stream().map(CheckpointJson::encodePart).toList());
+        return node;
+    }
+
+    private static Message decodeMessage(JSONObject json) {
+        Map<String, Object> metadata = json.getJSONObject("metadata");
+        return switch (MessageType.valueOf(json.getString("role"))) {
+            case SYSTEM -> SystemMessage.builder().text(json.getString("text")).metadata(metadata).build();
+            case USER -> UserMessage.builder().parts(decodeParts(json, "parts")).metadata(metadata).build();
+            case ASSISTANT -> AssistantMessage.builder().parts(decodeParts(json, "parts")).properties(metadata).build();
+            case TOOL -> ToolResponseMessage.builder().parts(decodeParts(json, "parts")).metadata(metadata).build();
+        };
+    }
+
+    private static JSONObject encodePart(MessagePart part) {
+        JSONObject node;
+        if (part instanceof TextPart text) {
+            node = JSONObject.of("type", "text", "text", text.text());
+        } else if (part instanceof ReasoningPart reasoning) {
+            node = JSONObject.of("type", "reasoning", "text", reasoning.text(), "summary", reasoning.summary());
+        } else if (part instanceof ToolCallPart request) {
+            AssistantMessage.ToolCall call = request.toolCall();
+            node = JSONObject.of("type", "tool_call", "id", call.id(), "callType", call.type(),
+                    "name", call.name(), "arguments", call.arguments());
+        } else if (part instanceof ToolResultPart result) {
+            node = JSONObject.of("type", "tool_result", "id", result.id(), "name", result.name(), "error",
+                    result.isError(), "content", result.content().stream().map(CheckpointJson::encodePart).toList());
+        } else if (part instanceof MediaPart attachment) {
+            Media media = attachment.media();
+            JSONObject mediaData = media.getData() instanceof byte[] bytes
+                    ? JSONObject.of("base64", Base64.getEncoder().encodeToString(bytes))
+                    : JSONObject.of("location", media.getData().toString());
+            node = JSONObject.of("type", "media", "mimeType", media.getMimeType().toString(),
+                    "id", media.getId(), "name", media.getName(), "media", mediaData);
+        } else if (part instanceof UnknownPart unknown) {
+            node = JSONObject.of("type", "unknown", "provider", unknown.provider(), "kind", unknown.kind(),
+                    "rawJson", unknown.rawJson());
+        } else {
+            throw new IllegalArgumentException("不支持的 checkpoint 消息片段：" + part.getClass().getSimpleName());
+        }
+        node.put("attributes", part.attributes());
+        if (part.payload() != null) {
+            OpaquePayload payload = part.payload();
+            node.put("payload", JSONObject.of("provider", payload.provider(), "kind", payload.kind(), "data", payload.data()));
+        }
+        return node;
+    }
+
+    private static MessagePart decodePart(JSONObject json) {
+        Map<String, String> attributes = new LinkedHashMap<>();
+        json.getJSONObject("attributes").forEach((key, value) -> attributes.put(key, (String) value));
+        JSONObject storedPayload = json.getJSONObject("payload");
+        OpaquePayload payload = storedPayload == null ? null : new OpaquePayload(storedPayload.getString("provider"),
+                storedPayload.getString("kind"), storedPayload.getString("data"));
+        return switch (json.getString("type")) {
+            case "text" -> new TextPart(json.getString("text"), payload, attributes);
+            case "reasoning" -> new ReasoningPart(json.getString("text"), json.getString("summary"), payload, attributes);
+            case "tool_call" -> new ToolCallPart(new AssistantMessage.ToolCall(json.getString("id"), json.getString("callType"),
+                    json.getString("name"), json.getString("arguments")), payload, attributes);
+            case "tool_result" -> new ToolResultPart(json.getString("id"), json.getString("name"), decodeParts(json, "content"),
+                    json.getBooleanValue("error"), payload, attributes);
+            case "media" -> new MediaPart(decodeMedia(json), payload, attributes);
+            case "unknown" -> new UnknownPart(json.getString("provider"), json.getString("kind"), json.getString("rawJson"),
+                    payload, attributes);
+            default -> throw new IllegalArgumentException("不支持的 checkpoint 消息片段类型：" + json.getString("type"));
+        };
+    }
+
+    private static List<MessagePart> decodeParts(JSONObject json, String key) {
+        return json.getJSONArray(key).stream().map(JSONObject.class::cast).map(CheckpointJson::decodePart).toList();
+    }
+
+    private static Media decodeMedia(JSONObject json) {
+        JSONObject data = json.getJSONObject("media");
+        Media.Builder media = Media.builder().mimeType(MimeType.valueOf(json.getString("mimeType")))
+                .id(json.getString("id")).name(json.getString("name"));
+        return (data.containsKey("base64") ? media.data(Base64.getDecoder().decode(data.getString("base64")))
+                : media.data(data.getString("location"))).build();
+    }
+
+    /** PostgreSQL JSONB 会展开指数；保留小数位使整数与有限浮点数在读取时仍然可区分。 */
+    private static Object mapDecimals(Object value, Function<Number, Number> convert) {
+        if (value instanceof Double || value instanceof Float || value instanceof BigDecimal) {
+            return convert.apply((Number) value);
+        }
+        if (value instanceof Map<?, ?> map) {
+            JSONObject copy = new JSONObject(map.size());
+            map.forEach((key, item) -> copy.put((String) key, mapDecimals(item, convert)));
+            return copy;
+        }
+        if (value instanceof List<?> list) {
+            return new JSONArray(list.stream().map(item -> mapDecimals(item, convert)).toList());
+        }
+        return value;
+    }
+}
