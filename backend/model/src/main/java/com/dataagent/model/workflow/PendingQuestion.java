@@ -5,9 +5,17 @@ import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 /** 公开给聊天界面的待答问题，完整子 Agent 状态只保存在服务端。 */
-public record PendingQuestion(String interruptionId, String toolCallId, String question, List<String> options) {
+public record PendingQuestion(String interruptionId, String toolCallId, String question, List<String> options,
+        boolean workflowInvitation) {
+    public static final String START_OPTION = "启动";
+    private static final List<String> START_OPTIONS = List.of(START_OPTION, "不启动");
+
+    public PendingQuestion(String interruptionId, String toolCallId, String question, List<String> options) {
+        this(interruptionId, toolCallId, question, options, false);
+    }
+
     public PendingQuestion {
-        options = List.copyOf(options);
+        options = workflowInvitation ? START_OPTIONS : List.copyOf(options);
     }
 
     public void verifyAgainst(AssistantMessage batch) {
@@ -21,7 +29,8 @@ public record PendingQuestion(String interruptionId, String toolCallId, String q
         if (!(workflow instanceof Map<?, ?> graph) || !(graph.get("pendingQuestion") instanceof Map<?, ?> pending)) return null;
         List<?> choices = (List<?>) pending.get("options");
         return new PendingQuestion((String) pending.get("interruptionId"), (String) pending.get("toolCallId"),
-                (String) pending.get("question"), choices == null ? List.of() : choices.stream().map(String.class::cast).toList());
+                (String) pending.get("question"), choices == null ? List.of() : choices.stream().map(String.class::cast).toList(),
+                graph.get("startWorkflow") instanceof String);
     }
 
     public boolean matches(WorkflowFeedback reply) {

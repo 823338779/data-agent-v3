@@ -90,6 +90,7 @@ class ParentChildCheckpointIT {
                     .getState().system();
             assertThat(restored.workflow()).isEmpty();
             assertThat(restored.chatPending().toolCallId()).isEqualTo("K");
+            assertThat(restored.chatPending().options()).containsExactly("启动", "不启动");
             assertThat(restored.chatOrigin()).isEqualTo(new CheckpointState.ChatOrigin(original.getText(), askedAt, "分析流程"));
             assertThat(((AssistantMessage) restored.messages().get(1)).getToolCalls()).containsExactly(ask);
         }

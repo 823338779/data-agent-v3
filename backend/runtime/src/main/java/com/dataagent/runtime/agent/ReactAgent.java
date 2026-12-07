@@ -224,7 +224,9 @@ public final class ReactAgent {
                         feedback, question.getText(), receivedAt.toString(),
                         calls -> executeResumedTools(identity, state, sessionId, config, available, events, calls));
                 canStart = origin.invitedWorkflow() != null && workflow != null
-                        && origin.invitedWorkflow().equals(workflow.description());
+                        && origin.invitedWorkflow().equals(workflow.description())
+                        && PendingQuestion.START_OPTION.equals(feedback.selectedOption())
+                        && PendingQuestion.START_OPTION.equals(question.getText());
                 state.setChatPending(null, null);
                 state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
             }
@@ -349,9 +351,10 @@ public final class ReactAgent {
         requireAvailableTools(batch.getToolCalls(), request.getOptions().getToolCallbacks());
         UserInputRequired signal = agentToolCallingManager.invokeAskUser(request.toPrompt(), ask, toolInterceptors,
                 new ToolCallExecutionContext(config, state));
-        PendingQuestion pending = new PendingQuestion(UUID.randomUUID().toString(), ask.id(), signal.question(), signal.options());
+        boolean invitation = workflow != null && signal.isWorkflowInvitation();
+        PendingQuestion pending = new PendingQuestion(UUID.randomUUID().toString(), ask.id(), signal.question(), signal.options(), invitation);
         state.setChatPending(pending, workflow == null ? null : new ChatOrigin(origin.question(), origin.askedAt(),
-                signal.isWorkflowInvitation() ? workflow.description() : null));
+                invitation ? workflow.description() : null));
         return pending;
     }
 

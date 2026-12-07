@@ -24,7 +24,7 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 ### Checkpoint 的状态边界
 
 - `state.system.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
-- 普通聊天调用 `ask_user` 时，`state.system.chatPending` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。启动工作流的邀请也走这条路径，`chatOrigin.invitedWorkflow` 记录邀请目标。只有回答匹配且目标仍是当前工作流时，紧接着的模型调用才会获得 `start_workflow`。
+- 普通聊天调用 `ask_user` 时，`state.system.chatPending` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。启动工作流的邀请也走这条路径，`chatOrigin.invitedWorkflow` 记录邀请目标。邀请提供“启动”和“不启动”两个选项。只有用户明确选择“启动”、反馈标识匹配且目标仍是当前工作流时，紧接着的模型调用才会获得 `start_workflow`。
 - `state.system.workflow` 是工作流引擎的恢复快照。运行时用 `nextNode`、`pendingQuestion`（含问题标识和原工具调用 ID）、`childRef`、`child`（含游标、轮次和工具配对消息）定位恢复点。节点的数据仍由所属工作流解释，普通 Hook 不向该对象写值。
 - `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages`、`workflow` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
 - `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据中的历史轮次和工作流子 Agent 的恢复轮次不受此限制。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。

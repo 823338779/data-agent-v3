@@ -125,7 +125,7 @@ class AskUserBatchIT {
     }
 
     @Test
-    void startsInvitedWorkflowAfterTextAnswer() {
+    void startsInvitedWorkflowOnlyAfterSelectingStart() {
         ChatWorkflow workflow = mock(ChatWorkflow.class);
         when(workflow.description()).thenReturn("测试流程");
         when(workflow.start(any(), eq(ADMIN), anyList(), any())).thenReturn(new ChatWorkflow.Reply("完成", Map.of()));
@@ -144,33 +144,66 @@ class AskUserBatchIT {
             ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
             agent.build().stream(IDENTITY, "测试任务", "launch", Map.of(), null, Runnable::run).blockLast();
             beforeFirstAnswer = Instant.now();
-            for (String reply : List.of("上周","本周")) {
+            for (String reply : List.of("启动","本周")) {
                 PendingQuestion follow = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
                 agent.build().stream(IDENTITY, reply, "launch", Map.of(),
-                        new WorkflowFeedback(follow.interruptionId(), follow.toolCallId()), Runnable::run).blockLast();
+                        new WorkflowFeedback(follow.interruptionId(), follow.toolCallId(), reply), Runnable::run).blockLast();
             }
             CheckpointState.SystemState saved = app.getBean(CheckpointSaver.class)
                     .getLatestCompleted(ADMIN, "launch").orElseThrow().state().system();
             assertThat(saved.workflow()).isEmpty();
             assertThat(saved.chatPending().toolCallId()).isEqualTo("Q");
-            invitation = new WorkflowFeedback(saved.chatPending().interruptionId(), "Q");
+            assertThat(saved.chatPending().workflowInvitation()).isTrue();
+            assertThat(saved.chatPending().options()).containsExactly("启动", "不启动");
+            invitation = new WorkflowFeedback(saved.chatPending().interruptionId(), "Q", "启动");
         }
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
             ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
-            assertThatThrownBy(() -> agent.build().stream(IDENTITY, "同意启动", "launch", Map.of(),
-                    new WorkflowFeedback(invitation.interruptionId(), "follow"), Runnable::run))
+            assertThatThrownBy(() -> agent.build().stream(IDENTITY, "启动", "launch", Map.of(),
+                    new WorkflowFeedback(invitation.interruptionId(), "follow", "启动"), Runnable::run))
                     .isInstanceOf(StaleWorkflowFeedbackException.class);
-            agent.build().stream(IDENTITY, "同意启动", "launch", Map.of(), invitation, Runnable::run).blockLast();
+            agent.build().stream(IDENTITY, "启动", "launch", Map.of(), invitation, Runnable::run).blockLast();
             ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
             verify(model, times(4)).stream(prompts.capture());
             assertThat(prompts.getAllValues()).extracting(prompt -> ((ToolCallingChatOptions) prompt.getOptions())
                     .getToolCallbacks().stream().anyMatch(tool -> "start_workflow".equals(tool.getToolDefinition().name())))
                     .containsExactly(false, false, false, true);
             verify(workflow).start(argThat(r -> r.question().equals("测试任务") && !r.askedAt().isAfter(beforeFirstAnswer)
-                            && r.confirmation().equals("同意启动")),
+                            && r.confirmation().equals("启动")),
                     eq(ADMIN), anyList(), any());
             assertThat(saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion()).isNull();
+        }
+    }
+
+    @Test
+    void declinedOrUnselectedInvitationsContinueChatWithoutStart() {
+        ChatWorkflow workflow = mock(ChatWorkflow.class);
+        when(workflow.description()).thenReturn("分析");
+        AssistantMessage invitation = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall("Q",
+                "function", "ask_user", "{\"question\":\"是否启动？\",\"confirmWorkflowStart\":true,\"options\":[\"同意\"]}"))).build();
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            Saver saver = app.getBean(PostgresSaver.class);
+            record Reply(String session, String message, String selectedOption) {}
+            for (Reply reply : List.of(new Reply("decline", "不启动", "不启动"), new Reply("typed", "启动", null),
+                    new Reply("mismatch", "不启动", "启动"))) {
+                ChatModel model = mock(ChatModel.class);
+                when(model.stream(any(Prompt.class))).thenReturn(output(invitation), output(new AssistantMessage("继续聊天")));
+                ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
+                PendingQuestion pending = agent.build().stream(IDENTITY, "请分析", reply.session(), Map.of(), null, Runnable::run)
+                        .blockLast().getPendingQuestion();
+                assertThat(pending.workflowInvitation()).isTrue();
+                assertThat(pending.options()).containsExactly("启动", "不启动");
+                AgentEvent completed = agent.build().stream(IDENTITY, reply.message(), reply.session(), Map.of(),
+                        new WorkflowFeedback(pending.interruptionId(), pending.toolCallId(), reply.selectedOption()), Runnable::run).blockLast();
+                assertThat(completed.getText()).isEqualTo("继续聊天");
+                assertThat(completed.getPendingQuestion()).isNull();
+                ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+                verify(model, times(2)).stream(prompts.capture());
+                assertThat(((ToolCallingChatOptions) prompts.getValue().getOptions()).getToolCallbacks())
+                        .noneMatch(tool -> "start_workflow".equals(tool.getToolDefinition().name()));
+            }
+            verify(workflow, never()).start(any(), any(), any(), any());
         }
     }
 
@@ -190,8 +223,8 @@ class AskUserBatchIT {
             PendingQuestion pending = agent.build().stream(IDENTITY, "开始", "replace", Map.of(), null, Runnable::run)
                     .blockLast().getPendingQuestion();
             when(workflow.description()).thenReturn("流程 B");
-            AgentEvent rejected = agent.build().stream(IDENTITY, "同意", "replace", Map.of(),
-                    new WorkflowFeedback(pending.interruptionId(), pending.toolCallId()), Runnable::run).blockLast();
+            AgentEvent rejected = agent.build().stream(IDENTITY, "启动", "replace", Map.of(),
+                    new WorkflowFeedback(pending.interruptionId(), pending.toolCallId(), "启动"), Runnable::run).blockLast();
             assertThat(rejected.getType()).isEqualTo(AgentEventTypeEnum.ERROR);
             verify(workflow, never()).start(any(), any(), any(), any());
             ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);

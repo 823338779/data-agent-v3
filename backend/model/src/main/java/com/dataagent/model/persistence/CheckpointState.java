@@ -35,6 +35,11 @@ public record CheckpointState(SystemState system, Map<String, Object> businessDa
         }
 
         public SystemState {
+            // 旧检查点只在 chatOrigin 中记录邀请，恢复时也展示当前的两个选项。
+            if (chatOrigin != null && chatOrigin.invitedWorkflow() != null && chatPending != null && !chatPending.workflowInvitation()) {
+                chatPending = new PendingQuestion(chatPending.interruptionId(), chatPending.toolCallId(),
+                        chatPending.question(), chatPending.options(), true);
+            }
             messages = List.copyOf(messages);
             workflow = Collections.unmodifiableMap(new LinkedHashMap<>(workflow));
         }

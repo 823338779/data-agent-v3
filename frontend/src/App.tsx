@@ -266,7 +266,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     const sessionId = selected.id;
     const message = option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId }
+      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId,
+          selectedOption: pendingQuestion.workflowInvitation ? option : undefined }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
@@ -381,7 +382,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
             </div>}
             {pendingQuestion && <section className="pending-question" aria-label={pendingQuestion.question}>
               <div className="pending-options">
-                {[...new Set([...pendingQuestion.options, '退出分析'])].map(option => (
+                {(pendingQuestion.workflowInvitation ? pendingQuestion.options : [...new Set([...pendingQuestion.options, '退出分析'])]).map(option => (
                   <button key={option} type="button" className="text-button" disabled={!canReply} onClick={() => void send(undefined, option)}>{option}</button>
                 ))}
               </div>

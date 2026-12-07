@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
+import type { PendingQuestion } from './types';
 import { invalidateIdentity } from './api';
 
 const sessionId = 'saved-analysis';
@@ -24,7 +25,7 @@ const completed = (id: string, pendingQuestion?: typeof question) => new Respons
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-let snapshot: typeof question | undefined;
+let snapshot: PendingQuestion | undefined;
 let title: string;
 let renameStatus: number;
 const renameRequests = vi.fn<(body: unknown, csrf: string | null) => void>();
@@ -112,6 +113,27 @@ it('用 SSE 问题的标识提交总结，完成后恢复普通消息', async ()
   await type('另一个问题');
   await click('发送消息');
   expect(requests).toHaveBeenNthCalledWith(3, { sessionId: id, message: '另一个问题' });
+});
+
+it.each(['启动', '不启动'])('启动邀请只展示两个选项，点击“%s”提交明确选择', async option => {
+  snapshot = { ...question, workflowInvitation: true, options: ['启动', '不启动'] };
+  await click('历史分析');
+  expect([...container.querySelectorAll('.pending-options button')].map(button => button.textContent))
+    .toEqual(['启动', '不启动']);
+  await click(option);
+  expect(requests).toHaveBeenCalledWith({
+    sessionId, message: option, feedback: { interruptionId: 'i1', toolCallId: 'k7', selectedOption: option },
+  });
+});
+
+it('在启动邀请中手动输入“启动”仍按自由文本提交', async () => {
+  snapshot = { ...question, workflowInvitation: true, options: ['启动', '不启动'] };
+  await click('历史分析');
+  await type('启动');
+  await click('发送消息');
+  expect(requests).toHaveBeenCalledWith({
+    sessionId, message: '启动', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
+  });
 });
 
 it('用历史问题的相同标识提交退出', async () => {
