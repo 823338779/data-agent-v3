@@ -205,3 +205,15 @@ it('保存失败时保留编辑内容，取消不会改标题', async () => {
   await click('取消');
   expect(container.querySelector('.topbar h1')?.textContent).toBe('历史分析');
 });
+
+it('普通提问丢失 SSE 终态后从历史恢复，不重发或显示为已停止', async () => {
+  snapshot = undefined;
+  await click('历史分析');
+  await type('继续分析');
+  stream = () => new Response('', { headers: { 'Content-Type': 'text/event-stream' } });
+  await click('发送消息');
+  expect(requests).toHaveBeenCalledExactlyOnceWith({ sessionId, message: '继续分析' });
+  expect(container.textContent).toContain('已结束');
+  expect(container.textContent).not.toContain('已停止');
+  expect(container.querySelector('.response-progress')).toBeNull();
+});

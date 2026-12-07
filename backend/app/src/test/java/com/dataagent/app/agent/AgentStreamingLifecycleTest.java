@@ -21,7 +21,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 
-import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.persistence.Saver;
 import org.junit.jupiter.api.Test;
@@ -131,8 +130,9 @@ class AgentStreamingLifecycleTest {
     }
 
     @Test
-    void retainsRunIdentityWhenCancelledBeforeExecutionStarts() {
+    void completesRunWhenClientLeavesBeforeReadingAnyEvents() {
         ChatModel model = mock(ChatModel.class);
+        when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response("完整回答")));
         Saver saver = saver();
         new ReactAgent.Builder().model(model).saver(saver).build()
                 .stream(IDENTITY, "question", "session")
@@ -142,13 +142,12 @@ class AgentStreamingLifecycleTest {
                         cancel();
                     }
                 });
-        verify(saver, timeout(5000)).finishIncomplete(same(IDENTITY), eq("run"), eq(ConversationRunStatus.CANCELLED),
-                any(), anyInt(), anyInt(), any());
-        verify(model, never()).stream(any(Prompt.class));
+        verify(saver, timeout(5000)).finishCompleted(same(IDENTITY), eq("run"), anyInt(), anyInt(), any(), any());
+        verify(saver, never()).finishIncomplete(any(), any(), any(), any(), anyInt(), anyInt(), any());
     }
 
     @Test
-    void retainsRunIdentityWhenCancelledDuringModelExecution() throws InterruptedException {
+    void disconnectDoesNotCancelAnActiveModelOrPreventSavingItsAnswer() throws InterruptedException {
         ChatModel model = mock(ChatModel.class);
         Saver saver = saver();
         CountDownLatch subscribed = new CountDownLatch(1);
@@ -162,9 +161,10 @@ class AgentStreamingLifecycleTest {
             stream.dispose();
             output.tryEmitValue(response("late"));
         }
-        verify(saver, timeout(5000)).finishIncomplete(same(IDENTITY), eq("run"), eq(ConversationRunStatus.CANCELLED),
-                any(), anyInt(), anyInt(), any());
-        verify(saver, never()).finishCompleted(any(), any(), anyInt(), anyInt(), any(), any());
+        ArgumentCaptor<AssistantMessage> saved = ArgumentCaptor.forClass(AssistantMessage.class);
+        verify(saver, timeout(5000)).finishCompleted(same(IDENTITY), eq("run"), anyInt(), anyInt(), any(), saved.capture());
+        assertThat(saved.getValue().getText()).isEqualTo("late");
+        verify(saver, never()).finishIncomplete(any(), any(), any(), any(), anyInt(), anyInt(), any());
     }
 
     private static Hook redaction() {

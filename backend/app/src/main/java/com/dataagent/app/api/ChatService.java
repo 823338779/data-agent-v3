@@ -15,6 +15,8 @@ import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
@@ -110,7 +112,21 @@ public class ChatService {
         GitRepository repository = new GitRepository(gitea, account,
                 () -> changes.find(userId, request.getSessionId()).orElse(null));
         return this.agents.get().stream(identity, request.getMessage(), request.getSessionId(),
-                Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository), request.getFeedback());
+                Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository),
+                request.getFeedback(), ChatService::afterAdmissionCommit);
+    }
+
+    private static void afterAdmissionCommit(Runnable start) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            start.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                start.run();
+            }
+        });
     }
 
     public List<ConversationSummary> recent(AccountIdentity identity) {

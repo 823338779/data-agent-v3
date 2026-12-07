@@ -17,7 +17,7 @@ Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式�
 5. 有工具调用时执行工具拦截链和工具，提交回执，再进入下一轮。
 6. 最终回答产生后，逆序执行 `AgentHook.afterAgent`，随后提交最终状态和完成事件。
 
-异常、取消和迭代耗尽沿用运行时的终止流程，`afterAgent` 不是 `finally` 清理回调。
+异常和迭代耗尽沿用运行时的终止流程，`afterAgent` 不是 `finally` 清理回调。SSE 断开只结束客户端订阅，已受理的 Run 继续执行并保存结果。
 
 Hook 返回 `CompletableFuture<Map<String, Object>>`。普通键覆盖，`messages` 默认追加；整体替换使用 `OverAllState.ReplaceAllWith`。更新会被后续 Hook 看到，并进入成功运行的 checkpoint。`SummarizationHook` 现在继承 `ModelHook`，只在 `beforeModel` 压缩会话历史。
 
@@ -48,7 +48,7 @@ public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handl
 
 工具拦截器继承 `ToolInterceptor`，实现 `interceptToolCall(ToolCallRequest, ToolCallHandler)`。它可以改参数、包装结果、短路或显式重试。基础 handler 正常返回 `success(...)`，状态为 `SUCCESS`；普通工具异常和未注册工具返回 `error(...)`，因此拦截器可检查 `response.isError()` 决定重试。
 
-`ToolExecutionException` 按上游的特殊分支交给 `ToolExecutionExceptionProcessor`，处理文本包装为 `of(...)`，不自动标记 error。默认处理器为 `DefaultToolExecutionExceptionProcessor(alwaysThrow=false)`，可在工具管理器 Builder 配置处理器。运行时仍在每次进入真实回调前检查取消；从未执行的取消调用不提交回执，已执行的尝试保留执行结果。回执使用模型原始调用的 ID 和名称配对，在整条链返回后提交一次。
+`ToolExecutionException` 按上游的特殊分支交给 `ToolExecutionExceptionProcessor`，处理文本包装为 `of(...)`，不自动标记 error。默认处理器为 `DefaultToolExecutionExceptionProcessor(alwaysThrow=false)`，可在工具管理器 Builder 配置处理器。客户端断开时，已受理 Run 的工具仍按正常规则执行、提交回执。回执使用模型原始调用的 ID 和名称配对，在整条链返回后提交一次。
 
 `ToolCallLifecycleListener` 继续负责回执提交状态和 SSE 通知。它观察的是持久化结果，与环绕工具执行的 `ToolInterceptor` 职责不同。
 

@@ -13,9 +13,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
-import reactor.core.publisher.FluxSink;
+import java.util.function.Consumer;
 
-/** 处理本轮 Agent 的取消信号、流式事件和异常日志。 */
+/** 处理本轮 Agent 的流式事件和异常日志。 */
 public final class AgentRunHelper {
     private static final Logger log = LoggerFactory.getLogger(ReactAgent.class);
 
@@ -25,23 +25,17 @@ public final class AgentRunHelper {
         log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
     }
 
-    public static boolean isCancelled(FluxSink<AgentEvent> sink) {
-        return sink.isCancelled() || Thread.currentThread().isInterrupted();
-    }
-
-    public static void publish(FluxSink<AgentEvent> sink, AgentEventTypeEnum type, String sessionId, int modelIteration,
+    public static void publish(Consumer<AgentEvent> events, AgentEventTypeEnum type, String sessionId, int modelIteration,
                                String text, AgentToolCall tool, AgentTerminalStatus status) {
-        if (!sink.isCancelled()) {
-            sink.next(new AgentEvent(type, sessionId, modelIteration, text, tool, status, null));
-        }
+        events.accept(new AgentEvent(type, sessionId, modelIteration, text, tool, status, null));
     }
 
-    public static ToolCallLifecycleListener sseToolListener(FluxSink<AgentEvent> sink) {
+    public static ToolCallLifecycleListener sseToolListener(Consumer<AgentEvent> events) {
         return new ToolCallLifecycleListener() {
             @Override
             public void beforeToolCall(ToolCallRequestContext request, ToolContext context) {
                 AssistantMessage.ToolCall call = request.getToolCall();
-                publish(sink, AgentEventTypeEnum.TOOL_STARTED, request.getSessionId(), request.getModelIteration(), null,
+                publish(events, AgentEventTypeEnum.TOOL_STARTED, request.getSessionId(), request.getModelIteration(), null,
                         new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
             }
 
@@ -50,7 +44,7 @@ public final class AgentRunHelper {
                 if (outcome.getStatus() != ToolCallOutcome.Status.RECEIPT_COMMITTED) return;
                 AssistantMessage.ToolCall call = request.getToolCall();
                 ToolResultPart receipt = outcome.getReceipt();
-                publish(sink, AgentEventTypeEnum.TOOL_COMPLETED, request.getSessionId(), request.getModelIteration(), null,
+                publish(events, AgentEventTypeEnum.TOOL_COMPLETED, request.getSessionId(), request.getModelIteration(), null,
                         new AgentToolCall(call.id(), call.name(), call.arguments(), receipt.toToolResponse().responseData(),
                                 receipt.isError(), outcome.getDurationMs()), null);
             }

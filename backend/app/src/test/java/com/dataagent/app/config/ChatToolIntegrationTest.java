@@ -46,8 +46,10 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -123,6 +125,26 @@ class ChatToolIntegrationTest {
             List<AgentToolCall> reads = run(chat, "second");
             assertThat(reads.get(0).getResult()).contains("找到", "简洁");
             assertThat(reads.get(1).getResult()).contains("未找到");
+        }
+    }
+
+    @Test
+    void disconnectAtToolStartStillRunsTheToolAndSavesTheFinalAnswer() {
+        try (AnnotationConfigApplicationContext context = context("http://127.0.0.1:3000/api/v1")) {
+            AccountIdentity identity = new AccountIdentity(USER);
+            ChatModel model = context.getBean(ChatModel.class);
+            PostgresSaver saver = context.getBean(PostgresSaver.class);
+            when(model.stream(any(Prompt.class))).thenReturn(calls(call("saveMemory", """
+                    {"namespace":["report"],"key":"format","value":{"unit":"元"}}""")), done());
+            List<AgentEvent> received = context.getBean(ChatService.class)
+                    .stream(identity, new ChatRequest("tool-detached", "调用工具"))
+                    .takeUntil(event -> event.getType() == AgentEventTypeEnum.TOOL_STARTED)
+                    .collectList().block(Duration.ofSeconds(10));
+            assertThat(received.get(received.size() - 1).getType()).isEqualTo(AgentEventTypeEnum.TOOL_STARTED);
+            verify(saver, timeout(5000)).finishCompleted(eq(identity), eq("run"), anyInt(), anyInt(), any(), any());
+            verify(context.getBean(MemoryStoreService.class)).put(USER, List.of("report"), "format", Map.of("unit", "元"));
+            verify(saver).appendToolResult(eq(identity), eq("run"), anyInt(), anyInt(), anyInt(), any(),
+                    org.mockito.ArgumentMatchers.anyLong());
         }
     }
 

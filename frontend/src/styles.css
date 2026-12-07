@@ -183,9 +183,6 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .send-button:hover { background: var(--accent-hover); }
 .send-button:disabled { background: #e7e5dd; color: #979b8b; }
 .send-button .icon { width: 19px; height: 19px; }
-.stop-button { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 7px 11px; border: 1px solid #c8c8bc; border-radius: 8px; background: #f2f1ea; color: #555e4b; font-size: 12px; }
-.stop-button:hover { background: #e6e6db; }
-.stop-button .icon { width: 14px; height: 14px; fill: currentColor; stroke-width: 1px; }
 .composer-footnote { font-size: 10px; text-align: center; line-height: 1.5; margin: 10px 0 0; color: #686d60; }
 .sidebar-scrim { display: none; }
 @keyframes breathe { 0%, 100% { opacity: .4; } 50% { opacity: 1; } }

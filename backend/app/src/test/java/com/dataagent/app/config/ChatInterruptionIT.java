@@ -1,9 +1,13 @@
 package com.dataagent.app.config;
 
 import com.dataagent.app.RuntimeImplApplication;
+import com.dataagent.app.api.ChatService;
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.api.ChatRequest;
 import com.dataagent.runtime.workflow.ChatWorkflow;
 import org.springframework.ai.chat.messages.Message;
 import com.dataagent.app.persistence.PostgresTestDatabase;
+import java.io.InputStream;
 import java.net.CookieManager;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -17,7 +21,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -32,7 +38,10 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +74,51 @@ class ChatInterruptionIT {
             } finally {
                 if (process.isAlive()) process.destroyForcibly();
             }
+        }
+    }
+
+    @Test
+    void closingHttpResponseDoesNotStopRunAndFullAnswerAppearsInHistory() throws Exception {
+        Sinks.One<ChatResponse> tail = Sinks.one();
+        ChatResponse first = new ChatResponse(List.of(new Generation(new AssistantMessage("前半句"))));
+        ChatResponse last = new ChatResponse(List.of(new Generation(new AssistantMessage("后半句"))));
+        try (RunningApp app = new RunningApp(database.dataSource(), true,
+                prompt -> Flux.concat(Flux.just(first), tail.asMono()))) {
+            HttpResponse<InputStream> response = app.browser.send(app.postRequest("/api/chat/stream",
+                    "application/json", "{\"sessionId\":\"detached\",\"message\":\"测试断线\"}"),
+                    HttpResponse.BodyHandlers.ofInputStream());
+            try (InputStream body = response.body()) {
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(body.read()).isNotEqualTo(-1);
+                assertThat(app.history("detached").path("messages").get(1).path("state").asString()).isEqualTo("streaming");
+            }
+            assertThat(tail.tryEmitValue(last)).isEqualTo(Sinks.EmitResult.OK);
+            JsonNode answer = app.history("detached").path("messages").get(1);
+            for (int attempt = 0; attempt < 100 && "streaming".equals(answer.path("state").asString()); attempt++) {
+                Thread.sleep(50);
+                answer = app.history("detached").path("messages").get(1);
+            }
+            assertThat(answer.path("state").asString()).isEqualTo("completed");
+            assertThat(answer.path("parts").get(0).path("text").asString()).isEqualTo("前半句后半句");
+        } finally {
+            tail.tryEmitValue(last);
+        }
+    }
+
+    @Test
+    void rollingBackAdmissionDoesNotStartAWorker() throws Exception {
+        try (RunningApp app = new RunningApp(database.dataSource(), true)) {
+            AccountIdentity identity = new AccountIdentity(UUID.fromString(app.get("/api/auth/me").path("userId").asString()));
+            ChatService chat = app.context.getBean(ChatService.class);
+            TransactionTemplate transaction = new TransactionTemplate(app.context.getBean(PlatformTransactionManager.class));
+            transaction.executeWithoutResult(status -> {
+                chat.stream(identity, new ChatRequest("rolled-back", "你好"));
+                assertThat(app.prompts).isEmpty();
+                status.setRollbackOnly();
+            });
+            assertThat(chat.history(identity, "rolled-back")).isEmpty();
+            assertThat(app.send("committed", "你好", null).path("text").asString()).isEqualTo("你好！");
+            assertThat(app.prompts).hasSize(1);
         }
     }
 
@@ -102,11 +156,15 @@ class ChatInterruptionIT {
         JsonNode csrf;
 
         RunningApp(DriverManagerDataSource db, boolean register) throws Exception {
+            this(db, register, prompt -> Flux.just(new ChatResponse(List.of(new Generation(script(prompt))))));
+        }
+
+        RunningApp(DriverManagerDataSource db, boolean register, Function<Prompt, Flux<ChatResponse>> responses) throws Exception {
             ChatModel model = mock(ChatModel.class);
             doAnswer(invocation -> {
                 Prompt prompt = invocation.getArgument(0);
                 prompts.add(prompt);
-                return Flux.just(new ChatResponse(List.of(new Generation(script(prompt)))));
+                return responses.apply(prompt);
             }).when(model).stream(any(Prompt.class));
             context = new SpringApplicationBuilder(RuntimeImplApplication.class)
                     .initializers(ctx -> ctx.getBeanFactory().registerSingleton("chatTestModel", model))
@@ -163,9 +221,12 @@ class ChatInterruptionIT {
             return JSON.readTree(response.body());
         }
         HttpResponse<String> post(String path, String type, String body) throws Exception {
-            return browser.send(HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
+            return browser.send(postRequest(path, type, body), HttpResponse.BodyHandlers.ofString());
+        }
+        HttpRequest postRequest(String path, String type, String body) {
+            return HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(20))
                     .header("Content-Type", type).header(csrf.path("headerName").asString(), csrf.path("token").asString())
-                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         }
         HttpResponse<String> chat(String session, String answer, JsonNode question) throws Exception {
             Map<String, Object> body = new LinkedHashMap<String,Object>();

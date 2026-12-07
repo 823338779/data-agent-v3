@@ -102,8 +102,8 @@ export async function readAgentStream(
       }
       feed(decoder.decode(chunk.value, { stream: true }));
     }
-    // 收到业务终态才算结束。传输层提前关闭时交由调用方收尾已显示的部分回复。
-    if (!terminal) throw new Error('连接中断，已保留收到的内容。请重新发送。');
+    // 收到业务终态才算结束。传输层提前关闭时，调用方通过历史接口核对 Run 状态。
+    if (!terminal) throw new Error('事件连接已断开，请从会话历史确认运行状态。');
   } finally {
     signal?.removeEventListener('abort', cancelRead);
     await reader.cancel().catch(() => {});

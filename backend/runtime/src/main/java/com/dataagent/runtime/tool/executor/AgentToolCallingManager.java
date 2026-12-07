@@ -10,9 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
@@ -50,7 +48,6 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import org.springframework.ai.tool.support.ToolUtils;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
-import reactor.core.publisher.FluxSink;
 
 /** 持有不可变的工具注册表和外部监听器，可供多个单轮 Agent 共用。 */
 @Slf4j
@@ -118,13 +115,13 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     /** 为 Spring AI 执行入口绑定当前批次。模型请求和工具回调均只收到公开的上下文。 */
     public Prompt prepareToolExecution(Prompt prompt, String sessionId, String runId, int iteration,
-                                       int assistantSequence, FluxSink<AgentEvent> sink, ObjLongConsumer<ToolResultPart> saveReceipt) {
+                                       int assistantSequence, Consumer<AgentEvent> events, ObjLongConsumer<ToolResultPart> saveReceipt) {
         ToolCallingChatOptions.Builder<?> options = ((ToolCallingChatOptions) prompt.getOptions()).mutate()
                 .toolContext(ToolCallRequestContext.SESSION_ID, sessionId)
                 .toolContext(ToolCallRequestContext.RUN_ID, runId)
                 .toolContext(ToolCallRequestContext.MODEL_ITERATION, iteration)
                 .toolContext(ToolCallRequestContext.ASSISTANT_MESSAGE_SEQUENCE, assistantSequence)
-                .toolContext(EVENT_SINK, sink)
+                .toolContext(EVENT_SINK, events)
                 .toolContext(RECEIPT_WRITER, saveReceipt);
         return new Prompt(prompt.getInstructions(), options.build());
     }
@@ -153,14 +150,14 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         }
         HashMap<String, Object> publicContext = new HashMap<>(options.getToolContext());
         @SuppressWarnings("unchecked")
-        FluxSink<AgentEvent> sink = (FluxSink<AgentEvent>) publicContext.remove(EVENT_SINK);
+        Consumer<AgentEvent> events = (Consumer<AgentEvent>) publicContext.remove(EVENT_SINK);
         @SuppressWarnings("unchecked")
         ObjLongConsumer<ToolResultPart> saveReceipt =
                 (ObjLongConsumer<ToolResultPart>) publicContext.remove(RECEIPT_WRITER);
-        Assert.isTrue(sink != null && saveReceipt != null, "请先使用 prepareToolExecution 绑定本批的事件订阅和回执写入位置");
+        Assert.isTrue(events != null && saveReceipt != null, "请先使用 prepareToolExecution 绑定本批的事件输出和回执写入位置");
         ToolContext context = new ToolContext(publicContext);
         ArrayList<ToolCallLifecycleListener> listeners = new ArrayList<>(lifecycleListeners);
-        listeners.add(AgentRunHelper.sseToolListener(sink));
+        listeners.add(AgentRunHelper.sseToolListener(events));
         AssistantMessage assistant = response.getResult().getOutput();
         for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
             ToolCallback tool = availableTools.get(call.name());
@@ -175,18 +172,10 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         for (int index = 0; index < requests.size(); index++) {
             ToolCallRequestContext request = requests.get(index);
             long started = System.nanoTime();
-            if (!AgentRunHelper.isCancelled(sink)) {
-                notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
-            }
-            // 开始事件本身也可能触发断流。尚未进入回调的调用不能产生副作用。
-            if (AgentRunHelper.isCancelled(sink)) {
-                CancellationException cancellation = new CancellationException("工具批次已取消");
-                skipRemaining(listeners, context, requests, index, cancellation);
-                throw cancellation;
-            }
+            notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             try {
                 receipts.add(executeAndCommit(request, context, started, saveReceipt, listeners, interceptors,
-                        availableTools, sink, executionContext, review, approved));
+                        availableTools, executionContext, review, approved));
             } catch (RuntimeException failure) {
                 skipRemaining(listeners, context, requests, index + 1, failure);
                 throw failure;
@@ -207,19 +196,17 @@ public final class AgentToolCallingManager implements ToolCallingManager {
 
     private ToolResultPart executeAndCommit(ToolCallRequestContext request, ToolContext context, long started,
             ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners,
-            List<ToolInterceptor> interceptors, Map<String, ToolCallback> availableTools, FluxSink<AgentEvent> sink,
+            List<ToolInterceptor> interceptors, Map<String, ToolCallback> availableTools,
             ToolCallExecutionContext executionContext, HumanInTheLoopHook review, Set<AssistantMessage.ToolCall> approved) {
         AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
-        AtomicBoolean callbackStarted = new AtomicBoolean();
         try {
             ToolCallRequest invocation = ToolCallRequest.builder().toolName(call.name()).toolCallId(call.id())
                     .arguments(call.arguments())
                     .context(executionContext == null ? Map.of() : executionContext.config().metadata().orElse(Map.of()))
                     .executionContext(executionContext).build();
             result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
-                if (AgentRunHelper.isCancelled(sink)) throw new CancellationException("工具调用已取消");
                 ToolCallback tool = availableTools.get(next.getToolName());
                 if (approved.contains(call) || (tool != null && !review.allowedDecisions(tool).isEmpty())) {
                     boolean unchanged = call.id().equals(next.getToolCallId()) && call.name().equals(next.getToolName())
@@ -234,7 +221,6 @@ public final class AgentToolCallingManager implements ToolCallingManager {
                 String arguments = StringUtils.hasText(next.getArguments()) ? next.getArguments() : "{}";
                 Map<String, Object> callbackContext = new HashMap<>(context.getContext());
                 callbackContext.putAll(next.getContext());
-                callbackStarted.set(true);
                 toolFailure.set(null);
                 try {
                     String text = Objects.toString(tool.call(arguments, new ToolContext(callbackContext)), "");
@@ -249,11 +235,6 @@ public final class AgentToolCallingManager implements ToolCallingManager {
                 }
             }).call(invocation);
         } catch (RuntimeException failure) {
-            if (failure instanceof CancellationException && !callbackStarted.get()) {
-                afterToolCall(listeners, context, new ToolCallOutcome(request, Status.SKIPPED_BEFORE_EXECUTION,
-                        null, null, failure));
-                throw failure;
-            }
             toolFailure.set(failure);
             String text = failure instanceof ToolExecutionException ? failure.getMessage() : "工具执行失败：" + failure.getMessage();
             result = ToolCallResponse.error(call.id(), call.name(), text);

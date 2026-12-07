@@ -1,6 +1,5 @@
 package com.dataagent.app.agent;
 
-import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.runtime.agent.OverAllState;
@@ -31,7 +30,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import reactor.core.publisher.FluxSink;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -240,10 +238,8 @@ class ToolInterceptorSemanticsTest {
     }
 
     private static Prompt prepare(AgentToolCallingManager manager, Map<String, Object> context, List<ToolResultPart> receipts) {
-        @SuppressWarnings("unchecked")
-        FluxSink<AgentEvent> sink = mock(FluxSink.class);
         return manager.prepareToolExecution(new Prompt(List.of(new UserMessage("write")),
-                manager.modelOptions(null, "agent", "session", context)), "session", "run", 1, 1, sink,
+                manager.modelOptions(null, "agent", "session", context)), "session", "run", 1, 1, ignored -> {},
                 (receipt, duration) -> receipts.add(receipt));
     }
 
