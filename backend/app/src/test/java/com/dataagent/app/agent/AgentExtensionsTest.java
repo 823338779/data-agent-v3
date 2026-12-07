@@ -1,5 +1,6 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -58,6 +59,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentExtensionsTest {
+    private static final AccountIdentity IDENTITY = new AccountIdentity(java.util.UUID.randomUUID());
     @Test
     void invokesOrderedLifecyclesAndPersistsAfterHookUpdates() {
         List<String> calls = new ArrayList<>();
@@ -72,14 +74,14 @@ class AgentExtensionsTest {
         ModelHook modelOuter = modelHook("a", 0, calls);
         ModelHook modelInner = modelHook("b", 1, calls);
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model)
-                .hooks(inner, modelInner, outer, modelOuter).build().stream("question", "session")
+                .hooks(inner, modelInner, outer, modelOuter).build().stream(IDENTITY, "question", "session")
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("a.beforeAgent", "b.beforeAgent", "a.beforeModel", "b.beforeModel",
                 "model", "b.afterModel", "a.afterModel", "b.afterAgent", "a.afterAgent");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> saved = ArgumentCaptor.forClass(Map.class);
-        verify(saver).finishCompleted(eq("run"), anyInt(), eq(1), saved.capture(), any());
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), saved.capture(), any());
         assertThat(saved.getValue()).containsEntry("a.afterAgent", true).containsEntry("b.afterModel", true);
     }
 
@@ -94,12 +96,12 @@ class AgentExtensionsTest {
             }
         };
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).interceptors(cached)
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         verify(model, never()).stream(any(Prompt.class));
         assertThat(events).filteredOn(e -> e.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("cached answer");
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
-        verify(saver).finishCompleted(eq("run"), anyInt(), eq(1), any(),
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), any(),
                 org.mockito.ArgumentMatchers.argThat(message -> message.getText().equals("cached answer")));
     }
 
@@ -151,7 +153,7 @@ class AgentExtensionsTest {
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model)
                 .hooks(rounds, new SummarizationHook(summaryModel, 1, 1))
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool)).build())
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(before.get()).isEqualTo(2);
         assertThat(after.get()).isEqualTo(2);
@@ -160,7 +162,7 @@ class AgentExtensionsTest {
                 message instanceof AssistantMessage assistant && assistant.hasToolCalls()).findFirst().orElseThrow();
         assertThat(messages.get(messages.indexOf(toolRequest) + 1)).isInstanceOf(ToolResponseMessage.class);
         verify(tool, times(2)).call(eq("rewritten"), any(ToolContext.class));
-        verify(saver).appendToolResult(eq("run"), eq(2), eq(1), eq(1), argThat(receipt ->
+        verify(saver).appendToolResult(eq(IDENTITY), eq("run"), eq(2), eq(1), eq(1), argThat(receipt ->
                 receipt.id().equals("call") && receipt.name().equals("lookup") && !receipt.isError()), anyLong());
         assertThat(events).filteredOn(e -> e.getType() == AgentEventTypeEnum.TOOL_COMPLETED)
                 .extracting(e -> e.getToolCall().getResult()).containsExactly("wrapped " + "value".repeat(100));
@@ -187,10 +189,10 @@ class AgentExtensionsTest {
         };
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).interceptors(transform)
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events).filteredOn(e -> e.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("visible");
-        verify(saver).finishCompleted(eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("visible")));
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("visible")));
     }
 
     @Test
@@ -212,14 +214,14 @@ class AgentExtensionsTest {
         };
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).hooks(instructions, finalState)
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
-        verify(saver).finishCompleted(eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("answer")));
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("answer")));
     }
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
         return saver;
     }
 

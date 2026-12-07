@@ -1,5 +1,6 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class ParentChildCheckpointIT {
+    private static final AccountIdentity IDENTITY = new AccountIdentity(ADMIN);
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
@@ -34,29 +36,27 @@ class ParentChildCheckpointIT {
     void missingWorkflowDropsOnlyItsResumeStateAndPreservesChatHistory() {
         try (ConfigurableApplicationContext app = database.startApp()) {
             PostgresSaver store = app.getBean(PostgresSaver.class);
-            Saver previous = store.forUser(ADMIN);
-            Saver chat = store.forUser(ADMIN, false);
             for (Map<String, String> cursor : List.of(Map.of("nextNode", "node"),
                     Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "startWorkflow", "removed"),
                     Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "requestedWorkflow", "removed"))) {
                 String session = java.util.UUID.randomUUID().toString();
                 UserMessage original = new UserMessage("原始消息");
-                RunStartContext run = previous.begin(session, original);
+                RunStartContext run = store.begin(IDENTITY, session, original, null, true);
                 Map<String, Object> checkpoint = new HashMap<>(cursor);
                 checkpoint.put("pendingQuestion", Map.of("interruptionId", "I", "toolCallId", "K", "question", "继续？"));
-                previous.finishCompleted(run.getRunId(), 1, 1, Map.of("workflow", checkpoint, "messages", List.of(original)),
+                store.finishCompleted(IDENTITY, run.getRunId(), 1, 1, Map.of("workflow", checkpoint, "messages", List.of(original)),
                         new AssistantMessage("继续？"));
-                ConversationSnapshot history = chat.snapshot(session).orElseThrow();
+                ConversationSnapshot history = store.snapshot(IDENTITY, session, false).orElseThrow();
                 assertThat(history.getPendingQuestion()).isNull();
                 assertThat(history.getRuns()).hasSize(1);
-                assertThatThrownBy(() -> chat.begin(session, new UserMessage("旧回复"), new WorkflowFeedback("I", "K")))
+                assertThatThrownBy(() -> store.begin(IDENTITY, session, new UserMessage("旧回复"), new WorkflowFeedback("I", "K"), false))
                         .isInstanceOf(StaleWorkflowFeedbackException.class);
-                assertThat(previous.snapshot(session).orElseThrow().getPendingQuestion()).isNotNull();
-                RunStartContext next = chat.begin(session, new UserMessage("继续聊天"));
+                assertThat(store.snapshot(IDENTITY, session, true).orElseThrow().getPendingQuestion()).isNotNull();
+                RunStartContext next = store.begin(IDENTITY, session, new UserMessage("继续聊天"), null, false);
                 assertThat(next.getState()).doesNotContainKey("workflow");
                 assertThat(((org.springframework.ai.chat.messages.Message) ((List<?>) next.getState().get("messages")).get(0)).getText())
                         .isEqualTo("原始消息");
-                chat.finishCompleted(next.getRunId(), 1, 1, next.getState(), new AssistantMessage("好的"));
+                store.finishCompleted(IDENTITY, next.getRunId(), 1, 1, next.getState(), new AssistantMessage("好的"));
             }
         }
     }
@@ -64,9 +64,9 @@ class ParentChildCheckpointIT {
     @Test
     void publishesTypedChildTranscriptAndRequiresMatchingFeedback() {
         try (var app = database.startApp()) {
-            var saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
+            Saver saver = app.getBean(PostgresSaver.class);
             var question = new UserMessage("分析");
-            var run = saver.begin("sales", question);
+            RunStartContext run = saver.begin(IDENTITY, "sales", question, null, true);
             var ask = new AssistantMessage.ToolCall("K7", "function", "ask_user", "{\"question\":\"和哪周比？\"}");
             var assistant = AssistantMessage.builder().toolCalls(List.of(ask)).build();
             var pending = Map.of("interruptionId", "I1", "toolCallId", "K7", "question", "和哪周比？", "options", List.of());
@@ -76,7 +76,7 @@ class ParentChildCheckpointIT {
                     Map.of("interruptionId", "I1", "toolCallId", "K7", "toolName", "ask_user",
                             "allowedDecisions", List.of("RESPONDED"), "arguments", ask.arguments(), "position", 0));
             var workflow = Map.of("nextNode", "analyze", "childRef", ref, "child", child, "pendingQuestion", pending);
-            saver.finishCompleted(run.getRunId(), 1, 1, Map.of("workflow", workflow, "messages", List.of(question)),
+            saver.finishCompleted(IDENTITY, run.getRunId(), 1, 1, Map.of("workflow", workflow, "messages", List.of(question)),
                     new AssistantMessage("和哪周比？"));
         }
         try (var app = database.startApp()) {
@@ -86,28 +86,28 @@ class ParentChildCheckpointIT {
             var messages = (List<?>) child.get("messages");
             assertThat(messages.get(0)).isInstanceOfSatisfying(AssistantMessage.class,
                     m -> assertThat(m.getToolCalls().get(0).id()).isEqualTo("K7"));
-            var saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
-            assertThatThrownBy(() -> saver.begin("sales", new UserMessage("过期页面没有问题标识")))
+            Saver saver = app.getBean(PostgresSaver.class);
+            assertThatThrownBy(() -> saver.begin(IDENTITY, "sales", new UserMessage("过期页面没有问题标识"), null, true))
                     .hasMessageContaining("问题");
-            assertThat(saver.snapshot("sales").orElseThrow().getRuns()).hasSize(1);
+            assertThat(saver.snapshot(IDENTITY, "sales", true).orElseThrow().getRuns()).hasSize(1);
             var feedback = new WorkflowFeedback("I1", "K7");
-            var run = saver.begin("sales", new UserMessage("退出分析"), feedback);
+            RunStartContext run = saver.begin(IDENTITY, "sales", new UserMessage("退出分析"), feedback, true);
             var terminal = Map.<String, Object>of("messages", List.of(), "workflow",
                     Map.of("nextNode", "__end__", "status", "CANCELLED"));
             var tx = new TransactionTemplate(app.getBean(PlatformTransactionManager.class));
             tx.executeWithoutResult(status -> {
-                saver.finishCompleted(run.getRunId(), 1, 1, terminal, new AssistantMessage("已退出本次分析"));
+                saver.finishCompleted(IDENTITY, run.getRunId(), 1, 1, terminal, new AssistantMessage("已退出本次分析"));
                 status.setRollbackOnly();
             });
-            saver.finishIncomplete(run.getRunId(), ConversationRunStatus.FAILED, "提交失败", 1, 1, null);
+            saver.finishIncomplete(IDENTITY, run.getRunId(), ConversationRunStatus.FAILED, "提交失败", 1, 1, null);
             assertThat(app.getBean(CheckpointSaver.class).getLatestCompleted(ADMIN, "sales")).contains(checkpoint);
-            var history = saver.snapshot("sales").orElseThrow();
+            ConversationSnapshot history = saver.snapshot(IDENTITY, "sales", true).orElseThrow();
             assertThat(history.getPendingQuestion().matches(feedback)).isTrue();
             assertThat(history.getRuns()).flatExtracting(ConversationRun::getMessages)
                     .noneMatch(message -> "已退出本次分析".equals(message.getText()));
-            var retry = saver.begin("sales", new UserMessage("退出分析"), feedback);
-            saver.finishCompleted(retry.getRunId(), 1, 1, terminal, new AssistantMessage("已退出本次分析"));
-            assertThatThrownBy(() -> saver.begin("sales", new UserMessage("旧回复"), feedback)).hasMessageContaining("问题");
+            RunStartContext retry = saver.begin(IDENTITY, "sales", new UserMessage("退出分析"), feedback, true);
+            saver.finishCompleted(IDENTITY, retry.getRunId(), 1, 1, terminal, new AssistantMessage("已退出本次分析"));
+            assertThatThrownBy(() -> saver.begin(IDENTITY, "sales", new UserMessage("旧回复"), feedback, true)).hasMessageContaining("问题");
         }
     }
 }

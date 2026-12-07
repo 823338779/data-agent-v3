@@ -1,5 +1,6 @@
 package com.dataagent.app;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -34,7 +35,6 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -43,7 +43,7 @@ import org.springframework.transaction.annotation.Transactional;
 /** 跨表事务的入口；不在模型或工具调用期间持有数据库事务。 */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
-public class PostgresSaver {
+public class PostgresSaver implements Saver {
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
     private final ChatSessionService sessions;
     /** 登记每次提问，锁定活动运行并提交终态。 */
@@ -52,29 +52,12 @@ public class PostgresSaver {
     private final HistoryMessageService historyMessages;
     private final CheckpointSaver checkpoints;
     private final JdbcTemplate jdbc;
-    private final ObjectProvider<PostgresSaver> self;
 
-    /** 捕获已认证身份；通过 Spring 代理进入每个短事务，异步任务不读取登录线程。 */
-    public Saver forUser(UUID userId) {
-        return forUser(userId, true);
-    }
-
-    public Saver forUser(UUID userId, boolean workflowRegistered) {
-        return new UserSaver(userId, self.getObject(), workflowRegistered);
-    }
-
+    @Override
     @Transactional
-    public RunStartContext begin(UUID userId, String sessionId, UserMessage question) {
-        return begin(userId, sessionId, question, null);
-    }
-
-    @Transactional
-    public RunStartContext begin(UUID userId, String sessionId, UserMessage question, WorkflowFeedback feedback) {
-        return begin(userId, sessionId, question, feedback, true);
-    }
-
-    @Transactional
-    public RunStartContext begin(UUID userId, String sessionId, UserMessage question, WorkflowFeedback feedback, boolean workflowRegistered) {
+    public RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
+            WorkflowFeedback feedback, boolean workflowRegistered) {
+        UUID userId = identity.userId();
         lockAccount(userId);
         if (sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()))) {
             historySessions.createIfAbsent(userId, sessionId);
@@ -95,31 +78,40 @@ public class PostgresSaver {
         return new RunStartContext(runId, state, checkpoint.isPresent());
     }
 
+    @Override
     @Transactional
-    public void appendAssistant(UUID userId, String runId, int sequence, int modelIteration, AssistantMessage message) {
+    public void appendAssistant(AccountIdentity identity, String runId, int sequence, int modelIteration, AssistantMessage message) {
+        UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, message, false);
     }
 
+    @Override
     @Transactional
-    public void appendToolResult(UUID userId, String runId, int sequence, int modelIteration, int assistantSequence,
+    public void appendToolResult(AccountIdentity identity, String runId, int sequence, int modelIteration, int assistantSequence,
             ToolResultPart result, long durationMs) {
+        UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         historyMessages.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
                 sequence, modelIteration, assistantSequence, result, durationMs));
     }
 
+    @Override
     @Transactional
-    public void finishCompleted(UUID userId, String runId, int sequence, int modelIteration, Map<String, Object> state, AssistantMessage answer) {
+    public void finishCompleted(AccountIdentity identity, String runId, int sequence, int modelIteration,
+            Map<String, Object> state, AssistantMessage answer) {
+        UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, answer, false);
         checkpoints.put(userId, sessionId, runId, state);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
+    @Override
     @Transactional
-    public void finishIncomplete(UUID userId, String runId, ConversationRunStatus status, String note, int sequence, int modelIteration,
-            AssistantMessage partialMessage) {
+    public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
+            int sequence, int modelIteration, AssistantMessage partialMessage) {
+        UUID userId = identity.userId();
         if (status == ConversationRunStatus.RUNNING || status == ConversationRunStatus.COMPLETED) {
             throw new IllegalArgumentException("必须提交未完成运行的终态");
         }
@@ -135,17 +127,16 @@ public class PostgresSaver {
         sessions.touch(userId, sessionId);
     }
 
-    public List<ConversationSummary> recent(UUID userId) {
+    @Override
+    public List<ConversationSummary> recent(AccountIdentity identity) {
+        UUID userId = identity.userId();
         return sessions.recent(userId).stream().map(PostgresSaver::summary).toList();
     }
 
+    @Override
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
-    public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId) {
-        return snapshot(userId, sessionId, true);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
-    public Optional<ConversationSnapshot> snapshot(UUID userId, String sessionId, boolean workflowRegistered) {
+    public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId, boolean workflowRegistered) {
+        UUID userId = identity.userId();
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         checkpoints.getLatestCompleted(userId, sessionId)
@@ -162,8 +153,10 @@ public class PostgresSaver {
         return state;
     }
 
+    @Override
     @Transactional
-    public void clear(UUID userId, String sessionId) {
+    public void clear(AccountIdentity identity, String sessionId) {
+        UUID userId = identity.userId();
         lockAccount(userId);
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
@@ -205,59 +198,5 @@ public class PostgresSaver {
 
     private static ConversationSummary summary(ChatSessionEntity row) {
         return new ConversationSummary(row.getSessionId(), row.getTitle(), row.getUpdatedAt());
-    }
-
-    private record UserSaver(UUID userId, PostgresSaver delegate, boolean workflowRegistered) implements Saver {
-        @Override
-        public RunStartContext begin(String sessionId, UserMessage question) {
-            return delegate.begin(userId, sessionId, question, null, workflowRegistered);
-        }
-
-        @Override
-        public RunStartContext begin(String sessionId, UserMessage question, WorkflowFeedback feedback) {
-            return delegate.begin(userId, sessionId, question, feedback, workflowRegistered);
-        }
-
-        @Override
-        public void appendAssistant(String runId, int sequence, int modelIteration, AssistantMessage message) {
-            delegate.appendAssistant(userId, runId, sequence, modelIteration, message);
-        }
-
-        @Override
-        public void appendToolResult(String runId, int sequence, int modelIteration, int assistantSequence,
-                ToolResultPart result, long durationMs) {
-            delegate.appendToolResult(userId, runId, sequence, modelIteration, assistantSequence, result, durationMs);
-        }
-
-        @Override
-        public void finishCompleted(String runId, int sequence, int modelIteration, Map<String, Object> state, AssistantMessage answer) {
-            delegate.finishCompleted(userId, runId, sequence, modelIteration, state, answer);
-        }
-
-        @Override
-        public void finishIncomplete(String runId, ConversationRunStatus status, String note, int sequence, int modelIteration,
-                AssistantMessage partialMessage) {
-            delegate.finishIncomplete(userId, runId, status, note, sequence, modelIteration, partialMessage);
-        }
-
-        @Override
-        public List<ConversationSummary> recent() {
-            return delegate.recent(userId);
-        }
-
-        @Override
-        public Optional<ConversationSnapshot> snapshot(String sessionId) {
-            return delegate.snapshot(userId, sessionId, workflowRegistered);
-        }
-
-        @Override
-        public void clear(String sessionId) {
-            delegate.clear(userId, sessionId);
-        }
-
-        @Override
-        public void interruptActive() {
-            throw new UnsupportedOperationException("全局运行收尾仅用于服务启动");
-        }
     }
 }

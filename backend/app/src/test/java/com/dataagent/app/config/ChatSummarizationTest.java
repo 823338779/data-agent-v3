@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.config.ChatProperties;
 
 import java.io.IOException;
@@ -21,7 +22,6 @@ import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.app.PostgresSaver;
-import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
 import java.util.UUID;
@@ -259,23 +259,21 @@ class ChatSummarizationTest {
     private static void runChat(ChatProperties properties, ChatModel model, ModelHook... hooks) {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
-        PostgresSaver persistence = mock(PostgresSaver.class);
-        Saver saver = mock(Saver.class);
-        when(persistence.forUser(USER, false)).thenReturn(saver);
-        when(saver.begin(eq("session"), any())).thenReturn(new RunStartContext("run",
+        PostgresSaver saver = mock(PostgresSaver.class);
+        when(saver.begin(eq(new AccountIdentity(USER)), eq("session"), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
                 Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30)))), true));
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
-                persistence, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()), mock(GiteaClient.class),
+                saver, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()), mock(GiteaClient.class),
                 mock(com.dataagent.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(),
                 beans.getBeanProvider(com.dataagent.runtime.workflow.ChatWorkflow.class), 1, 1);
-        AgentEvent terminal = chat.stream(USER, new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
+        AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> finalState = ArgumentCaptor.forClass(Map.class);
-        verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
+        verify(saver).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class), finalState.capture(), any());
         @SuppressWarnings("unchecked")
         List<Message> savedMessages = (List<Message>) finalState.getValue().get(ModelHook.MESSAGES);
         assertThat(savedMessages).extracting(Message::getText).containsOnlyOnce("最终答案");

@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.account.AccountIdentity;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -19,7 +20,7 @@ import com.dataagent.model.api.ChatRequest;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.api.ChatToolDescriptor;
 import com.dataagent.app.PostgresSaver;
-import com.dataagent.runtime.persistence.Saver;
+
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
 import java.util.UUID;
@@ -45,6 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -179,12 +181,9 @@ class ChatToolIntegrationTest {
                 .withProperty("app.chat.messages-to-keep", "20"));
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
         context.getBeanFactory().registerSingleton("gitChangeSetStore", mock(GitChangeSetStore.class));
-        PostgresSaver persistence = mock(PostgresSaver.class);
-        Saver saver = mock(Saver.class);
-        when(persistence.forUser(USER, false)).thenReturn(saver);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
-        context.registerBean(PostgresSaver.class, () -> persistence);
-        context.registerBean(Saver.class, () -> saver);
+        PostgresSaver saver = mock(PostgresSaver.class);
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
         context.registerBean(AccountService.class, () -> accounts);
@@ -209,7 +208,7 @@ class ChatToolIntegrationTest {
     }
 
     private static List<AgentToolCall> run(ChatService chat, String sessionId) {
-        List<AgentEvent> events = chat.stream(USER, new ChatRequest(sessionId, "调用工具"))
+        List<AgentEvent> events = chat.stream(new AccountIdentity(USER), new ChatRequest(sessionId, "调用工具"))
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         return events.stream().filter(event -> event.getType() == AgentEventTypeEnum.TOOL_COMPLETED)

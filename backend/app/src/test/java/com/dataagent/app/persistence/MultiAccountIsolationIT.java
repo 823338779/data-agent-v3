@@ -2,6 +2,7 @@ package com.dataagent.app.persistence;
 
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.app.PostgresSaver;
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.runtime.persistence.Saver;
 
@@ -29,34 +30,34 @@ class MultiAccountIsolationIT {
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
     @Test
-    void scopesHistoryRunsCheckpointsDraftsAndSameKeyMemoryToTheBoundUser() {
+    void scopesHistoryRunsCheckpointsDraftsAndSameKeyMemoryToTheExplicitIdentity() {
         try (ConfigurableApplicationContext app = database.startApp()) {
             UUID alice = PostgresTestDatabase.ADMIN;
             UUID bob = UUID.randomUUID();
             JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
             jdbc.update("INSERT INTO user_account(user_id,username,password_hash) VALUES (?,'bob','test')", bob);
-            PostgresSaver persistence = app.getBean(PostgresSaver.class);
-            Saver a = persistence.forUser(alice);
-            Saver b = persistence.forUser(bob);
-            String run = a.begin("a-session", new UserMessage("A 的问题")).getRunId();
-            a.finishCompleted(run, 1, 1, Map.of("messages", List.of(), "secret", "A"), new AssistantMessage("A 的回答"));
-            String bRun = b.begin("b-session", new UserMessage("B 的问题")).getRunId();
-            assertThat(b.recent()).extracting(ConversationSummary::getSessionId).containsExactly("b-session");
-            assertThat(b.snapshot("a-session")).isEmpty();
-            assertThatThrownBy(() -> b.begin("a-session", new UserMessage("夺取会话"))).hasMessage("会话不存在");
-            assertThatThrownBy(() -> b.clear("a-session")).hasMessage("会话不存在");
-            assertThatThrownBy(() -> b.appendAssistant(run, 2, 1, new AssistantMessage("跨账号写入")))
+            Saver saver = app.getBean(PostgresSaver.class);
+            AccountIdentity a = new AccountIdentity(alice);
+            AccountIdentity b = new AccountIdentity(bob);
+            String run = saver.begin(a, "a-session", new UserMessage("A 的问题"), null, true).getRunId();
+            saver.finishCompleted(a, run, 1, 1, Map.of("messages", List.of(), "secret", "A"), new AssistantMessage("A 的回答"));
+            String bRun = saver.begin(b, "b-session", new UserMessage("B 的问题"), null, true).getRunId();
+            assertThat(saver.recent(b)).extracting(ConversationSummary::getSessionId).containsExactly("b-session");
+            assertThat(saver.snapshot(b, "a-session", true)).isEmpty();
+            assertThatThrownBy(() -> saver.begin(b, "a-session", new UserMessage("夺取会话"), null, true)).hasMessage("会话不存在");
+            assertThatThrownBy(() -> saver.clear(b, "a-session")).hasMessage("会话不存在");
+            assertThatThrownBy(() -> saver.appendAssistant(b, run, 2, 1, new AssistantMessage("跨账号写入")))
                     .isInstanceOf(RuntimeException.class);
-            assertThatThrownBy(() -> a.appendAssistant(bRun, 1, 1, new AssistantMessage("跨账号活动运行")))
+            assertThatThrownBy(() -> saver.appendAssistant(a, bRun, 1, 1, new AssistantMessage("跨账号活动运行")))
                     .isInstanceOf(IllegalStateException.class);
-            assertThat(b.snapshot("b-session").orElseThrow().getRuns().get(0).getMessages()).hasSize(1);
+            assertThat(saver.snapshot(b, "b-session", true).orElseThrow().getRuns().get(0).getMessages()).hasSize(1);
             CheckpointSaver checkpoints = app.getBean(CheckpointSaver.class);
             assertThat(checkpoints.getLatest(bob, "a-session")).isEmpty();
             assertThatThrownBy(() -> checkpoints.put(bob, "a-session", run, Map.of("messages", List.of())))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThatThrownBy(() -> checkpoints.put(alice, "a-session", bRun, Map.of("messages", List.of())))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            String otherRun = a.begin("a-other-session", new UserMessage("同用户的其他会话")).getRunId();
+            String otherRun = saver.begin(a, "a-other-session", new UserMessage("同用户的其他会话"), null, true).getRunId();
             assertThatThrownBy(() -> checkpoints.put(alice, "a-session", otherRun, Map.of("messages", List.of())))
                     .isInstanceOf(DataIntegrityViolationException.class);
 
@@ -70,8 +71,8 @@ class MultiAccountIsolationIT {
             assertThat(drafts.find(alice, "a-session").orElseThrow().getFiles().get("secret.txt").currentContent()).isEqualTo("A");
             draft.setStatus(GitChangeSet.Status.SUBMITTING);
             drafts.save(alice, draft);
-            assertThatThrownBy(() -> a.clear("a-session")).hasMessage("提交结果尚未确认");
-            assertThat(a.snapshot("a-session").orElseThrow().getRuns()).hasSize(1);
+            assertThatThrownBy(() -> saver.clear(a, "a-session")).hasMessage("提交结果尚未确认");
+            assertThat(saver.snapshot(a, "a-session", true).orElseThrow().getRuns()).hasSize(1);
 
             MemoryStoreService memory = app.getBean(MemoryStoreService.class);
             List<String> namespace = List.of("users", "local-user");

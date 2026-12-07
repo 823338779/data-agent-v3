@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.account.AccountIdentity;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -95,7 +96,7 @@ class ChatSkillsIntegrationTest {
             when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
                     new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
             when(model.stream(any(Prompt.class))).thenReturn(answer());
-            when(context.getBean(Saver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
+            when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
                     Map.of("messages", List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
                             new AssistantMessage("旧答案".repeat(200)))), true));
             run(context.getBean(ChatService.class), "restored");
@@ -116,7 +117,7 @@ class ChatSkillsIntegrationTest {
             when(model.stream(any(Prompt.class))).thenReturn(answer());
             SystemMessage oldCatalog = SystemMessage.builder().text("已移除技能的旧目录。".repeat(1500))
                     .metadata(Map.of("skillCatalog", true)).build();
-            when(context.getBean(Saver.class).begin(any(), any())).thenReturn(new RunStartContext("run",
+            when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
                     Map.of("messages", List.of(oldCatalog, new SystemMessage("系统规则"), new UserMessage("旧问题"),
                             new AssistantMessage("旧答案".repeat(200)))), true));
             run(context.getBean(ChatService.class), "restored");
@@ -145,12 +146,12 @@ class ChatSkillsIntegrationTest {
             Saver saver = context.getBean(Saver.class);
             @SuppressWarnings("unchecked")
             ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
-            verify(saver).finishCompleted(eq("run"), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
+            verify(saver).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
             assertNoSkillCatalog(checkpoint.getValue());
-            when(saver.begin(eq("first"), any())).thenReturn(new RunStartContext("continued", checkpoint.getValue(), true));
+            when(saver.begin(eq(new AccountIdentity(USER)), eq("first"), any(), any(), eq(false))).thenReturn(new RunStartContext("continued", checkpoint.getValue(), true));
             run(chat, "first");
             run(chat, "unrelated");
-            verify(saver, times(3)).finishCompleted(any(), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
+            verify(saver, times(3)).finishCompleted(eq(new AccountIdentity(USER)), any(), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
             checkpoint.getAllValues().forEach(ChatSkillsIntegrationTest::assertNoSkillCatalog);
 
             ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
@@ -223,12 +224,9 @@ class ChatSkillsIntegrationTest {
                 .withProperty("app.chat.skills.directory", directory.toString()));
         context.registerBean(GiteaClient.class, () -> mock(GiteaClient.class));
         context.registerBean(GitChangeSetStore.class, () -> mock(GitChangeSetStore.class));
-        PostgresSaver persistence = mock(PostgresSaver.class);
-        Saver saver = mock(Saver.class);
-        when(persistence.forUser(USER, false)).thenReturn(saver);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
-        context.registerBean(PostgresSaver.class, () -> persistence);
-        context.registerBean(Saver.class, () -> saver);
+        PostgresSaver saver = mock(PostgresSaver.class);
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
+        context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
         context.registerBean(AccountService.class, () -> accounts);
@@ -258,7 +256,7 @@ class ChatSkillsIntegrationTest {
     }
 
     private static List<AgentEvent> run(ChatService chat, String session) {
-        List<AgentEvent> events = chat.stream(USER, new ChatRequest(session, "请审查源码"))
+        List<AgentEvent> events = chat.stream(new AccountIdentity(USER), new ChatRequest(session, "请审查源码"))
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         return events;
@@ -283,7 +281,7 @@ class ChatSkillsIntegrationTest {
     private static void assertSavedWithoutCatalog(AnnotationConfigApplicationContext context) {
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> checkpoint = ArgumentCaptor.forClass(Map.class);
-        verify(context.getBean(Saver.class)).finishCompleted(eq("run"), any(Integer.class), any(Integer.class),
+        verify(context.getBean(Saver.class)).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class),
                 checkpoint.capture(), any());
         assertNoSkillCatalog(checkpoint.getValue());
     }

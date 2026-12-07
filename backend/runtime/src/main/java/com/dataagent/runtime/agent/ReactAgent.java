@@ -1,5 +1,6 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -14,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -119,7 +119,6 @@ public final class ReactAgent {
     private final Saver saver;
     private final ChatWorkflow workflow;
     private final HumanInTheLoopHook humanReview;
-    private final UUID userId;
 
     /** 本实例唯一受理的持久化运行 ID，登记前为空。 */
     private String runId;
@@ -136,7 +135,6 @@ public final class ReactAgent {
         Assert.notNull(builder.saver, "必须提供对话存储");
         this.saver = builder.saver;
         this.workflow = builder.workflow;
-        this.userId = builder.userId;
         this.name = builder.name;
         this.model = builder.model;
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
@@ -172,16 +170,16 @@ public final class ReactAgent {
      * 逐轮消费模型的真实流式输出；完整聚合并校验一轮后才允许执行工具。
      * 取消订阅会中断等待中的模型流，并保留已完成工具的配对消息。
      */
-    public Flux<AgentEvent> stream(String input, String sessionId) {
-        return stream(input, sessionId, Map.of());
+    public Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId) {
+        return stream(identity, input, sessionId, Map.of());
     }
 
     /** 同一次提问的所有工具调用共享上下文，下一次提问重新传入。 */
-    public Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext) {
-        return stream(input, sessionId, toolContext, null);
+    public Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext) {
+        return stream(identity, input, sessionId, toolContext, null);
     }
 
-    public synchronized Flux<AgentEvent> stream(String input, String sessionId, Map<String, Object> toolContext,
+    public synchronized Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext,
             WorkflowFeedback feedback) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(sessionId, "会话标识不能为空");
@@ -189,7 +187,7 @@ public final class ReactAgent {
         // 入场在 HTTP 返回 SSE 前完成，重复提交同一活动会话立即返回冲突。
         UserMessage question = new UserMessage(input);
         Instant receivedAt = Instant.now();
-        RunStartContext runStart = feedback == null ? saver.begin(sessionId, question) : saver.begin(sessionId, question, feedback);
+        RunStartContext runStart = saver.begin(identity, sessionId, question, feedback, workflow != null);
         this.runId = runStart.getRunId();
         // 订阅执行和订阅前取消竞争同一运行的收尾权，避免重复启动或重复提交终态。
         AtomicBoolean executionClaimed = new AtomicBoolean();
@@ -198,15 +196,15 @@ public final class ReactAgent {
                 sink.complete();
                 return;
             }
-            execute(question, receivedAt, sessionId, runStart, sink, toolContext, feedback);
+            execute(identity, question, receivedAt, sessionId, runStart, sink, toolContext, feedback);
         }).subscribeOn(Schedulers.boundedElastic(), false).doOnCancel(() -> {
             if (executionClaimed.compareAndSet(false, true)) {
-                Schedulers.boundedElastic().schedule(this::finishStopped);
+                Schedulers.boundedElastic().schedule(() -> finishStopped(identity));
             }
         });
     }
 
-    private void execute(UserMessage question, Instant receivedAt, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
+    private void execute(AccountIdentity identity, UserMessage question, Instant receivedAt, String sessionId, RunStartContext runStart, FluxSink<AgentEvent> sink,
             Map<String, Object> toolContext, WorkflowFeedback feedback) {
         try {
             OverAllState state = new OverAllState(runStart.getState());
@@ -226,7 +224,7 @@ public final class ReactAgent {
             if (chatReply) {
                 StateGraph.Checkpoint saved = StateGraph.Checkpoint.restore(waiting)
                         .withReply(feedback, question.getText(), receivedAt);
-                approvedStart = resumeChatTools(saved, state, sessionId, config, toolContext, sink);
+                approvedStart = resumeChatTools(identity, saved, state, sessionId, config, toolContext, sink);
                 if (waiting.containsKey("startWorkflow")) {
                     ToolResponseMessage answers = (ToolResponseMessage) state.messages().get(state.messages().size() - 1);
                     confirmation = answers.getResponses().stream().filter(r -> r.id().equals(feedback.toolCallId()))
@@ -271,7 +269,7 @@ public final class ReactAgent {
                     ChatWorkflow.StartRequest request = new ChatWorkflow.StartRequest((String) waiting.get("originalQuestion"),
                             Instant.parse((String) waiting.get("askedAt")), (String) waiting.get("confirmation"),
                             Instant.parse((String) waiting.get("confirmedAt")));
-                    ChatWorkflow.Reply result = workflow.start(request, userId, state.messages(), nodeAgent);
+                    ChatWorkflow.Reply result = workflow.start(request, identity.userId(), state.messages(), nodeAgent);
                     state.saveWorkflow(result.checkpoint());
                     reply = new AssistantMessage(result.text());
                     response = new ChatResponse(List.of(new Generation(reply)));
@@ -279,7 +277,7 @@ public final class ReactAgent {
                 } else if (awaitingFeedback) {
                     StateGraph.Checkpoint saved = StateGraph.Checkpoint.restore(checkpoint)
                             .withReply(feedback, question.getText(), receivedAt);
-                    ChatWorkflow.Reply result = workflow.resume(saved, userId, state.messages(), nodeAgent);
+                    ChatWorkflow.Reply result = workflow.resume(saved, identity.userId(), state.messages(), nodeAgent);
                     state.saveWorkflow(result.checkpoint());
                     reply = new AssistantMessage(result.text());
                     response = new ChatResponse(List.of(new Generation(reply)));
@@ -294,7 +292,7 @@ public final class ReactAgent {
                         if (humanReview.allowedDecisions(START_ACTION).isEmpty()) {
                             ChatWorkflow.StartRequest request = new ChatWorkflow.StartRequest((String) waiting.get("originalQuestion"),
                                     Instant.parse((String) waiting.get("askedAt")), confirmation, receivedAt);
-                            ChatWorkflow.Reply result = workflow.start(request, userId, state.messages(), nodeAgent);
+                            ChatWorkflow.Reply result = workflow.start(request, identity.userId(), state.messages(), nodeAgent);
                             state.updateState(Map.of(Hook.MESSAGES, List.of(reply, toolAnswer(calls.get(0), "已启动工作流"))));
                             state.saveWorkflow(result.checkpoint());
                             reply = new AssistantMessage(result.text());
@@ -342,18 +340,18 @@ public final class ReactAgent {
                     runHooks(HookPosition.AFTER_AGENT, state, config, sink);
                     if (AgentRunHelper.isCancelled(sink)) break;
                     reply = latestAssistant(state);
-                    saver.finishCompleted(runId, nextMessageSequence, modelIteration, state.data(), reply);
+                    saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.data(), reply);
                     AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                     sink.next(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                             AgentTerminalStatus.COMPLETED, PendingQuestion.fromWorkflow(state.workflow())));
                     return;
                 }
-                int assistantMessageSequence = appendAssistant(reply);
+                int assistantMessageSequence = appendAssistant(identity, reply);
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 // afterModel 的状态更新参与后续工具轮次，临时模型指令不回填到工作消息。
                 Prompt toolPrompt = new Prompt(prompt.getInstructions(), executedRequest.get().getOptions());
                 Prompt execution = agentToolCallingManager.prepareToolExecution(toolPrompt, sessionId, runId, modelIteration,
-                        assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(assistantMessageSequence, receipt, durationMs));
+                        assistantMessageSequence, sink, (receipt, durationMs) -> appendTool(identity, assistantMessageSequence, receipt, durationMs));
                 List<Message> toolHistory = agentToolCallingManager.executeReviewedTools(execution, response, toolInterceptors,
                         new ToolCallExecutionContext(config, state), humanReview, Set.of())
                         .conversationHistory();
@@ -363,16 +361,16 @@ public final class ReactAgent {
                 state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(updatedMessages)));
             }
             if (AgentRunHelper.isCancelled(sink)) {
-                finishStopped();
-            } else finishAtIterationLimit(sessionId, sink);
+                finishStopped(identity);
+            } else finishAtIterationLimit(identity, sessionId, sink);
         } catch (ModelIterationLimit limit) {
-            finishAtIterationLimit(sessionId, sink);
+            finishAtIterationLimit(identity, sessionId, sink);
         } catch (RuntimeException failure) {
             if (AgentRunHelper.isCancelled(sink)) {
-                finishStopped();
+                finishStopped(identity);
             } else {
                 AgentRunHelper.logFailure(failure);
-                finishAbnormally(ConversationRunStatus.FAILED, RUN_FAILED);
+                finishAbnormally(identity, ConversationRunStatus.FAILED, RUN_FAILED);
                 AgentRunHelper.publish(sink, AgentEventTypeEnum.ERROR, sessionId, modelIteration, RUN_FAILED, null,
                         AgentTerminalStatus.FAILED);
             }
@@ -383,8 +381,8 @@ public final class ReactAgent {
 
     private static final class ModelIterationLimit extends RuntimeException {}
 
-    private void finishAtIterationLimit(String sessionId, FluxSink<AgentEvent> sink) {
-        finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
+    private void finishAtIterationLimit(AccountIdentity identity, String sessionId, FluxSink<AgentEvent> sink) {
+        finishIncomplete(identity, ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
         AgentRunHelper.publish(sink, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
                 AgentTerminalStatus.ITERATION_LIMIT);
     }
@@ -395,7 +393,7 @@ public final class ReactAgent {
     }
 
     /** 恢复发问时的模型历史。公开聊天已有本次用户消息，模型只接收与原调用配对的工具回执。 */
-    private boolean resumeChatTools(StateGraph.Checkpoint saved, OverAllState state, String sessionId,
+    private boolean resumeChatTools(AccountIdentity identity, StateGraph.Checkpoint saved, OverAllState state, String sessionId,
             RunnableConfig config, Map<String, Object> toolContext, FluxSink<AgentEvent> sink) {
         ToolCallingChatOptions options = agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext);
         List<ToolCallback> available = new ArrayList<>(options.getToolCallbacks());
@@ -408,9 +406,9 @@ public final class ReactAgent {
                 return toolAnswer(calls.get(0), "已获准启动工作流").getResults();
             }
             AssistantMessage tools = AssistantMessage.builder().toolCalls(calls).build();
-            int sequence = appendAssistant(tools);
+            int sequence = appendAssistant(identity, tools);
             Prompt execution = agentToolCallingManager.prepareToolExecution(new Prompt(state.messages(), options), sessionId, runId,
-                    modelIteration, sequence, sink, (receipt, duration) -> appendTool(sequence, receipt, duration));
+                    modelIteration, sequence, sink, (receipt, duration) -> appendTool(identity, sequence, receipt, duration));
             List<Message> executed = agentToolCallingManager.executeReviewedTools(execution,
                     new ChatResponse(List.of(new Generation(tools))), toolInterceptors, new ToolCallExecutionContext(config, state),
                     humanReview, approved).conversationHistory();
@@ -464,13 +462,13 @@ public final class ReactAgent {
         throw new IllegalStateException("Hook 更新后的状态缺少助手消息");
     }
 
-    private void finishStopped() {
-        finishAbnormally(ConversationRunStatus.CANCELLED, RUN_CANCELLED);
+    private void finishStopped(AccountIdentity identity) {
+        finishAbnormally(identity, ConversationRunStatus.CANCELLED, RUN_CANCELLED);
     }
 
-    private void finishAbnormally(ConversationRunStatus status, String note) {
+    private void finishAbnormally(AccountIdentity identity, ConversationRunStatus status, String note) {
         try {
-            finishIncomplete(status, note);
+            finishIncomplete(identity, status, note);
         } catch (RuntimeException failure) {
             // DB 失联时不能假报成功；未提交的 Run 由后续冷启动标记中断。
             AgentRunHelper.logFailure(failure);
@@ -569,31 +567,31 @@ public final class ReactAgent {
         return assistant;
     }
 
-    private int appendAssistant(AssistantMessage message) {
+    private int appendAssistant(AccountIdentity identity, AssistantMessage message) {
         int assistantMessageSequence = nextMessageSequence;
-        saver.appendAssistant(runId, nextMessageSequence, modelIteration, message);
+        saver.appendAssistant(identity, runId, nextMessageSequence, modelIteration, message);
         nextMessageSequence++;
         pendingAssistantText.setLength(0);
         return assistantMessageSequence;
     }
 
-    private void appendTool(int assistantMessageSequence, ToolResultPart receipt, long durationMs) {
+    private void appendTool(AccountIdentity identity, int assistantMessageSequence, ToolResultPart receipt, long durationMs) {
         // 工具可能已返回但请求线程被取消，先保存真实回执再恢复中断标记。
         boolean interrupted = Thread.interrupted();
         try {
-            saver.appendToolResult(runId, nextMessageSequence, modelIteration, assistantMessageSequence, receipt, durationMs);
+            saver.appendToolResult(identity, runId, nextMessageSequence, modelIteration, assistantMessageSequence, receipt, durationMs);
             nextMessageSequence++;
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
     }
 
-    private void finishIncomplete(ConversationRunStatus status, String note) {
+    private void finishIncomplete(AccountIdentity identity, ConversationRunStatus status, String note) {
         boolean interrupted = Thread.interrupted();
         try {
             AssistantMessage partialMessage = pendingAssistantText.isEmpty()
                     ? null : new AssistantMessage(pendingAssistantText.toString());
-            saver.finishIncomplete(runId, status, note, nextMessageSequence, modelIteration, partialMessage);
+            saver.finishIncomplete(identity, runId, status, note, nextMessageSequence, modelIteration, partialMessage);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
@@ -624,11 +622,9 @@ public final class ReactAgent {
         private Saver saver;
 
         private ChatWorkflow workflow;
-        private UUID userId;
 
-        public Builder workflow(ChatWorkflow workflow, UUID userId) {
+        public Builder workflow(ChatWorkflow workflow) {
             this.workflow = workflow;
-            this.userId = userId;
             return this;
         }
 

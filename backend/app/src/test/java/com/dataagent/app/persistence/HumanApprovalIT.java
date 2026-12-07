@@ -1,5 +1,6 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.app.PostgresSaver;
 import com.dataagent.runtime.persistence.Saver;
 
@@ -35,6 +36,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class HumanApprovalIT {
+    private static final AccountIdentity IDENTITY = new AccountIdentity(ADMIN);
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
@@ -52,16 +54,16 @@ class HumanApprovalIT {
         when(model.stream(any(Prompt.class))).thenReturn(output(batch));
         PendingQuestion pending;
         try (ConfigurableApplicationContext app = database.startApp()) {
-            Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
+            Saver saver = app.getBean(PostgresSaver.class);
             new ReactAgent.Builder().hooks(hook).model(model).saver(saver).agentToolCallingManager(manager).build()
-                    .stream("开始", "approval").blockLast();
-            pending = saver.snapshot("approval").orElseThrow().getPendingQuestion();
+                    .stream(IDENTITY, "开始", "approval").blockLast();
+            pending = saver.snapshot(IDENTITY, "approval", true).orElseThrow().getPendingQuestion();
             assertThat(pending.reviews()).extracting(PendingQuestion.Review::toolCallId).containsExactly("a", "b", "c");
             assertThat(executed).isEmpty();
         }
         try (ConfigurableApplicationContext app = database.startApp()) {
-            Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
-            assertThat(saver.snapshot("approval").orElseThrow().getPendingQuestion()).isEqualTo(pending);
+            Saver saver = app.getBean(PostgresSaver.class);
+            assertThat(saver.snapshot(IDENTITY, "approval", true).orElseThrow().getPendingQuestion()).isEqualTo(pending);
             WorkflowFeedback feedback = new WorkflowFeedback(pending.interruptionId(), pending.toolCallId(), List.of(
                     new Decision("c", "write", Result.REJECTED, null, "取消第三项"),
                     new Decision("b", "write", Result.EDITED, "{\"n\":4}", null),
@@ -79,10 +81,10 @@ class HumanApprovalIT {
                 return output(new AssistantMessage("完成"));
             });
             new ReactAgent.Builder().model(model).saver(saver).agentToolCallingManager(manager).build()
-                    .stream("已审核", "approval", Map.of(), feedback).blockLast();
+                    .stream(IDENTITY, "已审核", "approval", Map.of(), feedback).blockLast();
             assertThat(executed).containsExactly("{\"n\":1}", "{\"n\":4}");
-            assertThat(saver.snapshot("approval").orElseThrow().getPendingQuestion()).isNull();
-            assertThatThrownBy(() -> saver.begin("approval", new UserMessage("重放"), feedback))
+            assertThat(saver.snapshot(IDENTITY, "approval", true).orElseThrow().getPendingQuestion()).isNull();
+            assertThatThrownBy(() -> saver.begin(IDENTITY, "approval", new UserMessage("重放"), feedback, true))
                     .isInstanceOf(StaleWorkflowFeedbackException.class);
         }
     }
@@ -100,20 +102,20 @@ class HumanApprovalIT {
         when(model.stream(any(Prompt.class))).thenReturn(output(ask), output(start));
         HumanInTheLoopHook hook = new HumanInTheLoopHook(Map.of("start_workflow", List.of(Result.APPROVED, Result.REJECTED)));
         try (ConfigurableApplicationContext app = database.startApp()) {
-            Saver saver = app.getBean(PostgresSaver.class).forUser(ADMIN);
-            ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow, ADMIN).hooks(hook).saver(saver);
-            agent.build().stream("测试任务", "launch").blockLast();
-            PendingQuestion first = saver.snapshot("launch").orElseThrow().getPendingQuestion();
-            agent.build().stream("提交答复", "launch", Map.of(), new WorkflowFeedback(first.interruptionId(), "Q",
+            Saver saver = app.getBean(PostgresSaver.class);
+            ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).hooks(hook).saver(saver);
+            agent.build().stream(IDENTITY, "测试任务", "launch").blockLast();
+            PendingQuestion first = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
+            agent.build().stream(IDENTITY, "提交答复", "launch", Map.of(), new WorkflowFeedback(first.interruptionId(), "Q",
                     List.of(new Decision("Q", "ask_user", Result.RESPONDED, null, "同意启动")))).blockLast();
-            PendingQuestion approval = saver.snapshot("launch").orElseThrow().getPendingQuestion();
+            PendingQuestion approval = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
             assertThat(approval.reviews()).singleElement().satisfies(r -> assertThat(r.toolName()).isEqualTo("start_workflow"));
             verify(workflow, never()).start(any(), any(), any(), any());
-            agent.build().stream("审批", "launch", Map.of(), new WorkflowFeedback(approval.interruptionId(), "S",
+            agent.build().stream(IDENTITY, "审批", "launch", Map.of(), new WorkflowFeedback(approval.interruptionId(), "S",
                     List.of(new Decision("S", "start_workflow", Result.APPROVED, null, null)))).blockLast();
             verify(workflow).start(argThat(r -> r.question().equals("测试任务") && r.confirmation().equals("同意启动")),
                     eq(ADMIN), anyList(), any());
-            assertThat(saver.snapshot("launch").orElseThrow().getPendingQuestion()).isNull();
+            assertThat(saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion()).isNull();
         }
     }
 

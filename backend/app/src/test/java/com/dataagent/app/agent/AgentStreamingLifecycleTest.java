@@ -1,5 +1,6 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -16,8 +17,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
 
+import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.persistence.Saver;
 import org.junit.jupiter.api.Test;
@@ -28,17 +32,25 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.reactivestreams.Subscription;
+import reactor.core.Disposable;
+import reactor.core.publisher.BaseSubscriber;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentStreamingLifecycleTest {
+    private static final AccountIdentity IDENTITY = new AccountIdentity(java.util.UUID.randomUUID());
     @Test
     void runsStreamingCallbacksBetweenBeforeAndAfterModelWithFinalCallbackContext() {
         List<String> calls = new ArrayList<>();
@@ -74,7 +86,7 @@ class AgentStreamingLifecycleTest {
             return Flux.just(response("a"), response("drop"), response("b"));
         });
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).systemPrompt("actual")
-                .hooks(hook).streamingInterceptors(interceptor).build().stream("question", "session")
+                .hooks(hook).streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session")
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("beforeModel", "beforeStream:approved", "model",
@@ -92,11 +104,11 @@ class AgentStreamingLifecycleTest {
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response("sec"), response("ret")));
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver).hooks(redaction()).build()
-                .stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events).filteredOn(event -> event.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("[redacted]");
         ArgumentCaptor<AssistantMessage> saved = ArgumentCaptor.forClass(AssistantMessage.class);
-        verify(saver).finishCompleted(eq("run"), anyInt(), anyInt(), any(), saved.capture());
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), anyInt(), any(), saved.capture());
         assertThat(saved.getValue().getText()).isEqualTo("[redacted]");
     }
 
@@ -111,11 +123,48 @@ class AgentStreamingLifecycleTest {
             public void onStreamError(Throwable error, ModelRequest request) { callbacks.add(error.getMessage()); }
         };
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).hooks(redaction())
-                .streamingInterceptors(interceptor).build().stream("question", "session")
+                .streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session")
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(callbacks).containsExactly("stream failed");
         assertThat(events).noneMatch(event -> event.getType() == AgentEventTypeEnum.TEXT_DELTA);
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
+    }
+
+    @Test
+    void retainsRunIdentityWhenCancelledBeforeExecutionStarts() {
+        ChatModel model = mock(ChatModel.class);
+        Saver saver = saver();
+        new ReactAgent.Builder().model(model).saver(saver).build()
+                .stream(IDENTITY, "question", "session")
+                .subscribe(new BaseSubscriber<AgentEvent>() {
+                    @Override
+                    protected void hookOnSubscribe(Subscription subscription) {
+                        cancel();
+                    }
+                });
+        verify(saver, timeout(5000)).finishIncomplete(same(IDENTITY), eq("run"), eq(ConversationRunStatus.CANCELLED),
+                any(), anyInt(), anyInt(), any());
+        verify(model, never()).stream(any(Prompt.class));
+    }
+
+    @Test
+    void retainsRunIdentityWhenCancelledDuringModelExecution() throws InterruptedException {
+        ChatModel model = mock(ChatModel.class);
+        Saver saver = saver();
+        CountDownLatch subscribed = new CountDownLatch(1);
+        Sinks.One<ChatResponse> output = Sinks.one();
+        when(model.stream(any(Prompt.class))).thenReturn(output.asMono().flux().doOnSubscribe(ignored -> subscribed.countDown()));
+        Disposable stream = new ReactAgent.Builder().model(model).saver(saver).build()
+                .stream(IDENTITY, "question", "session").subscribe();
+        try {
+            assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            stream.dispose();
+            output.tryEmitValue(response("late"));
+        }
+        verify(saver, timeout(5000)).finishIncomplete(same(IDENTITY), eq("run"), eq(ConversationRunStatus.CANCELLED),
+                any(), anyInt(), anyInt(), any());
+        verify(saver, never()).finishCompleted(any(), any(), anyInt(), anyInt(), any(), any());
     }
 
     private static Hook redaction() {
@@ -133,7 +182,7 @@ class AgentStreamingLifecycleTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
         return saver;
     }
 }

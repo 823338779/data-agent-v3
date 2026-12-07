@@ -1,5 +1,6 @@
 package com.dataagent.app.api;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
 
@@ -46,7 +47,7 @@ public class ChatController {
 
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody ChatRequest request) {
-        Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(account.userId(), request)
+        Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(new AccountIdentity(account.userId()), request)
                 .map(event -> ServerSentEvent.builder(event).event(event.getType().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
@@ -54,13 +55,13 @@ public class ChatController {
 
     @GetMapping("/conversations")
     public ResponseEntity<List<ConversationSummary>> recent(@AuthenticationPrincipal AccountPrincipal account) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent(account.userId()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent(new AccountIdentity(account.userId())));
     }
 
     @GetMapping("/conversations/{sessionId}")
     public ResponseEntity<ObjectNode> history(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        return this.service.history(account.userId(), sessionId).map(body -> ResponseEntity.ok()
+        return this.service.history(new AccountIdentity(account.userId()), sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -68,7 +69,7 @@ public class ChatController {
     @DeleteMapping("/conversations/{sessionId}")
     public ResponseEntity<Void> clearMemory(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        this.service.clearMemory(account.userId(), sessionId);
+        this.service.clearMemory(new AccountIdentity(account.userId()), sessionId);
         return ResponseEntity.noContent().build();
     }
 }

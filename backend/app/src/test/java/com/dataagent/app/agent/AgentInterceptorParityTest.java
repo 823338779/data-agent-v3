@@ -1,5 +1,6 @@
 package com.dataagent.app.agent;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.runtime.agent.AgentHook;
@@ -53,6 +54,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentInterceptorParityTest {
+    private static final AccountIdentity IDENTITY = new AccountIdentity(java.util.UUID.randomUUID());
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void executesToolsFromTheSubscribedRequestInsteadOfTheLastConstructedFallback(boolean primaryFails) {
@@ -79,7 +81,7 @@ class AgentInterceptorParityTest {
         };
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).interceptors(routing)
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(primary)).build())
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         verify(primary, times(primaryFails ? 0 : 1)).call(anyString(), any(ToolContext.class));
         verify(fallback, times(primaryFails ? 1 : 0)).call(anyString(), any(ToolContext.class));
@@ -118,7 +120,7 @@ class AgentInterceptorParityTest {
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver()).model(model)
                 .hooks(contributed, duplicateHook).interceptors(explicitModel, explicitTool)
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool("result"))).build())
-                .build().stream("question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("explicit-model", "hook-model", "explicit-tool", "hook-tool",
                 "explicit-model", "hook-model");
@@ -141,12 +143,12 @@ class AgentInterceptorParityTest {
         ChatModel model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenReturn(answer());
         new ReactAgent.Builder().model(model).saver(saver).hooks(stateHook).interceptors(interceptor).build()
-                .stream("question", "session", Map.of("tool-only", "configured")).blockLast(Duration.ofSeconds(10));
+                .stream(IDENTITY, "question", "session", Map.of("tool-only", "configured")).blockLast(Duration.ofSeconds(10));
         assertThat(received.get()).containsEntry("business", "approved").containsEntry("runId", "run")
                 .containsEntry("sessionId", "session").containsKey("messages").doesNotContainKey("tool-only");
         @SuppressWarnings("unchecked")
         ArgumentCaptor<Map<String, Object>> state = ArgumentCaptor.forClass(Map.class);
-        verify(saver).finishCompleted(eq("run"), anyInt(), anyInt(), state.capture(), any());
+        verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), anyInt(), state.capture(), any());
         assertThat(state.getValue()).containsEntry("business", "approved");
     }
 
@@ -181,7 +183,7 @@ class AgentInterceptorParityTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(any(), any())).thenReturn(new RunStartContext("run", Map.of(), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", Map.of(), false));
         return saver;
     }
 
