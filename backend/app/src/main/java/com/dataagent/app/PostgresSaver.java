@@ -21,6 +21,7 @@ import java.util.UUID;
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.tool.workflow.AskUserTool;
 import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.runtime.workflow.ChildAgent;
 import com.dataagent.model.workflow.WorkflowFeedback;
@@ -148,8 +149,13 @@ public class PostgresSaver implements Saver {
     private static CheckpointState resumableState(Checkpoint saved, boolean workflowRegistered) {
         CheckpointState state = saved.state();
         Map<String, Object> graph = state.system().workflow();
-        if (!workflowRegistered && !graph.isEmpty() && !ChatWorkflow.isIndependentChatWait(graph)) {
-            return new CheckpointState(new SystemState(state.system().messages(), Map.of(), state.system().chatPending()), state.businessData());
+        // 旧版可能停在业务工具的审批处。保留聊天历史，让过期反馈走现有的冲突响应。
+        boolean obsoleteWait = graph.get("child") instanceof Map<?, ?> child
+                && child.get("interruption") instanceof Map<?, ?> interruption
+                && !AskUserTool.NAME.equals(interruption.get("toolName"));
+        if (obsoleteWait || (!workflowRegistered && !graph.isEmpty() && !ChatWorkflow.isIndependentChatWait(graph))) {
+            return new CheckpointState(new SystemState(state.system().messages(), Map.of(), state.system().chatPending(),
+                    state.system().chatOrigin()), state.businessData());
         }
         return state;
     }

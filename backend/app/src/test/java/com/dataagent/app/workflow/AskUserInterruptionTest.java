@@ -3,7 +3,6 @@ package com.dataagent.app.workflow;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowFeedback;
 import com.dataagent.runtime.workflow.ChildAgent;
-import com.dataagent.runtime.workflow.HumanInTheLoopHook;
 import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
 import com.dataagent.runtime.workflow.StateGraph;
 import com.dataagent.tool.workflow.AskUserTool;
@@ -27,44 +26,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AskUserInterruptionTest {
-    @Test
-    void settlesChatBatchWithoutGraph() {
-        AssistantMessage.ToolCall write = call("W1", "write", "{}");
-        AssistantMessage.ToolCall ask = question("Q7");
-        PendingQuestion.Review questionReview = new PendingQuestion.Review(ask.id(), ask.name(), ask.arguments(), List.of("RESPONDED"));
-        PendingQuestion pending = new PendingQuestion("i","Q7","哪周？",List.of(),List.of(
-                new PendingQuestion.Review("W1","write","{}", List.of("APPROVED","EDITED","REJECTED")), questionReview));
-        List<Message> history = List.of(batch(write, ask));
-        List<ToolCallback> available = List.of(tool("write", new AtomicInteger()));
-        HumanInTheLoopHook hook = new HumanInTheLoopHook(Map.of("write", List.of(WorkflowFeedback.Result.APPROVED)));
-        List<AssistantMessage.ToolCall> dispatched = new ArrayList<>();
-        HumanInTheLoopHook.BatchExecutor execute = (calls, approved) -> {
-            assertThat(approved).containsExactlyElementsOf(calls);
-            dispatched.addAll(calls);
-            return calls.stream().map(c -> org.springframework.ai.chat.messages.part.ToolResultPart.of(
-                    new ToolResponseMessage.ToolResponse(c.id(),c.name(),"ok"))).toList();
-        };
-        WorkflowFeedback.Decision answer = new WorkflowFeedback.Decision("Q7","ask_user",WorkflowFeedback.Result.RESPONDED,null,"上周");
-        WorkflowFeedback.Decision edit = new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.EDITED,"{\"n\":2}",null);
-        for (List<WorkflowFeedback.Decision> invalid : List.of(List.of(answer), List.of(edit, answer, answer),
-                List.of(edit, new WorkflowFeedback.Decision("Q7","ask_user",WorkflowFeedback.Result.RESPONDED,null," ")),
-                List.of(answer, new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.EDITED,"[]",null)))) {
-            assertThatThrownBy(() -> hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",invalid),
-                    "",Instant.EPOCH,available,execute)).isInstanceOf(IllegalArgumentException.class);
-        }
-        PendingQuestion simple = new PendingQuestion("i","Q7","哪周？", List.of(), List.of(questionReview));
-        assertThatThrownBy(() -> hook.resumeChatBatch(history,simple,new WorkflowFeedback("i","Q7"),
-                "上周",Instant.EPOCH,available,execute)).hasMessageContaining("新的审批");
-        WorkflowFeedback.Decision reject = new WorkflowFeedback.Decision("W1","write",WorkflowFeedback.Result.REJECTED,null,null);
-        hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",List.of(reject,answer)),"",Instant.EPOCH,available,execute);
-        assertThat(dispatched).isEmpty();
-        List<Message> messages = hook.resumeChatBatch(history,pending,new WorkflowFeedback("i","Q7",List.of(answer,edit)),
-                "",Instant.EPOCH,available,execute);
-        assertThat(dispatched).containsExactly(call("W1","write","{\"n\":2}"));
-        ToolResponseMessage result = (ToolResponseMessage) messages.get(messages.size()-1);
-        assertThat(result.getResults()).extracting(r -> r.id()).containsExactly("W1","Q7");
-        assertThat(result.getResponses().get(1).responseData()).isEqualTo("上周");
-    }
     private final AtomicInteger reads = new AtomicInteger();
     private final AtomicInteger asks = new AtomicInteger();
     private final List<ToolCallback> tools = List.of(tool("read", reads), tool("ask_user", asks),
@@ -135,17 +96,17 @@ class AskUserInterruptionTest {
     }
 
     @Test
-    void pausesWholeBatchBeforeAnyCallbackAndSettlesOriginalCallOnce() {
+    void asksOnceAndDefersSiblingsUntilAnswer() {
         script.add(batch(call("R1","read","{}"), question("K7")));
         var waiting = child.run("analyze",List.of(new UserMessage("分析")),Map.of(),List.of());
         assertThat(reads).hasValue(0);
-        assertThat(asks).hasValue(0);
+        assertThat(asks).hasValue(1);
         script.add(batch(call("F1","finish","{}")));
         var state = respond(waiting);
         var done = child.run("analyze",List.of(new UserMessage("重复消息")),state,List.of());
         assertThat(done.arguments()).isEqualTo("{}");
         assertThat(reads).hasValue(1);
-        assertThat(asks).hasValue(0);
+        assertThat(asks).hasValue(1);
         var messages = prompts.get(1);
         assertThat(messages).hasSize(3);
         var batch = (AssistantMessage) messages.get(1);
@@ -164,11 +125,11 @@ class AskUserInterruptionTest {
         assertThat(((Map<?,?>) result.waiting().get("pendingQuestion")).get("toolCallId")).isEqualTo("K7");
         assertThat(prompts).hasSize(2);
         assertThat(reads).hasValue(0);
-        assertThat(asks).hasValue(0);
+        assertThat(asks).hasValue(1);
     }
 
     @Test
-    void restoredInterruptionUsesSavedPolicyEvenWhenNewAgentCannotAsk() {
+    void restoresAnswerEvenWhenNewAgentCannotAsk() {
         script.add(batch(question("K7")));
         var waiting = child.run("analyze", List.of(new UserMessage("分析")), Map.of(), List.of());
         var finish = tool("finish", new AtomicInteger());
@@ -179,11 +140,11 @@ class AskUserInterruptionTest {
             return batch(call("F", "finish", "{}"));
         }, List.of(finish), "finish");
         assertThat(restarted.run("analyze", List.of(), respond(waiting), List.of()).arguments()).isEqualTo("{}");
-        assertThat(asks).hasValue(0);
+        assertThat(asks).hasValue(1);
     }
 
     @Test
-    void validatesChildVersionSavedPolicyAndCallBeforeResuming() {
+    void validatesChildCheckpointAndOriginalCallBeforeResuming() {
         script.add(batch(question("K7")));
         var state = respond(child.run("analyze",List.of(new UserMessage("分析")),Map.of(),List.of()));
         state.put("nextNode","analyze");
@@ -195,45 +156,11 @@ class AskUserInterruptionTest {
         var snapshot = new LinkedHashMap<>((Map<String,Object>) state.get("child"));
         @SuppressWarnings("unchecked")
         var interruption = new LinkedHashMap<>((Map<String,Object>) snapshot.get("interruption"));
-        interruption.put("allowedDecisions",List.of("APPROVED"));
+        interruption.put("arguments", "{}");
         snapshot.put("interruption",interruption);
         state.put("child",snapshot);
         assertThatThrownBy(() -> ChildAgent.verifyCheckpoint(state)).isInstanceOf(IllegalStateException.class);
         assertThat(prompts).hasSize(1);
-    }
-
-    @Test
-    void childValidatesWholeReviewBeforeDispatchAndReturnsHumanResultsInOrder() {
-        HumanInTheLoopHook review = new HumanInTheLoopHook(Map.of("read", List.of(WorkflowFeedback.Result.EDITED,
-                WorkflowFeedback.Result.APPROVED, WorkflowFeedback.Result.REJECTED)));
-        ChildAgent reviewed = new ChildAgent((messages, available) -> {
-            prompts.add(messages);
-            return script.remove();
-        }, tools, "finish", review);
-        script.add(batch(call("R1", "read", "{}"), question("Q"), call("R2", "read", "{}")));
-        ChildAgent.Result waiting = reviewed.run("node", List.of(new UserMessage("开始")), Map.of(), List.of());
-        Map<String, Object> state = respond(waiting);
-        WorkflowFeedback.Decision approve = new WorkflowFeedback.Decision("R1", "read", WorkflowFeedback.Result.APPROVED, null, null);
-        WorkflowFeedback.Decision answer = new WorkflowFeedback.Decision("Q", "ask_user", WorkflowFeedback.Result.RESPONDED, null, "回答");
-        WorkflowFeedback.Decision reject = new WorkflowFeedback.Decision("R2", "read", WorkflowFeedback.Result.REJECTED, null, "跳过");
-        List<List<WorkflowFeedback.Decision>> invalid = List.of(List.of(approve, answer), List.of(approve, answer, approve),
-                List.of(approve, reject, new WorkflowFeedback.Decision("Q", "ask_user", WorkflowFeedback.Result.APPROVED, null, null)),
-                List.of(approve, answer, new WorkflowFeedback.Decision("R2", "read", WorkflowFeedback.Result.EDITED, "{} {}", null)));
-        for (List<WorkflowFeedback.Decision> decisions : invalid) {
-            state.put("reviewDecisions", decisions);
-            assertThatThrownBy(() -> reviewed.run("node", List.of(), state, List.of())).isInstanceOf(RuntimeException.class);
-            assertThat(reads).hasValue(0);
-            assertThat(prompts).hasSize(1);
-        }
-        state.put("reviewDecisions", List.of(reject, approve, answer));
-        script.add(batch(call("F", "finish", "{}")));
-        reviewed.run("node", List.of(), state, List.of());
-        assertThat(reads).hasValue(1);
-        assertThat(asks).hasValue(0);
-        ToolResponseMessage result = (ToolResponseMessage) prompts.get(1).get(2);
-        assertThat(result.getResults()).extracting(r -> r.id()).containsExactly("R1", "Q", "R2");
-        assertThat(result.getResponses().get(1).responseData()).isEqualTo("回答");
-        assertThat(result.getResults().get(2).isError()).isTrue();
     }
 
     private static Map<String,Object> respond(ChildAgent.Result result) {
@@ -256,7 +183,7 @@ class AskUserInterruptionTest {
         var definition = ToolDefinition.builder().name(name).description(name).inputSchema("{\"type\":\"object\"}").build();
         return new ToolCallback() {
             public ToolDefinition getToolDefinition() { return definition; }
-            public String call(String input) { count.incrementAndGet(); return "ok"; }
+            public String call(String input) { count.incrementAndGet(); return AskUserTool.NAME.equals(name) ? new AskUserTool().call(input) : "ok"; }
         };
     }
 }

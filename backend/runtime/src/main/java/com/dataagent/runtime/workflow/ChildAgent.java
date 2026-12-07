@@ -1,13 +1,19 @@
 package com.dataagent.runtime.workflow;
 
 import com.dataagent.tool.workflow.AskUserTool;
-
+import com.dataagent.tool.workflow.UserInputRequired;
+import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.model.workflow.WorkflowFeedback;
+import com.dataagent.runtime.toolexecutor.AskUserResponse;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -20,14 +26,7 @@ public final class ChildAgent {
     private final ChatWorkflow.NodeAgent model;
     private final List<ToolCallback> tools;
     private final String completionTool;
-    private final HumanInTheLoopHook humanReview;
-
     public ChildAgent(ChatWorkflow.NodeAgent model, List<ToolCallback> tools, String completionTool) {
-        this(model, tools, completionTool, new HumanInTheLoopHook());
-    }
-
-    public ChildAgent(ChatWorkflow.NodeAgent model, List<ToolCallback> tools, String completionTool, HumanInTheLoopHook humanReview) {
-        this.humanReview = humanReview;
         this.model = model;
         this.tools = List.copyOf(tools);
         this.completionTool = completionTool;
@@ -39,12 +38,10 @@ public final class ChildAgent {
         int iteration;
         if (state.get("child") instanceof Map<?,?> child) {
             thread = (String) child.get("childThreadId");
-            List<AssistantMessage.ToolCall> completion = new ArrayList<>();
-            messages.addAll(humanReview.resume(node, state, tools, (calls, approved) -> {
-                calls.stream().filter(call -> call.name().equals(completionTool)).forEach(completion::add);
+            messages.addAll(resumeQuestion(node, state, calls -> {
+                calls.forEach(call -> tool(call.name()));
                 return execute(calls);
             }));
-            if (!completion.isEmpty()) return new Result(completion.get(0).arguments(), Map.of());
             iteration = ((Number) child.get("iteration")).intValue();
         } else {
             messages.addAll(initial);
@@ -66,19 +63,69 @@ public final class ChildAgent {
                 continue;
             }
             messages.add(assistant);
-            Map<String, Object> waiting = humanReview.interrupt(node, thread, iteration, messages, tools, actions);
-            if (!waiting.isEmpty()) {
-                String arguments = asks.isEmpty() ? "{}" : asks.get(0).arguments();
-                return new Result(arguments, waiting);
+            if (!asks.isEmpty()) {
+                ToolCall ask = asks.get(0);
+                try {
+                    tool(ask.name()).call(ask.arguments());
+                    throw new IllegalStateException("提问工具未请求用户回答");
+                } catch (UserInputRequired signal) {
+                    LinkedHashSet<String> options = new LinkedHashSet<>(signal.options());
+                    options.addAll(actions);
+                    PendingQuestion pending = new PendingQuestion(UUID.randomUUID().toString(), ask.id(),
+                            signal.question(), List.copyOf(options));
+                    return new Result(ask.arguments(), waitForAnswer(node, thread, iteration, messages, pending));
+                }
             }
             if (calls.get(0).name().equals(completionTool)) return new Result(calls.get(0).arguments(), Map.of());
             messages.add(ToolResponseMessage.builder().results(execute(calls)).build());
         }
     }
 
-    /** 受理回复前核对父游标、子版本、公开提问与原工具批次。 */
-    public static void verifyCheckpoint(Map<?, ?> workflow) {
-        HumanInTheLoopHook.verifyCheckpoint(workflow);
+    public static Map<String, Object> waitForAnswer(String node, String thread, int iteration, List<Message> messages,
+            PendingQuestion pending) {
+        AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
+        ToolCall ask = batch.getToolCalls().stream().filter(call -> call.id().equals(pending.toolCallId())).findFirst().orElseThrow();
+        Map<String, Object> question = Map.of("interruptionId", pending.interruptionId(), "toolCallId", ask.id(),
+                "question", pending.question(), "options", pending.options());
+        Map<String, String> ref = Map.of("childThreadId", thread, "childCheckpointId", UUID.randomUUID().toString());
+        Map<String, Object> child = Map.of("childThreadId", thread, "childCheckpointId", ref.get("childCheckpointId"),
+                "agentName", node, "cursor", "settleToolBatch", "iteration", iteration, "messages", List.copyOf(messages),
+                "interruption", Map.of("interruptionId", pending.interruptionId(), "toolCallId", ask.id(),
+                        "toolName", ask.name(), "arguments", ask.arguments(), "position", batch.getToolCalls().indexOf(ask)));
+        String answer = batch.getText().isBlank() ? pending.question() : batch.getText() + "\n" + pending.question();
+        return Map.of("childRef", ref, "child", child, "pendingQuestion", question, "answer", answer);
+    }
+
+    public static void verifyCheckpoint(Map<?, ?> state) {
+        questionHistory((String) state.get("nextNode"), state);
+    }
+
+    private static List<Message> questionHistory(String node, Map<?, ?> state) {
+        Map<?, ?> child = (Map<?, ?>) state.get("child");
+        Map<?, ?> ref = (Map<?, ?>) state.get("childRef");
+        Map<?, ?> interruption = (Map<?, ?>) child.get("interruption");
+        PendingQuestion pending = PendingQuestion.fromWorkflow(state);
+        if (!node.equals(child.get("agentName")) || !"settleToolBatch".equals(child.get("cursor"))
+                || !child.get("childThreadId").equals(ref.get("childThreadId"))
+                || !child.get("childCheckpointId").equals(ref.get("childCheckpointId"))
+                || !pending.interruptionId().equals(interruption.get("interruptionId"))
+                || !pending.toolCallId().equals(interruption.get("toolCallId"))) throw invalidCheckpoint();
+        List<Message> messages = ((List<?>) child.get("messages")).stream().map(Message.class::cast).toList();
+        AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
+        pending.verifyAgainst(batch);
+        ToolCall call = batch.getToolCalls().get(((Number) interruption.get("position")).intValue());
+        if (!call.id().equals(pending.toolCallId()) || !call.name().equals(interruption.get("toolName"))
+                || !call.arguments().equals(interruption.get("arguments"))) throw invalidCheckpoint();
+        return messages;
+    }
+
+    private static IllegalStateException invalidCheckpoint() { return new IllegalStateException("反馈与原提问不匹配"); }
+
+    public static List<Message> resumeQuestion(String node, Map<String, Object> state,
+            Function<List<ToolCall>, List<ToolResultPart>> execute) {
+        return AskUserResponse.resume(questionHistory(node, state), PendingQuestion.fromWorkflow(state),
+                new WorkflowFeedback((String) state.get("interruptionId"), (String) state.get("toolCallId")),
+                (String) state.get("userReply"), (String) state.get("receivedAt"), execute);
     }
 
     private ToolCallback tool(String name) {

@@ -13,7 +13,7 @@ import org.springframework.ai.tool.ToolCallback;
 public interface ChatWorkflow {
     String CHAT_WAIT = "__chat_ask_user__";
 
-    /** 普通聊天自身的人工问答、工具审批可独立于工作流恢复。 */
+    /** 普通聊天自身的人工问答可独立于工作流恢复。 */
     static boolean isIndependentChatWait(Map<?, ?> checkpoint) {
         return CHAT_WAIT.equals(checkpoint.get("nextNode")) && !checkpoint.containsKey("startWorkflow")
                 && !checkpoint.containsKey("requestedWorkflow");

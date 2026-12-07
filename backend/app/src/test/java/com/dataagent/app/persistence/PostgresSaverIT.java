@@ -79,8 +79,7 @@ class PostgresSaverIT {
             UserMessage question = new UserMessage("统计指标");
             AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}");
             AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(ask)).build();
-            PendingQuestion.Review review = new PendingQuestion.Review(ask.id(), ask.name(), ask.arguments(), List.of("RESPONDED"));
-            PendingQuestion pending = new PendingQuestion("i7", ask.id(), "哪周？", List.of("上周"), List.of(review));
+            PendingQuestion pending = new PendingQuestion("i7", ask.id(), "哪周？", List.of("上周"));
             String run = saver.begin(IDENTITY, session, question, null, false).getRunId();
             saver.finishCompleted(IDENTITY, run, 1, 1,
                     new CheckpointState(new SystemState(List.of(question, batch), Map.of(), pending), Map.of()),
@@ -89,6 +88,11 @@ class PostgresSaverIT {
             assertThat(app.getBean(JdbcTemplate.class).queryForList(
                     "select jsonb_object_keys(workflow_state) from chat_checkpoint where session_id=?", String.class, session))
                     .containsExactly("chatPending");
+            app.getBean(JdbcTemplate.class).update("""
+                    update chat_checkpoint set workflow_state = jsonb_set(workflow_state, '{chatPending,reviews}',
+                        '[{"toolCallId":"Q7","toolName":"ask_user","allowedDecisions":["RESPONDED"]}]'::jsonb)
+                    where session_id = ?
+                    """, session);
             UserMessage answer = new UserMessage("上周");
             AccountIdentity other = new AccountIdentity(java.util.UUID.randomUUID());
             app.getBean(JdbcTemplate.class).update("insert into user_account(user_id, username, password_hash) values (?, 'other', 'test')", other.userId());
@@ -101,9 +105,32 @@ class PostgresSaverIT {
             assertThat(loaded.chatPending()).isEqualTo(pending);
             assertThat(loaded.workflow()).isEmpty();
             assertThat(((AssistantMessage) loaded.messages().get(1)).getToolCalls()).containsExactly(ask);
-            PendingQuestion corrupt = new PendingQuestion("i7", ask.id(), "哪周？", List.of(),
-                    List.of(new PendingQuestion.Review(ask.id(), ask.name(), "{}", List.of("RESPONDED"))));
+            PendingQuestion corrupt = new PendingQuestion("i7", "wrong", "哪周？", List.of());
             assertThatThrownBy(() -> corrupt.verifyAgainst(batch)).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    void expiresLegacyToolApprovalAndAllowsANewChatTurn() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            PostgresSaver saver = app.getBean(PostgresSaver.class);
+            String session = "legacy-approval";
+            UserMessage question = new UserMessage("原始请求");
+            AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
+                    new AssistantMessage.ToolCall("W", "function", "write", "{}"))).build();
+            Map<String, Object> workflow = Map.of("nextNode", "node",
+                    "pendingQuestion", Map.of("interruptionId", "I", "toolCallId", "W", "question", "审核工具"),
+                    "child", Map.of("messages", List.of(batch), "interruption", Map.of("toolName", "write")));
+            String run = saver.begin(IDENTITY, session, question, null, true).getRunId();
+            saver.finishCompleted(IDENTITY, run, 1, 1, new CheckpointState(
+                    new SystemState(List.of(question), workflow), Map.of("report", "销售")), new AssistantMessage("审核工具"));
+            assertThat(saver.snapshot(IDENTITY, session, true).orElseThrow().getPendingQuestion()).isNull();
+            assertThatThrownBy(() -> saver.begin(IDENTITY, session, new UserMessage("同意"), new WorkflowFeedback("I", "W"), true))
+                    .isInstanceOf(StaleWorkflowFeedbackException.class);
+            CheckpointState restored = saver.begin(IDENTITY, session, new UserMessage("新问题"), null, true).getState();
+            assertThat(restored.system().workflow()).isEmpty();
+            assertThat(restored.system().messages()).extracting(Message::getText).containsExactly(question.getText());
+            assertThat(restored.businessData()).containsEntry("report", "销售");
         }
     }
 

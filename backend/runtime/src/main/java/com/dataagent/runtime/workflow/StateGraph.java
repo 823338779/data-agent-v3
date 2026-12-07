@@ -77,7 +77,6 @@ public final class StateGraph {
             if (feedback != null) {
                 reply.put("interruptionId", feedback.interruptionId());
                 reply.put("toolCallId", feedback.toolCallId());
-                if (feedback.decisions() != null) reply.put("reviewDecisions", List.copyOf(feedback.decisions()));
             }
             return updateState(reply);
         }
@@ -132,7 +131,6 @@ public final class StateGraph {
                 state.remove("childRef");
                 state.remove("pendingQuestion");
                 state.putAll(update);
-                state.remove("reviewDecisions");
                 if (state.containsKey("pendingQuestion")) {
                     state.keySet().removeAll(List.of("interruptionId", "toolCallId", "userReply", "receivedAt"));
                     break;
