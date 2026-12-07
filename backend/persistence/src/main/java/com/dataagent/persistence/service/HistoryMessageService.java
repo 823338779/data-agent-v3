@@ -15,29 +15,25 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.SessionEvent;
-import org.springframework.ai.session.support.SessionEventCodec;
 import org.springframework.stereotype.Service;
-import tools.jackson.databind.json.JsonMapper;
 
-/** 保存运行消息并按写入顺序读取，沿用既有事件的消息编码。 */
+/** 使用 Fastjson2 保存运行消息，读取时按写入顺序归入对应的运行。 */
 @Service
 public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, HistoryMessageEntity> {
     private static final String RUN_ID = "runId";
-    private final SessionEventCodec codec = new SessionEventCodec(JsonMapper.builder().build());
 
     public void append(UUID userId, String sessionId, String runId, Message message) {
         SessionEvent event = SessionEvent.builder().sessionId(sessionId).message(message).build();
-        SessionEventCodec.EncodedEvent encoded = codec.encode(event);
         HistoryMessageEntity row = new HistoryMessageEntity();
         row.setUserId(userId);
         row.setId(event.getId());
         row.setSessionId(event.getSessionId());
         row.setTimestamp(LocalDateTime.ofInstant(event.getTimestamp(), ZoneOffset.UTC));
-        row.setEventType(encoded.type().name());
+        row.setEventType(event.getType().name());
         row.setMessageType(event.getMessageType().name());
-        row.setMessageContent(encoded.text());
-        row.setPayload(encoded.payload());
-        row.setMetadata(codec.toJson(Map.of(RUN_ID, runId)));
+        row.setMessageContent(message.getText());
+        row.setPayload(CheckpointJson.write(CheckpointJson.encodeMessageBody(message)));
+        row.setMetadata(CheckpointJson.write(Map.of(RUN_ID, runId)));
         save(row);
     }
 
@@ -47,11 +43,9 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
                 .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getSeq).list();
         for (HistoryMessageEntity row : rows) {
             EventType type = EventType.of(row.getEventType());
-            if (type.canCarryMessage() && codec.fromJsonMap(row.getMetadata()).get(RUN_ID) instanceof String runId) {
-                SessionEventCodec.EncodedEvent encoded = new SessionEventCodec.EncodedEvent(
-                        type, MessageType.valueOf(row.getMessageType()),
-                        row.getMessageContent(), row.getPayload());
-                Message message = codec.decode(encoded).id(row.getId()).sessionId(sessionId).build().getMessage();
+            if (type.canCarryMessage() && CheckpointJson.readObject(row.getMetadata()).get(RUN_ID) instanceof String runId) {
+                Message message = CheckpointJson.decodeMessage(MessageType.valueOf(row.getMessageType()),
+                        CheckpointJson.readObject(row.getPayload()));
                 messages.computeIfAbsent(runId, key -> new ArrayList<>()).add(message);
             }
         }

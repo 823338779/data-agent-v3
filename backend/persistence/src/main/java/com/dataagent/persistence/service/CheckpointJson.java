@@ -30,7 +30,7 @@ import org.springframework.ai.chat.messages.part.UnknownPart;
 import org.springframework.ai.content.Media;
 import org.springframework.util.MimeType;
 
-/** Checkpoint 的 JSON 格式。消息和片段只按声明的类型恢复，不从 JSON 加载类。 */
+/** 快照和历史记录共用的 JSON 编解码，消息和片段按声明的类型恢复。 */
 final class CheckpointJson {
     private CheckpointJson() {}
 
@@ -42,7 +42,7 @@ final class CheckpointJson {
         return JSON.toJSONString(normalized, JSONWriter.Feature.WriteNulls, JSONWriter.Feature.WriteBigDecimalAsPlain);
     }
 
-    static Map<String, Object> readObject(String json) {
+    static JSONObject readObject(String json) {
         return (JSONObject) mapDecimals(JSON.parseObject(json, JSONReader.Feature.DisableReferenceDetect), Number::doubleValue);
     }
 
@@ -56,15 +56,25 @@ final class CheckpointJson {
     }
 
     static JSONObject encodeMessage(Message message) {
-        JSONObject node = JSONObject.of("role", message.getMessageType().name(), "metadata", message.getMetadata());
+        JSONObject node = encodeMessageBody(message);
+        node.put("role", message.getMessageType().name());
+        return node;
+    }
+
+    static JSONObject encodeMessageBody(Message message) {
+        JSONObject node = JSONObject.of("metadata", message.getMetadata());
         if (message instanceof SystemMessage) node.put("text", message.getText());
         else node.put("parts", ((AbstractMessage) message).getParts().stream().map(CheckpointJson::encodePart).toList());
         return node;
     }
 
     private static Message decodeMessage(JSONObject json) {
+        return decodeMessage(MessageType.valueOf(json.getString("role")), json);
+    }
+
+    static Message decodeMessage(MessageType role, JSONObject json) {
         Map<String, Object> metadata = json.getJSONObject("metadata");
-        return switch (MessageType.valueOf(json.getString("role"))) {
+        return switch (role) {
             case SYSTEM -> SystemMessage.builder().text(json.getString("text")).metadata(metadata).build();
             case USER -> UserMessage.builder().parts(decodeParts(json, "parts")).metadata(metadata).build();
             case ASSISTANT -> AssistantMessage.builder().parts(decodeParts(json, "parts")).properties(metadata).build();
