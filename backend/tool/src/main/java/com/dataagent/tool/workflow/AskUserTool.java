@@ -5,6 +5,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 工作流 Agent 的人工提问工具，工具结果由用户回复提供。 */
 public final class AskUserTool implements ToolCallback {
@@ -39,6 +41,18 @@ public final class AskUserTool implements ToolCallback {
 
     @Override
     public String call(String arguments) {
-        throw new IllegalStateException("ask_user 需要通过检查点接收用户回复");
+        JsonNode args = JSON.readTree(arguments);
+        JsonNode question = args.path("question");
+        if (!question.isString() || question.asString().isBlank()) throw new IllegalArgumentException("提问不能为空");
+        List<String> options = new ArrayList<>();
+        if (args.has("options")) {
+            JsonNode choices = args.get("options");
+            if (!choices.isArray()) throw new IllegalArgumentException("选项必须是字符串数组");
+            for (JsonNode choice : choices) {
+                if (!choice.isString()) throw new IllegalArgumentException("选项必须是字符串");
+                options.add(choice.asString());
+            }
+        }
+        throw new UserInputRequired(question.asString().trim(), options);
     }
 }

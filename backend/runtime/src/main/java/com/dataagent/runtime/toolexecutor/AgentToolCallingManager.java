@@ -20,6 +20,9 @@ import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.interceptor.InterceptorChain;
+import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.tool.workflow.AskUserTool;
+import com.dataagent.tool.workflow.UserInputRequired;
 import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.model.agent.ToolCallOutcome.Status;
 import lombok.extern.slf4j.Slf4j;
@@ -183,6 +186,48 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         return ToolExecutionResult.builder().conversationHistory(history).build();
     }
 
+    public UserInputRequired invokeAskUser(Prompt prompt, AssistantMessage.ToolCall call,
+            List<ToolInterceptor> interceptors, ToolCallExecutionContext executionContext) {
+        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+        Assert.state(AskUserTool.NAME.equals(call.name()), "待答调用必须是 ask_user");
+        ToolCallback tool = options.getToolCallbacks().stream().filter(t -> call.name().equals(t.getToolDefinition().name()))
+                .findFirst().orElseThrow(() -> new IllegalStateException("未提供提问工具"));
+        class AskInvocation implements ToolCallHandler {
+            private RuntimeException outcome;
+            @Override
+            public synchronized ToolCallResponse call(ToolCallRequest next) {
+                Assert.state(call.id().equals(next.getToolCallId()) && call.name().equals(next.getToolName()),
+                        "提问调用身份已变化");
+                if (outcome != null) throw outcome;
+                Map<String, Object> context = new HashMap<>(options.getToolContext());
+                context.putAll(next.getContext());
+                context.remove(EVENT_SINK);
+                context.remove(RECEIPT_WRITER);
+                try {
+                    tool.call(next.getArguments(), new ToolContext(context));
+                    throw new IllegalStateException("提问工具未请求用户回答");
+                } catch (RuntimeException result) {
+                    outcome = result;
+                    throw result;
+                }
+            }
+        }
+        AskInvocation invocation = new AskInvocation();
+        try {
+            InterceptorChain.chainToolInterceptors(interceptors, invocation).call(toolRequest(call, executionContext));
+        } catch (UserInputRequired signal) {
+            Assert.state(invocation.outcome == signal, "提问信号与实际工具调用不匹配");
+            return signal;
+        }
+        throw new IllegalStateException("提问调用未发出暂停信号");
+    }
+
+    private static ToolCallRequest toolRequest(AssistantMessage.ToolCall call, ToolCallExecutionContext executionContext) {
+        return ToolCallRequest.builder().toolCall(call)
+                .context(executionContext == null ? Map.of() : executionContext.config().metadata().orElse(Map.of()))
+                .executionContext(executionContext).build();
+    }
+
     private void skipRemaining(List<ToolCallLifecycleListener> listeners, ToolContext context,
             List<ToolCallRequestContext> requests, int first, RuntimeException reason) {
         for (ToolCallRequestContext skipped : requests.subList(first, requests.size())) {
@@ -198,10 +243,7 @@ public final class AgentToolCallingManager implements ToolCallingManager {
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
         try {
-            ToolCallRequest invocation = ToolCallRequest.builder().toolName(call.name()).toolCallId(call.id())
-                    .arguments(call.arguments())
-                    .context(executionContext == null ? Map.of() : executionContext.config().metadata().orElse(Map.of()))
-                    .executionContext(executionContext).build();
+            ToolCallRequest invocation = toolRequest(call, executionContext);
             result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
                 ToolCallback tool = availableTools.get(next.getToolName());
                 if (approved.contains(call) || (tool != null && !review.allowedDecisions(tool).isEmpty())) {

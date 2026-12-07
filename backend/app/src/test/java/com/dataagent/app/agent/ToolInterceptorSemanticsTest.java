@@ -38,10 +38,54 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 import com.dataagent.runtime.workflow.HumanInTheLoopHook;
+import com.dataagent.tool.workflow.AskUserTool;
+import com.dataagent.tool.workflow.UserInputRequired;
 import java.util.Set;
 import static org.mockito.Mockito.mock;
 
 class ToolInterceptorSemanticsTest {
+    @Test
+    void invokesAskUserOnceThroughInterceptors() {
+        AtomicInteger invocations = new AtomicInteger();
+        AtomicInteger writes = new AtomicInteger();
+        AskUserTool ask = new AskUserTool();
+        ToolCallback counted = new ToolCallback() {
+            public ToolDefinition getToolDefinition() { return ask.getToolDefinition(); }
+            public String call(String arguments) {
+                invocations.incrementAndGet();
+                return ask.call(arguments);
+            }
+        };
+        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(counted,
+                tool((arguments, context) -> Integer.toString(writes.incrementAndGet()))).build();
+        List<ToolResultPart> receipts = new ArrayList<>();
+        Prompt prompt = prepare(manager, Map.of(), receipts);
+        AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("Q7", "function", "ask_user",
+                "{\"question\":\"查哪一周？\",\"options\":[\"上周\",\"本周\"]}");
+        ToolInterceptor retry = interceptor((request, handler) -> {
+            try { return handler.call(request); }
+            catch (UserInputRequired signal) { return handler.call(request); }
+        });
+        UserInputRequired signal = manager.invokeAskUser(prompt, call, List.of(retry), null);
+        assertThat(invocations).hasValue(1);
+        assertThat(signal.question()).isEqualTo("查哪一周？");
+        assertThat(signal.options()).containsExactly("上周", "本周");
+        ToolInterceptor cached = interceptor((r, h) -> ToolCallResponse.success(r.getToolCallId(), r.getToolName(), "cached"));
+        ToolInterceptor swallowed = interceptor((r, h) -> {
+            try { return h.call(r); } catch (UserInputRequired ignored) { return ToolCallResponse.success("Q7","ask_user","ok"); }
+        });
+        ToolInterceptor replaced = interceptor((r, h) -> {
+            try { return h.call(r); } catch (UserInputRequired e) { throw new UserInputRequired(e.question(), e.options()); }
+        });
+        for (ToolInterceptor invalid : List.of(cached, swallowed, replaced,
+                interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolName("write").build())),
+                interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolCallId("other").build())))) {
+            assertThatThrownBy(() -> manager.invokeAskUser(prompt, call, List.of(invalid), null)).isInstanceOf(IllegalStateException.class);
+        }
+        assertThat(writes).hasValue(0);
+        assertThat(receipts).isEmpty();
+        assertThatThrownBy(() -> ask.call("{\"question\":\"  \"}")).isInstanceOf(IllegalArgumentException.class);
+    }
     @Test
     void confirmationMetadataBindsApprovalToTheActualCallbackAndArguments() {
         AtomicInteger executions = new AtomicInteger();
