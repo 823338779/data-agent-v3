@@ -12,6 +12,7 @@ import java.util.List;
 import com.dataagent.runtime.tool.executor.AgentToolCallingManager;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.QueryMetricsTool;
+import com.dataagent.tool.metric.QuerySqlTool;
 import com.dataagent.runtime.agent.Hook;
 import com.dataagent.runtime.agent.Interceptor;
 import com.dataagent.runtime.agent.StreamingModelInterceptor;
@@ -48,6 +49,12 @@ public class ChatConfiguration {
     QueryMetricsTool queryMetricsTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
             AccountService accounts) throws IOException {
         return new QueryMetricsTool(platformUrl, accounts::platformToken);
+    }
+
+    @Bean
+    QuerySqlTool querySqlTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
+            AccountService accounts, GiteaClient gitea) throws IOException {
+        return new QuerySqlTool(platformUrl, accounts::platformToken, gitea);
     }
 
     /** 只为本应用的 Agent 组装带持久化生命周期的工具管理器。 */
