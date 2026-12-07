@@ -454,11 +454,12 @@ class PostgresSaverIT {
             assertThat(jdbc.queryForList("""
                     SELECT column_name FROM information_schema.columns
                     WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'
-                    """, String.class)).containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "state_data", "created_at");
-            assertThat(jdbc.queryForObject("""
-                    SELECT is_nullable FROM information_schema.columns
-                    WHERE table_schema = 'public' AND table_name = 'chat_checkpoint' AND column_name = 'state_data'
-                    """, String.class)).isEqualTo("NO");
+                    """, String.class)).containsExactlyInAnyOrder("user_id", "checkpoint_id", "session_id", "run_id", "model_messages", "workflow_state", "business_data", "created_at");
+            assertThat(jdbc.queryForList("""
+                    SELECT column_name FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = 'chat_checkpoint'
+                      AND data_type = 'jsonb' AND is_nullable = 'NO'
+                    """, String.class)).containsExactlyInAnyOrder("model_messages", "workflow_state", "business_data");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name='chat_model_message'", Integer.class)).isZero();
         }
     }

@@ -28,7 +28,7 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 - `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages`、`workflow` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
 - `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据中的历史轮次和工作流子 Agent 的恢复轮次不受此限制。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。
 
-数据库继续用 `chat_checkpoint.state_data`，只读写 `version: 2` 的 `system` / `businessData` 结构。
+数据库将工作消息、工作流状态和业务数据分别写入 `chat_checkpoint.model_messages`、`workflow_state`、`business_data` 三列（JSONB）。V17 不兼容、迁移或删除旧快照数据；迁移要求 `chat_checkpoint` 为空，有旧快照时会回滚。会话及展示用的原始聊天记录不受影响。
 
 Hook 也可通过 `getModelInterceptors()`、`getToolInterceptors()` 提供配套拦截器。模型和工具分别按名称合并：显式注册优先，Hook 提供的同名项跳过，其余按 Hook 注册顺序追加。
 

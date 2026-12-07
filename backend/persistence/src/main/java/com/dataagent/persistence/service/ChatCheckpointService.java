@@ -22,6 +22,7 @@ import org.springframework.ai.session.support.SessionEventCodec.EncodedEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JsonGenerator;
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ValueSerializer;
 import tools.jackson.databind.json.JsonMapper;
@@ -30,7 +31,7 @@ import tools.jackson.databind.module.SimpleModule;
 /** 按会话存取完整 Agent 状态，消息沿用 SessionEventCodec 的格式。 */
 @Service
 public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointSaver {
-    private static final int FORMAT_VERSION = 2;
+    private static final TypeReference<List<EncodedEvent>> MESSAGE_EVENTS = new TypeReference<>() {};
     private static final JsonMapper JSON = JsonMapper.builder().addModule(new SimpleModule()
             .addSerializer(Double.class, new FloatingPointSerializer())
             .addSerializer(Float.class, new FloatingPointSerializer())
@@ -51,28 +52,32 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     @Override
     @Transactional
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
-        Function<Object, EncodedEvent> encodeMessage = value -> codec.encode(
-                SessionEvent.builder().sessionId(sessionId).message((Message) value).build());
-        Map<String, Object> system = Map.of("messages", state.system().messages().stream().map(encodeMessage).toList(),
-                "workflow", mapChildMessages(state.system().workflow(), encodeMessage));
-        Map<String, Object> encoded = Map.of("version", FORMAT_VERSION, "system", system, "businessData", state.businessData());
-        return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId, JSON.writeValueAsString(encoded)));
+        List<EncodedEvent> messages = state.system().messages().stream()
+                .map(message -> encodeMessage(sessionId, message)).toList();
+        Map<String, Object> workflow = mapChildMessages(state.system().workflow(),
+                message -> encodeMessage(sessionId, (Message) message));
+        return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId,
+                JSON.writeValueAsString(messages), JSON.writeValueAsString(workflow),
+                JSON.writeValueAsString(state.businessData())));
     }
 
-    @SuppressWarnings("unchecked")
     private Checkpoint decode(ChatCheckpointEntity row) {
-        Map<String, Object> stored = codec.fromJsonMap(row.getStateData());
-        if (!Integer.valueOf(FORMAT_VERSION).equals(stored.get("version"))) {
-            throw new IllegalArgumentException("不支持的 checkpoint 状态格式");
-        }
-        Function<Object, Message> decodeMessage = value ->
-                codec.decode(JSON.convertValue(value, EncodedEvent.class)).sessionId(row.getSessionId()).build().getMessage();
-        Map<?, ?> system = (Map<?, ?>) stored.get("system");
-        List<Message> messages = ((List<?>) system.get("messages")).stream().map(decodeMessage).toList();
-        Map<String, Object> workflow = mapChildMessages((Map<String, Object>) system.get("workflow"), decodeMessage);
+        String sessionId = row.getSessionId();
+        List<Message> messages = JSON.readValue(row.getModelMessages(), MESSAGE_EVENTS).stream()
+                .map(event -> decodeMessage(sessionId, event)).toList();
+        Map<String, Object> workflow = mapChildMessages(codec.fromJsonMap(row.getWorkflowState()),
+                value -> decodeMessage(sessionId, JSON.convertValue(value, EncodedEvent.class)));
         CheckpointState state = new CheckpointState(new SystemState(messages, workflow),
-                (Map<String, Object>) stored.get("businessData"));
-        return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
+                codec.fromJsonMap(row.getBusinessData()));
+        return new Checkpoint(row.getCheckpointId(), sessionId, row.getRunId(), state, row.getCreatedAt());
+    }
+
+    private EncodedEvent encodeMessage(String sessionId, Message message) {
+        return codec.encode(SessionEvent.builder().sessionId(sessionId).message(message).build());
+    }
+
+    private Message decodeMessage(String sessionId, EncodedEvent event) {
+        return codec.decode(event).sessionId(sessionId).build().getMessage();
     }
 
     private static Map<String, Object> mapChildMessages(Map<String, Object> workflow, Function<Object, ?> convert) {

@@ -27,7 +27,7 @@ class RemoveHistorySessionMigrationIT {
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
     @Test
-    void upgradesVersion15WithoutRewritingMessagesOrCheckpoints() {
+    void upgradesVersion15WithoutRewritingMessages() {
         Flyway.configure().dataSource(database.dataSource()).target("15")
                 .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
         JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
@@ -51,10 +51,6 @@ class RemoveHistorySessionMigrationIT {
                         '{"parts":[{"type":"text","text":"旧回答","attributes":{}}],"metadata":{"messageType":"ASSISTANT","messageSequence":1,"modelIteration":1},"payload":{}}',
                         '{"runId":"legacy-run"}')
                 """, ADMIN, ADMIN);
-        jdbc.update("""
-                INSERT INTO chat_checkpoint(user_id,session_id,run_id,state_data)
-                VALUES (?, 'legacy', 'legacy-run', '{"version":2,"system":{"messages":[],"workflow":{}},"businessData":{}}')
-                """, ADMIN);
         String historySql = "SELECT * FROM ai_session_event WHERE session_id='legacy' ORDER BY seq";
         List<Map<String, Object>> history = jdbc.queryForList(historySql);
 
@@ -75,7 +71,7 @@ class RemoveHistorySessionMigrationIT {
 
     private static void verifyContinuation(Saver saver, AccountIdentity owner) {
         RunStartContext run = saver.begin(owner, "legacy", new UserMessage("继续"), null, true);
-        assertThat(run.isCheckpointRestored()).isTrue();
+        assertThat(run.isCheckpointRestored()).isFalse();
         saver.finishCompleted(owner, run.getRunId(), 1, 1, CheckpointState.empty(), new AssistantMessage("续答"));
         assertThat(saver.snapshot(owner, "legacy", true).orElseThrow().getRuns().get(1).getMessages())
                 .extracting(message -> message.getText()).containsExactly("继续", "续答");

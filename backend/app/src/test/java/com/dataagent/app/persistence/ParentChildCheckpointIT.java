@@ -21,6 +21,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 import com.dataagent.model.workflow.WorkflowFeedback;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -84,6 +85,13 @@ class ParentChildCheckpointIT {
             saver.finishCompleted(IDENTITY, run.getRunId(), 1, 1,
                     new CheckpointState(new CheckpointState.SystemState(List.of(question), workflow), business),
                     new AssistantMessage("和哪周比？"));
+            assertThat(app.getBean(JdbcTemplate.class).queryForMap("""
+                    SELECT jsonb_array_length(model_messages) AS message_count,
+                           workflow_state ->> 'nextNode' AS next_node,
+                           business_data ->> 'workflow' AS business_workflow
+                    FROM chat_checkpoint WHERE user_id = ? AND session_id = 'sales'
+                    """, ADMIN)).containsEntry("message_count", 1)
+                    .containsEntry("next_node", "analyze").containsEntry("business_workflow", "业务分类");
         }
         try (var app = database.startApp()) {
             var checkpoint = app.getBean(CheckpointSaver.class).getLatestCompleted(ADMIN, "sales").orElseThrow();

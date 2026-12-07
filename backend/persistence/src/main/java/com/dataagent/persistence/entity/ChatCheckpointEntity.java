@@ -20,6 +20,8 @@ public class ChatCheckpointEntity {
     private Long checkpointId;
     private String sessionId;
     private String runId;
-    private String stateData;
+    private String modelMessages;
+    private String workflowState;
+    private String businessData;
     private Instant createdAt;
 }
