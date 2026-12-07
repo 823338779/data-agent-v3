@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +41,7 @@ import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
 import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.tool.workflow.AskUserTool;
+import com.dataagent.tool.workflow.UserInputRequired;
 import com.dataagent.runtime.workflow.HumanInTheLoopHook;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -214,7 +216,7 @@ public final class ReactAgent {
             }
             Map<String, Object> waiting = state.workflow();
             boolean chatReply = ChatWorkflow.CHAT_WAIT.equals(waiting.get("nextNode"));
-            if (!chatReply) state.updateState(Map.of(Hook.MESSAGES, question));
+            if (!chatReply && state.chatPending() == null) state.updateState(Map.of(Hook.MESSAGES, question));
             RunnableConfig config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name,
                             ToolCallRequestContext.SESSION_ID, sessionId));
@@ -222,7 +224,14 @@ public final class ReactAgent {
             runHooks(hooks, AgentHook.class, state, hook -> hook.beforeAgent(state, config));
             boolean approvedStart = false;
             String confirmation = question.getText();
-            if (chatReply) {
+            if (state.chatPending() != null) {
+                ToolCallingChatOptions available = agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext);
+                List<Message> messages = humanReview.resumeChatBatch(runStart.getState().system().messages(), state.chatPending(),
+                        feedback, question.getText(), receivedAt, available.getToolCallbacks(),
+                        (calls, approved) -> executeResumedTools(identity, state, sessionId, config, available, events, calls, approved));
+                state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
+                state.setChatPending(null);
+            } else if (chatReply) {
                 StateGraph.Checkpoint saved = StateGraph.Checkpoint.restore(waiting)
                         .withReply(feedback, question.getText(), receivedAt);
                 approvedStart = resumeChatTools(identity, saved, state, sessionId, config, toolContext, events);
@@ -304,11 +313,20 @@ public final class ReactAgent {
                 reply = latestAssistant(state);
                 response = new ChatResponse(List.of(new Generation(reply, response.getResult().getMetadata())), response.getMetadata());
                 agentToolCallingManager.validateToolCalls(reply);
+                List<Message> pendingHistory = null;
                 if (reply.hasToolCalls()) {
                     List<Message> history = new ArrayList<>(prompt.getInstructions());
                     history.add(reply);
-                    Map<String, Object> waitingForHuman = humanReview.interrupt(ChatWorkflow.CHAT_WAIT, sessionId, modelIteration,
-                            history, executedRequest.get().getOptions().getToolCallbacks(), List.of());
+                    PendingQuestion pending = askChatQuestion(reply, executedRequest.get(), config, state);
+                    Map<String, Object> waitingForHuman = pending == null
+                            ? humanReview.interrupt(ChatWorkflow.CHAT_WAIT, sessionId, modelIteration,
+                                    history, executedRequest.get().getOptions().getToolCallbacks(), List.of()) : Map.of();
+                    String visibleAnswer = null;
+                    if (pending != null) {
+                        pendingHistory = history;
+                        state.setChatPending(pending);
+                        visibleAnswer = reply.getText().isBlank() ? pending.question() : reply.getText() + "\n" + pending.question();
+                    }
                     if (!waitingForHuman.isEmpty()) {
                         Map<String, Object> pause = new LinkedHashMap<>(waitingForHuman);
                         pause.put("nextNode", ChatWorkflow.CHAT_WAIT);
@@ -325,9 +343,12 @@ public final class ReactAgent {
                             pause.put("startWorkflow", workflow.description());
                         }
                         state.saveWorkflow(pause);
+                        visibleAnswer = (String) pause.get("answer");
+                    }
+                    if (visibleAnswer != null) {
                         List<Message> visible = new ArrayList<>(state.messages());
                         int position = visible.lastIndexOf(reply);
-                        reply = new AssistantMessage((String) pause.get("answer"));
+                        reply = new AssistantMessage(visibleAnswer);
                         visible.set(position, reply);
                         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(visible)));
                     }
@@ -336,10 +357,11 @@ public final class ReactAgent {
                 if (!reply.hasToolCalls()) {
                     runHooks(afterHooks, AgentHook.class, state, hook -> hook.afterAgent(state, config));
                     reply = latestAssistant(state);
+                    if (pendingHistory != null) state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(pendingHistory)));
                     saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
                     AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                     events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
-                            AgentTerminalStatus.COMPLETED, PendingQuestion.fromWorkflow(state.workflow())));
+                            AgentTerminalStatus.COMPLETED, state.chatPending() != null ? state.chatPending() : PendingQuestion.fromWorkflow(state.workflow())));
                     return;
                 }
                 int assistantMessageSequence = appendAssistant(identity, reply);
@@ -369,6 +391,26 @@ public final class ReactAgent {
 
     private static final class ModelIterationLimit extends RuntimeException {}
 
+    private PendingQuestion askChatQuestion(AssistantMessage batch, ModelRequest request, RunnableConfig config, OverAllState state) {
+        List<AssistantMessage.ToolCall> asks = batch.getToolCalls().stream().filter(c -> AskUserTool.NAME.equals(c.name())).toList();
+        if (asks.isEmpty()) return null;
+        Assert.isTrue(asks.size() == 1, "每个批次只能有一个待答问题");
+        AssistantMessage.ToolCall ask = asks.get(0);
+        if (workflow != null && AskUserTool.confirmsWorkflowStart(ask)) return null;
+        List<PendingQuestion.Review> reviews = new ArrayList<>();
+        for (AssistantMessage.ToolCall call : batch.getToolCalls()) {
+            ToolCallback tool = request.getOptions().getToolCallbacks().stream()
+                    .filter(t -> t.getToolDefinition().name().equals(call.name())).findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("提问批次包含未提供的工具：" + call.name()));
+            List<String> allowed = call.id().equals(ask.id()) ? List.of(WorkflowFeedback.Result.RESPONDED.name())
+                    : humanReview.allowedDecisions(tool).stream().map(Enum::name).toList();
+            if (!allowed.isEmpty()) reviews.add(new PendingQuestion.Review(call.id(), call.name(), call.arguments(), allowed));
+        }
+        UserInputRequired signal = agentToolCallingManager.invokeAskUser(request.toPrompt(), ask, toolInterceptors,
+                new ToolCallExecutionContext(config, state));
+        return new PendingQuestion(UUID.randomUUID().toString(), ask.id(), signal.question(), signal.options(), reviews);
+    }
+
     private void finishAtIterationLimit(AccountIdentity identity, String sessionId, Consumer<AgentEvent> events) {
         finishIncomplete(identity, ConversationRunStatus.ITERATION_LIMIT, RUN_LIMIT);
         AgentRunHelper.publish(events, AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, null, null,
@@ -393,17 +435,23 @@ public final class ReactAgent {
                 approvedStart.set(true);
                 return toolAnswer(calls.get(0), "已获准启动工作流").getResults();
             }
-            AssistantMessage tools = AssistantMessage.builder().toolCalls(calls).build();
-            int sequence = appendAssistant(identity, tools);
-            Prompt execution = agentToolCallingManager.prepareToolExecution(new Prompt(state.messages(), options), sessionId, runId,
-                    modelIteration, sequence, events, (receipt, duration) -> appendTool(identity, sequence, receipt, duration));
-            List<Message> executed = agentToolCallingManager.executeReviewedTools(execution,
-                    new ChatResponse(List.of(new Generation(tools))), toolInterceptors, new ToolCallExecutionContext(config, state),
-                    humanReview, approved).conversationHistory();
-            return ((ToolResponseMessage) executed.get(executed.size() - 1)).getResults();
+            return executeResumedTools(identity, state, sessionId, config, options, events, calls, approved);
         });
         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
         return approvedStart.get();
+    }
+
+    private List<ToolResultPart> executeResumedTools(AccountIdentity identity, OverAllState state, String sessionId,
+            RunnableConfig config, ToolCallingChatOptions options, Consumer<AgentEvent> events,
+            List<AssistantMessage.ToolCall> calls, Set<AssistantMessage.ToolCall> approved) {
+        AssistantMessage tools = AssistantMessage.builder().toolCalls(calls).build();
+        int sequence = appendAssistant(identity, tools);
+        Prompt execution = agentToolCallingManager.prepareToolExecution(new Prompt(state.messages(), options), sessionId, runId,
+                modelIteration, sequence, events, (receipt, duration) -> appendTool(identity, sequence, receipt, duration));
+        List<Message> executed = agentToolCallingManager.executeReviewedTools(execution,
+                new ChatResponse(List.of(new Generation(tools))), toolInterceptors, new ToolCallExecutionContext(config, state),
+                humanReview, approved).conversationHistory();
+        return ((ToolResponseMessage) executed.get(executed.size() - 1)).getResults();
     }
 
     private ChatResponse callModel(Prompt prompt, Map<String, Object> context, AtomicReference<ModelRequest> executedRequest,

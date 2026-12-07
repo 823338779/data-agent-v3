@@ -131,6 +131,10 @@ class ChatInterruptionIT {
             switch (args[0]) {
                 case "wait" -> {
                     JsonNode pending = app.question(session, app.send(session, "请问我一个问题", null));
+                    String stored = app.context.getBean(org.springframework.jdbc.core.JdbcTemplate.class).queryForObject(
+                            "select workflow_state::text from chat_checkpoint where session_id=?", String.class, session);
+                    assertThat(JSON.readTree(stored).path("chatPending")).isEqualTo(pending);
+                    assertThat(JSON.readTree(stored).size()).isEqualTo(1);
                     Files.writeString(browserCache, pending.toString());
                 }
                 case "respond" -> {
@@ -142,6 +146,12 @@ class ChatInterruptionIT {
                     app.reject(session, "旧回复", JSON.readTree(Files.readString(browserCache)));
                     assertThat(app.history(session).hasNonNull("pendingQuestion")).isFalse();
                     assertThat(app.send(session, "你好", null).path("text").asString()).isEqualTo("你好！");
+                    JsonNode next = app.question(session, app.send(session, "再问我一次", null));
+                    JsonNode old = JSON.readTree(Files.readString(browserCache));
+                    assertThat(next.path("toolCallId")).isEqualTo(old.path("toolCallId"));
+                    assertThat(next.path("interruptionId")).isNotEqualTo(old.path("interruptionId"));
+                    app.reject(session, "迟到的回答", old);
+                    assertThat(app.respond(session, "本周", next).path("text").asString()).isEqualTo("收到");
                 }
                 default -> throw new IllegalArgumentException(args[0]);
             }
