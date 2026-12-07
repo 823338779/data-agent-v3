@@ -1,8 +1,6 @@
 package com.dataagent.app.tool.git;
 
-import com.dataagent.tool.git.GitRepository;
-import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.tool.git.GiteaTool;
+import com.dataagent.tool.git.GitToolContext;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -15,7 +13,6 @@ import com.dataagent.model.account.AccountToolContext;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.persistence.entity.GitChangeSetEntity;
 import com.dataagent.persistence.entity.GitFileChangeEntity;
 import com.dataagent.persistence.mapper.GitChangeSetMapper;
@@ -290,9 +287,7 @@ class GitEditingTest {
     private ToolContext turn(String session) {
         // 每轮新建上下文；从持久化行重新组装修改集，避免用对象引用掩盖未保存的修改。
         AccountToolContext account = new AccountToolContext(USER, "team/docs", "test-token", 1, null);
-        return new ToolContext(Map.of(ToolCallRequestContext.SESSION_ID, session, AccountToolContext.KEY, account,
-                GiteaTool.REPOSITORY_CONTEXT_KEY, new GitRepository(app.getBean(GiteaClient.class), account,
-                        () -> store.find(USER, session).orElse(null))));
+        return new ToolContext(GitToolContext.forTurn(account, session));
     }
 
     private String call(String name, Map<String, Object> args, ToolContext context) {

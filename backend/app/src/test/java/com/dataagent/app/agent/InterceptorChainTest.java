@@ -5,9 +5,9 @@ import com.dataagent.runtime.agent.ModelCallHandler;
 import com.dataagent.runtime.agent.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
-import com.dataagent.runtime.agent.ToolCallHandler;
-import com.dataagent.runtime.agent.ToolCallRequest;
-import com.dataagent.runtime.agent.ToolCallResponse;
+import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.runtime.toolexecutor.ToolCallRequest;
+import com.dataagent.runtime.toolexecutor.ToolCallResponse;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 
 import java.util.ArrayList;

@@ -7,7 +7,6 @@ import com.dataagent.model.api.ChatToolDescriptor;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -20,9 +19,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
-import com.dataagent.tool.git.GitRepository;
-import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.tool.git.GiteaTool;
+import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.Interceptor;
 import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
@@ -30,7 +27,6 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.model.persistence.ConversationSummary;
-import com.dataagent.persistence.service.GitChangeSetStore;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.http.HttpStatus;
@@ -59,19 +55,14 @@ public class ChatService {
     private final boolean workflowRegistered;
     private final AccountService accounts;
 
-    private final GiteaClient gitea;
-    private final GitChangeSetStore changes;
-
     public ChatService(ChatProperties properties, ChatModel model, Saver saver,
             AgentToolCallingManager agentToolCallingManager, List<Hook> hooks, List<Interceptor> interceptors,
             List<StreamingModelInterceptor> streamingInterceptors,
-            GiteaClient gitea, GitChangeSetStore changes, AccountService accounts, ChatWorkflow workflow) {
+            AccountService accounts, ChatWorkflow workflow) {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
         this.workflowRegistered = workflow != null;
-        this.gitea = gitea;
-        this.changes = changes;
         this.accounts = accounts;
         this.agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
                 .workflow(workflow)
@@ -109,10 +100,9 @@ public class ChatService {
         UUID userId = identity.userId();
         accounts.lock(userId);
         AccountToolContext account = accounts.toolContext(userId);
-        GitRepository repository = new GitRepository(gitea, account,
-                () -> changes.find(userId, request.getSessionId()).orElse(null));
-        return this.agents.get().stream(identity, request.getMessage(), request.getSessionId(),
-                Map.of(AccountToolContext.KEY, account, GiteaTool.REPOSITORY_CONTEXT_KEY, repository),
+        String sessionId = request.getSessionId();
+        return this.agents.get().stream(identity, request.getMessage(), sessionId,
+                GitToolContext.forTurn(account, sessionId),
                 request.getFeedback(), ChatService::afterAdmissionCommit);
     }
 

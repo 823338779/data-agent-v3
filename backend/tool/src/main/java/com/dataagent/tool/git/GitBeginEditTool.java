@@ -12,10 +12,12 @@ public final class GitBeginEditTool extends GiteaTool {
 
     private static final ToolDefinition DEFINITION = definition(NAME,
             "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。", Input.class);
+    private final GitRepositoryFactory repositories;
     private final GitChangeSetService service;
 
-    public GitBeginEditTool(GitChangeSetService service) {
+    public GitBeginEditTool(GitChangeSetService service, GitRepositoryFactory repositories) {
         super(DEFINITION);
+        this.repositories = repositories;
         this.service = service;
     }
 
@@ -23,7 +25,8 @@ public final class GitBeginEditTool extends GiteaTool {
     public String call(String toolInput, ToolContext context) {
         try {
             Input input = parse(toolInput, Input.class);
-            return JSON.toJson(service.begin(session(context), repository(context), input.branch()));
+            GitToolContext turn = GitToolContext.from(context);
+            return JSON.toJson(service.begin(turn.sessionId(), turn.repository(repositories), input.branch()));
         } catch (GitRepository.Failure failure) {
             throw error(failure, null);
         }

@@ -6,9 +6,9 @@ import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.tool.git.GitDiscardTool;
 import com.dataagent.tool.git.GitReadTool;
-import com.dataagent.tool.git.GitRepository;
+import com.dataagent.tool.git.GitRepositoryFactory;
+import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.tool.git.GiteaTool;
 
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
@@ -37,13 +37,14 @@ class GitAccountContextTest {
         UUID user = UUID.randomUUID();
         String secret = "secret-first-line\nsecret-second-line";
         AccountToolContext account = new AccountToolContext(user, "team/shared", secret, 2, null);
-        GitRepository repository = new GitRepository(new GiteaClient("http://127.0.0.1:1/api/v1"), account, () -> null);
-        ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
-                ToolCallRequestContext.SESSION_ID, "session", GiteaTool.REPOSITORY_CONTEXT_KEY, repository));
-        GitChangeSet draft = draft("session", "a".repeat(40));
+        GiteaClient client = spy(new GiteaClient("http://127.0.0.1:1/api/v1"));
         GitChangeSetStore store = mock(GitChangeSetStore.class);
+        ToolContext context = new ToolContext(GitToolContext.forTurn(account, "session"));
+        assertThat(context.getContext()).containsEntry(ToolCallRequestContext.SESSION_ID, "session");
+        verify(client, never()).forToken(anyString());
+        GitChangeSet draft = draft("session", "a".repeat(40));
         when(store.find(user, "session")).thenReturn(Optional.of(draft));
-        assertThatThrownBy(() -> new GitCommitTool(new GitChangeSetService(store)).call("{\"message\":\"update\"}", context))
+        assertThatThrownBy(() -> new GitCommitTool(new GitChangeSetService(store), new GitRepositoryFactory(client, store)).call("{\"message\":\"update\"}", context))
                 .hasMessageContaining("INVALID_TOKEN").hasMessageNotContaining("secret-first-line")
                 .hasMessageNotContaining("secret-second-line");
         assertThat(draft.getStatus()).isEqualTo(GitChangeSet.Status.DRAFT);
@@ -73,25 +74,26 @@ class GitAccountContextTest {
         });
         server.start();
         try {
-            GiteaClient base = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1").forToken("unused-global-token");
+            GiteaClient base = spy(new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1").forToken("unused-global-token"));
             GitChangeSetStore store = mock(GitChangeSetStore.class);
-            GitCommitTool commit = new GitCommitTool(new GitChangeSetService(store));
+            GitRepositoryFactory repositories = new GitRepositoryFactory(base, store);
+            GitCommitTool commit = new GitCommitTool(new GitChangeSetService(store), repositories);
             List<CompletableFuture<Void>> calls = List.of("alice", "bob").stream().map(name -> {
                 UUID user = UUID.randomUUID();
                 AccountToolContext account = new AccountToolContext(user, "team/shared", name + "-token", 1, null);
                 GitChangeSet draft = draft(name, sha);
-                when(store.find(user, name)).thenReturn(Optional.of(draft));
-                ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
-                        ToolCallRequestContext.SESSION_ID, name, GiteaTool.REPOSITORY_CONTEXT_KEY,
-                        new GitRepository(base, account, () -> null)));
+                when(store.find(user, name)).thenReturn(Optional.empty()).thenReturn(Optional.of(draft));
+                ToolContext context = new ToolContext(GitToolContext.forTurn(account, name));
                 return CompletableFuture.runAsync(() -> {
-                    assertThat(new GitBranchesTool().call("{}", context)).contains("main");
-                    assertThat(new GitReadTool().call("{\"branch\":\"main\",\"path\":\"guide.txt\"}", context)).contains("hello");
+                    assertThat(new GitBranchesTool(repositories).call("{}", context)).contains("main");
+                    assertThat(new GitReadTool(repositories).call("{\"branch\":\"main\",\"path\":\"guide.txt\"}", context)).contains("hello");
+                    assertThat(new GitReadTool(repositories).call("{\"branch\":\"main\",\"path\":\"guide.txt\"}", context)).contains("updated");
                     assertThat(commit.call("{\"message\":\"update\"}", context)).contains("COMMITTED");
                 });
             }).toList();
             CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).join();
             for (String name : List.of("alice", "bob")) {
+                verify(base).forToken(name + "-token");
                 assertThat(requests).contains("token " + name + "-token GET /api/v1/repos/team/shared/branches",
                         "token " + name + "-token GET /api/v1/repos/team/shared/raw/guide.txt",
                         "token " + name + "-token POST /api/v1/repos/team/shared/contents");
@@ -106,17 +108,17 @@ class GitAccountContextTest {
     void modelCannotOverrideBoundRepositoryAndLocalDraftToolsWorkWithoutCredentials() {
         UUID user = UUID.randomUUID();
         AccountToolContext account = new AccountToolContext(user, null, null, 0, "凭据不可用");
-        GitRepository repository = new GitRepository(new GiteaClient("http://127.0.0.1:1/api/v1"), account, () -> null);
-        ToolContext context = new ToolContext(Map.of(AccountToolContext.KEY, account,
-                ToolCallRequestContext.SESSION_ID, "session", GiteaTool.REPOSITORY_CONTEXT_KEY, repository));
-        assertThatThrownBy(() -> new GitBranchesTool().call("{\"repository\":\"someone/else\"}", context))
-                .hasMessageContaining("INVALID_ARGUMENT");
+        GiteaClient client = spy(new GiteaClient("http://127.0.0.1:1/api/v1"));
         GitChangeSetStore store = mock(GitChangeSetStore.class);
+        ToolContext context = new ToolContext(GitToolContext.forTurn(account, "session"));
+        assertThatThrownBy(() -> new GitBranchesTool(new GitRepositoryFactory(client, store)).call("{\"repository\":\"someone/else\"}", context))
+                .hasMessageContaining("INVALID_ARGUMENT");
         when(store.find(user, "session")).thenReturn(Optional.of(draft("session", "a".repeat(40))));
         GitChangeSetService service = new GitChangeSetService(store);
         assertThat(new GitDiffTool(service).call("{}", context)).contains("guide.txt");
         assertThat(new GitDiscardTool(service).call("{}", context)).contains("已放弃草稿");
         verify(store).delete(user, "session");
+        verify(client, never()).forToken(anyString());
     }
 
     private static GitChangeSet draft(String session, String sha) {
@@ -145,7 +147,7 @@ class GitAccountContextTest {
         server.start();
         try {
             GiteaClient client = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1").forToken("global-secret");
-            GitBranchesTool tool = new GitBranchesTool();
+            GitBranchesTool tool = new GitBranchesTool(new GitRepositoryFactory(client, mock(GitChangeSetStore.class)));
             assertThatThrownBy(() -> tool.call("{\"repository\":\"team/docs\"}", new ToolContext(Map.of())))
                     .hasMessageContaining("MISSING_TOOL_CONTEXT");
             assertThat(requests).hasValue(0);

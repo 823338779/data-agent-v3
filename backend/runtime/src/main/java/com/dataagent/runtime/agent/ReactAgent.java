@@ -37,6 +37,7 @@ import com.dataagent.runtime.helper.SummarizationHelper;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.runtime.persistence.Saver;
+import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
 import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.tool.workflow.AskUserTool;
 import com.dataagent.runtime.workflow.HumanInTheLoopHook;
@@ -180,22 +181,8 @@ public final class ReactAgent {
     /**
      * 逐轮消费模型的真实流式输出；完整聚合并校验一轮后才允许执行工具。
      * 事件订阅独立于本轮执行，断线后的结果通过历史接口读取。
+     * 同一次提问的工具调用共享上下文；调用方通过 afterAdmission 在入场事务提交后启动运行。
      */
-    public Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId) {
-        return stream(identity, input, sessionId, Map.of());
-    }
-
-    /** 同一次提问的所有工具调用共享上下文，下一次提问重新传入。 */
-    public Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext) {
-        return stream(identity, input, sessionId, toolContext, null);
-    }
-
-    public Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext,
-            WorkflowFeedback feedback) {
-        return stream(identity, input, sessionId, toolContext, feedback, Runnable::run);
-    }
-
-    /** 调用方有外层入场事务时，在事务提交后启动已受理的 Run。 */
     public synchronized Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext,
             WorkflowFeedback feedback, Consumer<Runnable> afterAdmission) {
         Assert.hasText(input, "用户输入不能为空");

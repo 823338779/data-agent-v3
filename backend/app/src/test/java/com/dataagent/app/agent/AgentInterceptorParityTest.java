@@ -13,9 +13,9 @@ import com.dataagent.runtime.agent.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.agent.ToolCallHandler;
-import com.dataagent.runtime.agent.ToolCallRequest;
-import com.dataagent.runtime.agent.ToolCallResponse;
+import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.runtime.toolexecutor.ToolCallRequest;
+import com.dataagent.runtime.toolexecutor.ToolCallResponse;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 
 import java.time.Duration;
@@ -83,7 +83,7 @@ class AgentInterceptorParityTest {
         };
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).interceptors(routing)
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(primary)).build())
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         verify(primary, times(primaryFails ? 0 : 1)).call(anyString(), any(ToolContext.class));
         verify(fallback, times(primaryFails ? 1 : 0)).call(anyString(), any(ToolContext.class));
@@ -122,7 +122,7 @@ class AgentInterceptorParityTest {
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver()).model(model)
                 .hooks(contributed, duplicateHook).interceptors(explicitModel, explicitTool)
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool("result"))).build())
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("explicit-model", "hook-model", "explicit-tool", "hook-tool",
                 "explicit-model", "hook-model");
@@ -145,7 +145,7 @@ class AgentInterceptorParityTest {
         ChatModel model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenReturn(answer());
         new ReactAgent.Builder().model(model).saver(saver).hooks(stateHook).interceptors(interceptor).build()
-                .stream(IDENTITY, "question", "session", Map.of("tool-only", "configured")).blockLast(Duration.ofSeconds(10));
+                .stream(IDENTITY, "question", "session", Map.of("tool-only", "configured"), null, Runnable::run).blockLast(Duration.ofSeconds(10));
         assertThat(received.get()).containsEntry("business", "approved").containsEntry("runId", "run")
                 .containsEntry("sessionId", "session").containsKey("messages").doesNotContainKey("tool-only");
         ArgumentCaptor<CheckpointState> state = ArgumentCaptor.forClass(CheckpointState.class);

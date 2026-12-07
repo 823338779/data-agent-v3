@@ -6,9 +6,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
-import com.dataagent.model.agent.ToolCallRequestContext;
-import com.dataagent.model.account.AccountToolContext;
-import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -21,7 +18,6 @@ import java.util.List;
 /** Gitea 工具共享 JSON 输入与错误回执格式。 */
 public abstract class GiteaTool implements ToolCallback {
     static final JsonHelper JSON = new JsonHelper();
-    public static final String REPOSITORY_CONTEXT_KEY = GitRepository.class.getName();
     private static final ObjectMapper INPUTS = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
@@ -49,24 +45,6 @@ public abstract class GiteaTool implements ToolCallback {
     @Override
     public String call(String input) {
         throw error(missingToolContext(), null);
-    }
-
-    static GitRepository repository(ToolContext context) {
-        if (context != null && context.getContext().get(AccountToolContext.KEY) instanceof AccountToolContext account
-                && context.getContext().get(REPOSITORY_CONTEXT_KEY) instanceof GitRepository repository
-                && repository.userId().equals(account.userId())) {
-            return repository;
-        }
-        throw missingToolContext();
-    }
-
-    static String session(ToolContext context) {
-        repository(context);
-        Object session = context.getContext().get(ToolCallRequestContext.SESSION_ID);
-        if (!(session instanceof String value) || value.isBlank()) {
-            throw new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天会话调用编辑工具。");
-        }
-        return value;
     }
 
     private static GitRepository.Failure missingToolContext() {

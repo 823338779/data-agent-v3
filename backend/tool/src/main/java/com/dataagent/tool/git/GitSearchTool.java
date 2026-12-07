@@ -17,8 +17,11 @@ public final class GitSearchTool extends GiteaTool {
     private static final ToolDefinition DEFINITION = definition(NAME,
             "在指定分支逐字搜索 query。target 默认为 content，按文件名搜索用 path。可用 path 限定目录，续页传 nextOffset。若返回 suggestedPath，可用 git_read 核对文件。", Input.class);
 
-    public GitSearchTool() {
+    private final GitRepositoryFactory repositories;
+
+    public GitSearchTool(GitRepositoryFactory repositories) {
         super(DEFINITION);
+        this.repositories = repositories;
     }
 
     @Override
@@ -26,7 +29,7 @@ public final class GitSearchTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = repository(context).snapshot(input.branch());
+            snapshot = GitToolContext.from(context).repository(repositories).snapshot(input.branch());
             return JSON.toJson(snapshot.search(input.query(), input.target(), input.path(),
                     Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.Failure failure) {

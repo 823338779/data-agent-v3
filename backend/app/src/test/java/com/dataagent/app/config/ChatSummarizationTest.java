@@ -29,7 +29,6 @@ import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
 import java.util.UUID;
 import com.dataagent.model.persistence.RunStartContext;
-import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.CalculateTool;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -269,8 +268,8 @@ class ChatSummarizationTest {
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
-                saver, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()), mock(GiteaClient.class),
-                mock(com.dataagent.persistence.service.GitChangeSetStore.class), accounts, List.of(hooks), List.of(), List.of(),
+                saver, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()),
+                accounts, List.of(hooks), List.of(), List.of(),
                 beans.getBeanProvider(com.dataagent.runtime.workflow.ChatWorkflow.class), 1, 1);
         AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);

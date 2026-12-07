@@ -17,8 +17,11 @@ public final class GitReadTool extends GiteaTool {
     private static final ToolDefinition DEFINITION = definition(NAME,
             "按相对路径读取指定分支的文本，返回原始行号和原文。startLine 默认 1，endLine 可省略，两端均包含，续读用 nextLine。", Input.class);
 
-    public GitReadTool() {
+    private final GitRepositoryFactory repositories;
+
+    public GitReadTool(GitRepositoryFactory repositories) {
         super(DEFINITION);
+        this.repositories = repositories;
     }
 
     @Override
@@ -26,7 +29,7 @@ public final class GitReadTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = repository(context).snapshot(input.branch());
+            snapshot = GitToolContext.from(context).repository(repositories).snapshot(input.branch());
             return JSON.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
         } catch (GitRepository.Failure failure) {
             throw error(failure, snapshot);

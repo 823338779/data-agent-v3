@@ -43,7 +43,7 @@ public class GitChangeSetService {
     }
 
     Map<String, Object> edit(String session, GitRepository repository, String path, String operation, String oldText, String newText) {
-        GitChangeSet changes = draft(session, repository);
+        GitChangeSet changes = draft(session, repository.userId());
         requirePath(path);
         GitRepository.Snapshot view = repository.snapshot(changes.getRepository(), changes.getBranch());
         String current = view.content(path);
@@ -82,8 +82,8 @@ public class GitChangeSetService {
         return describe(changes);
     }
 
-    Map<String, Object> diff(String session, GitRepository repository, String path) {
-        GitChangeSet changes = current(session, repository);
+    Map<String, Object> diff(String session, UUID userId, String path) {
+        GitChangeSet changes = current(session, userId);
         if (path != null) requirePath(path);
         Map<String, Object> result = describe(changes);
         List<Map<String, Object>> diffs = new ArrayList<>();
@@ -99,21 +99,21 @@ public class GitChangeSetService {
         return result;
     }
 
-    Map<String, Object> discard(String session, GitRepository repository, String path) {
-        GitChangeSet changes = draft(session, repository);
+    Map<String, Object> discard(GitToolContext turn, String path) {
+        GitChangeSet changes = draft(turn.sessionId(), turn.userId());
         if (path == null) {
-            store.delete(repository.userId(), session);
-            repository.refresh(changes.getRepository(), changes.getBranch());
+            store.delete(turn.userId(), turn.sessionId());
+            turn.refresh(changes.getRepository(), changes.getBranch());
             return Map.of("message", "已放弃草稿，远端未改变。");
         }
         requirePath(path);
         changes.getFiles().remove(path);
-        store.save(repository.userId(), changes);
+        store.save(turn.userId(), changes);
         return describe(changes);
     }
 
     Map<String, Object> commit(String session, GitRepository repository, String message) {
-        GitChangeSet changes = current(session, repository);
+        GitChangeSet changes = current(session, repository.userId());
         if (changes.getStatus() == Status.COMMITTED) {
             repository.useCommit(changes.getRepository(), changes.getBranch(), changes.getCommittedSha());
             return describe(changes);
@@ -147,12 +147,12 @@ public class GitChangeSetService {
         return describe(changes);
     }
 
-    private GitChangeSet current(String session, GitRepository repository) {
-        return store.find(repository.userId(), session).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 指定仓库和已有分支。"));
+    private GitChangeSet current(String session, UUID userId) {
+        return store.find(userId, session).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 指定仓库和已有分支。"));
     }
 
-    private GitChangeSet draft(String session, GitRepository repository) {
-        GitChangeSet changes = current(session, repository);
+    private GitChangeSet draft(String session, UUID userId) {
+        GitChangeSet changes = current(session, userId);
         if (changes.getStatus() != Status.DRAFT) {
             throw failure("CHANGE_SET_FROZEN", "当前修改集为 " + changes.getStatus() + "；SUBMITTING 时请用 git_commit 确认结果，COMMITTED 后用 git_begin_edit 开始新修改。");
         }

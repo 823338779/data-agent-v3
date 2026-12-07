@@ -16,9 +16,9 @@ import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunnableConfig;
 import com.dataagent.runtime.hook.SummarizationHook;
-import com.dataagent.runtime.agent.ToolCallHandler;
-import com.dataagent.runtime.agent.ToolCallRequest;
-import com.dataagent.runtime.agent.ToolCallResponse;
+import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.runtime.toolexecutor.ToolCallRequest;
+import com.dataagent.runtime.toolexecutor.ToolCallResponse;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 
 import java.time.Duration;
@@ -76,7 +76,7 @@ class AgentExtensionsTest {
         ModelHook modelOuter = modelHook("a", 0, calls);
         ModelHook modelInner = modelHook("b", 1, calls);
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model)
-                .hooks(inner, modelInner, outer, modelOuter).build().stream(IDENTITY, "question", "session")
+                .hooks(inner, modelInner, outer, modelOuter).build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run)
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("a.beforeAgent", "b.beforeAgent", "a.beforeModel", "b.beforeModel",
@@ -104,7 +104,7 @@ class AgentExtensionsTest {
                 Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("answer"))))));
 
         AgentEvent last = new ReactAgent.Builder().saver(saver()).model(model).hooks(hook)
-                .build().stream(IDENTITY, "question", "session").blockLast(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
 
         assertThat(last.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("selected.beforeModel");
@@ -121,7 +121,7 @@ class AgentExtensionsTest {
             }
         };
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).interceptors(cached)
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         verify(model, never()).stream(any(Prompt.class));
         assertThat(events).filteredOn(e -> e.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("cached answer");
@@ -178,7 +178,7 @@ class AgentExtensionsTest {
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model)
                 .hooks(rounds, new SummarizationHook(summaryModel, 1, 1))
                 .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool)).build())
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(before.get()).isEqualTo(2);
         assertThat(after.get()).isEqualTo(2);
@@ -214,7 +214,7 @@ class AgentExtensionsTest {
         };
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).interceptors(transform)
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events).filteredOn(e -> e.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("visible");
         verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("visible")));
@@ -239,7 +239,7 @@ class AgentExtensionsTest {
         };
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model).hooks(instructions, finalState)
-                .build().stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         verify(saver).finishCompleted(eq(IDENTITY), eq("run"), anyInt(), eq(1), any(), argThat(reply -> reply.getText().equals("answer")));
     }

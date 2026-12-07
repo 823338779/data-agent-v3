@@ -87,7 +87,7 @@ class AgentStreamingLifecycleTest {
             return Flux.just(response("a"), response("drop"), response("b"));
         });
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).systemPrompt("actual")
-                .hooks(hook).streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session")
+                .hooks(hook).streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run)
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("beforeModel", "beforeStream:approved", "model",
@@ -105,7 +105,7 @@ class AgentStreamingLifecycleTest {
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response("sec"), response("ret")));
         Saver saver = saver();
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver).hooks(redaction()).build()
-                .stream(IDENTITY, "question", "session").collectList().block(Duration.ofSeconds(10));
+                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events).filteredOn(event -> event.getType() == AgentEventTypeEnum.TEXT_DELTA)
                 .extracting(AgentEvent::getText).containsExactly("[redacted]");
         ArgumentCaptor<AssistantMessage> saved = ArgumentCaptor.forClass(AssistantMessage.class);
@@ -124,7 +124,7 @@ class AgentStreamingLifecycleTest {
             public void onStreamError(Throwable error, ModelRequest request) { callbacks.add(error.getMessage()); }
         };
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).hooks(redaction())
-                .streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session")
+                .streamingInterceptors(interceptor).build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run)
                 .collectList().block(Duration.ofSeconds(10));
         assertThat(callbacks).containsExactly("stream failed");
         assertThat(events).noneMatch(event -> event.getType() == AgentEventTypeEnum.TEXT_DELTA);
@@ -137,7 +137,7 @@ class AgentStreamingLifecycleTest {
         when(model.stream(any(Prompt.class))).thenReturn(Flux.just(response("完整回答")));
         Saver saver = saver();
         new ReactAgent.Builder().model(model).saver(saver).build()
-                .stream(IDENTITY, "question", "session")
+                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run)
                 .subscribe(new BaseSubscriber<AgentEvent>() {
                     @Override
                     protected void hookOnSubscribe(Subscription subscription) {
@@ -156,7 +156,7 @@ class AgentStreamingLifecycleTest {
         Sinks.One<ChatResponse> output = Sinks.one();
         when(model.stream(any(Prompt.class))).thenReturn(output.asMono().flux().doOnSubscribe(ignored -> subscribed.countDown()));
         Disposable stream = new ReactAgent.Builder().model(model).saver(saver).build()
-                .stream(IDENTITY, "question", "session").subscribe();
+                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).subscribe();
         try {
             assertThat(subscribed.await(5, TimeUnit.SECONDS)).isTrue();
         } finally {
