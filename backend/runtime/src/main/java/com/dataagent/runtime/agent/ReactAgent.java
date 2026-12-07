@@ -36,6 +36,7 @@ import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.persistence.CheckpointState.ChatOrigin;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
@@ -216,6 +217,10 @@ public final class ReactAgent {
             }
             Map<String, Object> waiting = state.workflow();
             boolean chatReply = ChatWorkflow.CHAT_WAIT.equals(waiting.get("nextNode"));
+            ChatOrigin origin = runStart.getState().system().chatOrigin();
+            if (origin == null) origin = chatReply
+                    ? new ChatOrigin((String) waiting.get("originalQuestion"), (String) waiting.get("askedAt"))
+                    : new ChatOrigin(question.getText(), receivedAt.toString());
             if (!chatReply && state.chatPending() == null) state.updateState(Map.of(Hook.MESSAGES, question));
             RunnableConfig config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name,
@@ -230,7 +235,7 @@ public final class ReactAgent {
                         feedback, question.getText(), receivedAt, available.getToolCallbacks(),
                         (calls, approved) -> executeResumedTools(identity, state, sessionId, config, available, events, calls, approved));
                 state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
-                state.setChatPending(null);
+                state.setChatPending(null, null);
             } else if (chatReply) {
                 StateGraph.Checkpoint saved = StateGraph.Checkpoint.restore(waiting)
                         .withReply(feedback, question.getText(), receivedAt);
@@ -324,14 +329,14 @@ public final class ReactAgent {
                     String visibleAnswer = null;
                     if (pending != null) {
                         pendingHistory = history;
-                        state.setChatPending(pending);
+                        state.setChatPending(pending, workflow == null ? null : origin);
                         visibleAnswer = reply.getText().isBlank() ? pending.question() : reply.getText() + "\n" + pending.question();
                     }
                     if (!waitingForHuman.isEmpty()) {
                         Map<String, Object> pause = new LinkedHashMap<>(waitingForHuman);
                         pause.put("nextNode", ChatWorkflow.CHAT_WAIT);
-                        pause.put("originalQuestion", chatReply ? waiting.get("originalQuestion") : question.getText());
-                        pause.put("askedAt", chatReply ? waiting.get("askedAt") : receivedAt.toString());
+                        pause.put("originalQuestion", origin.question());
+                        pause.put("askedAt", origin.askedAt());
                         if (reply.getToolCalls().stream().anyMatch(call -> StartWorkflowTool.NAME.equals(call.name()))) {
                             Assert.state(canStart && reply.getToolCalls().size() == 1, "启动审批缺少用户的启动确认");
                             pause.put("requestedWorkflow", workflow.description());

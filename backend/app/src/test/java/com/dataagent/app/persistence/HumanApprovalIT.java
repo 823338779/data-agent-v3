@@ -168,12 +168,20 @@ class HumanApprovalIT {
                 "ask_user", "{\"question\":\"是否启动？\",\"confirmWorkflowStart\":true}"))).build();
         AssistantMessage start = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall("S", "function",
                 "start_workflow", "{}"))).build();
-        when(model.stream(any(Prompt.class))).thenReturn(output(ask), output(start));
+        AssistantMessage followUp = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
+                "follow", "function", "ask_user", "{\"question\":\"哪周？\"}"))).build();
+        when(model.stream(any(Prompt.class))).thenReturn(output(followUp), output(followUp), output(ask), output(start));
         HumanInTheLoopHook hook = new HumanInTheLoopHook(Map.of("start_workflow", List.of(Result.APPROVED, Result.REJECTED)));
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
             ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).hooks(hook).saver(saver);
             agent.build().stream(IDENTITY, "测试任务", "launch", Map.of(), null, Runnable::run).blockLast();
+            java.time.Instant beforeFirstAnswer = java.time.Instant.now();
+            for (String reply : List.of("上周","本周")) {
+                PendingQuestion follow = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
+                agent.build().stream(IDENTITY, reply, "launch", Map.of(),
+                        new WorkflowFeedback(follow.interruptionId(), follow.toolCallId()), Runnable::run).blockLast();
+            }
             PendingQuestion first = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
             agent.build().stream(IDENTITY, "提交答复", "launch", Map.of(), new WorkflowFeedback(first.interruptionId(), "Q",
                     List.of(new Decision("Q", "ask_user", Result.RESPONDED, null, "同意启动"))), Runnable::run).blockLast();
@@ -182,7 +190,8 @@ class HumanApprovalIT {
             verify(workflow, never()).start(any(), any(), any(), any());
             agent.build().stream(IDENTITY, "审批", "launch", Map.of(), new WorkflowFeedback(approval.interruptionId(), "S",
                     List.of(new Decision("S", "start_workflow", Result.APPROVED, null, null))), Runnable::run).blockLast();
-            verify(workflow).start(argThat(r -> r.question().equals("测试任务") && r.confirmation().equals("同意启动")),
+            verify(workflow).start(argThat(r -> r.question().equals("测试任务") && !r.askedAt().isAfter(beforeFirstAnswer)
+                            && r.confirmation().equals("同意启动")),
                     eq(ADMIN), anyList(), any());
             assertThat(saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion()).isNull();
         }

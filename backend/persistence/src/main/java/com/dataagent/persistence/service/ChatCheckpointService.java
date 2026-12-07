@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
+import com.dataagent.model.persistence.CheckpointState.ChatOrigin;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
@@ -43,6 +44,7 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
         if (state.system().chatPending() != null) {
             workflow = new LinkedHashMap<>(workflow);
             workflow.put("chatPending", state.system().chatPending());
+            if (state.system().chatOrigin() != null) workflow.put("chatOrigin", state.system().chatOrigin());
         }
         return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId,
                 CheckpointJson.write(messages), CheckpointJson.write(workflow), CheckpointJson.write(state.businessData())));
@@ -53,8 +55,10 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
         JSONObject stored = CheckpointJson.readObject(row.getWorkflowState());
         PendingQuestion pending = stored.getObject("chatPending", PendingQuestion.class);
         stored.remove("chatPending");
+        ChatOrigin origin = stored.getObject("chatOrigin", ChatOrigin.class);
+        stored.remove("chatOrigin");
         Map<String, Object> workflow = mapChildMessages(stored, CheckpointJson::decodeMessages);
-        CheckpointState state = new CheckpointState(new SystemState(messages, workflow, pending), CheckpointJson.readObject(row.getBusinessData()));
+        CheckpointState state = new CheckpointState(new SystemState(messages, workflow, pending, origin), CheckpointJson.readObject(row.getBusinessData()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 

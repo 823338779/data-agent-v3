@@ -11,6 +11,7 @@ import org.springframework.ai.chat.messages.Message;
 
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.ChatOrigin;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -21,6 +22,7 @@ public final class OverAllState {
     private List<Message> messages;
     private Map<String, Object> workflow;
     private PendingQuestion chatPending;
+    private ChatOrigin chatOrigin;
     private Integer modelIteration;
 
     public OverAllState(List<Message> messages) {
@@ -33,13 +35,14 @@ public final class OverAllState {
         messages = List.copyOf(ConversationTranscript.copyMessages(state.system().messages()));
         workflow = ConversationTranscript.copyValues(state.system().workflow());
         chatPending = state.system().chatPending();
+        chatOrigin = state.system().chatOrigin();
         businessData = ConversationTranscript.copyValues(state.businessData());
     }
 
     /** 导出可持久化快照；Run 内轮次、模型选项和身份不随快照跨 Run。 */
     public CheckpointState checkpoint() {
         return new CheckpointState(new SystemState(ConversationTranscript.copyMessages(messages),
-                ConversationTranscript.copyValues(workflow), chatPending), ConversationTranscript.copyValues(businessData));
+                ConversationTranscript.copyValues(workflow), chatPending, chatOrigin), ConversationTranscript.copyValues(businessData));
     }
 
     /** 模型拦截器的上下文视图；业务字段保留旧的读取方式，并可通过 businessData 读取同名字段。 */
@@ -64,7 +67,10 @@ public final class OverAllState {
     }
 
     PendingQuestion chatPending() { return chatPending; }
-    void setChatPending(PendingQuestion pending) { chatPending = pending; }
+    void setChatPending(PendingQuestion pending, ChatOrigin origin) {
+        chatPending = pending;
+        chatOrigin = origin;
+    }
 
     void saveWorkflow(Map<String, Object> checkpoint) {
         workflow = ConversationTranscript.copyValues(checkpoint);
