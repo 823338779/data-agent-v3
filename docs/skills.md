@@ -61,7 +61,7 @@ $env:AGENT_SKILLS_DIRECTORY = 'E:\agent-skills'
 | 技能 | 任务中使用的工具 |
 | --- | --- |
 | `dbt-asset-discovery` | 用 `git_branches`、`git_list`、`git_search`、`git_read` 盘点指定分支中的数据集、指标和字段，解释已有定义。 |
-| `dbt-metric-query` | 用四个 Git 只读工具核对本次查询的指标，用 `query_metrics` 取数或查看生成的 SQL。分组、过滤所需的维度选项取自上下文或由用户提供。 |
+| `dbt-metric-query` | 从绑定 Git 仓库的 YAML 模型推导可用维度与实体路径。`query_metrics` 按生效构建将路径转成 `optionId`，提交取数或 SQL 解释请求。 |
 | `dbt-model-development`、`metricflow-metric-development` | 同样的四个 Git 只读工具，以及 `git_begin_edit`、`git_edit`、`git_diff`、`git_discard`、`git_commit`。仅在用户明确要求提交时使用 `git_commit`。 |
 | `dbt-metric-analysis` | 分析已有结果时直接使用数据，需要取数时读取 `dbt-metric-query`。 |
 | `source-review` 样例 | 四个 Git 只读工具。 |

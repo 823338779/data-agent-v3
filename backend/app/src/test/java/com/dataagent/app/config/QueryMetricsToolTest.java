@@ -49,7 +49,7 @@ class QueryMetricsToolTest {
     void callsOnlyThePublishedAssetAndBuildQueryHttpEndpoints() throws IOException {
         UUID user = UUID.randomUUID();
         UUID env = UUID.randomUUID();
-        UUID build = UUID.randomUUID();
+        UUID build = UUID.fromString("00000000-0000-4000-8000-000000000011");
         String queryPath = "/api/dbt/builds/" + build + "/queries";
         Map<String, Object> query = Map.of("environmentId", env, "metrics", List.of("sales_amount"),
                 "expectedBuildId", build, "groupBy", List.of(Map.of("optionId", "order-month", "grain", "month")));
@@ -98,6 +98,34 @@ class QueryMetricsToolTest {
             AccountToolContext other = new AccountToolContext(UUID.randomUUID(), null, null, 0, null);
             assertThatThrownBy(() -> tool.call(input, new ToolContext(Map.of(AccountToolContext.KEY, other))))
                     .hasMessageContaining("更换").hasMessageNotContaining("other-user-token");
+
+            paths.clear();
+            List<String> metrics = List.of("successful_refund_amount", "sales_amount");
+            Map<String, Object> bindings = Map.of("sales_amount", Map.of("dimension", "user__province"),
+                    "successful_refund_amount", Map.of("dimension", "store__province"));
+            tool.call(JSON.writeValueAsString(Map.of("environmentId", env, "metrics", metrics,
+                    "mode", "EXPLAIN", "groupBy", List.of(Map.of("dimension", "metric_time__day", "grain", "month"),
+                            Map.of("name", "province", "bindings", bindings)),
+                    "filters", List.of(Map.of("dimension", "store__province", "operator", "=", "value", "上海")),
+                    "orderBy", List.of(Map.of("fieldId", "metric_time__day", "direction", "ASC"),
+                            Map.of("fieldId", "province", "direction", "ASC"),
+                            Map.of("fieldId", "sales_amount", "direction", "DESC")))), context);
+            // 期望 ID 由 MetricFlow 服务的 resolve_dimensions 生成，覆盖组合与单指标作用域。
+            String timeId = "9bcd4d2095b962dca7782b906b9a9ba128b553f796bdf96a1709926bc6aec972";
+            JsonNode body = submitted.get();
+            assertThat(body.at("/groupBy/0/optionId").asString()).isEqualTo(timeId);
+            assertThat(body.at("/groupBy/0/grain").asString()).isEqualTo("month");
+            assertThat(body.at("/filters/0/optionId").asString())
+                    .isEqualTo("95b086eb47486335dab9d2f1ed0037792103de47f470b8a59f50969f819f09de");
+            assertThat(body.at("/groupBy/1/bindings/sales_amount/optionId").asString())
+                    .isEqualTo("eef2a49b1a2f83c537245349e119b720db9514177008313e620c017145e34534");
+            assertThat(body.at("/groupBy/1/bindings/successful_refund_amount/optionId").asString())
+                    .isEqualTo("580feaaac21f261207c36121394403a210cbe5f3daa296d5d5a428bf357599df");
+            assertThat(body.at("/orderBy/0/fieldId").asString()).isEqualTo(timeId);
+            assertThat(body.at("/orderBy/1/fieldId").asString()).isEqualTo("province");
+            assertThat(body.at("/orderBy/2/fieldId").asString()).isEqualTo("sales_amount");
+            assertThat(body.toString()).doesNotContain("\"dimension\"");
+            assertThat(paths).containsExactly("GET /api/v1/assets", "POST " + queryPath, "GET /api/dbt/deployments/current");
         } finally {
             server.stop(0);
         }

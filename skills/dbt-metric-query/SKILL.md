@@ -1,6 +1,6 @@
 ---
 name: dbt-metric-query
-description: 对已发布指标取数、设计具体查询参数、查看生成的查询 SQL，或根据当前构建的维度选项判断指定指标组合如何分组和筛选。用于总量、趋势、排名和数值对比。
+description: 从 Git 仓库的 dbt YAML 模型推导指定指标可分组和筛选的维度，对已发布指标取数、设计查询参数或查看 SQL。用于总量、趋势、排名和数值对比。
 ---
 # 用已发布的 dbt 指标回答业务问题
 
@@ -11,25 +11,32 @@ description: 对已发布指标取数、设计具体查询参数、查看生成�
 ## 确定环境、指标与构建
 
 - **`environmentId`、`metrics` 必填。** 前者是用户指定环境的 UUID，后者是一个或多个 dbt 指标查询名，例如 `["sales_amount"]`。已有确切查询名可直接使用。只有业务词时，在账号绑定仓库的指定分支用 `git_search`、`git_read` 核对指标 YAML 的名称、定义、单位和业务日期。例如“成交额”与“成功退款金额”可能分别按下单日和退款发生日统计。若两种口径都符合，说明差别再问。缺环境 UUID 时向用户索取。
-- **`expectedBuildId` 固定同一次分析所用的版本。** 首次只知道环境和指标名时可省略。若按某构建选过维度，直接用该构建 UUID。续查沿用上次结果的 `scope.buildId`。Git 分支和提交 SHA 用于核对源码；实际数值取自平台的生效构建。
+- **`expectedBuildId` 固定同一次分析所用的版本。** 首次查询可省略。续查沿用上次结果的 `scope.buildId`。Git 分支和提交 SHA 用于核对源码，实际数值取自平台的生效构建。
 - **`mode` 决定返回内容。** 取数默认 `QUERY`。用户要看同一查询生成的 SQL 时保留指标、分组、时间和过滤条件，将模式改为 `EXPLAIN`，读取 `sql`。
+
+## 从 Git YAML 推导维度
+
+用户只问“能按什么维度分析”时，直接用 Git 工具回答，无需环境 UUID。分组或按维度筛选取数时，先完成相同的推导。没有维度筛选的总量查询可直接执行。
+
+1. 在当前账号绑定的仓库和目标分支，用 `git_list` 核对 `dbt_project.yml` 和模型目录，`git_search` 定位指标及其引用，`git_read` 读取对应的 `.yml` 或 `.yaml`。按 `nextOffset` 续读，核对各文件属于同一提交。回答维度清单时给出分支、提交和定义路径；草稿单独标明。
+2. 从简单指标找到所属语义模型。新版 YAML 在 `models[].metrics`、`columns[].dimension`、`derived_semantics.dimensions` 中声明指标和维度；旧版沿 `metrics[].type_params.measure` 找到 `semantic_models[].measures` 及同模型的 `dimensions`。派生、比率、累计和转化指标继续沿输入指标、分子分母或基础事件追到事实模型，同时核对指标的时间和固定过滤约束。
+3. 按模型的主实体及维度名写出本地路径，例如订单明细的 `order_item__sales_channel`。跨模型沿声明的实体角色逐跳核对同名实体和连接基数，例如订单的外部实体 `store` 连到店铺的主实体，得到 `store__province`。保留完整实体路径；物理列、SQL 别名、仅有的外键或可能放大事实行数的关联不能作为维度依据。买家和店铺都声明省份时，按用户的业务含义选定路径，含义不明时询问要按哪种省份看。
+4. 多指标共享分组及筛选取各指标都能到达且含义一致的路径；同名字段经过不同实体时，可按用户要求用 `bindings` 显式对齐分组。时间维度核对聚合日期和原生粒度。例如按日建模的指标，其系统时间路径为 `metric_time__day`，按月汇总仍传这条路径，并另填 `grain: "month"`。普通业务日期沿实体限定，如 `order_item__order_date`。
+
+把核实的路径传入 `query_metrics` 的 `dimension` 字段，由工具按实际构建转换为平台 ID。若 Git 没有足够的建模依据，指出缺少的定义或关系；平台拒绝查询时核对源码版本、实体角色及查询权限。保留用户要求的分组和筛选。
 
 ## 把业务条件写成参数
 
 | 用户的意思 | 如何填写 | 容易改变口径的细节 |
 | --- | --- | --- |
 | 整段期间、按月看 | `startTime`、`endTime` 限定期间，传带偏移的 ISO 8601 时间戳。按月看另加时间维度分组及 `grain: "month"`。 | “上月”先按业务时区换算自然月。“上月总额”只需时间范围。只给起点或终点时保留单侧边界；用户未限定期间时省略两项。 |
-| 按什么拆行 | `groupBy` 的每项为 `{"optionId":"…"}`，时间分组再从该选项的 `granularities` 中选粒度。 | 按省份需要区分买家省份和店铺省份；求总额时省略分组。 |
-| 只算哪些记录 | `filters` 的每项填 `optionId`、`operator`、`value`。条件共同生效；同一维度多个备选值可用 `IN`。 | 操作符从该维度的 `operators` 选。`IN` 传非空数组，其他比较传单个值；按真实维值保留字符串、数字或布尔类型。按店铺 ID 筛选时传原始键。 |
-| 最高、最低、按时间顺序 | `orderBy` 各项填 `fieldId` 和 `ASC` 或 `DESC`。对指标排序用查询名，对共享分组排序用其 `optionId`，对绑定分组排序用其 `name`。 | 前 N 名同时指定指标降序和 `limit: N`；后 N 名用升序。需要稳定挑出 N 行时加分组键作为并列时的次排序。默认最多 1000 行，`limit` 可填 1–10000。 |
-
-**选择可用维度。** 分组或筛选需要目标环境、生效构建和本次完整指标组合对应的维度选项。已有匹配的选项时直接使用。Git 定义可用于核对业务含义；上下文缺少构建级选项时，请用户提供平台上该构建、该指标组合的可用维度及其 `optionId`。单查总量且没有维度筛选时可直接取数。
-
-按 `displayName`、`semanticModelName` 和 `dimensionType` 核对业务含义，使用有权查询的选项，原样复制 `optionId`。时间粒度和过滤操作符分别取自 `granularities`、`operators`。将维度选项所属的 `buildId` 作为 `expectedBuildId` 传入 `query_metrics`。只有环境维度清单或仓库定义时，说明尚缺查询所需的选项；不要猜测 ID，或改用全量合计代替用户要求的分组。
+| 按什么拆行 | `groupBy` 的每项填 `dimension`，按时间分组可另填 `grain`。 | 按省份需要区分买家省份和店铺省份；求总额时省略分组。 |
+| 只算哪些记录 | `filters` 的每项填 `dimension`、`operator`、`value`。条件共同生效；同一维度多个备选值可用 `IN`。 | `IN` 传非空数组，其他比较传单个值；按真实维值保留字符串、数字或布尔类型。 |
+| 最高、最低、按时间顺序 | `orderBy` 各项填 `fieldId` 和 `ASC` 或 `DESC`。对指标排序用查询名，对共享分组用其 `dimension` 路径，对绑定分组用其 `name`。 | 前 N 名同时指定指标降序和 `limit: N`；后 N 名用升序。需要稳定挑出 N 行时加分组键作为并列时的次排序。默认最多 1000 行，`limit` 可填 1–10000。 |
 
 ## 参数示例
 
-下列 UUID 仅用于教学，尖括号标记需要从对应构建复制的选项 ID。以下时间示例假定业务时区为上海，按自然日统计。
+下列环境 UUID 仅用于教学。示例使用电商模型声明的实体角色，业务时区为上海，按自然日统计。
 
 **总量。“2026 年 11 月成交额是多少？”** 返回整个期间的成交额。首次查询已知环境和指标名即可。
 
@@ -47,13 +54,12 @@ description: 对已发布指标取数、设计具体查询参数、查看生成�
 ```json
 {
   "environmentId": "00000000-0000-4000-8000-000000000001",
-  "expectedBuildId": "00000000-0000-4000-8000-000000000011",
   "metrics": ["sales_amount"],
   "startTime": "2026-10-01T00:00:00+08:00",
   "endTime": "2026-12-31T23:59:59+08:00",
-  "groupBy": [{"optionId": "<成交时间选项>", "grain": "month"}],
-  "filters": [{"optionId": "<店铺省份选项>", "operator": "IN", "value": ["上海", "江苏"]}],
-  "orderBy": [{"fieldId": "<成交时间选项>", "direction": "ASC"}]
+  "groupBy": [{"dimension": "metric_time__day", "grain": "month"}],
+  "filters": [{"dimension": "store__province", "operator": "IN", "value": ["上海", "江苏"]}],
+  "orderBy": [{"fieldId": "metric_time__day", "direction": "ASC"}]
 }
 ```
 
@@ -62,31 +68,29 @@ description: 对已发布指标取数、设计具体查询参数、查看生成�
 ```json
 {
   "environmentId": "00000000-0000-4000-8000-000000000001",
-  "expectedBuildId": "00000000-0000-4000-8000-000000000011",
   "metrics": ["sales_amount"],
   "startTime": "2026-11-01T00:00:00+08:00",
   "endTime": "2026-11-30T23:59:59+08:00",
-  "groupBy": [{"optionId": "<销售渠道选项>"}],
+  "groupBy": [{"dimension": "order_item__sales_channel"}],
   "orderBy": [
     {"fieldId": "sales_amount", "direction": "DESC"},
-    {"fieldId": "<销售渠道选项>", "direction": "ASC"}
+    {"fieldId": "order_item__sales_channel", "direction": "ASC"}
   ],
   "limit": 3
 }
 ```
 
-**跨指标。“按省并排看买家贡献的成交额和店铺发生的退款额。”** 两个指标沿不同实体取得省份，需要同一构建下两个单指标各自的维度选项，再用 `bindings` 对齐到同一输出列。绑定键必须覆盖 `metrics` 的全部查询名。`name` 为唯一的输出列名，如 `province`。若对齐月份，两侧都选时间维度并显式使用相同粒度。若指标本来就共享同一业务维度，只需一个共享 `optionId`。
+**跨指标。“按省并排看买家贡献的成交额和店铺发生的退款额。”** 两个指标沿不同实体取得省份，用 `bindings` 对齐到同一输出列。绑定键必须覆盖 `metrics` 的全部查询名。`name` 为唯一的输出列名，如 `province`。若对齐月份，两侧都选时间维度并显式使用相同粒度。若指标共享同一业务维度，可直接按该路径分组。
 
 ```json
 {
   "environmentId": "00000000-0000-4000-8000-000000000001",
-  "expectedBuildId": "00000000-0000-4000-8000-000000000011",
   "metrics": ["sales_amount", "successful_refund_amount"],
   "groupBy": [{
     "name": "province",
     "bindings": {
-      "sales_amount": {"optionId": "<成交额的买家省份选项>"},
-      "successful_refund_amount": {"optionId": "<成功退款金额的店铺省份选项>"}
+      "sales_amount": {"dimension": "user__province"},
+      "successful_refund_amount": {"dimension": "store__province"}
     }
   }],
   "orderBy": [{"fieldId": "province", "direction": "ASC"}]
@@ -97,4 +101,4 @@ description: 对已发布指标取数、设计具体查询参数、查看生成�
 
 按 `columns` 的顺序解释每行 `rows`，结合 `normalizedTimeRange` 和 `scope.businessTimezone` 说明实际期间。空结果、空值与数值零分别表达；`resultTruncated` 为真时说明只返回了部分行。需要全期去重人数、客单价等总体指标时，另查一次无分组的结果，直接使用平台的指标口径。
 
-遇到 `DEPLOYMENT_CHANGED`，上一构建的选项和结果只适用于上一版本。在新构建重新确认指标及维度选项，再重做需要相互比较的查询。遇到 401 请用户在账号设置中更换平台登录令牌；403 则说明所需的资产或查询权限。
+遇到 `DEPLOYMENT_CHANGED`，重新核对目标分支 YAML 中的指标及维度路径，用新构建重做需要相互比较的查询。遇到 401 请用户在账号设置中更换平台登录令牌；403 时核对生效版本和维度授权。

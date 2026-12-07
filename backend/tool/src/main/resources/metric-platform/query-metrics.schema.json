@@ -34,7 +34,7 @@
           {
             "type": "object",
             "properties": {
-              "optionId": {
+              "dimension": {
                 "type": "string",
                 "pattern": "\\S"
               },
@@ -44,7 +44,7 @@
               }
             },
             "required": [
-              "optionId"
+              "dimension"
             ],
             "additionalProperties": false
           },
@@ -60,7 +60,7 @@
                 "additionalProperties": {
                   "type": "object",
                   "properties": {
-                    "optionId": {
+                    "dimension": {
                       "type": "string",
                       "pattern": "\\S"
                     },
@@ -70,7 +70,7 @@
                     }
                   },
                   "required": [
-                    "optionId"
+                    "dimension"
                   ],
                   "additionalProperties": false
                 },
@@ -86,14 +86,14 @@
         ]
       },
       "maxItems": 100,
-      "description": "公共维度用 optionId。逐指标对齐时 bindings 以各指标查询名为键，name 为对齐后的列名。"
+      "description": "公共维度填 Git YAML 模型推导的完整 MetricFlow 路径，如 order_item__sales_channel。逐指标对齐时 bindings 以各指标查询名为键，name 为对齐后的列名。"
     },
     "filters": {
       "type": "array",
       "items": {
         "type": "object",
         "properties": {
-          "optionId": {
+          "dimension": {
             "type": "string",
             "pattern": "\\S"
           },
@@ -112,7 +112,7 @@
           "value": {}
         },
         "required": [
-          "optionId",
+          "dimension",
           "operator",
           "value"
         ],
@@ -153,7 +153,7 @@
         }
       },
       "maxItems": 100,
-      "description": "使用当前构建和指标集合的维度 optionId。IN 接受值列表。"
+      "description": "dimension 填 Git YAML 模型推导的完整维度路径。IN 接受值列表。"
     },
     "startTime": {
       "type": "string",
@@ -193,7 +193,7 @@
         "additionalProperties": false
       },
       "maxItems": 100,
-      "description": "fieldId 使用指标查询名、共享 optionId 或绑定分组的 name。"
+      "description": "fieldId 使用指标查询名、共享分组的 dimension 或绑定分组的 name。"
     }
   },
   "required": [
