@@ -32,7 +32,6 @@ import com.dataagent.runtime.agent.SummarizationHook;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import com.dataagent.persistence.service.HistoryMessageService;
-import com.dataagent.persistence.service.HistorySessionService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -487,7 +486,6 @@ class PostgresSaverIT {
             saver.clear(IDENTITY, "first");
             assertThat(checkpoints.getLatest(ADMIN, "first")).isEmpty();
             assertThat(saver.snapshot(IDENTITY, "first", true)).isEmpty();
-            assertThat(app.getBean(HistorySessionService.class).find(ADMIN, "first")).isNull();
             assertThat(app.getBean(HistoryMessageService.class).messagesByRun(ADMIN, "first")).isEmpty();
             assertThat(saver.begin(IDENTITY, "first", new UserMessage("重新开始"), null, true).getState()).isEmpty();
             assertThat(checkpoints.getLatest(ADMIN, "second")).isPresent();

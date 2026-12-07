@@ -28,7 +28,6 @@ import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatRunService;
 import com.dataagent.persistence.service.ChatSessionService;
 import com.dataagent.persistence.service.HistoryMessageService;
-import com.dataagent.persistence.service.HistorySessionService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -48,7 +47,6 @@ public class PostgresSaver implements Saver {
     private final ChatSessionService sessions;
     /** 登记每次提问，锁定活动运行并提交终态。 */
     private final ChatRunService runs;
-    private final HistorySessionService historySessions;
     private final HistoryMessageService historyMessages;
     private final CheckpointSaver checkpoints;
     private final JdbcTemplate jdbc;
@@ -59,9 +57,7 @@ public class PostgresSaver implements Saver {
             WorkflowFeedback feedback, boolean workflowRegistered) {
         UUID userId = identity.userId();
         lockAccount(userId);
-        if (sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()))) {
-            historySessions.createIfAbsent(userId, sessionId);
-        }
+        sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);

@@ -29,7 +29,7 @@ class DropSessionIndexIT {
                 jdbc.update("INSERT INTO ai_session_index(user_id,session_id,attr_name,attr_value) VALUES (?, 'existing', 'principal', 'admin')", ADMIN);
             }
 
-            var migration = Flyway.configure().dataSource(source)
+            var migration = Flyway.configure().dataSource(source).target("14")
                     .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load();
             migration.migrate();
             migration.migrate();
