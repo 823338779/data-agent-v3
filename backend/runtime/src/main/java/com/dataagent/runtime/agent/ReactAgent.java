@@ -42,7 +42,6 @@ import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
 import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.tool.workflow.AskUserTool;
 import com.dataagent.tool.workflow.UserInputRequired;
-import com.dataagent.runtime.workflow.ChildAgent;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import com.dataagent.runtime.workflow.StateGraph;
@@ -210,35 +209,25 @@ public final class ReactAgent {
             if (!runStart.isCheckpointRestored() && StringUtils.hasText(this.systemPrompt)) {
                 state.updateState(Map.of(Hook.MESSAGES, new SystemMessage(this.systemPrompt)));
             }
-            Map<String, Object> waiting = state.workflow();
-            boolean chatReply = ChatWorkflow.CHAT_WAIT.equals(waiting.get("nextNode"));
             ChatOrigin origin = runStart.getState().system().chatOrigin();
-            if (origin == null) origin = chatReply
-                    ? new ChatOrigin((String) waiting.get("originalQuestion"), (String) waiting.get("askedAt"))
-                    : new ChatOrigin(question.getText(), receivedAt.toString());
-            if (!chatReply && state.chatPending() == null) state.updateState(Map.of(Hook.MESSAGES, question));
+            if (origin == null) origin = new ChatOrigin(question.getText(), receivedAt.toString(), null);
+            if (state.chatPending() == null) state.updateState(Map.of(Hook.MESSAGES, question));
             RunnableConfig config = new RunnableConfig(sessionId,
                     Map.of(ToolCallRequestContext.RUN_ID, runId, RunnableConfig.AGENT_NAME_KEY, name,
                             ToolCallRequestContext.SESSION_ID, sessionId));
             AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             runHooks(hooks, AgentHook.class, state, hook -> hook.beforeAgent(state, config));
-            if (state.chatPending() != null || chatReply) {
+            boolean canStart = false;
+            if (state.chatPending() != null) {
                 ToolCallingChatOptions available = agentToolCallingManager.modelOptions(model.getOptions(), name, sessionId, toolContext);
-                Function<List<AssistantMessage.ToolCall>, List<ToolResultPart>> execute = calls ->
-                        executeResumedTools(identity, state, sessionId, config, available, events, calls);
-                List<Message> messages;
-                if (chatReply) {
-                    StateGraph.Checkpoint saved = StateGraph.Checkpoint.restore(waiting).withReply(feedback, question.getText(), receivedAt);
-                    messages = ChildAgent.resumeQuestion(ChatWorkflow.CHAT_WAIT, saved.state(), execute);
-                    state.saveWorkflow(Map.of());
-                } else {
-                    messages = AskUserResponse.resume(runStart.getState().system().messages(), state.chatPending(),
-                            feedback, question.getText(), receivedAt.toString(), execute);
-                    state.setChatPending(null, null);
-                }
+                List<Message> messages = AskUserResponse.resume(runStart.getState().system().messages(), state.chatPending(),
+                        feedback, question.getText(), receivedAt.toString(),
+                        calls -> executeResumedTools(identity, state, sessionId, config, available, events, calls));
+                canStart = origin.invitedWorkflow() != null && workflow != null
+                        && origin.invitedWorkflow().equals(workflow.description());
+                state.setChatPending(null, null);
                 state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
             }
-            boolean canStart = chatReply && workflow != null && workflow.description().equals(waiting.get("startWorkflow"));
             while (modelIteration < this.maxIterations) {
                 state.setModelIteration(modelIteration + 1);
                 ToolCallingChatOptions options = agentToolCallingManager.modelOptions(
@@ -252,6 +241,7 @@ public final class ReactAgent {
                                 : new AskUserTool("向用户提问。适用于「" + workflow.description()
                                         + "」的请求，先询问用户是否启动该工作流，并设置 confirmWorkflowStart=true。普通追问省略该字段。"));
                     }
+                    actions.removeIf(tool -> StartWorkflowTool.NAME.equals(tool.getToolDefinition().name()));
                     if (canStart) actions.add(START_ACTION);
                     options = options.mutate().toolCallbacks(actions).build();
                 }
@@ -284,8 +274,8 @@ public final class ReactAgent {
                     agentToolCallingManager.validateToolCalls(reply);
                     if (calls.stream().anyMatch(call -> StartWorkflowTool.NAME.equals(call.name()))) {
                         Assert.state(canStart && calls.size() == 1 && executedRequest.get().getOptions().getToolCallbacks().contains(START_ACTION), "启动工作流需要对本次邀请的明确答复并单独调用");
-                        ChatWorkflow.StartRequest request = new ChatWorkflow.StartRequest((String) waiting.get("originalQuestion"),
-                                Instant.parse((String) waiting.get("askedAt")), question.getText(), receivedAt);
+                        ChatWorkflow.StartRequest request = new ChatWorkflow.StartRequest(origin.question(),
+                                Instant.parse(origin.askedAt()), question.getText(), receivedAt);
                         ChatWorkflow.Reply result = workflow.start(request, identity.userId(), state.messages(), nodeAgent);
                         state.updateState(Map.of(Hook.MESSAGES, List.of(reply, toolAnswer(calls.get(0), "已启动工作流"))));
                         state.saveWorkflow(result.checkpoint());
@@ -300,23 +290,10 @@ public final class ReactAgent {
                 agentToolCallingManager.validateToolCalls(reply);
                 List<Message> pendingHistory = null;
                 if (reply.hasToolCalls()) {
-                    PendingQuestion pending = askChatQuestion(reply, executedRequest.get(), config, state);
+                    PendingQuestion pending = askChatQuestion(reply, executedRequest.get(), config, state, origin);
                     if (pending != null) {
-                        List<Message> history = new ArrayList<>(prompt.getInstructions());
-                        history.add(reply);
-                        if (workflow != null && reply.getToolCalls().stream().anyMatch(call ->
-                                AskUserTool.NAME.equals(call.name()) && AskUserTool.confirmsWorkflowStart(call))) {
-                            Map<String, Object> pause = new LinkedHashMap<>(ChildAgent.waitForAnswer(
-                                    ChatWorkflow.CHAT_WAIT, sessionId, modelIteration, history, pending));
-                            pause.put("nextNode", ChatWorkflow.CHAT_WAIT);
-                            pause.put("originalQuestion", origin.question());
-                            pause.put("askedAt", origin.askedAt());
-                            pause.put("startWorkflow", workflow.description());
-                            state.saveWorkflow(pause);
-                        } else {
-                            pendingHistory = history;
-                            state.setChatPending(pending, workflow == null ? null : origin);
-                        }
+                        pendingHistory = new ArrayList<>(prompt.getInstructions());
+                        pendingHistory.add(reply);
                         String visibleAnswer = reply.getText().isBlank() ? pending.question() : reply.getText() + "\n" + pending.question();
                         List<Message> visible = new ArrayList<>(state.messages());
                         int position = visible.lastIndexOf(reply);
@@ -363,7 +340,8 @@ public final class ReactAgent {
 
     private static final class ModelIterationLimit extends RuntimeException {}
 
-    private PendingQuestion askChatQuestion(AssistantMessage batch, ModelRequest request, RunnableConfig config, OverAllState state) {
+    private PendingQuestion askChatQuestion(AssistantMessage batch, ModelRequest request, RunnableConfig config,
+            OverAllState state, ChatOrigin origin) {
         List<AssistantMessage.ToolCall> asks = batch.getToolCalls().stream().filter(c -> AskUserTool.NAME.equals(c.name())).toList();
         if (asks.isEmpty()) return null;
         Assert.isTrue(asks.size() == 1, "每个批次只能有一个待答问题");
@@ -371,7 +349,10 @@ public final class ReactAgent {
         requireAvailableTools(batch.getToolCalls(), request.getOptions().getToolCallbacks());
         UserInputRequired signal = agentToolCallingManager.invokeAskUser(request.toPrompt(), ask, toolInterceptors,
                 new ToolCallExecutionContext(config, state));
-        return new PendingQuestion(UUID.randomUUID().toString(), ask.id(), signal.question(), signal.options());
+        PendingQuestion pending = new PendingQuestion(UUID.randomUUID().toString(), ask.id(), signal.question(), signal.options());
+        state.setChatPending(pending, workflow == null ? null : new ChatOrigin(origin.question(), origin.askedAt(),
+                signal.isWorkflowInvitation() ? workflow.description() : null));
+        return pending;
     }
 
     private static void requireAvailableTools(List<AssistantMessage.ToolCall> calls, List<ToolCallback> available) {

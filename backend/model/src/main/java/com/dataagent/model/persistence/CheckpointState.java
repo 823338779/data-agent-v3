@@ -19,8 +19,8 @@ public record CheckpointState(SystemState system, Map<String, Object> businessDa
     }
 
     /** workflow 由工作流引擎编码和解释，包含待回复问题及子 Agent 恢复点。 */
-    /** 主聊天追问之后仍可能邀请启动工作流，邀请需要最初的任务和接收时间。 */
-    public record ChatOrigin(String question, String askedAt) {}
+    /** 主聊天保存最初的任务和接收时间；启动邀请另存本次提问对应的工作流。 */
+    public record ChatOrigin(String question, String askedAt, String invitedWorkflow) {}
 
     public record SystemState(List<Message> messages, Map<String, Object> workflow, PendingQuestion chatPending, ChatOrigin chatOrigin) {
         public SystemState(List<Message> messages, Map<String, Object> workflow) {

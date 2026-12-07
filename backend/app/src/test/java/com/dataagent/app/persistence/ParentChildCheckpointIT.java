@@ -15,7 +15,6 @@ import com.dataagent.runtime.persistence.Saver;
 import java.util.List;
 import java.util.Map;
 import java.util.HashMap;
-import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
 import org.springframework.context.ConfigurableApplicationContext;
 import com.dataagent.model.workflow.WorkflowFeedback;
@@ -41,8 +40,8 @@ class ParentChildCheckpointIT {
         try (ConfigurableApplicationContext app = database.startApp()) {
             PostgresSaver store = app.getBean(PostgresSaver.class);
             for (Map<String, String> cursor : List.of(Map.of("nextNode", "node"),
-                    Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "startWorkflow", "removed"),
-                    Map.of("nextNode", ChatWorkflow.CHAT_WAIT, "requestedWorkflow", "removed"))) {
+                    Map.of("nextNode", "__chat_ask_user__", "startWorkflow", "removed"),
+                    Map.of("nextNode", "__chat_ask_user__", "requestedWorkflow", "removed"))) {
                 String session = java.util.UUID.randomUUID().toString();
                 UserMessage original = new UserMessage("原始消息");
                 RunStartContext run = store.begin(IDENTITY, session, original, null, true);
@@ -62,6 +61,37 @@ class ParentChildCheckpointIT {
                         .isEqualTo("原始消息");
                 store.finishCompleted(IDENTITY, next.getRunId(), 1, 1, next.getState(), new AssistantMessage("好的"));
             }
+        }
+    }
+
+    @Test
+    void restoresLegacyInvitationAsChatPendingFromItsOriginalToolBatch() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            Saver saver = app.getBean(PostgresSaver.class);
+            String session = "legacy-invite";
+            String node = "__chat_ask_user__";
+            String askedAt = "2026-01-01T00:00:00Z";
+            UserMessage original = new UserMessage("分析");
+            AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("K", "function", "ask_user",
+                    "{\"question\":\"启动？\",\"confirmWorkflowStart\":true}");
+            AssistantMessage invitation = AssistantMessage.builder().toolCalls(List.of(ask)).build();
+            Map<String, String> ref = Map.of("childThreadId", "A", "childCheckpointId", "C");
+            Map<String, Object> child = new HashMap<>(ref);
+            child.putAll(Map.of("agentName", node, "cursor", "settleToolBatch", "iteration", 1,
+                    "messages", List.of(original, invitation), "interruption", Map.of("interruptionId", "I",
+                            "toolCallId", "K", "toolName", "ask_user", "arguments", ask.arguments(), "position", 0)));
+            Map<String, Object> legacy = Map.of("nextNode", node, "childRef", ref, "child", child,
+                    "pendingQuestion", Map.of("interruptionId", "I", "toolCallId", "K", "question", "启动？"),
+                    "originalQuestion", original.getText(), "askedAt", askedAt, "startWorkflow", "分析流程");
+            RunStartContext run = saver.begin(IDENTITY, session, original, null, true);
+            saver.finishCompleted(IDENTITY, run.getRunId(), 1, 1, new CheckpointState(
+                    new SystemState(List.of(original, new AssistantMessage("启动？")), legacy), Map.of()), new AssistantMessage("启动？"));
+            SystemState restored = saver.begin(IDENTITY, session, new UserMessage("同意"), new WorkflowFeedback("I", "K"), true)
+                    .getState().system();
+            assertThat(restored.workflow()).isEmpty();
+            assertThat(restored.chatPending().toolCallId()).isEqualTo("K");
+            assertThat(restored.chatOrigin()).isEqualTo(new CheckpointState.ChatOrigin(original.getText(), askedAt, "分析流程"));
+            assertThat(((AssistantMessage) restored.messages().get(1)).getToolCalls()).containsExactly(ask);
         }
     }
 

@@ -84,6 +84,19 @@ class ToolInterceptorSemanticsTest {
         assertThatThrownBy(() -> ask.call("{\"question\":\"  \"}")).isInstanceOf(IllegalArgumentException.class);
     }
     @Test
+    void workflowInvitationFlagComesFromTheExecutedQuestion() {
+        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(new AskUserTool()).build();
+        AssistantMessage.ToolCall invitation = new AssistantMessage.ToolCall("Q", "function", "ask_user",
+                "{\"question\":\"启动工作流？\",\"confirmWorkflowStart\":true}");
+        ToolInterceptor followUp = interceptor((request, handler) -> handler.call(ToolCallRequest.builder(request)
+                .arguments("{\"question\":\"哪一周？\"}").build()));
+        UserInputRequired shown = manager.invokeAskUser(prepare(manager, Map.of(), new ArrayList<>()),
+                invitation, List.of(followUp), null);
+        assertThat(shown.question()).isEqualTo("哪一周？");
+        assertThat(shown.isWorkflowInvitation()).isFalse();
+    }
+
+    @Test
     void toolsMarkedForConfirmationExecuteDirectly() {
         AtomicInteger executions = new AtomicInteger();
         ToolCallback write = new ToolCallback() {

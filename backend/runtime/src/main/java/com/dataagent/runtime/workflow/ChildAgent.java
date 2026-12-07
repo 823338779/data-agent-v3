@@ -81,7 +81,7 @@ public final class ChildAgent {
         }
     }
 
-    public static Map<String, Object> waitForAnswer(String node, String thread, int iteration, List<Message> messages,
+    private static Map<String, Object> waitForAnswer(String node, String thread, int iteration, List<Message> messages,
             PendingQuestion pending) {
         AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
         ToolCall ask = batch.getToolCalls().stream().filter(call -> call.id().equals(pending.toolCallId())).findFirst().orElseThrow();
@@ -96,8 +96,8 @@ public final class ChildAgent {
         return Map.of("childRef", ref, "child", child, "pendingQuestion", question, "answer", answer);
     }
 
-    public static void verifyCheckpoint(Map<?, ?> state) {
-        questionHistory((String) state.get("nextNode"), state);
+    public static List<Message> verifyCheckpoint(Map<?, ?> state) {
+        return questionHistory((String) state.get("nextNode"), state);
     }
 
     private static List<Message> questionHistory(String node, Map<?, ?> state) {
@@ -121,7 +121,7 @@ public final class ChildAgent {
 
     private static IllegalStateException invalidCheckpoint() { return new IllegalStateException("反馈与原提问不匹配"); }
 
-    public static List<Message> resumeQuestion(String node, Map<String, Object> state,
+    private static List<Message> resumeQuestion(String node, Map<String, Object> state,
             Function<List<ToolCall>, List<ToolResultPart>> execute) {
         return AskUserResponse.resume(questionHistory(node, state), PendingQuestion.fromWorkflow(state),
                 new WorkflowFeedback((String) state.get("interruptionId"), (String) state.get("toolCallId")),

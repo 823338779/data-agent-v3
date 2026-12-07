@@ -22,7 +22,7 @@ import com.dataagent.model.account.AccountFailure;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.tool.workflow.AskUserTool;
-import com.dataagent.runtime.workflow.ChatWorkflow;
+import com.dataagent.model.persistence.CheckpointState.ChatOrigin;
 import com.dataagent.runtime.workflow.ChildAgent;
 import com.dataagent.model.workflow.WorkflowFeedback;
 import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
@@ -45,6 +45,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class PostgresSaver implements Saver {
+    private static final String LEGACY_CHAT_NODE = "__chat_ask_user__";
+
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
     private final ChatSessionService sessions;
     /** 登记每次提问，锁定活动运行并提交终态。 */
@@ -72,7 +74,13 @@ public class PostgresSaver implements Saver {
             List<Message> messages = state.system().messages();
             pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
         } else if (pending != null) {
-            ChildAgent.verifyCheckpoint(state.system().workflow());
+            Map<String, Object> graph = state.system().workflow();
+            List<Message> history = ChildAgent.verifyCheckpoint(graph);
+            if (LEGACY_CHAT_NODE.equals(graph.get("nextNode"))) {
+                ChatOrigin origin = new ChatOrigin((String) graph.get("originalQuestion"),
+                        (String) graph.get("askedAt"), (String) graph.get("startWorkflow"));
+                state = new CheckpointState(new SystemState(history, Map.of(), pending, origin), state.businessData());
+            }
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
@@ -153,7 +161,9 @@ public class PostgresSaver implements Saver {
         boolean obsoleteWait = graph.get("child") instanceof Map<?, ?> child
                 && child.get("interruption") instanceof Map<?, ?> interruption
                 && !AskUserTool.NAME.equals(interruption.get("toolName"));
-        if (obsoleteWait || (!workflowRegistered && !graph.isEmpty() && !ChatWorkflow.isIndependentChatWait(graph))) {
+        boolean legacyChatQuestion = LEGACY_CHAT_NODE.equals(graph.get("nextNode"))
+                && !graph.containsKey("startWorkflow") && !graph.containsKey("requestedWorkflow");
+        if (obsoleteWait || (!workflowRegistered && !graph.isEmpty() && !legacyChatQuestion)) {
             return new CheckpointState(new SystemState(state.system().messages(), Map.of(), state.system().chatPending(),
                     state.system().chatOrigin()), state.businessData());
         }

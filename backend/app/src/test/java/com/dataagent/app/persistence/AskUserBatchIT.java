@@ -5,6 +5,11 @@ import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.app.PostgresSaver;
 import com.dataagent.runtime.persistence.Saver;
+import com.dataagent.runtime.persistence.CheckpointSaver;
+import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.mockito.ArgumentCaptor;
+import java.time.Instant;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.runtime.persistence.ActiveConversationRunException;
@@ -132,23 +137,67 @@ class AskUserBatchIT {
         AssistantMessage followUp = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
                 "follow", "function", "ask_user", "{\"question\":\"哪周？\"}"))).build();
         when(model.stream(any(Prompt.class))).thenReturn(output(followUp), output(followUp), output(ask), output(start));
+        Instant beforeFirstAnswer;
+        WorkflowFeedback invitation;
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
             ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
             agent.build().stream(IDENTITY, "测试任务", "launch", Map.of(), null, Runnable::run).blockLast();
-            java.time.Instant beforeFirstAnswer = java.time.Instant.now();
+            beforeFirstAnswer = Instant.now();
             for (String reply : List.of("上周","本周")) {
                 PendingQuestion follow = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
                 agent.build().stream(IDENTITY, reply, "launch", Map.of(),
                         new WorkflowFeedback(follow.interruptionId(), follow.toolCallId()), Runnable::run).blockLast();
             }
-            PendingQuestion first = saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion();
-            agent.build().stream(IDENTITY, "同意启动", "launch", Map.of(),
-                    new WorkflowFeedback(first.interruptionId(), "Q"), Runnable::run).blockLast();
+            CheckpointState.SystemState saved = app.getBean(CheckpointSaver.class)
+                    .getLatestCompleted(ADMIN, "launch").orElseThrow().state().system();
+            assertThat(saved.workflow()).isEmpty();
+            assertThat(saved.chatPending().toolCallId()).isEqualTo("Q");
+            invitation = new WorkflowFeedback(saved.chatPending().interruptionId(), "Q");
+        }
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            Saver saver = app.getBean(PostgresSaver.class);
+            ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
+            assertThatThrownBy(() -> agent.build().stream(IDENTITY, "同意启动", "launch", Map.of(),
+                    new WorkflowFeedback(invitation.interruptionId(), "follow"), Runnable::run))
+                    .isInstanceOf(StaleWorkflowFeedbackException.class);
+            agent.build().stream(IDENTITY, "同意启动", "launch", Map.of(), invitation, Runnable::run).blockLast();
+            ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+            verify(model, times(4)).stream(prompts.capture());
+            assertThat(prompts.getAllValues()).extracting(prompt -> ((ToolCallingChatOptions) prompt.getOptions())
+                    .getToolCallbacks().stream().anyMatch(tool -> "start_workflow".equals(tool.getToolDefinition().name())))
+                    .containsExactly(false, false, false, true);
             verify(workflow).start(argThat(r -> r.question().equals("测试任务") && !r.askedAt().isAfter(beforeFirstAnswer)
                             && r.confirmation().equals("同意启动")),
                     eq(ADMIN), anyList(), any());
             assertThat(saver.snapshot(IDENTITY, "launch", true).orElseThrow().getPendingQuestion()).isNull();
+        }
+    }
+
+    @Test
+    void replacingTheInvitedWorkflowDoesNotOfferOrExecuteStart() {
+        ChatWorkflow workflow = mock(ChatWorkflow.class);
+        when(workflow.description()).thenReturn("流程 A");
+        ChatModel model = mock(ChatModel.class);
+        AssistantMessage ask = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall("Q", "function",
+                "ask_user", "{\"question\":\"启动 A？\",\"confirmWorkflowStart\":true}"))).build();
+        AssistantMessage unsolicitedStart = AssistantMessage.builder().toolCalls(List.of(
+                new AssistantMessage.ToolCall("S", "function", "start_workflow", "{}"))).build();
+        when(model.stream(any(Prompt.class))).thenReturn(output(ask), output(unsolicitedStart));
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            Saver saver = app.getBean(PostgresSaver.class);
+            ReactAgent.Builder agent = new ReactAgent.Builder().model(model).workflow(workflow).saver(saver);
+            PendingQuestion pending = agent.build().stream(IDENTITY, "开始", "replace", Map.of(), null, Runnable::run)
+                    .blockLast().getPendingQuestion();
+            when(workflow.description()).thenReturn("流程 B");
+            AgentEvent rejected = agent.build().stream(IDENTITY, "同意", "replace", Map.of(),
+                    new WorkflowFeedback(pending.interruptionId(), pending.toolCallId()), Runnable::run).blockLast();
+            assertThat(rejected.getType()).isEqualTo(AgentEventTypeEnum.ERROR);
+            verify(workflow, never()).start(any(), any(), any(), any());
+            ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
+            verify(model, times(2)).stream(prompts.capture());
+            assertThat(((ToolCallingChatOptions) prompts.getValue().getOptions()).getToolCallbacks())
+                    .noneMatch(tool -> "start_workflow".equals(tool.getToolDefinition().name()));
         }
     }
 

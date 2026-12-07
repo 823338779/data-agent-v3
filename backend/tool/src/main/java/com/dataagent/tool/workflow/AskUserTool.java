@@ -1,6 +1,5 @@
 package com.dataagent.tool.workflow;
 
-import org.springframework.ai.chat.messages.AssistantMessage;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import org.springframework.ai.tool.ToolCallback;
@@ -29,11 +28,6 @@ public final class AskUserTool implements ToolCallback {
             .build();
     }
 
-    public static boolean confirmsWorkflowStart(AssistantMessage.ToolCall ask) {
-        JsonNode confirm = JSON.readTree(ask.arguments()).path("confirmWorkflowStart");
-        return confirm.isBoolean() && confirm.asBoolean();
-    }
-
     @Override
     public ToolDefinition getToolDefinition() {
         return definition;
@@ -53,6 +47,7 @@ public final class AskUserTool implements ToolCallback {
                 options.add(choice.asString());
             }
         }
-        throw new UserInputRequired(question.asString().trim(), options);
+        JsonNode confirm = args.path("confirmWorkflowStart");
+        throw new UserInputRequired(question.asString().trim(), options, confirm.isBoolean() && confirm.asBoolean());
     }
 }
