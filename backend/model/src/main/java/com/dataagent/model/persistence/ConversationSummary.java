@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 public class ConversationSummary {
     /** 客户端分配的会话标识，在多次提问间保持一致。 */
     private String sessionId;
-    /** 由首条提问生成的列表标题。 */
+    /** 默认由首条提问生成，可手动修改的列表标题。 */
     private String title;
     /** 会话最近一次更新的时间，用于最近会话排序。 */
     private Instant updatedAt;

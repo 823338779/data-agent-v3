@@ -34,6 +34,11 @@ public class ChatSessionService extends ServiceImpl<ChatSessionMapper, ChatSessi
                 .eq(ChatSessionEntity::getSessionId, sessionId).remove();
     }
 
+    public boolean rename(UUID userId, String sessionId, String title) {
+        return lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId).set(ChatSessionEntity::getTitle, title).update();
+    }
+
     public void touch(UUID userId, String sessionId) {
         lambdaUpdate().eq(ChatSessionEntity::getUserId, userId).eq(ChatSessionEntity::getSessionId, sessionId).setSql(TOUCH_TIMESTAMP).update();
     }

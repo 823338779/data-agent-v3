@@ -25,6 +25,9 @@ const completed = (id: string, pendingQuestion?: typeof question) => new Respons
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 let snapshot: typeof question | undefined;
+let title: string;
+let renameStatus: number;
+const renameRequests = vi.fn<(body: unknown, csrf: string | null) => void>();
 type ReplyRequest = { sessionId: string; message: string; feedback?: { interruptionId: string; toolCallId: string } };
 let stream: (body: ReplyRequest) => Response | Promise<Response>;
 let requests = vi.fn<(body: ReplyRequest) => void>();
@@ -32,6 +35,9 @@ let requests = vi.fn<(body: ReplyRequest) => void>();
 beforeEach(async () => {
   invalidateIdentity();
   snapshot = question;
+  title = '历史分析';
+  renameStatus = 200;
+  renameRequests.mockClear();
   stream = ({ sessionId: id }) => completed(id);
   requests.mockClear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -39,14 +45,21 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', vi.fn(async (path: string, options: RequestInit) => {
     if (path === '/api/config') return json({ configured: true, model: 'test', baseUrl: 'http://test', maxIterations: 8, missing: [], tools: [] });
     if (path === '/api/auth/csrf') return json({ token: 'token', headerName: 'X-CSRF-TOKEN' });
-    if (path === '/api/conversations') return json([{ sessionId, title: '历史分析' }]);
+    if (path === '/api/conversations') return json([{ sessionId, title }]);
     if (path === '/api/conversations/' + sessionId) return json({
-      id: sessionId, title: '历史分析', pendingQuestion: snapshot,
+      id: sessionId, title, pendingQuestion: snapshot,
       messages: [{ role: 'user', id: 'earlier-message', content: '分析销售额' }, {
         role: 'assistant', id: 'earlier-answer', state: 'completed', phase: 'model', note: null,
         parts: [{ kind: 'text', iteration: 1, text: snapshot?.question ?? '已结束' }],
       }],
     });
+    if (path === '/api/conversations/' + sessionId + '/title' && options.method === 'PUT') {
+      const body = JSON.parse(options.body as string);
+      renameRequests(body, new Headers(options.headers).get('X-CSRF-TOKEN'));
+      if (renameStatus !== 200) return json({ code: 'HISTORY_UNAVAILABLE', message: '暂时无法保存标题。' }, renameStatus);
+      title = body.title;
+      return json({ title });
+    }
     if (path === '/api/chat/stream') {
       const body = JSON.parse(options.body as string);
       requests(body);
@@ -155,4 +168,40 @@ it('漏收终态时先重读历史，已退出的问题无法再次提交', asyn
   expect(container.textContent).toContain('已结束');
   expect(container.querySelector('textarea')!.value).toBe('退出分析');
   expect(requests).toHaveBeenCalledTimes(1);
+});
+
+
+function typeTitle(value: string) {
+  return act(async () => {
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="会话标题"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+it('保存会话标题后同步顶部和历史列表，继续提问时仍使用同一个 ID', async () => {
+  await click('历史分析');
+  await click('重命名');
+  await typeTitle('   华东销售周报   ');
+  await click('保存');
+  expect(renameRequests).toHaveBeenCalledExactlyOnceWith({ title: '华东销售周报' }, 'token');
+  expect(container.querySelector('.topbar h1')?.textContent).toBe('华东销售周报');
+  expect(container.querySelector('.conversation-link')?.textContent).toBe('华东销售周报');
+  expect(container.textContent).toContain('分析销售额');
+  await click('退出分析');
+  expect(requests.mock.calls[0][0].sessionId).toBe(sessionId);
+});
+
+it('保存失败时保留编辑内容，取消不会改标题', async () => {
+  await click('历史分析');
+  await click('重命名');
+  await typeTitle('   ');
+  expect([...container.querySelectorAll('button')].find(button => button.textContent === '保存')?.disabled).toBe(true);
+  await typeTitle('新标题');
+  renameStatus = 503;
+  await click('保存');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('暂时无法保存标题。');
+  expect(container.querySelector<HTMLInputElement>('input[aria-label="会话标题"]')?.value).toBe('新标题');
+  await click('取消');
+  expect(container.querySelector('.topbar h1')?.textContent).toBe('历史分析');
 });

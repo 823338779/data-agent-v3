@@ -121,6 +121,10 @@ public class ChatService {
         return this.saver.snapshot(identity, sessionId, workflowRegistered).map(ConversationViewMapper::from);
     }
 
+    public void rename(AccountIdentity identity, String sessionId, String title) {
+        this.saver.rename(identity, sessionId, title);
+    }
+
     public void clearMemory(AccountIdentity identity, String sessionId) {
         this.saver.clear(identity, sessionId);
     }

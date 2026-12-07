@@ -154,6 +154,13 @@ public class PostgresSaver implements Saver {
     }
 
     @Override
+    public void rename(AccountIdentity identity, String sessionId, String title) {
+        if (!sessions.rename(identity.userId(), sessionId, title)) {
+            throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
+        }
+    }
+
+    @Override
     @Transactional
     public void clear(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();

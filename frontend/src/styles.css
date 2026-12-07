@@ -66,6 +66,11 @@ textarea { caret-color: var(--accent); }
 .topbar { flex-shrink: 0; height: 80px; display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 0 34px; }
 .topbar-title { min-width: 0; display: flex; align-items: center; gap: 12px; }
 .topbar h1 { margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; font-weight: 550; color: var(--muted); }
+.rename-title { flex-shrink: 0; white-space: nowrap; }
+.title-editor { position: relative; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.title-editor input { width: 22ch; min-width: 0; padding: 5px 7px; border: 1px solid var(--line); border-radius: 5px; font: inherit; font-size: 13px; }
+.title-editor button { white-space: nowrap; }
+.title-editor [role="alert"] { position: absolute; top: 100%; left: 0; z-index: 2; background: var(--paper); color: #9c3e2b; font-size: 12px; }
 .model-status { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 52%; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .model-status > span:nth-child(2) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .connection-dot { width: 6px; height: 6px; border-radius: 50%; background: #979687; flex: 0 0 auto; }

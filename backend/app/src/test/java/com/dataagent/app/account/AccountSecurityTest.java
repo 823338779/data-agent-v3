@@ -2,6 +2,10 @@ package com.dataagent.app.account;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.dataagent.app.security.SecurityConfiguration;
+import com.dataagent.app.api.ChatController;
+import com.dataagent.app.api.ChatExceptionHandler;
+import com.dataagent.app.api.ChatService;
+import com.dataagent.model.account.AccountIdentity;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,6 +26,7 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -36,8 +41,9 @@ class AccountSecurityTest {
     @Configuration
     @EnableWebMvc
     @Import({SecurityConfiguration.class, AuthenticationController.class, AccountController.class,
-            AccountExceptionHandler.class})
+            AccountExceptionHandler.class, ChatController.class, ChatExceptionHandler.class})
     static class WebConfiguration {
+        @Bean ChatService chatService() { return mock(ChatService.class); }
         @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(4); }
         @Bean AccountService accountService() {
             AccountService accounts = mock(AccountService.class);
@@ -116,6 +122,20 @@ class AccountSecurityTest {
             http.perform(put("/api/account/repository").session(session).header(csrfHeader, csrfToken)
                     .contentType("application/json").content("{\"repository\":\"org/repo\",\"expectedVersion\":1}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("CSRF_INVALID"));
+            String rename = "/api/conversations/saved/title";
+            http.perform(put(rename).with(csrf()).contentType("application/json")
+                    .content("{\"title\":\"new\"}")).andExpect(status().isUnauthorized());
+            http.perform(put(rename).session(session).contentType("application/json")
+                    .content("{\"title\":\"new\"}")).andExpect(status().isForbidden());
+            for (String invalid : new String[]{"{}", "{\"title\":\"   \"}", "{\"title\":\"A\\nB\"}",
+                    "{\"title\":\"" + "a".repeat(101) + "\"}"}) {
+                http.perform(put(rename).session(session).with(csrf()).contentType("application/json")
+                        .content(invalid)).andExpect(status().isBadRequest());
+            }
+            http.perform(put(rename).session(session).with(csrf()).contentType("application/json")
+                    .content("{\"title\":\" 新标题 \"}")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value("新标题"));
+            verify(app.getBean(ChatService.class)).rename(new AccountIdentity(USER), "saved", "新标题");
             http.perform(post("/api/auth/logout").session(session)).andExpect(status().isForbidden());
             http.perform(post("/api/auth/logout").session(session).with(csrf())).andExpect(status().isNoContent());
             assertThat(session.isInvalid()).isTrue();

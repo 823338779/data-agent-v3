@@ -11,6 +11,7 @@ import type { AgentConfig, AssistantMessage, Conversation, MessagePart } from '.
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
+import ConversationTitle from './ConversationTitle';
 
 type Connection =
   | { state: 'checking' }
@@ -362,7 +363,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     </aside>
 
     <main className="main-panel" inert={isMobile && sidebarOpen}>
-      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><h1>{selected.unloaded || selected.messages.length ? selected.title : '新对话'}</h1></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
+      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><ConversationTitle key={selected.id} sessionId={selected.id} title={selected.title}
+        canRename={!selected.unloaded && selected.messages.length > 0 && !running}
+        onRenamed={(id, title) => setWorkspace(current => ({
+          ...current, conversations: current.conversations.map(item => item.id === id ? { ...item, title } : item),
+        }))} /></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
 
       <div className="chat-stage">
         <div className="chat-scroll" ref={scrollArea} onScroll={() => {

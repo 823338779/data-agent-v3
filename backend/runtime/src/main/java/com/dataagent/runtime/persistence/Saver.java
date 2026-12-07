@@ -42,6 +42,9 @@ public interface Saver {
     /** 返回指定会话的一致快照。 */
     Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId, boolean workflowRegistered);
 
+    /** 只修改已有会话的标题，不改变会话活动时间及运行状态。 */
+    void rename(AccountIdentity identity, String sessionId, String title);
+
     /** 删除会话。会话仍有活动运行时抛出 {@link ActiveConversationRunException}。 */
     void clear(AccountIdentity identity, String sessionId);
 }

@@ -2,6 +2,7 @@ package com.dataagent.app.api;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.api.ChatConfigResponse;
+import com.dataagent.model.api.ConversationTitleRequest;
 import com.dataagent.model.api.ChatRequest;
 
 import java.util.List;
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -64,6 +66,14 @@ public class ChatController {
         return this.service.history(new AccountIdentity(account.userId()), sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
+    @PutMapping("/conversations/{sessionId}/title")
+    public ResponseEntity<ConversationTitleRequest> rename(@AuthenticationPrincipal AccountPrincipal account,
+            @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId,
+            @Valid @RequestBody ConversationTitleRequest request) {
+        this.service.rename(new AccountIdentity(account.userId()), sessionId, request.title());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(request);
     }
 
     @DeleteMapping("/conversations/{sessionId}")

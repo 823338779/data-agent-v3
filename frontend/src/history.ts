@@ -25,6 +25,13 @@ export async function fetchHistory(sessionId: string, signal: AbortSignal): Prom
   return entry;
 }
 
+export async function renameConversation(sessionId: string, title: string): Promise<string> {
+  const saved = await apiJson<{ title: string }>(CONVERSATIONS + '/' + encodeURIComponent(sessionId) + '/title', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title }),
+  });
+  return saved.title;
+}
+
 /** 最近列表只加入口，不覆盖现有草稿、流式输出或已打开的快照。 */
 export function mergeRecent(current: Conversation[], recent: RecentConversation[]): Conversation[] {
   const known = new Set(current.map(item => item.id));
