@@ -1,6 +1,9 @@
 package com.dataagent.app.persistence;
 
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.model.workflow.WorkflowFeedback;
+import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
 
 import com.dataagent.model.account.AccountIdentity;
@@ -67,6 +70,42 @@ class PostgresSaverIT {
     private static final AccountIdentity IDENTITY = new AccountIdentity(ADMIN);
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();
+
+    @Test
+    void roundTripsChatPendingWithoutWorkflow() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            PostgresSaver saver = app.getBean(PostgresSaver.class);
+            String session = "ordinary";
+            UserMessage question = new UserMessage("统计指标");
+            AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}");
+            AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(ask)).build();
+            PendingQuestion.Review review = new PendingQuestion.Review(ask.id(), ask.name(), ask.arguments(), List.of("RESPONDED"));
+            PendingQuestion pending = new PendingQuestion("i7", ask.id(), "哪周？", List.of("上周"), List.of(review));
+            String run = saver.begin(IDENTITY, session, question, null, false).getRunId();
+            saver.finishCompleted(IDENTITY, run, 1, 1,
+                    new CheckpointState(new SystemState(List.of(question, batch), Map.of(), pending), Map.of()),
+                    new AssistantMessage(pending.question()));
+            assertThat(saver.snapshot(IDENTITY, session, false).orElseThrow().getPendingQuestion()).isEqualTo(pending);
+            assertThat(app.getBean(JdbcTemplate.class).queryForList(
+                    "select jsonb_object_keys(workflow_state) from chat_checkpoint where session_id=?", String.class, session))
+                    .containsExactly("chatPending");
+            UserMessage answer = new UserMessage("上周");
+            AccountIdentity other = new AccountIdentity(java.util.UUID.randomUUID());
+            app.getBean(JdbcTemplate.class).update("insert into user_account(user_id, username, password_hash) values (?, 'other', 'test')", other.userId());
+            assertThat(saver.snapshot(other, session, false)).isEmpty();
+            assertThatThrownBy(() -> saver.begin(other, session, answer, new WorkflowFeedback("i7","Q7"), false))
+                    .hasMessage("会话不存在");
+            assertThatThrownBy(() -> saver.begin(IDENTITY, session, answer, new WorkflowFeedback("older","Q7"), false))
+                    .isInstanceOf(StaleWorkflowFeedbackException.class);
+            SystemState loaded = saver.begin(IDENTITY, session, answer, new WorkflowFeedback("i7","Q7"), false).getState().system();
+            assertThat(loaded.chatPending()).isEqualTo(pending);
+            assertThat(loaded.workflow()).isEmpty();
+            assertThat(((AssistantMessage) loaded.messages().get(1)).getToolCalls()).containsExactly(ask);
+            PendingQuestion corrupt = new PendingQuestion("i7", ask.id(), "哪周？", List.of(),
+                    List.of(new PendingQuestion.Review(ask.id(), ask.name(), "{}", List.of("RESPONDED"))));
+            assertThatThrownBy(() -> corrupt.verifyAgainst(batch)).isInstanceOf(IllegalStateException.class);
+        }
+    }
 
     @Test
     void preservesFloatingPointTypesInPersistedState() {

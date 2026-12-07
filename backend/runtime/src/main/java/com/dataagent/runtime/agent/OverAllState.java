@@ -11,6 +11,7 @@ import org.springframework.ai.chat.messages.Message;
 
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 
@@ -19,6 +20,7 @@ public final class OverAllState {
     private final Map<String, Object> businessData;
     private List<Message> messages;
     private Map<String, Object> workflow;
+    private PendingQuestion chatPending;
     private Integer modelIteration;
 
     public OverAllState(List<Message> messages) {
@@ -30,13 +32,14 @@ public final class OverAllState {
     public OverAllState(CheckpointState state) {
         messages = List.copyOf(ConversationTranscript.copyMessages(state.system().messages()));
         workflow = ConversationTranscript.copyValues(state.system().workflow());
+        chatPending = state.system().chatPending();
         businessData = ConversationTranscript.copyValues(state.businessData());
     }
 
     /** 导出可持久化快照；Run 内轮次、模型选项和身份不随快照跨 Run。 */
     public CheckpointState checkpoint() {
         return new CheckpointState(new SystemState(ConversationTranscript.copyMessages(messages),
-                ConversationTranscript.copyValues(workflow)), ConversationTranscript.copyValues(businessData));
+                ConversationTranscript.copyValues(workflow), chatPending), ConversationTranscript.copyValues(businessData));
     }
 
     /** 模型拦截器的上下文视图；业务字段保留旧的读取方式，并可通过 businessData 读取同名字段。 */
@@ -59,6 +62,9 @@ public final class OverAllState {
     Map<String, Object> workflow() {
         return workflow;
     }
+
+    PendingQuestion chatPending() { return chatPending; }
+    void setChatPending(PendingQuestion pending) { chatPending = pending; }
 
     void saveWorkflow(Map<String, Object> checkpoint) {
         workflow = ConversationTranscript.copyValues(checkpoint);

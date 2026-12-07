@@ -12,6 +12,7 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
+import com.dataagent.model.workflow.PendingQuestion;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
@@ -39,14 +40,21 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
         List<JSONObject> messages = state.system().messages().stream().map(CheckpointJson::encodeMessage).toList();
         Map<String, Object> workflow = mapChildMessages(state.system().workflow(),
                 childMessages -> childMessages.stream().map(Message.class::cast).map(CheckpointJson::encodeMessage).toList());
+        if (state.system().chatPending() != null) {
+            workflow = new LinkedHashMap<>(workflow);
+            workflow.put("chatPending", state.system().chatPending());
+        }
         return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId,
                 CheckpointJson.write(messages), CheckpointJson.write(workflow), CheckpointJson.write(state.businessData())));
     }
 
     private Checkpoint decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJson.readMessages(row.getModelMessages());
-        Map<String, Object> workflow = mapChildMessages(CheckpointJson.readObject(row.getWorkflowState()), CheckpointJson::decodeMessages);
-        CheckpointState state = new CheckpointState(new SystemState(messages, workflow), CheckpointJson.readObject(row.getBusinessData()));
+        JSONObject stored = CheckpointJson.readObject(row.getWorkflowState());
+        PendingQuestion pending = stored.getObject("chatPending", PendingQuestion.class);
+        stored.remove("chatPending");
+        Map<String, Object> workflow = mapChildMessages(stored, CheckpointJson::decodeMessages);
+        CheckpointState state = new CheckpointState(new SystemState(messages, workflow, pending), CheckpointJson.readObject(row.getBusinessData()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 

@@ -63,11 +63,16 @@ public class PostgresSaver implements Saver {
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         CheckpointState state = checkpoint.map(saved -> resumableState(saved, workflowRegistered)).orElseGet(CheckpointState::empty);
-        PendingQuestion pending = PendingQuestion.fromWorkflow(state.system().workflow());
+        PendingQuestion pending = state.system().pendingQuestion();
         if (pending == null ? feedback != null : !pending.matches(feedback)) {
             throw new StaleWorkflowFeedbackException();
         }
-        if (pending != null) ChildAgent.verifyCheckpoint(state.system().workflow());
+        if (state.system().chatPending() != null) {
+            List<Message> messages = state.system().messages();
+            pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
+        } else if (pending != null) {
+            ChildAgent.verifyCheckpoint(state.system().workflow());
+        }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
@@ -137,14 +142,14 @@ public class PostgresSaver implements Saver {
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> PendingQuestion.fromWorkflow(resumableState(saved, workflowRegistered).system().workflow())).orElse(null)));
+                                .map(saved -> resumableState(saved, workflowRegistered).system().pendingQuestion()).orElse(null)));
     }
 
     private static CheckpointState resumableState(Checkpoint saved, boolean workflowRegistered) {
         CheckpointState state = saved.state();
         Map<String, Object> graph = state.system().workflow();
         if (!workflowRegistered && !graph.isEmpty() && !ChatWorkflow.isIndependentChatWait(graph)) {
-            return new CheckpointState(new SystemState(state.system().messages(), Map.of()), state.businessData());
+            return new CheckpointState(new SystemState(state.system().messages(), Map.of(), state.system().chatPending()), state.businessData());
         }
         return state;
     }
