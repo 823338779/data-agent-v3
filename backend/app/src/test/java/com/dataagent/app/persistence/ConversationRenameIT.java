@@ -33,7 +33,7 @@ class ConversationRenameIT {
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
             String runId = saver.begin(owner, sessionId, new UserMessage("第一问"), null, true).getRunId();
-            saver.finishCompleted(owner, runId, 1, 1, CheckpointState.fromLegacy(Map.of("messages", List.of())), new AssistantMessage("第一答"));
+            saver.finishCompleted(owner, runId, 1, 1, CheckpointState.empty(), new AssistantMessage("第一答"));
             before = saver.recent(owner).get(0).getUpdatedAt();
             assertThatThrownBy(() -> saver.rename(new AccountIdentity(UUID.randomUUID()), sessionId, "无权修改"))
                     .isInstanceOf(AccountFailure.class).hasMessage("会话不存在");

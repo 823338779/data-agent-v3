@@ -30,6 +30,7 @@ import tools.jackson.databind.module.SimpleModule;
 /** 按会话存取完整 Agent 状态，消息沿用 SessionEventCodec 的格式。 */
 @Service
 public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointSaver {
+    private static final int FORMAT_VERSION = 2;
     private static final JsonMapper JSON = JsonMapper.builder().addModule(new SimpleModule()
             .addSerializer(Double.class, new FloatingPointSerializer())
             .addSerializer(Float.class, new FloatingPointSerializer())
@@ -50,47 +51,37 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     @Override
     @Transactional
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
-        Map<String, Object> system = mapTranscripts(
-                Map.of("messages", state.system().messages(), "workflow", state.system().workflow()),
-                message -> codec.encode(SessionEvent.builder().sessionId(sessionId).message((Message) message).build()));
-        Map<String, Object> encoded = Map.of("version", 2, "system", system, "businessData", state.businessData());
+        Function<Object, EncodedEvent> encodeMessage = value -> codec.encode(
+                SessionEvent.builder().sessionId(sessionId).message((Message) value).build());
+        Map<String, Object> system = Map.of("messages", state.system().messages().stream().map(encodeMessage).toList(),
+                "workflow", mapChildMessages(state.system().workflow(), encodeMessage));
+        Map<String, Object> encoded = Map.of("version", FORMAT_VERSION, "system", system, "businessData", state.businessData());
         return decode(getBaseMapper().insertSnapshot(userId, sessionId, runId, JSON.writeValueAsString(encoded)));
     }
 
+    @SuppressWarnings("unchecked")
     private Checkpoint decode(ChatCheckpointEntity row) {
         Map<String, Object> stored = codec.fromJsonMap(row.getStateData());
-        Function<Object, Object> decodeMessage = value ->
+        if (!Integer.valueOf(FORMAT_VERSION).equals(stored.get("version"))) {
+            throw new IllegalArgumentException("不支持的 checkpoint 状态格式");
+        }
+        Function<Object, Message> decodeMessage = value ->
                 codec.decode(JSON.convertValue(value, EncodedEvent.class)).sessionId(row.getSessionId()).build().getMessage();
-        CheckpointState state = decodeState(stored, decodeMessage);
+        Map<?, ?> system = (Map<?, ?>) stored.get("system");
+        List<Message> messages = ((List<?>) system.get("messages")).stream().map(decodeMessage).toList();
+        Map<String, Object> workflow = mapChildMessages((Map<String, Object>) system.get("workflow"), decodeMessage);
+        CheckpointState state = new CheckpointState(new SystemState(messages, workflow),
+                (Map<String, Object>) stored.get("businessData"));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 
-    @SuppressWarnings("unchecked")
-    private static CheckpointState decodeState(Map<String, Object> stored, Function<Object, Object> decodeMessage) {
-        // 旧快照总是有顶层 messages。即使业务自定义过 version、system 也仍按旧格式解码。
-        if (stored.containsKey("messages")) {
-            return CheckpointState.fromLegacy(mapTranscripts(stored, decodeMessage));
-        }
-        if (!Integer.valueOf(2).equals(stored.get("version"))) {
-            throw new IllegalArgumentException("不支持的 checkpoint 状态格式");
-        }
-        Map<String, Object> system = mapTranscripts((Map<String, Object>) stored.get("system"), decodeMessage);
-        List<Message> messages = ((List<?>) system.get("messages")).stream().map(Message.class::cast).toList();
-        return new CheckpointState(new SystemState(messages, (Map<String, Object>) system.get("workflow")),
-                (Map<String, Object>) stored.get("businessData"));
-    }
-
-    private static Map<String, Object> mapTranscripts(Map<String, Object> state, Function<Object, Object> convert) {
-        Map<String, Object> snapshot = new LinkedHashMap<>(state);
-        snapshot.put("messages", ((List<?>) state.get("messages")).stream().map(convert).toList());
-        if (state.get("workflow") instanceof Map<?, ?> workflow && workflow.get("child") instanceof Map<?, ?> child) {
-            Map<Object, Object> savedChild = new LinkedHashMap<Object, Object>(child);
-            savedChild.put("messages", ((List<?>) child.get("messages")).stream().map(convert).toList());
-            Map<Object, Object> savedWorkflow = new LinkedHashMap<Object, Object>(workflow);
-            savedWorkflow.put("child", savedChild);
-            snapshot.put("workflow", savedWorkflow);
-        }
-        return snapshot;
+    private static Map<String, Object> mapChildMessages(Map<String, Object> workflow, Function<Object, ?> convert) {
+        if (!(workflow.get("child") instanceof Map<?, ?> child)) return workflow;
+        Map<Object, Object> savedChild = new LinkedHashMap<>(child);
+        savedChild.put("messages", ((List<?>) child.get("messages")).stream().map(convert).toList());
+        Map<String, Object> savedWorkflow = new LinkedHashMap<>(workflow);
+        savedWorkflow.put("child", savedChild);
+        return savedWorkflow;
     }
 
     /** 保留小数位，保证恢复快照时浮点数仍解码为 Double。 */

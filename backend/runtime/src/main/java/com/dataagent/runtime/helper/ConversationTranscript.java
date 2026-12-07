@@ -69,10 +69,6 @@ public final class ConversationTranscript {
     public static List<Message> copyMessages(List<Message> messages) {
         List<Message> copies = new ArrayList<>(messages.size());
         for (Message message : messages) {
-            // 兼容旧版 checkpoint：技能目录现由请求拦截器提供，不再作为会话消息恢复或保存。
-            if (message instanceof SystemMessage && Boolean.TRUE.equals(message.getMetadata().get("skillCatalog"))) {
-                continue;
-            }
             Map<String, Object> metadata = copyValues(message.getMetadata());
             // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
             copies.add(switch (message.getMessageType()) {

@@ -1,6 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.SystemState;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -33,7 +34,7 @@ class OverAllStateTest {
         ToolResultPart result = new ToolResultPart("call", "lookup", List.of(part),
                 true, null, Map.of("source", "lookup"));
         ToolResponseMessage tool = ToolResponseMessage.builder().result(result).build();
-        OverAllState state = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", List.of(question, tool))));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, tool), Map.of()), Map.of()));
         CheckpointState snapshot = state.checkpoint();
         OverAllState restored = new OverAllState(snapshot);
 
@@ -64,7 +65,7 @@ class OverAllStateTest {
                 SystemMessage.builder().text("指令").metadata(metadata).build(),
                 AssistantMessage.builder().content("回答").properties(metadata).build(),
                 ToolResponseMessage.builder().metadata(metadata).build());
-        OverAllState restored = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", source)));
+        OverAllState restored = new OverAllState(new CheckpointState(new SystemState(source, Map.of()), Map.of()));
         assertThat(restored.messages()).containsExactlyElementsOf(source);
         for (int i = 0; i < source.size(); i++) {
             assertThat(restored.messages().get(i)).isNotSameAs(source.get(i));
@@ -78,13 +79,12 @@ class OverAllStateTest {
     void restoresAndExportsCompleteState() {
         UserMessage question = new UserMessage("问题");
         AssistantMessage answer = new AssistantMessage("回答");
-        OverAllState state = new OverAllState(CheckpointState.fromLegacy(Map.of("messages", List.of(question, answer), "checkedRound", 2,
-                "order", Map.of("status", "shipped"))));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, answer), Map.of()), Map.of("checkedRound", 2, "order", Map.of("status", "shipped"))));
 
         assertThat(state.messages()).containsExactly(question, answer);
         assertThat(state.value("checkedRound", Integer.class)).contains(2);
         assertThat(state.checkpoint().businessData()).containsEntry("checkedRound", 2).containsEntry("order", Map.of("status", "shipped"));
-        assertThat(new OverAllState(CheckpointState.fromLegacy(Map.of())).messages()).isEmpty();
+        assertThat(new OverAllState(CheckpointState.empty()).messages()).isEmpty();
     }
 
     @Test
@@ -96,10 +96,9 @@ class OverAllStateTest {
         LinkedHashMap<String, Object> messageDetails = new LinkedHashMap<>(Map.of("source", "initial"));
         UserMessage question = UserMessage.builder().text("问题").metadata(Map.of("details", messageDetails)).build();
         LinkedHashMap<String, Object> source = new LinkedHashMap<>();
-        source.put("messages", List.of(question));
         source.put("details", details);
         source.put("optional", null);
-        OverAllState state = new OverAllState(CheckpointState.fromLegacy(source));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question), Map.of()), source));
         CheckpointState snapshot = state.checkpoint();
 
         items.add("changed");

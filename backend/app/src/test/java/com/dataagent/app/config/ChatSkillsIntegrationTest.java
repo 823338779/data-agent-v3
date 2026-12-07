@@ -1,6 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.SystemState;
 
 import com.dataagent.model.account.AccountIdentity;
 import java.nio.file.Files;
@@ -99,34 +100,13 @@ class ChatSkillsIntegrationTest {
                     new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
             when(model.stream(any(Prompt.class))).thenReturn(answer());
             when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                    CheckpointState.fromLegacy(Map.of("messages", List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
-                            new AssistantMessage("旧答案".repeat(200))))), true));
+                    new CheckpointState(new SystemState(List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
+                            new AssistantMessage("旧答案".repeat(200))), Map.of()), Map.of()), true));
             run(context.getBean(ChatService.class), "restored");
             verify(model, never()).call(any(Prompt.class));
             ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
             verify(model).stream(prompt.capture());
             assertThat(text(prompt.getValue())).contains("review", "系统规则", "旧答案".repeat(200));
-            assertSavedWithoutCatalog(context);
-        }
-    }
-
-    @Test
-    void removesAnObsoleteCatalogBeforeDecidingWhetherToSummarize() {
-        try (AnnotationConfigApplicationContext context = context(4000, 1)) {
-            ChatModel model = context.getBean(ChatModel.class);
-            when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
-                    new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
-            when(model.stream(any(Prompt.class))).thenReturn(answer());
-            SystemMessage oldCatalog = SystemMessage.builder().text("已移除技能的旧目录。".repeat(1500))
-                    .metadata(Map.of("skillCatalog", true)).build();
-            when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                    CheckpointState.fromLegacy(Map.of("messages", List.of(oldCatalog, new SystemMessage("系统规则"), new UserMessage("旧问题"),
-                            new AssistantMessage("旧答案".repeat(200))))), true));
-            run(context.getBean(ChatService.class), "restored");
-            verify(model, never()).call(any(Prompt.class));
-            ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
-            verify(model).stream(prompt.capture());
-            assertThat(text(prompt.getValue())).contains("系统规则", "旧答案".repeat(200)).doesNotContain("已移除技能的旧目录");
             assertSavedWithoutCatalog(context);
         }
     }
@@ -226,7 +206,7 @@ class ChatSkillsIntegrationTest {
         context.registerBean(GiteaClient.class, () -> mock(GiteaClient.class));
         context.registerBean(GitChangeSetStore.class, () -> mock(GitChangeSetStore.class));
         PostgresSaver saver = mock(PostgresSaver.class);
-        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));

@@ -24,17 +24,4 @@ public record CheckpointState(SystemState system, Map<String, Object> businessDa
             workflow = Collections.unmodifiableMap(new LinkedHashMap<>(workflow));
         }
     }
-
-    /** 只用于迁移已解码的旧版平面快照。旧轮次编号不会恢复到新 Run。 */
-    @SuppressWarnings("unchecked")
-    public static CheckpointState fromLegacy(Map<String, Object> decoded) {
-        Map<String, Object> business = new LinkedHashMap<>(decoded);
-        Object messages = business.remove("messages");
-        Object workflow = business.remove("workflow");
-        business.remove("modelIteration");
-        List<Message> transcript = messages == null ? List.of()
-                : ((List<?>) messages).stream().map(Message.class::cast).toList();
-        Map<String, Object> graph = workflow == null ? Map.of() : (Map<String, Object>) workflow;
-        return new CheckpointState(new SystemState(transcript, graph), business);
-    }
 }

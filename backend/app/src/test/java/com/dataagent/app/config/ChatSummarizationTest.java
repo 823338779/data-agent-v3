@@ -1,6 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.CheckpointState.SystemState;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.config.ChatProperties;
@@ -263,7 +264,7 @@ class ChatSummarizationTest {
         if (model != null) beans.registerSingleton("model", model);
         PostgresSaver saver = mock(PostgresSaver.class);
         when(saver.begin(eq(new AccountIdentity(USER)), eq("session"), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                CheckpointState.fromLegacy(Map.of("messages", List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))))), true));
+                new CheckpointState(new SystemState(List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))), Map.of()), Map.of()), true));
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();

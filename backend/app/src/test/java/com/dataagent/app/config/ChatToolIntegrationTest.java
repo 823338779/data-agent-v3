@@ -206,7 +206,7 @@ class ChatToolIntegrationTest {
         context.getBeanFactory().registerSingleton("memoryStoreService", mock(MemoryStoreService.class));
         context.getBeanFactory().registerSingleton("gitChangeSetStore", mock(GitChangeSetStore.class));
         PostgresSaver saver = mock(PostgresSaver.class);
-        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));

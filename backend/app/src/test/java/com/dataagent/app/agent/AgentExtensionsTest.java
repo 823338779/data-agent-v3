@@ -222,7 +222,7 @@ class AgentExtensionsTest {
 
     private static Saver saver() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.fromLegacy(Map.of()), false));
+        when(saver.begin(eq(IDENTITY), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
         return saver;
     }
 
