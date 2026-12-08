@@ -85,9 +85,12 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         graph.addEdge("spec", "plan");
         graph.addEdge("plan", "draft");
         graph.addEdge("draft", "review");
-        graph.addConditionEdge("review", ctx -> {
-            return Map.of(
-                    "commit", "commit", "revise", "draft", "changeSpec", "spec", "keepDraft", WorkflowGraph.END).get(ctx.data().get("reviewAction"));
+        graph.addConditionEdge("review", ctx -> switch ((String) ctx.data().get("reviewAction")) {
+            case "commit" -> "commit";
+            case "revise" -> "draft";
+            case "changeSpec" -> "spec";
+            case "keepDraft" -> WorkflowGraph.END;
+            default -> throw new IllegalArgumentException("未知的审阅动作");
         });
         graph.addEdge("commit", WorkflowGraph.END);
     }
