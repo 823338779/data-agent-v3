@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { FormEvent, KeyboardEvent } from 'react';
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
@@ -64,7 +64,7 @@ const markdownComponents = {
   ),
 };
 
-export const AssistantReply = memo(function AssistantReply({ message }: { message: AssistantMessage }) {
+export const AssistantReply = memo(function AssistantReply({ message, children }: { message: AssistantMessage; children?: ReactNode }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const text = message.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n\n');
@@ -86,6 +86,7 @@ export const AssistantReply = memo(function AssistantReply({ message }: { messag
         : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{part.text}</Markdown></div>)}
       {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}</div> : null}
       {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
+      {children}
       {text && message.state !== 'streaming' ? <div className="message-actions"><button type="button" className="text-button copy-button" onClick={() => void copy()} aria-label={copyState === 'copied' ? '回复已复制' : '复制回复'}><Icon name={copyState === 'copied' ? 'check' : 'copy'} />{copyState === 'copied' ? '已复制' : '复制'}</button><span className="copy-feedback" role="status">{copyState === 'failed' ? '复制失败，请选择文本手动复制。' : ''}</span></div> : null}
     </div>
   </article>;
@@ -135,6 +136,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const canReply = ready && !selected.unloaded && !running;
   const canSend = canReply && draft.trim().length > 0 && draft.length <= 16000;
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
+  const questionMessage = pendingQuestion?.options.length
+    ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state === 'completed')
+    : undefined;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
 
   const loadConfig = useCallback(async () => {
@@ -373,19 +377,22 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="messages" aria-label="对话消息">{selected.messages.map(message => message.role === 'user'
                 ? <article className="user-message" aria-label="你的消息" key={message.id}><div className="user-content">{message.content}</div></article>
-                : <AssistantReply key={message.id} message={message} />)}</div>
+                : <AssistantReply key={message.id} message={message}>
+                    {message === questionMessage && pendingQuestion && (
+                      <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
+                        {[...new Set(pendingQuestion.options)].map(option => (
+                          <button key={option} type="button" disabled={!canReply} onClick={() => void send(undefined, option)}>
+                            <span>{option}</span><Icon name="chevron" />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </AssistantReply>)}</div>
             </> : <div className="welcome">
               <div className="welcome-heading"><AgentMark /><h2>从一个问题开始</h2><p>流式阅读回答，按需展开工具调用。<br className="desktop-break" />可以从一次计算或时间查询开始。</p></div>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="examples"><p>{ready ? '试着问问' : '连接后，可以试试'}</p><button type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}><span>帮我计算 128 × 36</span><Icon name="chevron" /></button><button type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}><span>上海现在是几点？</span><Icon name="chevron" /></button></div>
             </div>}
-            {pendingQuestion && pendingQuestion.options.length > 0 && <section className="pending-question" aria-label={pendingQuestion.question}>
-              <div className="pending-options">
-                {[...new Set(pendingQuestion.options)].map(option => (
-                  <button key={option} type="button" className="text-button" disabled={!canReply} onClick={() => void send(undefined, option)}>{option}</button>
-                ))}
-              </div>
-            </section>}
           </div>
         </div>
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}

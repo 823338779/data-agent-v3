@@ -118,7 +118,7 @@ it('用 SSE 问题的标识提交选项，完成后恢复普通消息', async ()
 it('普通问题只展示工具给出的选项', async () => {
   snapshot = { ...question, options: ['按周', '按月'] };
   await click('历史分析');
-  expect([...container.querySelectorAll('.pending-options button')].map(button => button.textContent))
+  expect([...container.querySelectorAll('.assistant-content [role="group"] button')].map(button => button.textContent))
     .toEqual(['按周', '按月']);
 });
 
@@ -172,7 +172,7 @@ it('漏收终态时先重读历史，已回答的问题无法再次提交', asyn
     return new Response('', { headers: { 'Content-Type': 'text/event-stream' } });
   };
   await click('发送消息');
-  expect(container.querySelector('.pending-question')).toBeNull();
+  expect(container.querySelector('.pending-options')).toBeNull();
   expect(container.textContent).toContain('已结束');
   expect(container.querySelector('textarea')!.value).toBe('上周');
   expect(requests).toHaveBeenCalledTimes(1);

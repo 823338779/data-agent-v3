@@ -170,8 +170,26 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .jump-button:hover { background: #eeede4; }
 .jump-button .icon { width: 15px; height: 15px; }
 .composer-region { flex-shrink: 0; padding: 8px 38px 17px; width: min(100%, 822px); margin: 0 auto; }
-.pending-question { margin-top: 16px; padding: 12px 16px; border: 1px solid #cfcec4; border-radius: var(--radius); }
-.pending-options { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.pending-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.pending-options button {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
+  min-height: 40px; max-width: 100%; padding: 8px 12px;
+  border: 1px solid #d4c8bc; border-radius: 9px; background: #fcfaf6;
+  font-size: 14px; line-height: 1.5; text-align: start;
+}
+.pending-options button span { min-width: 0; overflow-wrap: anywhere; }
+.pending-options .icon { width: 14px; height: 14px; color: var(--accent); }
+@media (hover: hover) {
+  .pending-options button:enabled:hover { background: #f5ede6; border-color: var(--accent); }
+}
+.pending-options button:enabled:active { background: #eddfd4; }
+.pending-options button:disabled { opacity: .55; }
+@media (pointer: coarse) {
+  .pending-options button { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  .pending-options { flex-direction: column; align-items: stretch; }
+}
 .composer { border: 1px solid #cfcec4; background: #fefdfa; border-radius: var(--radius); padding: 16px 17px 12px; transition: border-color 150ms; }
 .composer:focus-within { border-color: #9c866f; }
 .composer textarea { display: block; width: 100%; padding: 0 2px; min-height: 28px; max-height: 160px; resize: none; border: 0; outline: none; background: transparent; color: var(--ink); font-size: 14px; line-height: 1.8; overflow-y: auto; }
