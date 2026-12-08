@@ -3,7 +3,7 @@ package com.dataagent.runtime.hook;
 import java.util.List;
 import java.util.function.UnaryOperator;
 
-import com.dataagent.runtime.agent.ModelInterceptor;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 

@@ -3,6 +3,8 @@ package com.dataagent.runtime.interceptor;
 import java.util.List;
 
 import com.dataagent.runtime.agent.*;
+import com.dataagent.runtime.toolexecutor.ToolCallRequest;
+import com.dataagent.runtime.toolexecutor.ToolCallResponse;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
 import reactor.core.publisher.Flux;
@@ -18,7 +20,12 @@ public final class InterceptorChain {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
             ModelCallHandler next = current;
-            current = request -> interceptor.interceptModel(request, next);
+            current = new ModelCallHandler() {
+                @Override
+                public ModelResponse call(ModelRequest request) {
+                    return interceptor.interceptModel(request, next);
+                }
+            };
         }
         return current;
     }
@@ -29,7 +36,12 @@ public final class InterceptorChain {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ToolInterceptor interceptor = interceptors.get(i);
             ToolCallHandler next = current;
-            current = request -> interceptor.interceptToolCall(request, next);
+            current = new ToolCallHandler() {
+                @Override
+                public ToolCallResponse call(ToolCallRequest request) {
+                    return interceptor.interceptToolCall(request, next);
+                }
+            };
         }
         return current;
     }

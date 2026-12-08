@@ -9,7 +9,7 @@ import com.dataagent.runtime.hook.AgentHook;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.agent.ModelCallHandler;
 import com.dataagent.runtime.hook.ModelHook;
-import com.dataagent.runtime.agent.ModelInterceptor;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.ReactAgent;

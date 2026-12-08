@@ -2,7 +2,7 @@ package com.dataagent.app.agent;
 
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.agent.ModelCallHandler;
-import com.dataagent.runtime.agent.ModelInterceptor;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.interceptor.ToolCallHandler;

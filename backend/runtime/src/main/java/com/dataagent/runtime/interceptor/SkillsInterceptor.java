@@ -5,7 +5,6 @@ import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import java.util.List;
 import java.util.Map;
 
-import com.dataagent.runtime.agent.ModelInterceptor;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.ModelCallHandler;
