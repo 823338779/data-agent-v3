@@ -5,7 +5,7 @@
 参考固定版本的 `hook`、`interceptor` 源码：
 https://github.com/alibaba/spring-ai-alibaba/tree/v2.1.0.1/spring-ai-alibaba-agent-framework/src/main/java/com/alibaba/cloud/ai/graph/agent
 
-保持现有 React 循环、SSE、PostgresSaver 和工具回执提交边界。实现当前运行时需要的契约，不引入 Graph 跳转、动态模型路由、子 Agent 等新能力。共享组件不保存某个运行的 Agent 引用，身份通过 RunnableConfig 和 request.context 传递。
+保持现有 React 循环、SSE、PostgresSaver 和工具回执提交边界。实现当前运行时需要的契约。共享组件不保存某个运行的 Agent 引用，身份通过 RunnableConfig 和 request.context 传递。
 
 1. 建立具名 Hook、AgentHook、ModelHook、HookPosition/HookPositions；建立具名 Model/ToolInterceptor 的 request + handler 环绕链和请求响应对象。
    - 验证前后嵌套顺序、短路、请求/响应修改与流式响应。

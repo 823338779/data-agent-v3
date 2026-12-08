@@ -10,7 +10,7 @@
 4. 增加 StreamingModelInterceptor 的订阅前、chunk、完成、错误回调；每次订阅隔离请求，按上游注册顺序处理 chunk；接入 Builder 和 Spring 配置。接入 Hook.getStreamingOutputFilters，配置过滤器时完整回复过滤后再发布 SSE。
 5. 执行定向测试、全部 Test/IT 和独立复查，更新说明。
 
-范围：保留现有运行循环及数据库；不扩展 Graph 跳转、动态路由或子 Agent。共享工作区原地修改，不提交，不替换正在运行的服务。子代理分别负责流式契约和工具契约，主代理负责 ReactAgent 装配与整体回归。
+范围：保留现有运行循环及数据库。共享工作区原地修改，不提交，不替换正在运行的服务。子代理分别负责流式契约和工具契约，主代理负责 ReactAgent 装配与整体回归。
 
 完成：三项问题、上下文、工具异常语义、流式接口、完整回复过滤器及 Spring 装配均已实现。工具 ToolExecutionException 的默认处理器结果按上游返回中性响应；Gitea 缺少分支的集成断言相应更新，同时保留错误码和分支说明验证。
 

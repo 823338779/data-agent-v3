@@ -19,7 +19,6 @@ export interface PendingQuestion {
   toolCallId: string;
   question: string;
   options: string[];
-  workflowInvitation?: boolean;
 }
 
 /** 一次提问的 SSE 事件，字段名与服务端 JSON 一致。 */

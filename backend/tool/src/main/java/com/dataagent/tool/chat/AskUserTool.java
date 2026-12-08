@@ -1,4 +1,4 @@
-package com.dataagent.tool.workflow;
+package com.dataagent.tool.chat;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -7,14 +7,14 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 工作流 Agent 的人工提问工具，工具结果由用户回复提供。 */
+/** 聊天中的提问工具，工具结果由用户回复提供。 */
 public final class AskUserTool implements ToolCallback {
     public static final String NAME = "ask_user";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ToolDefinition definition;
 
     public AskUserTool() {
-        this("向用户提出一个问题，等待回答后继续当前节点。");
+        this("向用户提出问题，等待回答后继续聊天。");
     }
 
     public AskUserTool(String description) {
@@ -23,7 +23,7 @@ public final class AskUserTool implements ToolCallback {
             .description(description)
             .inputSchema("""
                     {"type":"object","properties":{"question":{"type":"string"},
-                    "options":{"type":"array","items":{"type":"string"}},"confirmWorkflowStart":{"type":"boolean"}},"required":["question"]}
+                    "options":{"type":"array","items":{"type":"string"}}},"required":["question"]}
                     """)
             .build();
     }
@@ -47,7 +47,6 @@ public final class AskUserTool implements ToolCallback {
                 options.add(choice.asString());
             }
         }
-        JsonNode confirm = args.path("confirmWorkflowStart");
-        throw new UserInputRequired(question.asString().trim(), options, confirm.isBoolean() && confirm.asBoolean());
+        throw new UserInputRequired(question.asString().trim(), options);
     }
 }

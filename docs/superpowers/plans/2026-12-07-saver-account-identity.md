@@ -13,13 +13,13 @@
 
 ## Review Focus
 
-错误账号、异步工具回执、两种取消时机、未注册工作流和事务回滚。
+错误账号、异步工具回执、两种取消时机、待答问题恢复和事务回滚。
 
 ### Task 1: 迁移身份调用链并保持原有行为
 
 - [x] 在 MultiAccountIsolationIT 让两种身份共用同一个 Saver，验证归属；先确认旧接口不支持。
 - [x] 在 model 增加 AccountIdentity；修改 Saver、PostgresSaver、ReactAgent、ChatService 和 ChatController，移除包装及构造绑定。
-- [x] 迁移受影响的测试；验证工作流、取消、短事务和失败回滚。
+- [x] 迁移受影响的测试；验证待答问题恢复、取消、短事务和失败回滚。
 - [x] 在云端执行完整后端 verify，检查差异，无推送。
 
 ## 验证记录

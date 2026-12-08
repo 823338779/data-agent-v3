@@ -16,6 +16,6 @@ public class ChatCheckpointEntity extends BaseEntity {
     private String sessionId;
     private String runId;
     private String modelMessages;
-    private String workflowState;
+    private String pendingQuestion;
     private String businessData;
 }

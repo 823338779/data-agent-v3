@@ -4,7 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
-import com.dataagent.model.workflow.WorkflowFeedback;
+import com.dataagent.model.chat.QuestionReply;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -25,7 +25,7 @@ public class ChatRequest {
     private String message;
 
     @Valid
-    private WorkflowFeedback feedback;
+    private QuestionReply feedback;
 
     public ChatRequest(String sessionId, String message) {
         this(sessionId, message, null);

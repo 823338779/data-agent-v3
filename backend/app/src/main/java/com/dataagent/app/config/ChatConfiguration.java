@@ -19,7 +19,6 @@ import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
 import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.app.api.ChatService;
-import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.PostgresSaver;
 
@@ -69,7 +68,6 @@ public class ChatConfiguration {
     ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
             AgentToolCallingManager tools, AccountService accounts, List<Hook> hooks,
             List<Interceptor> interceptors, List<StreamingModelInterceptor> streamingInterceptors,
-            ObjectProvider<ChatWorkflow> workflow,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
         ChatModel model = models.getIfAvailable();
@@ -90,7 +88,7 @@ public class ChatConfiguration {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
         return new ChatService(properties, model, saver, tools, configuredHooks, interceptors, streamingInterceptors,
-                accounts, workflow.getIfAvailable());
+                accounts);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

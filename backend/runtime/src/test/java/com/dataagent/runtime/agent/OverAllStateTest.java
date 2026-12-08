@@ -35,7 +35,7 @@ class OverAllStateTest {
         ToolResultPart result = new ToolResultPart("call", "lookup", List.of(part),
                 true, null, Map.of("source", "lookup"));
         ToolResponseMessage tool = ToolResponseMessage.builder().result(result).build();
-        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, tool), Map.of()), Map.of()));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, tool), null), Map.of()));
         CheckpointState snapshot = state.checkpoint();
         OverAllState restored = new OverAllState(snapshot);
 
@@ -66,7 +66,7 @@ class OverAllStateTest {
                 SystemMessage.builder().text("指令").metadata(metadata).build(),
                 AssistantMessage.builder().content("回答").properties(metadata).build(),
                 ToolResponseMessage.builder().metadata(metadata).build());
-        OverAllState restored = new OverAllState(new CheckpointState(new SystemState(source, Map.of()), Map.of()));
+        OverAllState restored = new OverAllState(new CheckpointState(new SystemState(source, null), Map.of()));
         assertThat(restored.messages()).containsExactlyElementsOf(source);
         for (int i = 0; i < source.size(); i++) {
             assertThat(restored.messages().get(i)).isNotSameAs(source.get(i));
@@ -80,7 +80,7 @@ class OverAllStateTest {
     void restoresAndExportsCompleteState() {
         UserMessage question = new UserMessage("问题");
         AssistantMessage answer = new AssistantMessage("回答");
-        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, answer), Map.of()), Map.of("checkedRound", 2, "order", Map.of("status", "shipped"))));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question, answer), null), Map.of("checkedRound", 2, "order", Map.of("status", "shipped"))));
 
         assertThat(state.messages()).containsExactly(question, answer);
         assertThat(state.value("checkedRound", Integer.class)).contains(2);
@@ -99,7 +99,7 @@ class OverAllStateTest {
         LinkedHashMap<String, Object> source = new LinkedHashMap<>();
         source.put("details", details);
         source.put("optional", null);
-        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question), Map.of()), source));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(question), null), source));
         CheckpointState snapshot = state.checkpoint();
 
         items.add("changed");
@@ -120,17 +120,15 @@ class OverAllStateTest {
     @Test
     void sameNamedBusinessFieldsDoNotReplaceRuntimeFields() {
         OverAllState state = new OverAllState(List.of(new UserMessage("工作消息")));
-        state.saveWorkflow(Map.of("nextNode", "system-node"));
         state.setModelIteration(4);
         state.updateState(Map.of(Hook.BUSINESS_DATA, Map.of(
-                "messages", "业务备注", "workflow", "业务分类", "modelIteration", 99)));
-        assertThat(state.businessValue("workflow", String.class)).contains("业务分类");
+                "messages", "业务备注", "modelIteration", 99)));
+        assertThat(state.businessValue("messages", String.class)).contains("业务备注");
         assertThat(state.value("modelIteration", Integer.class)).contains(4);
-        assertThat(state.checkpoint().system().workflow()).containsEntry("nextNode", "system-node");
         assertThat(state.checkpoint().businessData()).containsEntry("modelIteration", 99);
         assertThat(state.checkpoint().system().messages()).extracting(Message::getText).containsExactly("工作消息");
         assertThat(new OverAllState(state.checkpoint()).value("modelIteration", Integer.class)).isEmpty();
-        assertThatThrownBy(() -> state.updateState(Map.of("workflow", Map.of("nextNode", "other"))))
+        assertThatThrownBy(() -> state.updateState(Map.of("modelIteration", 7)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("系统状态");
     }
 

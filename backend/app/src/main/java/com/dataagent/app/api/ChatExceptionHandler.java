@@ -3,7 +3,7 @@ package com.dataagent.app.api;
 import com.dataagent.model.api.ApiError;
 
 import com.dataagent.runtime.persistence.ActiveConversationRunException;
-import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
+import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionException;
@@ -41,8 +41,8 @@ public class ChatExceptionHandler {
                 .body(new ApiError("ACTIVE_RUN", exception.getMessage()));
     }
 
-    @ExceptionHandler(StaleWorkflowFeedbackException.class)
-    public ResponseEntity<ApiError> staleFeedback(StaleWorkflowFeedbackException exception) {
+    @ExceptionHandler(StaleQuestionReplyException.class)
+    public ResponseEntity<ApiError> staleFeedback(StaleQuestionReplyException exception) {
         return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
                 .body(new ApiError("STALE_FEEDBACK", exception.getMessage()));
     }

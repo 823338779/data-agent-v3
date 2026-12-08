@@ -1,9 +1,8 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.workflow.PendingQuestion;
-import com.dataagent.tool.workflow.AskUserTool;
-import com.dataagent.model.workflow.WorkflowFeedback;
-import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.model.chat.QuestionReply;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -19,9 +18,9 @@ public final class AskUserResponse {
     private AskUserResponse() {}
 
     /** 用户回答完成原提问调用，同批其他工具执行后按模型请求的顺序返回。 */
-    public static List<Message> resume(List<Message> history, PendingQuestion pending, WorkflowFeedback feedback,
+    public static List<Message> resume(List<Message> history, PendingQuestion pending, QuestionReply feedback,
             String answer, String receivedAt, Function<List<ToolCall>, List<ToolResultPart>> execute) {
-        if (!pending.matches(feedback)) throw new StaleWorkflowFeedbackException();
+        if (!pending.matches(feedback)) throw new StaleQuestionReplyException();
         if (answer == null || answer.isBlank()) throw new IllegalArgumentException("用户回答不能为空");
         AssistantMessage batch = (AssistantMessage) history.get(history.size() - 1);
         pending.verifyAgainst(batch);

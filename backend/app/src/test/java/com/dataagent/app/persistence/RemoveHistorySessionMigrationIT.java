@@ -63,7 +63,7 @@ class RemoveHistorySessionMigrationIT {
             }
             Saver saver = app.getBean(PostgresSaver.class);
             AccountIdentity owner = new AccountIdentity(ADMIN);
-            assertThat(saver.snapshot(owner, "legacy", true).orElseThrow().getRuns().get(0).getMessages())
+            assertThat(saver.snapshot(owner, "legacy").orElseThrow().getRuns().get(0).getMessages())
                     .extracting(message -> message.getText()).containsExactly("旧问题", "旧回答");
             saver.rename(owner, "legacy", "新标题");
             assertThat(saver.recent(owner)).extracting(ConversationSummary::getTitle).containsExactly("新标题");
@@ -77,10 +77,10 @@ class RemoveHistorySessionMigrationIT {
     }
 
     private static void verifyContinuation(Saver saver, AccountIdentity owner) {
-        RunStartContext run = saver.begin(owner, "legacy", new UserMessage("继续"), null, true);
+        RunStartContext run = saver.begin(owner, "legacy", new UserMessage("继续"), null);
         assertThat(run.isCheckpointRestored()).isFalse();
         saver.finishCompleted(owner, run.getRunId(), 1, 1, CheckpointState.empty(), new AssistantMessage("续答"));
-        assertThat(saver.snapshot(owner, "legacy", true).orElseThrow().getRuns().get(1).getMessages())
+        assertThat(saver.snapshot(owner, "legacy").orElseThrow().getRuns().get(1).getMessages())
                 .extracting(message -> message.getText()).containsExactly("继续", "续答");
     }
 
@@ -91,8 +91,8 @@ class RemoveHistorySessionMigrationIT {
             assertThat(jdbc.queryForObject("SELECT to_regclass('public.ai_session') IS NULL", Boolean.class)).isTrue();
             Saver saver = app.getBean(PostgresSaver.class);
             AccountIdentity owner = new AccountIdentity(ADMIN);
-            saver.begin(owner, "fresh", new UserMessage("新会话"), null, true);
-            assertThat(saver.snapshot(owner, "fresh", true).orElseThrow().getRuns().get(0).getMessages())
+            saver.begin(owner, "fresh", new UserMessage("新会话"), null);
+            assertThat(saver.snapshot(owner, "fresh").orElseThrow().getRuns().get(0).getMessages())
                     .extracting(message -> message.getText()).containsExactly("新会话");
         }
     }

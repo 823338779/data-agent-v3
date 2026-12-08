@@ -266,8 +266,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     const sessionId = selected.id;
     const message = option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId,
-          selectedOption: pendingQuestion.workflowInvitation ? option : undefined }
+      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
@@ -380,9 +379,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="examples"><p>{ready ? '试着问问' : '连接后，可以试试'}</p><button type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}><span>帮我计算 128 × 36</span><Icon name="chevron" /></button><button type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}><span>上海现在是几点？</span><Icon name="chevron" /></button></div>
             </div>}
-            {pendingQuestion && <section className="pending-question" aria-label={pendingQuestion.question}>
+            {pendingQuestion && pendingQuestion.options.length > 0 && <section className="pending-question" aria-label={pendingQuestion.question}>
               <div className="pending-options">
-                {(pendingQuestion.workflowInvitation ? pendingQuestion.options : [...new Set([...pendingQuestion.options, '退出分析'])]).map(option => (
+                {[...new Set(pendingQuestion.options)].map(option => (
                   <button key={option} type="button" className="text-button" disabled={!canReply} onClick={() => void send(undefined, option)}>{option}</button>
                 ))}
               </div>

@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
-import com.dataagent.runtime.workflow.ChatWorkflow;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,20 +51,17 @@ public class ChatService {
 
     /** 在多次提问间共享的持久化会话历史。 */
     private final Saver saver;
-    private final boolean workflowRegistered;
     private final AccountService accounts;
 
     public ChatService(ChatProperties properties, ChatModel model, Saver saver,
             AgentToolCallingManager agentToolCallingManager, List<Hook> hooks, List<Interceptor> interceptors,
             List<StreamingModelInterceptor> streamingInterceptors,
-            AccountService accounts, ChatWorkflow workflow) {
+            AccountService accounts) {
         this.agentToolCallingManager = agentToolCallingManager;
         this.properties = properties;
         this.saver = saver;
-        this.workflowRegistered = workflow != null;
         this.accounts = accounts;
         this.agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
-                .workflow(workflow)
                 .model(model).saver(saver).agentToolCallingManager(agentToolCallingManager).hooks(hooks)
                 .interceptors(interceptors).streamingInterceptors(streamingInterceptors)
                 .maxIterations(properties.getMaxIterations())
@@ -124,7 +120,7 @@ public class ChatService {
     }
 
     public Optional<ObjectNode> history(AccountIdentity identity, String sessionId) {
-        return this.saver.snapshot(identity, sessionId, workflowRegistered).map(ConversationViewMapper::from);
+        return this.saver.snapshot(identity, sessionId).map(ConversationViewMapper::from);
     }
 
     public void rename(AccountIdentity identity, String sessionId, String title) {

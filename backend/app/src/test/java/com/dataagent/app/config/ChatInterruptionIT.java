@@ -4,7 +4,6 @@ import com.dataagent.app.RuntimeImplApplication;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.api.ChatRequest;
-import com.dataagent.runtime.workflow.ChatWorkflow;
 import org.springframework.ai.chat.messages.Message;
 import com.dataagent.app.persistence.PostgresTestDatabase;
 import java.io.InputStream;
@@ -57,7 +56,7 @@ class ChatInterruptionIT {
 
     /** 用独立 JVM 排除进程内单例或缓存替数据库保住等待点的可能。 */
     @Test
-    void ordinaryChatCanAskAndResumeAcrossProcessRestartsWithoutAWorkflow(@TempDir Path directory) throws Exception {
+    void ordinaryChatCanAskAndResumeAcrossProcessRestarts(@TempDir Path directory) throws Exception {
         DriverManagerDataSource db = database.dataSource();
         for (String phase : List.of("wait", "respond", "replay")) {
             Path log = directory.resolve(phase + ".log");
@@ -132,9 +131,8 @@ class ChatInterruptionIT {
                 case "wait" -> {
                     JsonNode pending = app.question(session, app.send(session, "请问我一个问题", null));
                     String stored = app.context.getBean(org.springframework.jdbc.core.JdbcTemplate.class).queryForObject(
-                            "select workflow_state::text from chat_checkpoint where session_id=?", String.class, session);
-                    assertThat(JSON.readTree(stored).path("chatPending")).isEqualTo(pending);
-                    assertThat(JSON.readTree(stored).size()).isEqualTo(1);
+                            "select pending_question::text from chat_checkpoint where session_id=?", String.class, session);
+                    assertThat(JSON.readTree(stored)).isEqualTo(pending);
                     Files.writeString(browserCache, pending.toString());
                 }
                 case "respond" -> {
@@ -183,7 +181,6 @@ class ChatInterruptionIT {
                             "--spring.datasource.url=" + db.getUrl(), "--spring.datasource.username=" + db.getUsername(),
                             "--spring.datasource.password=" + db.getPassword(),
                             "--spring.flyway.placeholders.bootstrapAdminPasswordHash=" + PostgresTestDatabase.TEST_HASH);
-            assertThat(context.getBeansOfType(ChatWorkflow.class)).isEmpty();
             base = URI.create("http://127.0.0.1:" + context.getEnvironment().getRequiredProperty("local.server.port"));
             csrf = get("/api/auth/csrf");
             if (register) assertThat(post("/api/auth/register","application/json",
@@ -268,7 +265,7 @@ class ChatInterruptionIT {
     }
 
     private static AssistantMessage script(Prompt prompt) {
-        assertThat(tools(prompt)).contains(ASK).doesNotContain("start_workflow");
+        assertThat(tools(prompt)).contains(ASK);
         Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
         if (last instanceof ToolResponseMessage) return new AssistantMessage("收到");
         if ("你好".equals(last.getText())) return new AssistantMessage("你好！");

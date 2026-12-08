@@ -262,15 +262,15 @@ class ChatSummarizationTest {
         DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
         if (model != null) beans.registerSingleton("model", model);
         PostgresSaver saver = mock(PostgresSaver.class);
-        when(saver.begin(eq(new AccountIdentity(USER)), eq("session"), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
-                new CheckpointState(new SystemState(List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))), Map.of()), Map.of()), true));
+        when(saver.begin(eq(new AccountIdentity(USER)), eq("session"), any(), any())).thenReturn(new RunStartContext("run",
+                new CheckpointState(new SystemState(List.of(new UserMessage("旧问题"), new AssistantMessage("旧回答".repeat(30))), null), Map.of()), true));
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
         ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
                 saver, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()),
                 accounts, List.of(hooks), List.of(), List.of(),
-                beans.getBeanProvider(com.dataagent.runtime.workflow.ChatWorkflow.class), 1, 1);
+                1, 1);
         AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         ArgumentCaptor<CheckpointState> finalState = ArgumentCaptor.forClass(CheckpointState.class);

@@ -9,7 +9,7 @@ import com.dataagent.model.persistence.RunStartContext;
 
 import java.util.List;
 import java.util.Optional;
-import com.dataagent.model.workflow.WorkflowFeedback;
+import com.dataagent.model.chat.QuestionReply;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -19,7 +19,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 public interface Saver {
     /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
     RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
-            WorkflowFeedback feedback, boolean workflowRegistered);
+            QuestionReply feedback);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int sequence, int modelIteration, AssistantMessage message);
@@ -40,7 +40,7 @@ public interface Saver {
     List<ConversationSummary> recent(AccountIdentity identity);
 
     /** 返回指定会话的一致快照。 */
-    Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId, boolean workflowRegistered);
+    Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId);
 
     /** 只修改已有会话的标题，不改变会话活动时间及运行状态。 */
     void rename(AccountIdentity identity, String sessionId, String title);

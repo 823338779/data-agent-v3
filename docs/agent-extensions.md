@@ -24,12 +24,11 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 ### Checkpoint 的状态边界
 
 - `state.system.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
-- 普通聊天调用 `ask_user` 时，`state.system.chatPending` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。启动工作流的邀请也走这条路径，`chatOrigin.invitedWorkflow` 记录邀请目标。邀请提供“启动”和“不启动”两个选项。只有用户明确选择“启动”、反馈标识匹配且目标仍是当前工作流时，紧接着的模型调用才会获得 `start_workflow`。
-- `state.system.workflow` 是工作流引擎的恢复快照。运行时用 `nextNode`、`pendingQuestion`（含问题标识和原工具调用 ID）、`childRef`、`child`（含游标、轮次和工具配对消息）定位恢复点。节点的数据仍由所属工作流解释，普通 Hook 不向该对象写值。
-- `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages`、`workflow` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
-- `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据中的历史轮次和工作流子 Agent 的恢复轮次不受此限制。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。
+- 普通聊天调用 `ask_user` 时，`state.system.pendingQuestion` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。
+- `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
+- `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据保留历史轮次。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。
 
-数据库将工作消息、工作流状态和业务数据分别写入 `chat_checkpoint.model_messages`、`workflow_state`、`business_data` 三列（JSONB），统一用 Fastjson2 序列化和反序列化。消息按固定角色和片段类型恢复，不启用 AutoType；不读取旧版消息编码。V17 不兼容、迁移或删除旧快照数据；迁移要求 `chat_checkpoint` 为空，有旧快照时会回滚。会话及展示用的原始聊天记录不受影响。
+数据库将工作消息、聊天待答问题和业务数据分别写入 `chat_checkpoint.model_messages`、`pending_question`、`business_data` 三列（JSONB），统一用 Fastjson2 序列化和反序列化。没有待答问题时，`pending_question` 为 SQL NULL。消息按固定角色和片段类型恢复。
 
 Hook 也可通过 `getModelInterceptors()`、`getToolInterceptors()` 提供配套拦截器。模型和工具分别按名称合并：显式注册优先，Hook 提供的同名项跳过，其余按 Hook 注册顺序追加。
 
@@ -77,4 +76,4 @@ Hook 可通过 `getStreamingOutputFilters()` 返回完整回复过滤器。配�
 
 ## 当前边界
 
-这里只实现现有运行时需要的 Hook/Interceptor 契约，没有接入 Alibaba Graph 的跳转、子 Agent、动态模型路由或工具注入 API。摘要按 `beforeModel` 阶段的工作消息和工具定义判断阈值，不会为 token 估算执行拦截链；临时技能目录不计入摘要阈值，也不进入摘要输入或 checkpoint。
+摘要按 `beforeModel` 阶段的工作消息和工具定义判断阈值，不会为 token 估算执行拦截链；临时技能目录不计入摘要阈值，也不进入摘要输入或 checkpoint。

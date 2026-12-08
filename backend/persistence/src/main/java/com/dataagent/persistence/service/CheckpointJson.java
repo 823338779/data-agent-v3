@@ -47,11 +47,9 @@ final class CheckpointJson {
     }
 
     static List<Message> readMessages(String json) {
-        return decodeMessages((JSONArray) mapDecimals(
-                JSON.parseArray(json, JSONReader.Feature.DisableReferenceDetect), Number::doubleValue));
-    }
+        JSONArray messages = (JSONArray) mapDecimals(
+                JSON.parseArray(json, JSONReader.Feature.DisableReferenceDetect), Number::doubleValue);
 
-    static List<Message> decodeMessages(List<?> messages) {
         return messages.stream().map(JSONObject.class::cast).map(CheckpointJson::decodeMessage).toList();
     }
 

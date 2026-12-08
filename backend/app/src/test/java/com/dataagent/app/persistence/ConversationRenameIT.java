@@ -32,7 +32,7 @@ class ConversationRenameIT {
         Instant before;
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
-            String runId = saver.begin(owner, sessionId, new UserMessage("第一问"), null, true).getRunId();
+            String runId = saver.begin(owner, sessionId, new UserMessage("第一问"), null).getRunId();
             saver.finishCompleted(owner, runId, 1, 1, CheckpointState.empty(), new AssistantMessage("第一答"));
             before = saver.recent(owner).get(0).getUpdatedAt();
             assertThatThrownBy(() -> saver.rename(new AccountIdentity(UUID.randomUUID()), sessionId, "无权修改"))
@@ -45,9 +45,9 @@ class ConversationRenameIT {
         try (ConfigurableApplicationContext app = database.startApp()) {
             Saver saver = app.getBean(PostgresSaver.class);
             assertThat(saver.recent(owner)).containsExactly(new ConversationSummary(sessionId, "销售周报", before));
-            assertThat(saver.snapshot(owner, sessionId, true).orElseThrow().getRuns().get(0).getMessages())
+            assertThat(saver.snapshot(owner, sessionId).orElseThrow().getRuns().get(0).getMessages())
                     .extracting(message -> message.getText()).containsExactly("第一问", "第一答");
-            assertThat(saver.begin(owner, sessionId, new UserMessage("继续"), null, true).isCheckpointRestored()).isTrue();
+            assertThat(saver.begin(owner, sessionId, new UserMessage("继续"), null).isCheckpointRestored()).isTrue();
             assertThat(saver.recent(owner)).extracting(ConversationSummary::getTitle).containsExactly("销售周报");
         }
     }

@@ -99,9 +99,9 @@ class ChatSkillsIntegrationTest {
             when(model.call(any(Prompt.class))).thenReturn(new ChatResponse(List.of(
                     new Generation(new AssistantMessage("{\"结论\":\"旧任务已完成\"}")))));
             when(model.stream(any(Prompt.class))).thenReturn(answer());
-            when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run",
+            when(context.getBean(Saver.class).begin(eq(new AccountIdentity(USER)), any(), any(), any())).thenReturn(new RunStartContext("run",
                     new CheckpointState(new SystemState(List.of(new SystemMessage("系统规则"), new UserMessage("旧问题"),
-                            new AssistantMessage("旧答案".repeat(200))), Map.of()), Map.of()), true));
+                            new AssistantMessage("旧答案".repeat(200))), null), Map.of()), true));
             run(context.getBean(ChatService.class), "restored");
             verify(model, never()).call(any(Prompt.class));
             ArgumentCaptor<Prompt> prompt = ArgumentCaptor.forClass(Prompt.class);
@@ -129,7 +129,7 @@ class ChatSkillsIntegrationTest {
             ArgumentCaptor<CheckpointState> checkpoint = ArgumentCaptor.forClass(CheckpointState.class);
             verify(saver).finishCompleted(eq(new AccountIdentity(USER)), eq("run"), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
             assertNoSkillCatalog(checkpoint.getValue());
-            when(saver.begin(eq(new AccountIdentity(USER)), eq("first"), any(), any(), eq(false))).thenReturn(new RunStartContext("continued", checkpoint.getValue(), true));
+            when(saver.begin(eq(new AccountIdentity(USER)), eq("first"), any(), any())).thenReturn(new RunStartContext("continued", checkpoint.getValue(), true));
             run(chat, "first");
             run(chat, "unrelated");
             verify(saver, times(3)).finishCompleted(eq(new AccountIdentity(USER)), any(), any(Integer.class), any(Integer.class), checkpoint.capture(), any());
@@ -206,7 +206,7 @@ class ChatSkillsIntegrationTest {
         context.registerBean(GiteaClient.class, () -> mock(GiteaClient.class));
         context.registerBean(GitChangeSetStore.class, () -> mock(GitChangeSetStore.class));
         PostgresSaver saver = mock(PostgresSaver.class);
-        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any(), eq(false))).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
+        when(saver.begin(eq(new AccountIdentity(USER)), any(), any(), any())).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
         context.registerBean(PostgresSaver.class, () -> saver);
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));

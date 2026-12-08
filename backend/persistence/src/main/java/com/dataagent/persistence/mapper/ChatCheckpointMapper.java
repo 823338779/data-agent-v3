@@ -21,12 +21,12 @@ public interface ChatCheckpointMapper extends BaseMapper<ChatCheckpointEntity> {
 
     @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
     @Select(value = """
-            INSERT INTO chat_checkpoint (user_id, session_id, run_id, model_messages, workflow_state, business_data)
+            INSERT INTO chat_checkpoint (user_id, session_id, run_id, model_messages, pending_question, business_data)
             VALUES (#{userId}, #{sessionId}, #{runId}, CAST(#{modelMessages} AS jsonb),
-                    CAST(#{workflowState} AS jsonb), CAST(#{businessData} AS jsonb))
+                    CAST(#{pendingQuestion} AS jsonb), CAST(#{businessData} AS jsonb))
             RETURNING *
             """, affectData = true)
     ChatCheckpointEntity insertSnapshot(@Param("userId") UUID userId, @Param("sessionId") String sessionId, @Param("runId") String runId,
-            @Param("modelMessages") String modelMessages, @Param("workflowState") String workflowState,
+            @Param("modelMessages") String modelMessages, @Param("pendingQuestion") String pendingQuestion,
             @Param("businessData") String businessData);
 }

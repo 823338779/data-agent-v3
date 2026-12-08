@@ -1,7 +1,7 @@
 package com.dataagent.model.persistence;
 
 import java.util.List;
-import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.model.chat.PendingQuestion;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;

@@ -10,8 +10,8 @@ const sessionId = 'saved-analysis';
 const question = {
   interruptionId: 'i1',
   toolCallId: 'k7',
-  question: '还要继续下钻吗？',
-  options: ['不再下钻，直接总结', '退出分析'],
+  question: '需要查询哪一周？',
+  options: ['本周', '上周'],
 };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), {
   status, headers: { 'Content-Type': 'application/json' },
@@ -97,7 +97,7 @@ function type(value: string) {
   });
 }
 
-it('用 SSE 问题的标识提交总结，完成后恢复普通消息', async () => {
+it('用 SSE 问题的标识提交选项，完成后恢复普通消息', async () => {
   stream = ({ sessionId: id }) => completed(id, question);
   await type('分析销售额');
   await click('发送消息');
@@ -105,43 +105,29 @@ it('用 SSE 问题的标识提交总结，完成后恢复普通消息', async ()
   expect(requests).toHaveBeenNthCalledWith(1, { sessionId: id, message: '分析销售额' });
   expect(container.textContent?.split(question.question)).toHaveLength(2);
   stream = ({ sessionId: id }) => completed(id);
-  await click('不再下钻，直接总结');
+  await click('本周');
   expect(requests).toHaveBeenNthCalledWith(2, {
-    sessionId: id, message: '不再下钻，直接总结', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
+    sessionId: id, message: '本周', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
   });
-  expect(container.textContent).not.toContain('退出分析');
+  expect(container.textContent).not.toContain('上周');
   await type('另一个问题');
   await click('发送消息');
   expect(requests).toHaveBeenNthCalledWith(3, { sessionId: id, message: '另一个问题' });
 });
 
-it.each(['启动', '不启动'])('启动邀请只展示两个选项，点击“%s”提交明确选择', async option => {
-  snapshot = { ...question, workflowInvitation: true, options: ['启动', '不启动'] };
+it('普通问题只展示工具给出的选项', async () => {
+  snapshot = { ...question, options: ['按周', '按月'] };
   await click('历史分析');
   expect([...container.querySelectorAll('.pending-options button')].map(button => button.textContent))
-    .toEqual(['启动', '不启动']);
-  await click(option);
-  expect(requests).toHaveBeenCalledWith({
-    sessionId, message: option, feedback: { interruptionId: 'i1', toolCallId: 'k7', selectedOption: option },
-  });
+    .toEqual(['按周', '按月']);
 });
 
-it('在启动邀请中手动输入“启动”仍按自由文本提交', async () => {
-  snapshot = { ...question, workflowInvitation: true, options: ['启动', '不启动'] };
-  await click('历史分析');
-  await type('启动');
-  await click('发送消息');
-  expect(requests).toHaveBeenCalledWith({
-    sessionId, message: '启动', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
-  });
-});
-
-it('用历史问题的相同标识提交退出', async () => {
+it('用历史问题的相同标识提交所选时段', async () => {
   await click('历史分析');
   expect(container.textContent).toContain(question.question);
-  await click('退出分析');
+  await click('上周');
   expect(requests).toHaveBeenCalledWith({
-    sessionId, message: '退出分析', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
+    sessionId, message: '上周', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
   });
 });
 
@@ -178,9 +164,9 @@ it('后台会话收到冲突时只刷新发起回复的会话', async () => {
   expect(container.querySelector('textarea')!.value).toBe('按华东门店查');
 });
 
-it('漏收终态时先重读历史，已退出的问题无法再次提交', async () => {
+it('漏收终态时先重读历史，已回答的问题无法再次提交', async () => {
   await click('历史分析');
-  await type('退出分析');
+  await type('上周');
   stream = () => {
     snapshot = undefined;
     return new Response('', { headers: { 'Content-Type': 'text/event-stream' } });
@@ -188,7 +174,7 @@ it('漏收终态时先重读历史，已退出的问题无法再次提交', asyn
   await click('发送消息');
   expect(container.querySelector('.pending-question')).toBeNull();
   expect(container.textContent).toContain('已结束');
-  expect(container.querySelector('textarea')!.value).toBe('退出分析');
+  expect(container.querySelector('textarea')!.value).toBe('上周');
   expect(requests).toHaveBeenCalledTimes(1);
 });
 
@@ -210,7 +196,7 @@ it('保存会话标题后同步顶部和历史列表，继续提问时仍使用�
   expect(container.querySelector('.topbar h1')?.textContent).toBe('华东销售周报');
   expect(container.querySelector('.conversation-link')?.textContent).toBe('华东销售周报');
   expect(container.textContent).toContain('分析销售额');
-  await click('退出分析');
+  await click('上周');
   expect(requests.mock.calls[0][0].sessionId).toBe(sessionId);
 });
 

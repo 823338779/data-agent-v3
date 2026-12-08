@@ -17,6 +17,49 @@ class CheckpointColumnsMigrationIT {
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
     @Test
+    void migratesPendingChatQuestionsAndKeepsConversationHistory() {
+        Flyway.configure().dataSource(database.dataSource()).target("20")
+                .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
+        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
+        jdbc.update("INSERT INTO chat_session(user_id,session_id,title) VALUES (?, 'saved', '对话')", ADMIN);
+        jdbc.update("""
+                INSERT INTO chat_run(user_id,run_id,session_id,status)
+                SELECT ?, id, 'saved', 'COMPLETED' FROM (VALUES ('ordinary'), ('early'), ('invite'), ('closed')) runs(id)
+                """, ADMIN);
+        String batch = """
+                [{"role":"ASSISTANT","metadata":{},"parts":[{"type":"text","text":"已核对","attributes":{}},
+                  {"type":"tool_call","name":"ask_user","id":"Q","callType":"function","arguments":"{}","attributes":{}}]}]
+                """;
+        String question = """
+                {"interruptionId":"I","toolCallId":"Q","question":"需要哪周？","options":["上周"]}
+                """;
+        jdbc.update("""
+                INSERT INTO chat_checkpoint(user_id,session_id,run_id,model_messages,workflow_state,business_data)
+                SELECT ?, 'saved', id, messages, state, '{"report":"月报"}' FROM (VALUES
+                    ('ordinary', ?::jsonb, jsonb_build_object('chatPending', ?::jsonb || '{"workflowInvitation":false}'::jsonb)),
+                    ('early', '[]', jsonb_build_object('nextNode', '__chat_ask_user__', 'pendingQuestion', ?::jsonb,
+                        'child', jsonb_build_object('messages', ?::jsonb, 'interruption', '{"toolName":"ask_user"}'::jsonb))),
+                    ('invite', ?::jsonb, jsonb_build_object('chatPending', ?::jsonb || '{"workflowInvitation":true}'::jsonb)),
+                    ('closed', '[]', '{"nextNode":"analyze","pendingQuestion":{"toolCallId":"Q"}}')
+                ) checkpoints(id, messages, state)
+                """, ADMIN, batch, question, question, batch, batch, question);
+
+        Flyway.configure().dataSource(database.dataSource())
+                .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
+        assertThat(jdbc.queryForList("""
+                SELECT run_id FROM chat_checkpoint WHERE pending_question = ?::jsonb AND model_messages = ?::jsonb
+                """, String.class, question, batch)).containsExactlyInAnyOrder("ordinary", "early");
+        assertThat(jdbc.queryForList("SELECT run_id FROM chat_checkpoint WHERE pending_question IS NULL", String.class))
+                .containsExactlyInAnyOrder("invite", "closed");
+        assertThat(jdbc.queryForObject("""
+                SELECT model_messages #>> '{0,parts,0,text}' FROM chat_checkpoint
+                WHERE run_id='invite' AND jsonb_array_length(model_messages #> '{0,parts}')=1
+                """, String.class)).isEqualTo("已核对\n需要哪周？");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_checkpoint WHERE business_data->>'report'='月报'", Integer.class))
+                .isEqualTo(4);
+    }
+
+    @Test
     void refusesToDiscardExistingCheckpoints() {
         Flyway.configure().dataSource(database.dataSource()).target("16")
                 .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();

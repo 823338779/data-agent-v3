@@ -3,7 +3,6 @@ package com.dataagent.app;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
-import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
@@ -20,12 +19,9 @@ import java.util.UUID;
 
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.runtime.helper.ConversationTranscript;
-import com.dataagent.model.workflow.PendingQuestion;
-import com.dataagent.tool.workflow.AskUserTool;
-import com.dataagent.model.persistence.CheckpointState.ChatOrigin;
-import com.dataagent.runtime.workflow.ChildAgent;
-import com.dataagent.model.workflow.WorkflowFeedback;
-import com.dataagent.runtime.workflow.StaleWorkflowFeedbackException;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatRunService;
 import com.dataagent.persistence.service.ChatSessionService;
@@ -45,7 +41,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class PostgresSaver implements Saver {
-    private static final String LEGACY_CHAT_NODE = "__chat_ask_user__";
 
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
     private final ChatSessionService sessions;
@@ -58,29 +53,21 @@ public class PostgresSaver implements Saver {
     @Override
     @Transactional
     public RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
-            WorkflowFeedback feedback, boolean workflowRegistered) {
+            QuestionReply feedback) {
         UUID userId = identity.userId();
         lockAccount(userId);
         sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
-        CheckpointState state = checkpoint.map(saved -> resumableState(saved, workflowRegistered)).orElseGet(CheckpointState::empty);
+        CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
         PendingQuestion pending = state.system().pendingQuestion();
         if (pending == null ? feedback != null : !pending.matches(feedback)) {
-            throw new StaleWorkflowFeedbackException();
+            throw new StaleQuestionReplyException();
         }
-        if (state.system().chatPending() != null) {
+        if (pending != null) {
             List<Message> messages = state.system().messages();
             pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
-        } else if (pending != null) {
-            Map<String, Object> graph = state.system().workflow();
-            List<Message> history = ChildAgent.verifyCheckpoint(graph);
-            if (LEGACY_CHAT_NODE.equals(graph.get("nextNode"))) {
-                ChatOrigin origin = new ChatOrigin((String) graph.get("originalQuestion"),
-                        (String) graph.get("askedAt"), (String) graph.get("startWorkflow"));
-                state = new CheckpointState(new SystemState(history, Map.of(), pending, origin), state.businessData());
-            }
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
@@ -146,28 +133,12 @@ public class PostgresSaver implements Saver {
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
-    public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId, boolean workflowRegistered) {
+    public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> resumableState(saved, workflowRegistered).system().pendingQuestion()).orElse(null)));
-    }
-
-    private static CheckpointState resumableState(Checkpoint saved, boolean workflowRegistered) {
-        CheckpointState state = saved.state();
-        Map<String, Object> graph = state.system().workflow();
-        // 旧版可能停在业务工具的审批处。保留聊天历史，让过期反馈走现有的冲突响应。
-        boolean obsoleteWait = graph.get("child") instanceof Map<?, ?> child
-                && child.get("interruption") instanceof Map<?, ?> interruption
-                && !AskUserTool.NAME.equals(interruption.get("toolName"));
-        boolean legacyChatQuestion = LEGACY_CHAT_NODE.equals(graph.get("nextNode"))
-                && !graph.containsKey("startWorkflow") && !graph.containsKey("requestedWorkflow");
-        if (obsoleteWait || (!workflowRegistered && !graph.isEmpty() && !legacyChatQuestion)) {
-            return new CheckpointState(new SystemState(state.system().messages(), Map.of(), state.system().chatPending(),
-                    state.system().chatOrigin()), state.businessData());
-        }
-        return state;
+                                .map(saved -> saved.state().system().pendingQuestion()).orElse(null)));
     }
 
     @Override

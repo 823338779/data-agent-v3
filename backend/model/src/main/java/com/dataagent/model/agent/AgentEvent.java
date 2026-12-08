@@ -2,7 +2,7 @@ package com.dataagent.model.agent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
-import com.dataagent.model.workflow.PendingQuestion;
+import com.dataagent.model.chat.PendingQuestion;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;

@@ -37,8 +37,8 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.springframework.ai.tool.metadata.ToolMetadata;
-import com.dataagent.tool.workflow.AskUserTool;
-import com.dataagent.tool.workflow.UserInputRequired;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.chat.UserInputRequired;
 
 class ToolInterceptorSemanticsTest {
     @Test
@@ -84,16 +84,15 @@ class ToolInterceptorSemanticsTest {
         assertThatThrownBy(() -> ask.call("{\"question\":\"  \"}")).isInstanceOf(IllegalArgumentException.class);
     }
     @Test
-    void workflowInvitationFlagComesFromTheExecutedQuestion() {
+    void asksTheQuestionRewrittenByTheInterceptor() {
         AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(new AskUserTool()).build();
-        AssistantMessage.ToolCall invitation = new AssistantMessage.ToolCall("Q", "function", "ask_user",
-                "{\"question\":\"启动工作流？\",\"confirmWorkflowStart\":true}");
+        AssistantMessage.ToolCall question = new AssistantMessage.ToolCall("Q", "function", "ask_user",
+                "{\"question\":\"哪一天？\"}");
         ToolInterceptor followUp = interceptor((request, handler) -> handler.call(ToolCallRequest.builder(request)
                 .arguments("{\"question\":\"哪一周？\"}").build()));
         UserInputRequired shown = manager.invokeAskUser(prepare(manager, Map.of(), new ArrayList<>()),
-                invitation, List.of(followUp), null);
+                question, List.of(followUp), null);
         assertThat(shown.question()).isEqualTo("哪一周？");
-        assertThat(shown.isWorkflowInvitation()).isFalse();
     }
 
     @Test
@@ -214,7 +213,7 @@ class ToolInterceptorSemanticsTest {
     @Test
     void typedExecutionContextSeparatesMetadataFromMergedCallbackContextAndSurvivesCopy() {
         RunnableConfig config = new RunnableConfig("session", Map.of("runId", "run", "shared", "metadata"));
-        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(), Map.of()), Map.of("businessValue", "state value")));
+        OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(), null), Map.of("businessValue", "state value")));
         ToolCallExecutionContext executionContext = new ToolCallExecutionContext(config, state);
         AtomicReference<Map<String, Object>> callbackContext = new AtomicReference<>();
         AgentToolCallingManager manager = manager((arguments, context) -> {
