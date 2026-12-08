@@ -8,6 +8,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Supplier;
+import com.dataagent.runtime.agent.ReactAgent;
 
 import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.tool.git.GiteaClient;
@@ -19,6 +21,8 @@ import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
 import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.app.api.ChatService;
+import com.dataagent.app.workflow.WorkflowChatRuntime;
+import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.PostgresSaver;
 
@@ -64,17 +68,14 @@ public class ChatConfiguration {
     }
 
     @Bean
-    @DependsOnDatabaseInitialization
-    ChatService chatService(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            AgentToolCallingManager tools, AccountService accounts, List<Hook> hooks,
+    WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
+            List<AbstractWorkflowGraph> definitions, AgentToolCallingManager tools, List<Hook> hooks,
             List<Interceptor> interceptors, List<StreamingModelInterceptor> streamingInterceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
-        ChatModel model = models.getIfAvailable();
+        ChatModel supplied = models.getIfAvailable();
         ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
-        if (model == null && chat.configured()) {
-            model = createModel(properties.getProvider(), chat, null);
-        }
+        ChatModel model = supplied == null && chat.configured() ? createModel(properties.getProvider(), chat, null) : supplied;
         ArrayList<Hook> configuredHooks = new ArrayList<>(hooks);
         if (model != null) {
             SummaryModelProperties summary = properties.getSummary();
@@ -85,10 +86,22 @@ public class ChatConfiguration {
             }
             configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
+        Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
+                .model(model).saver(saver).agentToolCallingManager(tools).hooks(configuredHooks)
+                .interceptors(interceptors).streamingInterceptors(streamingInterceptors)
+                .maxIterations(properties.getMaxIterations())
+                .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
+                        + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。");
+        return new WorkflowChatRuntime(saver, definitions, agents);
+    }
+
+    @Bean
+    @DependsOnDatabaseInitialization
+    ChatService chatService(ChatProperties properties, PostgresSaver saver, WorkflowChatRuntime workflows,
+            AgentToolCallingManager tools, AccountService accounts) {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
-        return new ChatService(properties, model, saver, tools, configuredHooks, interceptors, streamingInterceptors,
-                accounts);
+        return new ChatService(properties, saver, tools, accounts, workflows);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

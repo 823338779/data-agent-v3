@@ -217,7 +217,8 @@ class ChatSkillsIntegrationTest {
             context.registerBean("streaming" + index, StreamingModelInterceptor.class, () -> interceptor);
         }
         context.register(ChatConfiguration.class);
-        context.scan("com.dataagent.tool.skills", "com.dataagent.runtime.skills");
+        context.scan("com.dataagent.tool.skills");
+        context.register(com.dataagent.runtime.interceptor.SkillsInterceptor.class);
         context.refresh();
         return context;
     }

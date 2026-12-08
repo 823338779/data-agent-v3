@@ -19,7 +19,11 @@ export interface PendingQuestion {
   toolCallId: string;
   question: string;
   options: string[];
+  kind?: 'review' | 'lookup' | null;
+  actions?: WorkflowAction[];
 }
+
+export type WorkflowAction = 'commit' | 'keepDraft' | 'revise' | 'changeSpec' | 'lookupCommit';
 
 /** 一次提问的 SSE 事件，字段名与服务端 JSON 一致。 */
 export interface AgentEvent {

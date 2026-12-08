@@ -3,6 +3,7 @@ package com.dataagent.app.skills;
 import com.dataagent.runtime.interceptor.SkillsInterceptor;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import com.dataagent.tool.skills.SkillMetadata;
+import com.dataagent.tool.skills.ReadSkillTool;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -35,7 +36,8 @@ class SkillsInterceptorTest {
         when(registry.listSkills()).thenReturn(List.of(skill("first")), List.of(skill("second")), List.of());
         SystemMessage system = SystemMessage.builder().text("原始规则").metadata(Map.of("owner", "app")).build();
         UserMessage question = new UserMessage("当前问题");
-        ToolCallingChatOptions options = ToolCallingChatOptions.builder().toolContext("sessionId", "session").build();
+        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
+                .toolCallbacks(new ReadSkillTool(registry)).toolContext("sessionId", "session").build();
         Prompt original = new Prompt(List.of(system, question), options);
 
         Prompt first = intercept(interceptor, original);
@@ -55,12 +57,22 @@ class SkillsInterceptorTest {
     }
 
     @Test
+    void scopedAgentWithoutReaderKeepsItsStageInstructions() {
+        FileSystemSkillRegistry registry = mock(FileSystemSkillRegistry.class);
+        when(registry.listSkills()).thenReturn(List.of(skill("dbt")));
+        SystemMessage stage = new SystemMessage("核实日期口径");
+        Prompt original = new Prompt(List.of(stage), ToolCallingChatOptions.builder().build());
+        assertThat(intercept(new SkillsInterceptor(registry), original).getSystemMessage()).isSameAs(stage);
+    }
+
+    @Test
     void addsARequestSystemMessageWhenTheConversationHasOnlyASummary() {
         FileSystemSkillRegistry registry = mock(FileSystemSkillRegistry.class);
         when(registry.listSkills()).thenReturn(List.of(skill("review")));
         SystemMessage summary = SummarizationHelper.summaryMessage("旧任务已完成");
         UserMessage question = new UserMessage("新问题");
-        Prompt original = new Prompt(List.of(summary, question));
+        Prompt original = new Prompt(List.of(summary, question),
+                ToolCallingChatOptions.builder().toolCallbacks(new ReadSkillTool(registry)).build());
 
         Prompt request = intercept(new SkillsInterceptor(registry), original);
 
@@ -77,7 +89,8 @@ class SkillsInterceptorTest {
         when(registry.listSkills()).thenReturn(List.of(skill("review")));
         SystemMessage summary = SummarizationHelper.summaryMessage("历史事实");
         SystemMessage system = new SystemMessage("系统规则");
-        Prompt original = new Prompt(List.of(summary, system, new UserMessage("问题")));
+        Prompt original = new Prompt(List.of(summary, system, new UserMessage("问题")),
+                ToolCallingChatOptions.builder().toolCallbacks(new ReadSkillTool(registry)).build());
 
         Prompt request = intercept(new SkillsInterceptor(registry), original);
 

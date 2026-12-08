@@ -6,6 +6,8 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +22,14 @@ public interface Saver {
     /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
     RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
             QuestionReply feedback);
+
+    WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
+
+    WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next);
+
+    /** 同时提交工作流等待或完成状态、用户可见的回复及 Run 终态。 */
+    void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+            CheckpointState publicState, int sequence, int modelIteration, AssistantMessage publicAnswer);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int sequence, int modelIteration, AssistantMessage message);

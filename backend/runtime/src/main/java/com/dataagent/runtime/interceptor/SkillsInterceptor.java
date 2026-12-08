@@ -11,6 +11,7 @@ import com.dataagent.runtime.agent.ModelCallHandler;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.util.JsonHelper;
 import org.springframework.stereotype.Component;
+import org.springframework.ai.tool.ToolCallback;
 
 /** 每次模型请求都从注册表获取技能目录，仅增强该请求的系统指令。 */
 @Component
@@ -27,6 +28,10 @@ public final class SkillsInterceptor extends ModelInterceptor {
 
     @Override
     public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
+        List<ToolCallback> callbacks = request.getOptions() == null ? null : request.getOptions().getToolCallbacks();
+        if (callbacks == null || callbacks.stream().noneMatch(tool -> "read_skill".equals(tool.getToolDefinition().name()))) {
+            return handler.call(request);
+        }
         List<Map<String, String>> skills = registry.listSkills().stream().map(skill -> Map.of(
                 "name", skill.name(), "description", skill.description(), "skillPath", skill.skillPath().toString())).toList();
         if (skills.isEmpty()) {

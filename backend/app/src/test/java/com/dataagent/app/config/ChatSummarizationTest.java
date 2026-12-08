@@ -24,6 +24,8 @@ import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.app.api.ChatService;
+import com.dataagent.app.workflow.WorkflowChatRuntime;
+import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.app.PostgresSaver;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountToolContext;
@@ -267,10 +269,10 @@ class ChatSummarizationTest {
         AccountService accounts = mock(AccountService.class);
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, null, null, 0, null));
         ChatConfiguration config = new ChatConfiguration();
-        ChatService chat = config.chatService(properties, beans.getBeanProvider(ChatModel.class),
-                saver, config.agentToolCallingManager(List.of(new CalculateTool()), List.of()),
-                accounts, List.of(hooks), List.of(), List.of(),
-                1, 1);
+        AgentToolCallingManager tools = config.agentToolCallingManager(List.of(new CalculateTool()), List.of());
+        WorkflowChatRuntime workflows = config.workflowChatRuntime(properties, beans.getBeanProvider(ChatModel.class),
+                saver, List.of(), tools, List.of(hooks), List.of(), List.of(), 1, 1);
+        ChatService chat = config.chatService(properties, saver, workflows, tools, accounts);
         AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         ArgumentCaptor<CheckpointState> finalState = ArgumentCaptor.forClass(CheckpointState.class);

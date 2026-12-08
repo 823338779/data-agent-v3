@@ -1,5 +1,6 @@
 package com.dataagent.model.persistence;
 
+import com.dataagent.model.workflow.WorkflowBinding;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -15,4 +16,9 @@ public class RunStartContext {
     private CheckpointState state;
     /** 已恢复 checkpoint 时沿用快照中的系统指令。 */
     private boolean checkpointRestored;
+    private WorkflowBinding workflow;
+
+    public RunStartContext(String runId, CheckpointState state, boolean checkpointRestored) {
+        this(runId, state, checkpointRestored, null);
+    }
 }

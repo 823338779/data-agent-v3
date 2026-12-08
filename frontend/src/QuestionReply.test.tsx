@@ -22,6 +22,10 @@ const completed = (id: string, pendingQuestion?: typeof question) => new Respons
     status: 'COMPLETED', tool: null, pendingQuestion,
   }) + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } },
 );
+const unsuccessful = (type: 'ERROR' | 'COMPLETED', status: 'FAILED' | 'ITERATION_LIMIT') => new Response(
+  'event: ' + type + '\ndata: ' + JSON.stringify({ type, sessionId, iteration: 1, text: '本轮未完成', tool: null, status })
+    + '\n\n', { headers: { 'Content-Type': 'text/event-stream' } },
+);
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -122,6 +126,28 @@ it('普通问题只展示工具给出的选项', async () => {
     .toEqual(['按周', '按月']);
 });
 
+it.each([['revise', '修改草稿'], ['changeSpec', '变更需求']] as const)(
+  '审阅动作 %s 需要输入意见并随本版标识提交', async (action, label) => {
+    snapshot = { ...question, options: [], kind: 'review', actions: ['keepDraft', 'revise', 'changeSpec'] };
+    await click('历史分析');
+    expect(container.textContent).not.toContain('提交当前草稿');
+    await click(label);
+    expect(requests).not.toHaveBeenCalled();
+    await type('按退款发生日');
+    await click(label);
+    expect(requests).toHaveBeenCalledWith({ sessionId, message: '按退款发生日',
+      feedback: { interruptionId: 'i1', toolCallId: 'k7', action } });
+  });
+
+it.each([['commit', '提交当前草稿'], ['keepDraft', '保留草稿'], ['lookupCommit', '查询提交结果']] as const)(
+  '服务端允许的 %s 按钮发送明确动作', async (action, label) => {
+    snapshot = { ...question, options: [], kind: action === 'lookupCommit' ? 'lookup' : 'review', actions: [action] };
+    await click('历史分析');
+    await click(label);
+    expect(requests).toHaveBeenCalledWith({ sessionId, message: label,
+      feedback: { interruptionId: 'i1', toolCallId: 'k7', action } });
+  });
+
 it('用历史问题的相同标识提交所选时段', async () => {
   await click('历史分析');
   expect(container.textContent).toContain(question.question);
@@ -176,6 +202,36 @@ it('漏收终态时先重读历史，已回答的问题无法再次提交', asyn
   expect(container.textContent).toContain('已结束');
   expect(container.querySelector('textarea')!.value).toBe('上周');
   expect(requests).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ['提交当前草稿', 'review', 'commit', 'ERROR', 'FAILED'],
+  ['查询提交结果', 'lookup', 'lookupCommit', 'COMPLETED', 'ITERATION_LIMIT'],
+  ['上周', null, null, 'ERROR', 'FAILED'],
+] as const)('受理“%s”后本轮未完成，刷新历史并移除已消费的问题', async (label, kind, action, event, status) => {
+  snapshot = action ? { ...question, kind, actions: [action], options: [] } : question;
+  await click('历史分析');
+  stream = () => {
+    snapshot = undefined;
+    return unsuccessful(event, status);
+  };
+  await click(label);
+  expect(container.textContent).toContain('已结束');
+  expect(container.querySelector('.pending-options')).toBeNull();
+  await type('新的问题');
+  await click('发送消息');
+  expect(requests).toHaveBeenNthCalledWith(2, { sessionId, message: '新的问题' });
+});
+
+it('普通聊天答复失败且服务器保留待答问题时，可以重答原问题', async () => {
+  await click('历史分析');
+  stream = () => unsuccessful('ERROR', 'FAILED');
+  await click('本周');
+  stream = () => completed(sessionId);
+  await click('上周');
+  expect(requests).toHaveBeenNthCalledWith(2, {
+    sessionId, message: '上周', feedback: { interruptionId: question.interruptionId, toolCallId: question.toolCallId },
+  });
 });
 
 

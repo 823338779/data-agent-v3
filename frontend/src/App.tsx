@@ -7,7 +7,7 @@ import { applyAgentEvent, finishResponse, updateResponse } from './conversation'
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
-import type { AgentConfig, AssistantMessage, Conversation, MessagePart } from './types';
+import type { AgentConfig, AssistantMessage, Conversation, MessagePart, WorkflowAction } from './types';
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
@@ -22,6 +22,12 @@ type ActiveChatRequest = {
   /** 页面卸载时只结束本浏览器的事件订阅。 */
   controller: AbortController;
 };
+
+const actionLabels: Record<WorkflowAction, string> = {
+  commit: '提交当前草稿', keepDraft: '保留草稿', revise: '修改草稿',
+  changeSpec: '变更需求', lookupCommit: '查询提交结果',
+};
+const requiresComment = (action?: WorkflowAction) => action === 'revise' || action === 'changeSpec';
 
 function newConversation(): Conversation {
   return { id: crypto.randomUUID(), title: '新对话', messages: [] };
@@ -134,10 +140,12 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
   const canReply = ready && !selected.unloaded && !running;
-  const canSend = canReply && draft.trim().length > 0 && draft.length <= 16000;
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
-  const questionMessage = pendingQuestion?.options.length
-    ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state === 'completed')
+  const hasActions = Boolean(pendingQuestion?.actions?.length);
+  const hasComment = draft.trim().length > 0 && draft.length <= 16000;
+  const canSend = canReply && hasComment && !hasActions;
+  const questionMessage = pendingQuestion?.options.length || hasActions
+    ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
 
@@ -264,13 +272,14 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update, questionUpdate) }));
   }
 
-  async function send(event?: FormEvent, option?: string) {
+  async function send(event?: FormEvent, option?: string, action?: WorkflowAction) {
     event?.preventDefault();
-    if (!(option === undefined ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
+    if ((hasActions && !action) || (requiresComment(action) && !hasComment)) return;
+    if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
-    const message = option ?? draft.trim();
+    const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId }
+      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId, action }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
@@ -283,6 +292,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       ? { ...item, title: item.messages.length ? item.title : message.replace(/\s+/g, ' ').slice(0, 28), messages: [...item.messages, userMessage, answer] }
       : item) }));
     let admitted = false;
+    let reloadHistory = false;
     try {
       const response = await apiFetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -292,6 +302,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       await readAgentStream(response, sessionId, agentEvent => {
         if (activeRequestsBySession.current.get(sessionId) !== run) return;
         const completed = agentEvent.type === 'COMPLETED' && agentEvent.status === 'COMPLETED';
+        if (feedback && !completed && (agentEvent.type === 'ERROR' || agentEvent.type === 'COMPLETED')) {
+          // 工作流受理时已消费答复；普通聊天失败后可能仍在等待同一个问题。
+          reloadHistory = true;
+          return;
+        }
         updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent),
           completed ? { pendingQuestion: agentEvent.pendingQuestion } : undefined);
         if (completed && feedback && option === undefined) {
@@ -303,15 +318,12 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         if (error instanceof ApiError && error.status === 503) void loadConfig();
         if (admitted) {
           // 连接断开不代表 Run 结束；从历史恢复，不重发提问。
-          setHistoryRevision(v => v + 1);
+          reloadHistory = true;
           return;
         }
         if (feedback && (!(error instanceof ApiError) || error.status === 409)) {
           setFeedbackConflicts(current => ({ ...current, [sessionId]: true }));
-          setWorkspace(current => ({
-            ...current, conversations: current.conversations.map(item => item.id === sessionId
-              ? { ...selected, unloaded: true } : item),
-          }));
+          reloadHistory = true;
           return;
         }
         const note = error instanceof TypeError
@@ -320,7 +332,13 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         updateMessage(sessionId, answer.id, current => finishResponse(current, 'failed', note));
       }
     } finally {
-      if (activeRequestsBySession.current.get(sessionId) === run) activeRequestsBySession.current.delete(sessionId);
+      if (activeRequestsBySession.current.get(sessionId) === run) {
+        activeRequestsBySession.current.delete(sessionId);
+        if (reloadHistory) setWorkspace(current => ({
+          ...current, conversations: current.conversations.map(item => item.id === sessionId
+            ? { ...item, unloaded: true } : item),
+        }));
+      }
     }
   }
 
@@ -380,6 +398,13 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                 : <AssistantReply key={message.id} message={message}>
                     {message === questionMessage && pendingQuestion && (
                       <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
+                        {message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
+                        {pendingQuestion.actions?.map(action => (
+                          <button key={action} type="button" disabled={!canReply || (requiresComment(action) && !hasComment)}
+                            onClick={() => void send(undefined, undefined, action)}>
+                            <span>{actionLabels[action]}</span><Icon name="chevron" />
+                          </button>
+                        ))}
                         {[...new Set(pendingQuestion.options)].map(option => (
                           <button key={option} type="button" disabled={!canReply} onClick={() => void send(undefined, option)}>
                             <span>{option}</span><Icon name="chevron" />
@@ -398,7 +423,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
     {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
       setSettingsOpen(false);

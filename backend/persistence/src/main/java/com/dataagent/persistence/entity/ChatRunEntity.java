@@ -22,6 +22,10 @@ public class ChatRunEntity extends BaseEntity {
     /** 运行所属的会话标识。 */
     private String sessionId;
 
+    /** 由工作流创建或恢复事务绑定，普通聊天为空。 */
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private String workflowInstanceId;
+
     /** 数据库生成的顺序，供同一会话的历史排序。 */
     @TableField(value = "run_no", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Long runSequence;

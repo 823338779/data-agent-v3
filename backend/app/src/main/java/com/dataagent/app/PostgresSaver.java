@@ -1,6 +1,12 @@
 package com.dataagent.app;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
+import com.dataagent.model.workflow.WorkflowSnapshot.WaitKind;
+import com.dataagent.persistence.service.WorkflowStore;
+import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRun;
@@ -16,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.time.Instant;
 
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -48,6 +55,7 @@ public class PostgresSaver implements Saver {
     private final ChatRunService runs;
     private final HistoryMessageService historyMessages;
     private final CheckpointSaver checkpoints;
+    private final WorkflowStore workflows;
     private final JdbcTemplate jdbc;
 
     @Override
@@ -61,19 +69,64 @@ public class PostgresSaver implements Saver {
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
-        PendingQuestion pending = state.system().pendingQuestion();
-        if (pending == null ? feedback != null : !pending.matches(feedback)) {
-            throw new StaleQuestionReplyException();
-        }
-        if (pending != null) {
-            List<Message> messages = state.system().messages();
-            pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
+        WorkflowBinding waiting = workflows.waiting(userId, sessionId).orElse(null);
+        if (waiting == null) {
+            PendingQuestion pending = state.system().pendingQuestion();
+            if (pending == null ? feedback != null : !pending.accepts(feedback, question.getText())) {
+                throw new StaleQuestionReplyException();
+            }
+            if (pending != null) verifyToolBatch(pending, state.system().messages());
+        } else {
+            WorkflowSnapshot target = waiting.snapshot();
+            PendingQuestion pending = target.pending().question();
+            if (!pending.accepts(feedback, question.getText())) throw new StaleQuestionReplyException();
+            if (target.pending().kind() == WaitKind.REACT_TOOL) verifyToolBatch(pending, target.activeReact().messages());
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
+        WorkflowBinding claimed = waiting == null ? null : workflows.claim(userId, sessionId, runId, waiting,
+                new Answer(feedback, question.getText(), Instant.now().toString()));
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
         sessions.touch(userId, sessionId);
-        return new RunStartContext(runId, state, checkpoint.isPresent());
+        return new RunStartContext(runId, state, checkpoint.isPresent(), claimed);
+    }
+
+    private static void verifyToolBatch(PendingQuestion pending, List<Message> messages) {
+        pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
+    }
+
+    @Override
+    @Transactional
+    public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+        if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
+            throw new IllegalStateException("运行与工作流的会话不一致");
+        }
+        return workflows.start(identity, sessionId, runId, initial);
+    }
+
+    @Override
+    @Transactional
+    public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
+        lockActiveRunAndGetSessionId(identity.userId(), runId);
+        return workflows.advance(identity, runId, current, next);
+    }
+
+    @Override
+    @Transactional
+    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+            CheckpointState publicState, int sequence, int modelIteration, AssistantMessage publicAnswer) {
+        if (next.pending() == null && !WorkflowGraph.END.equals(next.node())) {
+            throw new IllegalArgumentException("工作流尚未到达等待点或结束节点");
+        }
+        UUID userId = identity.userId();
+        String sessionId = lockActiveRunAndGetSessionId(userId, runId);
+        workflows.finish(identity, runId, current, next);
+        appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
+        // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
+        CheckpointState transcript = new CheckpointState(new CheckpointState.SystemState(publicState.system().messages(), null),
+                publicState.businessData());
+        checkpoints.put(userId, sessionId, runId, transcript);
+        finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
     @Override
@@ -117,6 +170,7 @@ public class PostgresSaver implements Saver {
         if (partialMessage != null) {
             appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, partialMessage, true);
         }
+        workflows.finishIncomplete(userId, runId, status);
         finishRun(userId, sessionId, runId, status, note);
     }
 
@@ -137,8 +191,8 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
-                        checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> saved.state().system().pendingQuestion()).orElse(null)));
+                        workflows.publicQuestion(userId, sessionId).or(() -> checkpoints.getLatestCompleted(userId, sessionId)
+                                .map(saved -> saved.state().system().pendingQuestion())).orElse(null)));
     }
 
     @Override
@@ -163,8 +217,10 @@ public class PostgresSaver implements Saver {
         sessions.delete(userId, sessionId);
     }
 
+    @Transactional
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
+        workflows.interruptActive();
         runs.interruptActive(ConversationRun.RESTART_NOTE);
     }
 
