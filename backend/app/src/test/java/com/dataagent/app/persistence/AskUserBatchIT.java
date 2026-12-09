@@ -13,7 +13,6 @@ import com.dataagent.tool.chat.AskUserTool;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.ai.chat.messages.Message;
 import com.dataagent.model.chat.PendingQuestion;
@@ -52,7 +51,7 @@ class AskUserBatchIT {
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(call("W1", 1))).build();
         when(model.stream(any(Prompt.class))).thenReturn(output(batch), output(new AssistantMessage("完成")));
         ReactAgent agent = new ReactAgent.Builder().model(model).saver(saver)
-                .agentToolCallingManager(new AgentToolCallingManager.Builder().tools(write).build()).build();
+                .tools(write).build();
         AgentEvent completed = agent.stream(IDENTITY, "执行写入", "direct", Map.of(), null, Runnable::run).blockLast();
         assertThat(completed.getText()).isEqualTo("完成");
         assertThat(completed.getPendingQuestion()).isNull();
@@ -70,7 +69,7 @@ class AskUserBatchIT {
                     new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}"))).build();
             when(model.stream(any(Prompt.class))).thenReturn(output(batch), output(new AssistantMessage("完成")));
             ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model)
-                    .agentToolCallingManager(new AgentToolCallingManager.Builder().tools(ask,write).build());
+                    .tools(ask,write);
             List<AgentEvent> events = agent.build().stream(IDENTITY,"请统计","mixed",Map.of(),null,Runnable::run).collectList().block();
             verify(ask).call(anyString());
             verify(write, never()).call(anyString(), any());
@@ -102,7 +101,7 @@ class AskUserBatchIT {
         ChatModel model = mock(ChatModel.class);
         AskUserTool tool = spy(new AskUserTool());
         ReactAgent.Builder agent = new ReactAgent.Builder().model(model).saver(saver)
-                .agentToolCallingManager(new AgentToolCallingManager.Builder().tools(tool).build());
+                .tools(tool);
         AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}");
         for (List<AssistantMessage.ToolCall> calls : List.of(List.of(ask,call("unknown",1)),List.of(ask,
                 new AssistantMessage.ToolCall("Q8","function","ask_user",ask.arguments())),List.of(ask))) {

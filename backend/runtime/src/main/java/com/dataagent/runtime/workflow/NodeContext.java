@@ -7,7 +7,6 @@ import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.agent.ReactAgent;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 
 /** 节点内只保留当前访问的工作副本；暂停会把控制交回驱动器。 */
@@ -49,7 +48,9 @@ public final class NodeContext {
         return result;
     }
 
-    public String runReact(ReactAgent agent, String agentName, String input, String instructions, Set<String> tools) {
+    /** 从节点 state 的 input 读取输入；仅完成后写入 output，暂停时不保留上一节点的输出。 */
+    public void runReact(ReactAgent agent, String agentName, String instructions) {
+        data.remove("output");
         if (frame == null) frame = new ReactFrame(snapshot.visitId(), agentName, List.of(), 0);
         if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agentName)) {
             throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
@@ -58,7 +59,7 @@ public final class NodeContext {
             requireTarget(WaitKind.REACT_TOOL, agentName);
             if (answer == null) throw new Paused();
         }
-        ReactResult result = runners.apply(agent).run(frame, pending, answer, input, instructions, tools);
+        ReactResult result = runners.apply(agent).run(frame, pending, answer, (String) data.get("input"), instructions);
         answer = null;
         frame = result.frame();
         if (result.question() != null) {
@@ -66,7 +67,7 @@ public final class NodeContext {
             throw new Paused();
         }
         pending = null;
-        return result.text();
+        data.put("output", result.text());
     }
 
     private void requireTarget(WaitKind kind, String key) {
@@ -84,7 +85,7 @@ public final class NodeContext {
     }
 
     public interface ReactRunner {
-        ReactResult run(ReactFrame frame, Pending pending, Answer answer, String input, String instructions, Set<String> tools);
+        ReactResult run(ReactFrame frame, Pending pending, Answer answer, String input, String instructions);
     }
 
     public record ReactResult(String text, ReactFrame frame, PendingQuestion question) {}

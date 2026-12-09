@@ -35,7 +35,8 @@ class CheckpointJsonTest {
         ReasoningPart reasoning = new ReasoningPart("推理片段", "摘要", payload, Map.of("index", "0"));
         UnknownPart unknown = new UnknownPart("provider", "custom", "{\"custom\":true}", payload, Map.of());
         AssistantMessage assistant = AssistantMessage.builder()
-                .parts(List.of(reasoning, TextPart.of("已查询"), ToolCallPart.of(call), unknown)).build();
+                .parts(List.of(reasoning, TextPart.of("已查询"), ToolCallPart.of(call), unknown))
+                .properties(Map.of("runtime.allowedToolNames", List.of("ask_user", "lookup"))).build();
         ToolResultPart receipt = new ToolResultPart(call.id(), call.name(),
                 List.of(TextPart.of("无结果"), binary), true, null, Map.of("trace", "receipt"));
         List<Message> messages = List.of(new SystemMessage("规则"),
@@ -47,6 +48,7 @@ class CheckpointJsonTest {
         assertThat(restored.get(0)).isEqualTo(messages.get(0));
         assertThat(((UserMessage) restored.get(1)).getMedia().get(0).getData()).isEqualTo(uri.toString());
         assertThat(((AssistantMessage) restored.get(2)).getParts()).containsExactlyElementsOf(assistant.getParts());
+        assertThat(restored.get(2).getMetadata()).containsEntry("runtime.allowedToolNames", List.of("ask_user", "lookup"));
         ToolResultPart saved = ((ToolResponseMessage) restored.get(3)).getResults().get(0);
         assertThat(saved.id()).isEqualTo(call.id());
         assertThat(saved.isError()).isTrue();

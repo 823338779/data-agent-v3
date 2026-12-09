@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -15,6 +14,14 @@ import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.tool.git.GitCommitTool;
+import com.dataagent.tool.git.GitBranchesTool;
+import com.dataagent.tool.git.GitListTool;
+import com.dataagent.tool.git.GitSearchTool;
+import com.dataagent.tool.git.GitReadTool;
+import com.dataagent.tool.git.GitBeginEditTool;
+import com.dataagent.tool.git.GitEditTool;
+import com.dataagent.tool.skills.ReadSkillTool;
+import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
@@ -35,13 +42,29 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
     private final GitChangeSetRepository changes;
     private final GitDiffTool diffTool;
     private final GitCommitTool commitTool;
+    private final GitBranchesTool branchesTool;
+    private final GitListTool listTool;
+    private final GitSearchTool searchTool;
+    private final GitReadTool readTool;
+    private final GitBeginEditTool beginEditTool;
+    private final GitEditTool editTool;
+    private final ReadSkillTool readSkillTool;
 
-    public DbtModelingWorkflow(GitChangeSetRepository changes, GitDiffTool diffTool, GitCommitTool commitTool) {
+    public DbtModelingWorkflow(GitChangeSetRepository changes, GitDiffTool diffTool, GitCommitTool commitTool,
+            GitBranchesTool branchesTool, GitListTool listTool, GitSearchTool searchTool, GitReadTool readTool,
+            GitBeginEditTool beginEditTool, GitEditTool editTool, ReadSkillTool readSkillTool) {
         super(NAME, VERSION,
                 "当用户要在仓库中新建或修改 dbt 模型、模型 YAML 或数据测试时使用。支持拟定计划、开发草稿、审阅和提交。一次性指标查询留在普通对话中。");
         this.changes = changes;
         this.diffTool = diffTool;
         this.commitTool = commitTool;
+        this.branchesTool = branchesTool;
+        this.listTool = listTool;
+        this.searchTool = searchTool;
+        this.readTool = readTool;
+        this.beginEditTool = beginEditTool;
+        this.editTool = editTool;
+        this.readSkillTool = readSkillTool;
     }
 
     @Override
@@ -49,36 +72,40 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         ReactAgent specAnalyst = agents.get().name("spec-analyst").systemPrompt("""
                     分析用户想要的 dbt 模型，保留已确认要求。需求足以规划时直接给出需求说明。
                     不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
-                    """).nodeTools(Set.of("ask_user"))
-                .nodeInput(data -> "原始需求：" + data.get("request") + "\n已分析需求：" + data.getOrDefault("spec", "")
-                        + "\n用户变更：" + data.getOrDefault("feedback", ""))
-                .nodeOutput((data, spec) -> {
-                    data.put("spec", spec);
-                    data.remove("feedback");
-                }).build();
+                    """).tools(new AskUserTool()).build();
         ReactAgent planner = agents.get().name("planner").systemPrompt("""
                     制定 dbt 模型开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径。
                     需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
                     计划写明目标分支、来源、粒度、日期及金额口径、文件与测试。
-                    """).nodeTools(Set.of("git_branches", "git_list", "git_search", "git_read", "git_diff", "ask_user"))
-                .nodeInput(data -> (String) data.get("spec"))
-                .nodeOutput((data, plan) -> data.put("plan", plan)).build();
+                    """).tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
         ReactAgent developer = agents.get().name("developer").systemPrompt("""
                     依据计划开发 dbt 模型。阅读 dbt-model-development 技能及仓库已有模式。
                     使用 git_begin_edit 和 git_edit 在同一修改集中维护 SQL、YAML 和数据测试。
                     保留无关改动；按用户返工意见修订。用 git_diff 核实实际文件并报告文件路径、
                     粒度、口径及测试覆盖。明确说明测试实际运行情况。零改动时列出核对过的分支和文件。
-                    """).nodeTools(Set.of("read_skill", "git_list", "git_search", "git_read", "git_begin_edit", "git_edit", "git_diff"))
-                .nodeInput(data -> data.get("plan") + "\n已有草稿：" + data.getOrDefault("draftSummary", "")
-                        + "\n修改意见：" + data.getOrDefault("feedback", ""))
-                .nodeOutput((data, summary) -> {
-                    data.put("draftSummary", summary);
-                    data.remove("feedback");
-                    data.remove("reviewAction");
-                }).build();
-        graph.addNode("spec", specAnalyst.asNode());
-        graph.addNode("plan", planner.asNode());
-        graph.addNode("draft", developer.asNode());
+                    """).tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build();
+        graph.addNode("spec", state -> {
+            Map<String, Object> data = state.data();
+            data.put("input", "原始需求：" + data.get("request") + "\n已分析需求：" + data.getOrDefault("spec", "")
+                    + "\n用户变更：" + data.getOrDefault("feedback", ""));
+            specAnalyst.asNode().accept(state);
+            data.put("spec", data.get("output"));
+            data.remove("feedback");
+        });
+        graph.addNode("plan", state -> {
+            state.data().put("input", state.data().get("spec"));
+            planner.asNode().accept(state);
+            state.data().put("plan", state.data().get("output"));
+        });
+        graph.addNode("draft", state -> {
+            Map<String, Object> data = state.data();
+            data.put("input", data.get("plan") + "\n已有草稿：" + data.getOrDefault("draftSummary", "")
+                    + "\n修改意见：" + data.getOrDefault("feedback", ""));
+            developer.asNode().accept(state);
+            data.put("draftSummary", data.get("output"));
+            data.remove("feedback");
+            data.remove("reviewAction");
+        });
         graph.addNode("review", this::review);
         graph.addNode("commit", this::commit);
         graph.addEdge(WorkflowGraph.START, "spec");

@@ -12,10 +12,28 @@ import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.git.GitBranchesTool;
+import com.dataagent.tool.git.GitListTool;
+import com.dataagent.tool.git.GitSearchTool;
+import com.dataagent.tool.git.GitReadTool;
+import com.dataagent.tool.git.GitBeginEditTool;
+import com.dataagent.tool.git.GitEditTool;
+import com.dataagent.tool.skills.ReadSkillTool;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.persistence.Saver;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import com.dataagent.model.account.AccountIdentity;
+import java.util.ArrayList;
+import reactor.core.publisher.Flux;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -30,19 +48,47 @@ import static org.mockito.Mockito.*;
 class DbtModelingWorkflowTest {
     private final UUID user = UUID.randomUUID();
     private final Map<String, Object> turn = GitToolContext.forTurn(new AccountToolContext(user, "team/dbt", "", 0, null), "session");
-    private final GitDiffTool diff = mock(GitDiffTool.class);
+    private final GitDiffTool diff = declared(GitDiffTool.class, "git_diff");
     private final GitCommitTool commit = mock(GitCommitTool.class);
     private final GitChangeSetRepository changes = mock(GitChangeSetRepository.class);
     private final GitChangeSet draft = new GitChangeSet();
-    private final WorkflowGraph graph = new DbtModelingWorkflow(changes, diff, commit).build(
-            () -> new ReactAgent.Builder().model(mock(ChatModel.class)).saver(mock(Saver.class)));
+    private final ChatModel model = mock(ChatModel.class);
+    private final WorkflowGraph graph = new DbtModelingWorkflow(changes, diff, commit,
+            declared(GitBranchesTool.class, "git_branches"), declared(GitListTool.class, "git_list"),
+            declared(GitSearchTool.class, "git_search"), declared(GitReadTool.class, "git_read"),
+            declared(GitBeginEditTool.class, "git_begin_edit"), declared(GitEditTool.class, "git_edit"),
+            declared(ReadSkillTool.class, "read_skill")).build(
+            () -> new ReactAgent.Builder().model(model).saver(mock(Saver.class)));
     private final WorkflowDriver driver = new WorkflowDriver(graph);
-    private final Function<ReactAgent, NodeContext.ReactRunner> runner = agent -> (frame, pending, answer, input, instructions, tools) -> {
-        assertThat(tools).doesNotContain("git_commit", "startWorkFlow");
-        if ("spec-analyst".equals(frame.agentName())) assertThat(tools).containsExactly("ask_user");
-        if ("planner".equals(frame.agentName())) assertThat(tools).doesNotContain("git_edit");
-        return new NodeContext.ReactResult(input, null, null);
-    };
+    private final Function<ReactAgent, NodeContext.ReactRunner> runner = agent -> (frame, pending, answer, input, instructions) ->
+            new NodeContext.ReactResult(input, null, null);
+
+    private static <T extends ToolCallback> T declared(Class<T> type, String name) {
+        T tool = mock(type);
+        when(tool.getToolDefinition()).thenReturn(ToolDefinition.builder().name(name).description(name).inputSchema("{}").build());
+        when(tool.getToolMetadata()).thenReturn(ToolMetadata.builder().build());
+        return tool;
+    }
+
+    @Test
+    void eachAgentDeclaresOnlyItsStageTools() {
+        List<List<String>> names = new ArrayList<>();
+        when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            Prompt prompt = invocation.getArgument(0);
+            names.add(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
+                    .map(tool -> tool.getToolDefinition().name()).toList());
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
+        });
+        WorkflowSnapshot snapshot = graph.start(Map.of("request", "开发模型"));
+        for (int index = 0; index < 3; index++) {
+            snapshot = driver.step(snapshot, turn, agent -> agent.nodeRunner(new AccountIdentity(user),
+                    "session", "run", turn, event -> {}));
+        }
+        assertThat(snapshot.node()).isEqualTo("review");
+        assertThat(names).containsExactly(List.of("ask_user"),
+                List.of("git_branches", "git_list", "git_search", "git_read", "git_diff", "ask_user"),
+                List.of("read_skill", "git_list", "git_search", "git_read", "git_begin_edit", "git_edit", "git_diff"));
+    }
 
     private WorkflowSnapshot reachReview(List<Map<String, Object>> files) {
         when(changes.find(user, "session")).thenReturn(Optional.of(draft));

@@ -17,6 +17,8 @@ import com.dataagent.runtime.hook.ModelHook;
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.toolexecutor.AskUserResponse;
 import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
+import com.dataagent.runtime.toolexecutor.ToolCallLifecycle;
+import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.NodeContext.ReactResult;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.chat.UserInputRequired;
@@ -27,9 +29,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -49,6 +51,8 @@ import reactor.core.publisher.Mono;
 /** 已受理 Run 的一次 ReAct 执行，聊天与图内访问共用模型、Hook 和工具批次语义。 */
 final class ReactLoop {
     private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
+    private static final String ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
+    private static final String MODEL_REQUEST_ID = "runtime.modelRequestId";
     private final ReactAgent agent;
     private final AccountIdentity identity;
     private final String sessionId;
@@ -56,26 +60,26 @@ final class ReactLoop {
     private final Map<String, Object> toolContext;
     private final Consumer<AgentEvent> events;
     private final String name;
-    private final Set<String> allowedTools;
+    private final boolean nodeExecution;
     private final RunnableConfig config;
     private int modelIteration;
     private int nextMessageSequence = 1;
     private final StringBuffer pendingAssistantText = new StringBuffer();
 
     ReactLoop(ReactAgent agent, AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            Consumer<AgentEvent> events, String name, Set<String> allowedTools) {
+            Consumer<AgentEvent> events, String name, boolean nodeExecution) {
         this.agent = agent;
         this.identity = identity;
         this.sessionId = sessionId;
         this.runId = runId;
         this.toolContext = toolContext;
-        this.events = allowedTools == null ? events : event -> {
+        this.events = !nodeExecution ? events : event -> {
             if (event.getType() == AgentEventTypeEnum.TOOL_STARTED || event.getType() == AgentEventTypeEnum.TOOL_COMPLETED) {
                 events.accept(event);
             }
         };
         this.name = name;
-        this.allowedTools = allowedTools;
+        this.nodeExecution = nodeExecution;
         this.config = new RunnableConfig(sessionId, Map.of(ToolCallRequestContext.RUN_ID, runId,
                 RunnableConfig.AGENT_NAME_KEY, name, ToolCallRequestContext.SESSION_ID, sessionId));
     }
@@ -92,10 +96,8 @@ final class ReactLoop {
             if (state.pendingQuestion() != null) {
                 resume(state, start.getState().system().messages(), state.pendingQuestion(), feedback, input, receivedAt.toString());
             }
-            Map<String, String> descriptions = new LinkedHashMap<>();
-            workflows.forEach((name, workflow) -> descriptions.put(name, workflow.description()));
-            StartWorkflowTool startWorkflow = workflows.isEmpty() ? null : new StartWorkflowTool(descriptions,
-                    (workflow, request) -> workflows.get(workflow).handoff().start(request, events, nextMessageSequence, modelIteration, state.checkpoint()));
+            StartWorkflowTool startWorkflow = agent.tools.stream().filter(StartWorkflowTool.class::isInstance)
+                    .map(StartWorkflowTool.class::cast).findFirst().orElse(null);
             Outcome outcome = iterate(state, startWorkflow);
             if (outcome == null) {
                 finishAtIterationLimit();
@@ -103,7 +105,10 @@ final class ReactLoop {
                 List<Message> beforeHandoff = new ArrayList<>(state.messages());
                 beforeHandoff.remove(beforeHandoff.lastIndexOf(outcome.reply()));
                 state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(beforeHandoff)));
-                startWorkflow.call(outcome.handoff().arguments());
+                StartWorkflowTool.Selection selection = startWorkflow.parse(outcome.handoff().arguments());
+                ReactAgent.RegisteredWorkflow workflow = workflows.get(selection.workflow());
+                Assert.state(workflow != null, "请选择当前运行已注册的工作流");
+                workflow.handoff().start(selection.request(), events, nextMessageSequence, modelIteration, state.checkpoint());
             } else {
                 AssistantMessage reply = outcome.reply();
                 agent.saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
@@ -113,8 +118,9 @@ final class ReactLoop {
             }
         } catch (RuntimeException failure) {
             AgentRunHelper.logFailure(failure);
-            finishAbnormally(ConversationRunStatus.FAILED, RUN_FAILED);
-            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, modelIteration, RUN_FAILED, null, AgentTerminalStatus.FAILED);
+            String note = failure instanceof ToolScopeChangedException ? failure.getMessage() : RUN_FAILED;
+            finishAbnormally(ConversationRunStatus.FAILED, note);
+            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, modelIteration, note, null, AgentTerminalStatus.FAILED);
         }
     }
 
@@ -137,23 +143,64 @@ final class ReactLoop {
     private void resume(OverAllState state, List<Message> history, PendingQuestion question, QuestionReply feedback,
             String text, String receivedAt) {
         List<Message> messages = AskUserResponse.resume(history, question, feedback, text, receivedAt,
-                calls -> executeResumedTools(state, options(null), calls));
+                calls -> executeResumedTools(state, resumedOptions(history, calls), calls));
         state.setPendingQuestion(null);
         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
     }
 
-    private ToolCallingChatOptions options(StartWorkflowTool startWorkflow) {
-        ToolCallingChatOptions base = agent.agentToolCallingManager.modelOptions(agent.model.getOptions(), name, sessionId, toolContext);
-        List<ToolCallback> callbacks = new ArrayList<>(base.getToolCallbacks());
-        if (callbacks.stream().noneMatch(tool -> AskUserTool.NAME.equals(tool.getToolDefinition().name()))) callbacks.add(new AskUserTool());
-        if (startWorkflow != null) callbacks.add(startWorkflow);
-        return limitTools(base.mutate().toolCallbacks(callbacks).build());
+    private ToolCallingChatOptions resumedOptions(List<Message> history, List<AssistantMessage.ToolCall> calls) {
+        Object scope = history.get(history.size() - 1).getMetadata().get(ALLOWED_TOOL_NAMES);
+        if (!(scope instanceof List<?> names) || names.stream().anyMatch(name -> !(name instanceof String))) {
+            throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
+        }
+        ToolCallingChatOptions options = options();
+        List<ToolCallback> available = options.getToolCallbacks().stream()
+                .filter(tool -> names.contains(tool.getToolDefinition().name())).toList();
+        for (AssistantMessage.ToolCall call : calls) {
+            if (available.stream().noneMatch(tool -> tool.getToolDefinition().name().equals(call.name()))) {
+                throw new ToolScopeChangedException("待答批次的工具范围已变化：" + call.name());
+            }
+        }
+        return options.mutate().toolCallbacks(available).build();
     }
 
+    private ToolCallingChatOptions options() {
+        ToolCallingChatOptions defaults = ModelRequest.fromPrompt(new Prompt(List.of(), agent.model.getOptions()), Map.of()).getOptions();
+        ToolCallingChatOptions.Builder<?> builder = defaults == null ? ToolCallingChatOptions.builder() : defaults.mutate();
+        return builder.toolCallbacks(agent.tools)
+                .toolContext(toolContext).toolContext("agentName", name)
+                .toolContext(ToolCallRequestContext.SESSION_ID, sessionId).build();
+    }
+
+    /** 拦截器仅选择声明过的名称，定义和实现始终来自 Agent。 */
     private ToolCallingChatOptions limitTools(ToolCallingChatOptions options) {
-        if (allowedTools == null) return options;
-        return options.mutate().toolCallbacks(options.getToolCallbacks().stream()
-                .filter(tool -> allowedTools.contains(tool.getToolDefinition().name())).toList()).build();
+        if (options == null) options = ToolCallingChatOptions.builder().build();
+        ReactAgent.requireDeclaredProviderTools(options);
+        Map<String, ToolCallback> declared = new LinkedHashMap<>();
+        agent.tools.forEach(tool -> declared.put(tool.getToolDefinition().name(), tool));
+        List<ToolCallback> candidates = options.getToolCallbacks() == null ? List.of() : options.getToolCallbacks();
+        List<ToolCallback> selected = candidates.stream().map(tool -> tool.getToolDefinition().name())
+                .distinct().filter(declared::containsKey).map(declared::get).toList();
+        Map<String, Object> context = new LinkedHashMap<>(toolContext);
+        if (options.getToolContext() != null) context.putAll(options.getToolContext());
+        context.put("agentName", name);
+        context.put(ToolCallRequestContext.SESSION_ID, sessionId);
+        return options.mutate().toolCallbacks(selected).toolContext(context).build();
+    }
+
+    private Prompt executionPrompt(List<Message> messages, ToolCallingChatOptions options, int sequence) {
+        return new Prompt(messages, options.mutate()
+                .toolContext(ToolCallRequestContext.SESSION_ID, sessionId)
+                .toolContext(ToolCallRequestContext.RUN_ID, runId)
+                .toolContext(ToolCallRequestContext.MODEL_ITERATION, modelIteration)
+                .toolContext(ToolCallRequestContext.ASSISTANT_MESSAGE_SEQUENCE, sequence).build());
+    }
+
+    private ToolCallLifecycle lifecycle(int sequence) {
+        List<ToolCallLifecycleListener> listeners = new ArrayList<>(agent.toolCallListeners);
+        listeners.add(AgentRunHelper.sseToolListener(events));
+        return new ToolCallLifecycle(listeners, agent.toolExecutionExceptionProcessor,
+                (receipt, duration) -> appendTool(sequence, receipt, duration));
     }
 
     private record Outcome(AssistantMessage reply, AssistantMessage.ToolCall handoff) {}
@@ -161,7 +208,7 @@ final class ReactLoop {
     private Outcome iterate(OverAllState state, StartWorkflowTool startWorkflow) {
         while (modelIteration < agent.maxIterations) {
             state.setModelIteration(modelIteration + 1);
-            ToolCallingChatOptions options = options(startWorkflow);
+            ToolCallingChatOptions options = options();
             config.context().put(Hook.MODEL_OPTIONS, options);
             runHooks(agent.hooks, ModelHook.class, state, hook -> hook.beforeModel(state, config));
             Map<String, Object> requestContext = state.modelContext();
@@ -177,7 +224,7 @@ final class ReactLoop {
             reply = latestAssistant(state);
             agent.agentToolCallingManager.validateToolCalls(reply);
             ModelRequest request = executedRequest.get();
-            if (allowedTools != null) requireAvailableTools(reply.getToolCalls(), request.getOptions().getToolCallbacks());
+            requireAvailableTools(reply.getToolCalls(), request.getOptions().getToolCallbacks());
             if (startWorkflow != null && reply.getToolCalls().stream().anyMatch(call -> StartWorkflowTool.NAME.equals(call.name()))) {
                 if (reply.getToolCalls().size() == 1) {
                     requireAvailableTools(reply.getToolCalls(), request.getOptions().getToolCallbacks());
@@ -189,8 +236,11 @@ final class ReactLoop {
             PendingQuestion pending = askChatQuestion(reply, request, state);
             if (pending != null) {
                 List<Message> waiting = new ArrayList<>(prompt.getInstructions());
-                waiting.add(reply);
-                if (allowedTools == null) {
+                Map<String, Object> metadata = new LinkedHashMap<>(reply.getMetadata());
+                metadata.put(ALLOWED_TOOL_NAMES, request.getOptions().getToolCallbacks().stream()
+                        .map(tool -> tool.getToolDefinition().name()).toList());
+                waiting.add(AssistantMessage.builder().parts(reply.getParts()).properties(metadata).build());
+                if (!nodeExecution) {
                     String visible = reply.getText().isBlank() ? pending.question() : reply.getText() + "\n" + pending.question();
                     List<Message> visibleMessages = new ArrayList<>(state.messages());
                     visibleMessages.set(visibleMessages.lastIndexOf(reply), new AssistantMessage(visible));
@@ -207,12 +257,10 @@ final class ReactLoop {
             }
             int sequence = appendAssistant(reply);
             AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
-            Prompt execution = agent.agentToolCallingManager.prepareToolExecution(
-                    new Prompt(prompt.getInstructions(), request.getOptions()), sessionId, runId, modelIteration, sequence,
-                    events, (receipt, duration) -> appendTool(sequence, receipt, duration));
+            Prompt execution = executionPrompt(prompt.getInstructions(), request.getOptions(), sequence);
             ChatResponse effective = new ChatResponse(List.of(new Generation(reply, response.getResult().getMetadata())), response.getMetadata());
             List<Message> history = agent.agentToolCallingManager.executeToolCalls(execution, effective, agent.toolInterceptors,
-                    new ToolCallExecutionContext(config, state)).conversationHistory();
+                    new ToolCallExecutionContext(config, state), lifecycle(sequence)).conversationHistory();
             insertReceipts(state, reply, (ToolResponseMessage) history.get(history.size() - 1));
         }
         return null;
@@ -262,11 +310,11 @@ final class ReactLoop {
             List<AssistantMessage.ToolCall> calls) {
         requireAvailableTools(calls, options.getToolCallbacks());
         AssistantMessage tools = AssistantMessage.builder().toolCalls(calls).build();
+        agent.agentToolCallingManager.validateToolCalls(tools);
         int sequence = appendAssistant(tools);
-        Prompt execution = agent.agentToolCallingManager.prepareToolExecution(new Prompt(state.messages(), options), sessionId, runId,
-                modelIteration, sequence, events, (receipt, duration) -> appendTool(sequence, receipt, duration));
+        Prompt execution = executionPrompt(state.messages(), options, sequence);
         List<Message> executed = agent.agentToolCallingManager.executeToolCalls(execution,
-                new ChatResponse(List.of(new Generation(tools))), agent.toolInterceptors, new ToolCallExecutionContext(config, state)).conversationHistory();
+                new ChatResponse(List.of(new Generation(tools))), agent.toolInterceptors, new ToolCallExecutionContext(config, state), lifecycle(sequence)).conversationHistory();
         return ((ToolResponseMessage) executed.get(executed.size() - 1)).getResults();
     }
 
@@ -274,17 +322,35 @@ final class ReactLoop {
         context.put(ToolCallRequestContext.MODEL_ITERATION, ++modelIteration);
         ModelRequest request = ModelRequest.fromPrompt(prompt, context);
         executedRequest.set(request);
+        Map<String, ModelRequest> subscribed = new ConcurrentHashMap<>();
+        AtomicReference<ModelRequest> accepted = new AtomicReference<>();
         AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_STARTED, sessionId, modelIteration, null, null, null);
         ModelCallHandler handler = InterceptorChain.chainModelInterceptors(agent.modelInterceptors, intercepted -> {
-            ModelRequest effective = allowedTools == null ? intercepted : ModelRequest.builder(intercepted)
+            ModelRequest effective = ModelRequest.builder(intercepted)
                     .options(limitTools(intercepted.getOptions())).build();
+            String requestId = UUID.randomUUID().toString();
             Flux<ChatResponse> source = Flux.defer(() -> {
-                executedRequest.set(effective);
+                subscribed.put(requestId, effective);
                 return agent.model.stream(SummarizationHelper.forInference(effective.toPrompt()));
             });
-            return ModelResponse.of(InterceptorChain.applyStreamingInterceptors(agent.streamingInterceptors, source, effective));
+            return ModelResponse.of(InterceptorChain.applyStreamingInterceptors(agent.streamingInterceptors, source, effective)
+                    .map(chunk -> ChatResponse.builder().from(chunk).metadata(MODEL_REQUEST_ID, requestId).build()));
         });
-        return streamModel(handler.call(request));
+        return streamModel(handler.call(request), chunk -> {
+            String requestId = chunk.getMetadata().get(MODEL_REQUEST_ID);
+            ModelRequest selected;
+            if (requestId != null) {
+                selected = subscribed.get(requestId);
+                Assert.state(selected != null, "模型响应没有对应的请求");
+            } else {
+                Assert.state(subscribed.size() <= 1, "多路模型响应必须保留原响应 metadata，以确定工具范围");
+                selected = subscribed.isEmpty() ? request : subscribed.values().iterator().next();
+            }
+            ModelRequest previous = accepted.getAndSet(selected);
+            Assert.state(previous == null || previous.getOptions().equals(selected.getOptions()),
+                    "不能合并工具范围或上下文不同的模型响应");
+            executedRequest.set(selected);
+        });
     }
 
     private <T extends Hook> void runHooks(List<Hook> orderedHooks, Class<T> hookType, OverAllState state,
@@ -313,7 +379,7 @@ final class ReactLoop {
         }
     }
 
-    private ChatResponse streamModel(ModelResponse modelResponse) {
+    private ChatResponse streamModel(ModelResponse modelResponse, Consumer<ChatResponse> acceptRequest) {
         AtomicReference<ChatResponse> response = new AtomicReference<>();
         Flux<ChatResponse> source;
         if (modelResponse.getMessage() instanceof AssistantMessage assistant) {
@@ -325,7 +391,7 @@ final class ReactLoop {
             Flux<ChatResponse> stream = (Flux<ChatResponse>) modelResponse.getMessage();
             source = stream;
         }
-        Flux<ChatResponse> visible = source.map(this::separateLegacyReasoning);
+        Flux<ChatResponse> visible = source.doOnNext(acceptRequest).map(this::separateLegacyReasoning);
         if (!agent.streamingOutputFilters.isEmpty()) visible = filterCompleteReply(visible);
         Flux<ChatResponse> chunks = visible.doOnNext(chunk -> {
             if (chunk.getResult() == null) {
@@ -407,14 +473,14 @@ final class ReactLoop {
 
     private int appendAssistant(AssistantMessage message) {
         int assistantMessageSequence = nextMessageSequence;
-        if (allowedTools == null) agent.saver.appendAssistant(identity, runId, nextMessageSequence, modelIteration, message);
+        if (!nodeExecution) agent.saver.appendAssistant(identity, runId, nextMessageSequence, modelIteration, message);
         nextMessageSequence++;
         pendingAssistantText.setLength(0);
         return assistantMessageSequence;
     }
 
     private void appendTool(int assistantMessageSequence, ToolResultPart receipt, long durationMs) {
-        if (allowedTools != null) return;
+        if (nodeExecution) return;
         // 执行线程被中断时仍保留已经返回的工具回执。
         boolean interrupted = Thread.interrupted();
         try {

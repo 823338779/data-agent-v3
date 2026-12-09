@@ -10,6 +10,7 @@ import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.*;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.NodeContext;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -18,7 +19,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -27,6 +27,14 @@ import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.support.ToolUtils;
 import org.springframework.util.Assert;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
@@ -69,8 +77,12 @@ public final class ReactAgent {
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     final String systemPrompt;
 
-    /** 声明和执行工具，管理整批工具回执的生命周期。 */
+    /** 无状态的工具批次执行器。 */
     final AgentToolCallingManager agentToolCallingManager;
+
+    final List<ToolCallback> tools;
+    final List<ToolCallLifecycleListener> toolCallListeners;
+    final ToolExecutionExceptionProcessor toolExecutionExceptionProcessor;
 
     /** 一次用户提问允许的最大模型调用次数。 */
     final int maxIterations;
@@ -78,20 +90,31 @@ public final class ReactAgent {
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
     final Saver saver;
 
+    /** 标记本实例是否已受理聊天请求；受理后不重置，仅限制聊天入口复用，节点执行不检查。 */
     private boolean admitted;
-    private final Set<String> nodeTools;
-    private final Function<Map<String, Object>, String> nodeInput;
-    private final BiConsumer<Map<String, Object>, String> nodeOutput;
 
     private ReactAgent(Builder builder) {
         Assert.hasText(builder.name, "Agent 名称不能为空");
         Assert.notNull(builder.model, "必须提供 ChatModel");
+        requireDeclaredProviderTools(builder.model.getOptions());
+        if (builder.model.getOptions() instanceof ToolCallingChatOptions options) {
+            // Spring AI 会在请求清单为空时回退到模型默认工具，声明必须只有一个来源。
+            Assert.isTrue(options.getToolCallbacks() == null || options.getToolCallbacks().isEmpty(),
+                    "工具必须通过 ReactAgent.Builder.tools 声明，不能配置在模型默认选项中");
+        }
         Assert.notNull(builder.saver, "必须提供对话存储");
         this.saver = builder.saver;
         this.name = builder.name;
-        this.nodeTools = Set.copyOf(builder.nodeTools);
-        this.nodeInput = builder.nodeInput;
-        this.nodeOutput = builder.nodeOutput;
+        this.tools = List.copyOf(builder.tools);
+        for (ToolCallback tool : tools) {
+            String toolName = tool.getToolDefinition().name();
+            Assert.hasText(toolName, "工具名称不能为空");
+            Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + toolName);
+        }
+        List<String> duplicates = ToolUtils.getDuplicateToolNames(tools);
+        Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
+        this.toolCallListeners = List.copyOf(builder.toolCallListeners);
+        this.toolExecutionExceptionProcessor = builder.toolExecutionExceptionProcessor;
         this.model = builder.model;
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
         this.afterHooks = new ArrayList<>(hooks);
@@ -137,7 +160,7 @@ public final class ReactAgent {
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
-                        events::tryEmitNext, name, null);
+                        events::tryEmitNext, name, false);
                 loop.chat(input, feedback, start, receivedAt, workflows);
             } finally {
                 events.tryEmitComplete();
@@ -154,20 +177,32 @@ public final class ReactAgent {
 
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
     public Consumer<NodeContext> asNode() {
-        Assert.state(nodeInput != null && nodeOutput != null, "请为 ReAct 节点配置输入和输出");
-        return ctx -> {
-            Map<String, Object> data = ctx.data();
-            String result = ctx.runReact(this, name, nodeInput.apply(data), systemPrompt, nodeTools);
-            nodeOutput.accept(data, result);
-        };
+        return state -> state.runReact(this, name, systemPrompt);
     }
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
-        return (frame, pending, answer, input, instructions, tools) -> {
-            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, frame.agentName(), tools);
+        return (frame, pending, answer, input, instructions) -> {
+            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, frame.agentName(), true);
             return loop.run(frame, pending, answer, input, instructions);
         };
+    }
+
+    /** 支持的供应商只能接收 Builder 声明的回调，不能另开服务端工具入口。 */
+    static void requireDeclaredProviderTools(ChatOptions options) {
+        Map<String, Object> extra = null;
+        if (options instanceof OpenAiResponsesChatOptions responses) {
+            Assert.isTrue(responses.getHostedTools() == null || responses.getHostedTools().isEmpty(),
+                    "工具必须通过 ReactAgent.Builder.tools 声明，不支持 hostedTools");
+            extra = responses.getExtraBody();
+        } else if (options instanceof OpenAiChatOptions chat) {
+            extra = chat.getExtraBody();
+        }
+        if (extra != null) {
+            for (String field : List.of("tools", "functions", "web_search_options", "plugins")) {
+                Assert.isTrue(!extra.containsKey(field), "工具必须通过 ReactAgent.Builder.tools 声明，不能使用 extraBody." + field);
+            }
+        }
     }
 
     public record RegisteredWorkflow(String description, Handoff handoff) {}
@@ -204,17 +239,35 @@ public final class ReactAgent {
         /** 应用于新建 Agent 的系统指令。 */
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
-        private Set<String> nodeTools = Set.of();
-        private Function<Map<String, Object>, String> nodeInput;
-        private BiConsumer<Map<String, Object>, String> nodeOutput;
+        private List<ToolCallback> tools = List.of();
+        private List<ToolCallLifecycleListener> toolCallListeners = List.of();
+        private ToolExecutionExceptionProcessor toolExecutionExceptionProcessor =
+                DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build();
 
-        /** 本 Agent 使用的工具管理器。默认没有注册工具。 */
-        private AgentToolCallingManager agentToolCallingManager = new AgentToolCallingManager.Builder().build();
+        /** 可跨 Agent 复用，不携带工具和监听器配置。 */
+        private AgentToolCallingManager agentToolCallingManager = new AgentToolCallingManager();
 
         /** 新建 Agent 在单次提问中允许的模型调用次数。 */
         private int maxIterations = DEFAULT_MAX_ITERATIONS;
 
         public Builder() {}
+
+        /** 替换完整工具清单，节点不会继承此前配置的其他工具。 */
+        public Builder tools(ToolCallback... tools) { return tools(List.of(tools)); }
+
+        public Builder tools(List<? extends ToolCallback> tools) {
+            this.tools = List.copyOf(tools);
+            return this;
+        }
+
+        public Builder toolCallListeners(ToolCallLifecycleListener... listeners) {
+            return toolCallListeners(List.of(listeners));
+        }
+
+        public Builder toolCallListeners(List<? extends ToolCallLifecycleListener> listeners) {
+            this.toolCallListeners = List.copyOf(listeners);
+            return this;
+        }
 
         public Builder hooks(Hook... hooks) { return hooks(List.of(hooks)); }
 

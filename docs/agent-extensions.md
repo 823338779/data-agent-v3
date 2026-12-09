@@ -4,6 +4,26 @@
 
 ## 注册与生命周期
 
+`ReactAgent.Builder.tools(...)` 声明这个 Agent 能使用的完整工具清单，列表和可变参数重载都替换此前清单；默认没有工具。`build()` 保存不可变副本，后续修改 Builder 不影响已构建 Agent。工具名称不能重复，不支持 `returnDirect`。模型默认选项不能配置工具回调，统一移到 Builder，避免供应商客户端在空请求上回退到默认工具。
+
+工程支持的 OpenAI Responses/Chat Completions 选项也遵守这个边界：模型默认选项和拦截器都不能提供 `hostedTools`，或通过 `extraBody` 的 `tools`、`functions`、`web_search_options`、`plugins` 另行声明工具。托管工具没有本地 ToolCallback，本版本不支持。其他供应商扩展参数仍保留；接入新的供应商工具入口时必须在运行时补充相应约束，不能借扩展参数开放工具。
+
+`toolCallListeners(...)` 与 `toolExecutionExceptionProcessor(...)` 也在 Agent Builder 配置。`AgentToolCallingManager` 是可共用的无状态执行器，没有 Builder、工具目录和默认监听器。每次 `executeToolCalls(prompt, response, interceptors, executionContext, lifecycle)` 从 Prompt 读取当次回调与公开工具上下文；`ToolCallLifecycle` 单独传入监听器、异常处理器及回执写入函数，内部对象不放入工具上下文。ReactLoop 将当前 Run 的 SSE 监听器与 Agent 监听器组合。
+
+`ask_user` 和 `startWorkFlow` 都必须显式声明。应用的聊天装配提供业务工具和 `ask_user`；有可用图时再提供 `startWorkFlow`。工作流节点通过自己的 Builder 清单覆盖工具。`StartWorkflowTool` 只维护目录和解析参数，独立调用由 ReactLoop 分派到当前 Run 的工作流；普通工具链不能通过改名启动工作流或暂停问答。
+
+工作流节点的输入输出保存在 state 的固定字段中：`state.data().get("input")` 是本节点的输入文本，完成后 `state.data().get("output")` 是最终回答。ReactAgent 和 Builder 不保存输入输出回调。工作流节点负责准备输入和保存业务结果，例如：
+
+```java
+graph.addNode("plan", state -> {
+    state.data().put("input", state.data().get("spec"));
+    planner.asNode().accept(state);
+    state.data().put("plan", state.data().get("output"));
+});
+```
+
+执行前清除上一节点的 `output`，暂停时保留 `input` 和原模型批次，完成后才写入本次 `output` 并继续节点后续逻辑。输入输出都是已有工作流业务状态中的文本字段，沿用现有快照保存机制。
+
 `ReactAgent.Builder.hooks(...)` 接收 `Hook` 实现，包括 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`；`streamingInterceptors(...)` 注册 `StreamingModelInterceptor`。三者支持列表和可变参数。Spring 配置会分别收集这三类扩展，因此自定义实现可以用 `@Component` 注册。
 
 Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式拦截器与上游一样不要求名称。Hook 按 `getOrder()` 从小到大排序，同优先级保持注册顺序；默认值为 0。调度器按类型调用生命周期方法。`AgentHook` 提供 `beforeAgent()` 和 `afterAgent()`，`ModelHook` 提供 `beforeModel()` 和 `afterModel()`。子类只需重写关心的方法，默认实现返回空更新。
@@ -25,6 +45,8 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 
 - `state.system.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
 - 普通聊天调用 `ask_user` 时，`state.system.pendingQuestion` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。
+- 暂停时，运行时在原助手消息的 `runtime.allowedToolNames` metadata 中保存实际模型请求的有效工具名称，覆盖模型或 Hook 同名元数据。聊天和节点恢复时使用该范围与当前 Agent 清单的交集，整批验证后才执行剩余工具，并使用新 Run 的上下文和生命周期。
+- 旧待答快照缺少范围但仍有其他工具，或原工具已从 Agent 撤下时，本次 Run 失败并提示新建会话，任何剩余工具都不执行。原问题和草稿保留；工作流重新回到 WAITING。只有问题、没有其他调用的旧批次仍可恢复。恢复声明后可再次回答同一个问题。
 - `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
 - `modelIteration`、`modelOptions` 和认证/请求上下文只在当前 Run 使用，不从 checkpoint 跨 Run 恢复。消息元数据保留历史轮次。账号、会话与 Run 的标识是外层记录或请求元数据，不写入业务容器。
 
@@ -55,9 +77,15 @@ public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handl
 
 工具配置绑定实际订阅的模型请求。预先构造备用流不会覆盖主请求的配置；只有备用流真正被订阅时才切换。
 
+并发备用请求以最终被接受的响应为准，失败或落选的分支不能改变执行范围。运行时通过响应 metadata 的临时 `runtime.modelRequestId` 关联来源；多路拦截器重建响应时应保留 metadata。来自不同工具配置或上下文的响应不能混合成一个工具批次。主流尚未输出响应时的 `onErrorResume` 切换仍受支持。
+
+拦截器用全新 options 选择工具时，运行时仍合并本轮账号、仓库等公开工具上下文；请求提供的字段可覆盖同名业务字段，Agent 名称、会话和执行时的 Run 标识由当前运行绑定。
+
+聊天和节点遵循同一上限：拦截器只能选择 Builder 已声明的名称，同名回调始终使用声明时的实现和定义，外来名称被过滤。空 options 或空回调列表表示没有工具。修改 Spring AI 选项时用 `options.mutate().toolCallbacks(List.of(selectedTool)).build()` 替换清单；Spring AI 自身的可变参数重载会追加。模型短路和 `afterModel` 修改后的工具批次也会在任何工具副作用前整体校验。
+
 工具拦截器继承 `ToolInterceptor`，实现 `interceptToolCall(ToolCallRequest, ToolCallHandler)`。它可以改参数、包装结果、短路或显式重试。基础 handler 正常返回 `success(...)`，状态为 `SUCCESS`；普通工具异常和未注册工具返回 `error(...)`，因此拦截器可检查 `response.isError()` 决定重试。
 
-`ToolExecutionException` 按上游的特殊分支交给 `ToolExecutionExceptionProcessor`，处理文本包装为 `of(...)`，不自动标记 error。默认处理器为 `DefaultToolExecutionExceptionProcessor(alwaysThrow=false)`，可在工具管理器 Builder 配置处理器。客户端断开时，已受理 Run 的工具仍按正常规则执行、提交回执。回执使用模型原始调用的 ID 和名称配对，在整条链返回后提交一次。
+`ToolExecutionException` 按上游的特殊分支交给 `ToolExecutionExceptionProcessor`，处理文本包装为 `of(...)`，不自动标记 error。默认处理器为 `DefaultToolExecutionExceptionProcessor(alwaysThrow=false)`，可在 ReactAgent Builder 配置处理器。客户端断开时，已受理 Run 的工具仍按正常规则执行、提交回执。回执使用模型原始调用的 ID 和名称配对，在整条链返回后提交一次。
 
 `ToolCallLifecycleListener` 继续负责回执提交状态和 SSE 通知。它观察的是持久化结果，与环绕工具执行的 `ToolInterceptor` 职责不同。
 

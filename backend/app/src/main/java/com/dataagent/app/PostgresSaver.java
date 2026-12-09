@@ -179,6 +179,16 @@ public class PostgresSaver implements Saver {
         sessions.touch(userId, sessionId);
     }
 
+    /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
+    @Transactional
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note) {
+        String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
+        WorkflowSnapshot waiting = current.snapshot().withAnswer(null);
+        if (waiting.pending() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
+        workflows.finish(identity, runId, current, waiting);
+        finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
+    }
+
     @Override
     public List<ConversationSummary> recent(AccountIdentity identity) {
         UUID userId = identity.userId();

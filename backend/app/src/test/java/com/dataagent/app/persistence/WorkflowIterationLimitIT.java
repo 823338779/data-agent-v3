@@ -44,7 +44,7 @@ class WorkflowIterationLimitIT {
                     call("q1", "ask_user", "{\"question\":\"分支？\"}"), call("q2", "ask_user", "{\"question\":\"口径？\"}"),
                     response(new AssistantMessage("普通回答")));
             Supplier<ReactAgent.Builder> agents = () -> new ReactAgent.Builder().model(model).saver(saver).maxIterations(2);
-            WorkflowChatRuntime chat = new WorkflowChatRuntime(saver, List.of(app.getBean(DbtModelingWorkflow.class)), agents);
+            WorkflowChatRuntime chat = new WorkflowChatRuntime(saver, List.of(app.getBean(DbtModelingWorkflow.class)), agents, List.of());
             String session = "limited";
             PendingQuestion first = chat.stream(user, session, "建模", null, Map.of(), Runnable::run)
                     .blockLast().getPendingQuestion();

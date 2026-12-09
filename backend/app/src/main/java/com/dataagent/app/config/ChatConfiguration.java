@@ -6,12 +6,10 @@ import com.dataagent.model.config.SummaryModelProperties;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.function.Supplier;
 import com.dataagent.runtime.agent.ReactAgent;
 
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;
@@ -59,17 +57,9 @@ public class ChatConfiguration {
         return new QuerySqlTool(platformUrl, accounts::platformToken, gitea);
     }
 
-    /** 只为本应用的 Agent 组装带持久化生命周期的工具管理器。 */
-    @Bean
-    AgentToolCallingManager agentToolCallingManager(List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners) {
-        ArrayList<ToolCallback> callbacks = new ArrayList<>(tools);
-        callbacks.sort(Comparator.comparing(tool -> tool.getToolDefinition().name()));
-        return new AgentToolCallingManager.Builder().toolCallbacks(callbacks).toolCallListeners(listeners).build();
-    }
-
     @Bean
     WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
-            List<AbstractWorkflowGraph> definitions, AgentToolCallingManager tools, List<Hook> hooks,
+            List<AbstractWorkflowGraph> definitions, List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
             List<Interceptor> interceptors, List<StreamingModelInterceptor> streamingInterceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
@@ -87,18 +77,18 @@ public class ChatConfiguration {
             configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
         Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
-                .model(model).saver(saver).agentToolCallingManager(tools).hooks(configuredHooks)
+                .model(model).saver(saver).toolCallListeners(listeners).hooks(configuredHooks)
                 .interceptors(interceptors).streamingInterceptors(streamingInterceptors)
                 .maxIterations(properties.getMaxIterations())
                 .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。");
-        return new WorkflowChatRuntime(saver, definitions, agents);
+        return new WorkflowChatRuntime(saver, definitions, agents, tools);
     }
 
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, PostgresSaver saver, WorkflowChatRuntime workflows,
-            AgentToolCallingManager tools, AccountService accounts) {
+            List<ToolCallback> tools, AccountService accounts) {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         saver.interruptActive();
         return new ChatService(properties, saver, tools, accounts, workflows);

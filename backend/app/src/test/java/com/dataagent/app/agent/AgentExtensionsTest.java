@@ -29,7 +29,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.model.persistence.RunStartContext;
 import org.junit.jupiter.api.Test;
@@ -177,7 +176,7 @@ class AgentExtensionsTest {
                 new Generation(new AssistantMessage("{\"lookup\":\"value\"}")))));
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver).model(model)
                 .hooks(rounds, new SummarizationHook(summaryModel, 1, 1))
-                .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool)).build())
+                .tools(List.of(tool))
                 .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(before.get()).isEqualTo(2);

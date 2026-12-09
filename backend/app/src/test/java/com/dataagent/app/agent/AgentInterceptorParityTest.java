@@ -27,7 +27,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.persistence.Saver;
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -44,6 +43,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -57,17 +57,75 @@ import static org.mockito.Mockito.when;
 
 class AgentInterceptorParityTest {
     private static final AccountIdentity IDENTITY = new AccountIdentity(java.util.UUID.randomUUID());
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void executesToolsFromTheSubscribedRequestInsteadOfTheLastConstructedFallback(boolean primaryFails) {
-        ToolCallback primary = tool("primary");
-        ToolCallback fallback = tool("fallback");
+    void racingRequestsUseTheAcceptedResponsesScope(boolean fabricated) {
+        ToolCallback primary = tool("primary", "primary");
+        ToolCallback fallback = tool("fallback", "fallback");
+        Sinks.One<ChatResponse> winner = Sinks.one();
         ChatModel model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
             Prompt prompt = invocation.getArgument(0);
             if (prompt.getInstructions().stream().anyMatch(ToolResponseMessage.class::isInstance)) return answer();
             String route = (String) ((ToolCallingChatOptions) prompt.getOptions()).getToolContext().get("route");
-            return primaryFails && route.equals("primary") ? Flux.error(new IllegalStateException("primary failed")) : toolCall();
+            if (route.equals("primary")) return winner.asMono().flux();
+            return Flux.defer(() -> {
+                winner.tryEmitValue(toolCall(fabricated ? "fallback" : "primary").blockFirst());
+                return Flux.never();
+            });
+        });
+        ModelInterceptor racing = new ModelInterceptor() {
+            public String getName() { return "race"; }
+            public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
+                ModelRequest first = ModelRequest.builder(request).options(request.getOptions().mutate()
+                        .toolCallbacks(List.of(primary)).toolContext("route", "primary").build()).build();
+                ModelRequest second = ModelRequest.builder(request).options(request.getOptions().mutate()
+                        .toolCallbacks(List.of(fallback)).toolContext("route", "fallback").build()).build();
+                return ModelResponse.of(Flux.firstWithSignal(stream(handler.call(first)), stream(handler.call(second))));
+            }
+        };
+        AgentEvent last = new ReactAgent.Builder().model(model).saver(saver()).interceptors(racing).tools(primary, fallback).build()
+                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+        assertThat(last.getTerminalStatus()).isEqualTo(fabricated ? AgentTerminalStatus.FAILED : AgentTerminalStatus.COMPLETED);
+        verify(primary, times(fabricated ? 0 : 1)).call(anyString(), any(ToolContext.class));
+        verify(fallback, times(0)).call(anyString(), any(ToolContext.class));
+    }
+
+    @Test
+    void mixedResponsesWithDifferentToolContextsFailBeforeExecution() {
+        ToolCallback lookup = tool("lookup", "lookup");
+        ChatModel model = mock(ChatModel.class);
+        when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            Prompt prompt = invocation.getArgument(0);
+            if (prompt.getInstructions().stream().anyMatch(ToolResponseMessage.class::isInstance)) return answer();
+            String route = (String) ((ToolCallingChatOptions) prompt.getOptions()).getToolContext().get("route");
+            return route.equals("first") ? toolCall() : answer();
+        });
+        ModelInterceptor merge = new ModelInterceptor() {
+            public String getName() { return "merge"; }
+            public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
+                ModelRequest first = ModelRequest.builder(request).options(request.getOptions().mutate().toolContext("route", "first").build()).build();
+                ModelRequest second = ModelRequest.builder(request).options(request.getOptions().mutate().toolContext("route", "second").build()).build();
+                return ModelResponse.of(Flux.concat(stream(handler.call(first)), stream(handler.call(second))));
+            }
+        };
+        AgentEvent result = new ReactAgent.Builder().model(model).saver(saver()).interceptors(merge).tools(lookup).build()
+                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+        assertThat(result.getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
+        verify(lookup, times(0)).call(anyString(), any(ToolContext.class));
+    }
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void executesToolsFromTheSubscribedRequestInsteadOfTheLastConstructedFallback(boolean primaryFails) {
+        ToolCallback primary = tool("primary", "primary");
+        ToolCallback fallback = tool("fallback", "fallback");
+        ChatModel model = mock(ChatModel.class);
+        when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
+            Prompt prompt = invocation.getArgument(0);
+            if (prompt.getInstructions().stream().anyMatch(ToolResponseMessage.class::isInstance)) return answer();
+            String route = (String) ((ToolCallingChatOptions) prompt.getOptions()).getToolContext().get("route");
+            return primaryFails && route.equals("primary") ? Flux.error(new IllegalStateException("primary failed")) : toolCall(route);
         });
         ModelInterceptor routing = new ModelInterceptor() {
             public String getName() { return "fallback"; }
@@ -82,7 +140,7 @@ class AgentInterceptorParityTest {
             }
         };
         List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).interceptors(routing)
-                .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(primary)).build())
+                .tools(List.of(primary, fallback))
                 .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         verify(primary, times(primaryFails ? 0 : 1)).call(anyString(), any(ToolContext.class));
@@ -121,7 +179,7 @@ class AgentInterceptorParityTest {
         when(model.stream(any(Prompt.class))).thenReturn(toolCall(), answer());
         List<AgentEvent> events = new ReactAgent.Builder().saver(saver()).model(model)
                 .hooks(contributed, duplicateHook).interceptors(explicitModel, explicitTool)
-                .agentToolCallingManager(new AgentToolCallingManager.Builder().toolCallbacks(List.of(tool("result"))).build())
+                .tools(List.of(tool("result")))
                 .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("explicit-model", "hook-model", "explicit-tool", "hook-tool",
@@ -173,9 +231,11 @@ class AgentInterceptorParityTest {
         };
     }
 
-    private static ToolCallback tool(String result) {
+    private static ToolCallback tool(String result) { return tool("lookup", result); }
+
+    private static ToolCallback tool(String name, String result) {
         ToolCallback tool = mock(ToolCallback.class);
-        when(tool.getToolDefinition()).thenReturn(ToolDefinition.builder().name("lookup").description("lookup")
+        when(tool.getToolDefinition()).thenReturn(ToolDefinition.builder().name(name).description(name)
                 .inputSchema("{}").build());
         when(tool.getToolMetadata()).thenReturn(ToolMetadata.builder().build());
         when(tool.call(anyString(), any(ToolContext.class))).thenReturn(result);
@@ -192,9 +252,11 @@ class AgentInterceptorParityTest {
         return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("answer")))));
     }
 
-    private static Flux<ChatResponse> toolCall() {
+    private static Flux<ChatResponse> toolCall() { return toolCall("lookup"); }
+
+    private static Flux<ChatResponse> toolCall(String name) {
         return Flux.just(new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(List.of(
-                new AssistantMessage.ToolCall("call", "function", "lookup", "{}"))).build()))));
+                new AssistantMessage.ToolCall("call", "function", name, "{}"))).build()))));
     }
 
     @SuppressWarnings("unchecked")

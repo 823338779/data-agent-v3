@@ -5,9 +5,15 @@ import com.dataagent.model.persistence.CheckpointState.SystemState;
 
 import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
+import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.AgentEventTypeEnum;
+import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.agent.OverAllState;
 import com.dataagent.runtime.agent.RunnableConfig;
 import com.dataagent.runtime.toolexecutor.ToolCallExecutionContext;
+import com.dataagent.runtime.toolexecutor.ToolCallLifecycle;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import com.dataagent.runtime.interceptor.ToolCallHandler;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.toolexecutor.ToolCallRequest;
@@ -41,6 +47,7 @@ import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.chat.UserInputRequired;
 
 class ToolInterceptorSemanticsTest {
+    private final AgentToolCallingManager manager = new AgentToolCallingManager();
     @Test
     void invokesAskUserOnceThroughInterceptors() {
         AtomicInteger invocations = new AtomicInteger();
@@ -53,10 +60,9 @@ class ToolInterceptorSemanticsTest {
                 return ask.call(arguments);
             }
         };
-        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(counted,
-                tool((arguments, context) -> Integer.toString(writes.incrementAndGet()))).build();
+        List<ToolCallback> tools = List.of(counted, tool((arguments, context) -> Integer.toString(writes.incrementAndGet())));
         List<ToolResultPart> receipts = new ArrayList<>();
-        Prompt prompt = prepare(manager, Map.of(), receipts);
+        Prompt prompt = prepare(tools, Map.of());
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("Q7", "function", "ask_user",
                 "{\"question\":\"查哪一周？\",\"options\":[\"上周\",\"本周\"]}");
         ToolInterceptor retry = interceptor((request, handler) -> {
@@ -85,12 +91,12 @@ class ToolInterceptorSemanticsTest {
     }
     @Test
     void asksTheQuestionRewrittenByTheInterceptor() {
-        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(new AskUserTool()).build();
+        List<ToolCallback> tools = List.of(new AskUserTool());
         AssistantMessage.ToolCall question = new AssistantMessage.ToolCall("Q", "function", "ask_user",
                 "{\"question\":\"哪一天？\"}");
         ToolInterceptor followUp = interceptor((request, handler) -> handler.call(ToolCallRequest.builder(request)
                 .arguments("{\"question\":\"哪一周？\"}").build()));
-        UserInputRequired shown = manager.invokeAskUser(prepare(manager, Map.of(), new ArrayList<>()),
+        UserInputRequired shown = manager.invokeAskUser(prepare(tools, Map.of()),
                 question, List.of(followUp), null);
         assertThat(shown.question()).isEqualTo("哪一周？");
     }
@@ -103,19 +109,19 @@ class ToolInterceptorSemanticsTest {
             public ToolMetadata getToolMetadata() { return ToolMetadata.builder().requiresConfirmation(true).build(); }
             public String call(String arguments) { executions.incrementAndGet(); return arguments; }
         };
-        AgentToolCallingManager manager = new AgentToolCallingManager.Builder().tools(write).build();
+        List<ToolCallback> tools = List.of(write);
         List<ToolResultPart> receipts = new ArrayList<>();
-        manager.executeToolCalls(prepare(manager, Map.of(), receipts), response("write"));
+        manager.executeToolCalls(prepare(tools, Map.of()), response("write"), List.of(), null, lifecycle(receipts));
         assertThat(executions).hasValue(1);
         assertThat(receipts).singleElement().satisfies(result -> assertThat(result.isError()).isFalse());
     }
 
     @Test
     void successfulCallbackReturnsSuccessStatusToInterceptor() {
-        AgentToolCallingManager manager = manager((arguments, context) -> "done");
+        List<ToolCallback> tools = tools((arguments, context) -> "done");
         AtomicReference<ToolCallResponse> observed = new AtomicReference<>();
 
-        List<ToolResultPart> receipts = execute(manager, "write", interceptor((request, handler) -> {
+        List<ToolResultPart> receipts = execute(tools, "write", interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             observed.set(response);
             return response;
@@ -128,13 +134,13 @@ class ToolInterceptorSemanticsTest {
     @Test
     void interceptorCanRetryOrdinaryCallbackFailureByInspectingErrorResponse() {
         AtomicInteger attempts = new AtomicInteger();
-        AgentToolCallingManager manager = manager((arguments, context) -> {
+        List<ToolCallback> tools = tools((arguments, context) -> {
             if (attempts.incrementAndGet() == 1) throw new IllegalStateException("temporary failure");
             return "saved";
         });
         List<ToolCallResponse> observed = new ArrayList<>();
 
-        List<ToolResultPart> receipts = execute(manager, "write", interceptor((request, handler) -> {
+        List<ToolResultPart> receipts = execute(tools, "write", interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             observed.add(response);
             return response.isError() ? handler.call(request) : response;
@@ -150,10 +156,10 @@ class ToolInterceptorSemanticsTest {
 
     @Test
     void unknownToolErrorCanBeRecoveredByInterceptor() {
-        AgentToolCallingManager manager = manager((arguments, context) -> "saved");
+        List<ToolCallback> tools = tools((arguments, context) -> "saved");
         AtomicReference<ToolCallResponse> missing = new AtomicReference<>();
 
-        List<ToolResultPart> receipts = execute(manager, "missing", interceptor((request, handler) -> {
+        List<ToolResultPart> receipts = execute(tools, "missing", interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             missing.set(response);
             return response.isError() ? handler.call(ToolCallRequest.builder(request).toolName("write").build()) : response;
@@ -169,24 +175,23 @@ class ToolInterceptorSemanticsTest {
     void configuredToolExceptionProcessorResultIsVisibleInsideInterceptorAndFailureReachesListener() {
         ToolExecutionException failure = new ToolExecutionException(definition(), new IllegalArgumentException("invalid input"));
         AtomicReference<ToolCallOutcome> outcome = new AtomicReference<>();
-        AgentToolCallingManager manager = new AgentToolCallingManager.Builder()
-                .tools(tool((arguments, context) -> { throw failure; }))
-                .toolExecutionExceptionProcessor(exception -> {
-                    assertThat(exception).isSameAs(failure);
-                    return "processed invalid input";
-                })
-                .toolCallListeners(List.of(new ToolCallLifecycleListener() {
-                    public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome result) {
-                        outcome.set(result);
-                    }
-                })).build();
+        List<ToolCallback> tools = tools((arguments, context) -> { throw failure; });
+        List<ToolResultPart> receipts = new ArrayList<>();
+        ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(new ToolCallLifecycleListener() {
+            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome result) {
+                outcome.set(result);
+            }
+        }), exception -> {
+            assertThat(exception).isSameAs(failure);
+            return "processed invalid input";
+        }, (receipt, duration) -> receipts.add(receipt));
         AtomicReference<ToolCallResponse> observed = new AtomicReference<>();
 
-        execute(manager, "write", interceptor((request, handler) -> {
+        manager.executeToolCalls(prepare(tools, Map.of()), response("write"), List.of(interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             observed.set(response);
             return response;
-        }));
+        })), null, lifecycle);
 
         assertThat(observed.get().getResult()).isEqualTo("processed invalid input");
         assertThat(observed.get().getStatus()).isNull();
@@ -197,10 +202,10 @@ class ToolInterceptorSemanticsTest {
     @Test
     void defaultToolExceptionProcessorExposesTheCauseMessageToInterceptor() {
         ToolExecutionException failure = new ToolExecutionException(definition(), new IllegalArgumentException("invalid input"));
-        AgentToolCallingManager manager = manager((arguments, context) -> { throw failure; });
+        List<ToolCallback> tools = tools((arguments, context) -> { throw failure; });
         AtomicReference<ToolCallResponse> observed = new AtomicReference<>();
 
-        execute(manager, "write", interceptor((request, handler) -> {
+        execute(tools, "write", interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             observed.set(response);
             return response;
@@ -216,12 +221,12 @@ class ToolInterceptorSemanticsTest {
         OverAllState state = new OverAllState(new CheckpointState(new SystemState(List.of(), null), Map.of("businessValue", "state value")));
         ToolCallExecutionContext executionContext = new ToolCallExecutionContext(config, state);
         AtomicReference<Map<String, Object>> callbackContext = new AtomicReference<>();
-        AgentToolCallingManager manager = manager((arguments, context) -> {
+        List<ToolCallback> tools = tools((arguments, context) -> {
             callbackContext.set(context.getContext());
             return "done";
         });
         List<ToolResultPart> receipts = new ArrayList<>();
-        Prompt prompt = prepare(manager, Map.of("businessValue", "state value", "shared", "option"), receipts);
+        Prompt prompt = prepare(tools, Map.of("businessValue", "state value", "shared", "option"));
 
         manager.executeToolCalls(prompt, response("write"), List.of(interceptor((request, handler) -> {
             assertThat(request.getContext()).isEqualTo(config.metadata().orElseThrow());
@@ -234,7 +239,7 @@ class ToolInterceptorSemanticsTest {
             assertThat(copy.getExecutionContext()).containsSame(executionContext);
             copy.getContext().put("shared", "interceptor");
             return handler.call(copy);
-        })), executionContext);
+        })), executionContext, lifecycle(receipts));
 
         assertThat(callbackContext.get()).containsEntry("businessValue", "state value")
                 .containsEntry("shared", "interceptor").containsEntry("runId", "run");
@@ -245,17 +250,56 @@ class ToolInterceptorSemanticsTest {
     }
 
     @Test
-    void legacyExecutionOverloadDoesNotInventTypedStateOrExposePrivateContext() {
-        AgentToolCallingManager manager = manager((arguments, context) -> "done");
-        execute(manager, "write", interceptor((request, handler) -> {
+    void executionWithoutTypedStateDoesNotInventItOrExposeLifecycle() {
+        List<ToolCallback> tools = tools((arguments, context) -> "done");
+        execute(tools, "write", interceptor((request, handler) -> {
             assertThat(request.getExecutionContext()).isEmpty();
             assertThat(request.getContext()).isEmpty();
             return handler.call(request);
         }));
     }
 
-    private static AgentToolCallingManager manager(BiFunction<String, ToolContext, String> callback) {
-        return new AgentToolCallingManager.Builder().tools(tool(callback)).build();
+    @Test
+    void receiptFailureStopsTheBatchAndNotifiesFailureAndSkippedWithoutCompletion() {
+        AtomicInteger calls = new AtomicInteger();
+        List<ToolCallOutcome.Status> outcomes = new ArrayList<>();
+        List<AgentEvent> events = new ArrayList<>();
+        RuntimeException failure = new IllegalStateException("database unavailable");
+        ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(new ToolCallLifecycleListener() {
+            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome result) {
+                outcomes.add(result.getStatus());
+            }
+        }, AgentRunHelper.sseToolListener(events::add)), exception -> "error", (receipt, duration) -> { throw failure; });
+        ChatResponse batch = new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(List.of(
+                new AssistantMessage.ToolCall("first", "function", "write", "{}"),
+                new AssistantMessage.ToolCall("second", "function", "write", "{}"))).build())));
+
+        assertThatThrownBy(() -> manager.executeToolCalls(prepare(tools((arguments, context) -> {
+            calls.incrementAndGet(); return "done";
+        }), Map.of()), batch, List.of(), null, lifecycle)).isSameAs(failure);
+
+        assertThat(calls).hasValue(1);
+        assertThat(outcomes).containsExactly(ToolCallOutcome.Status.RECEIPT_WRITE_FAILED, ToolCallOutcome.Status.SKIPPED_BEFORE_EXECUTION);
+        assertThat(events).extracting(AgentEvent::getType).containsExactly(AgentEventTypeEnum.TOOL_STARTED);
+    }
+
+    @Test
+    void listenerFailuresDoNotPreventReceiptsOrLaterListeners() {
+        List<ToolResultPart> receipts = new ArrayList<>();
+        List<AgentEvent> events = new ArrayList<>();
+        ToolCallLifecycleListener broken = new ToolCallLifecycleListener() {
+            public void beforeToolCall(ToolCallRequestContext request, ToolContext context) { throw new IllegalStateException("before"); }
+            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) { throw new IllegalStateException("after"); }
+        };
+        ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(broken, AgentRunHelper.sseToolListener(events::add)),
+                exception -> "error", (receipt, duration) -> receipts.add(receipt));
+        manager.executeToolCalls(prepare(tools((arguments, context) -> "done"), Map.of()), response("write"), List.of(), null, lifecycle);
+        assertThat(receipts).singleElement().satisfies(receipt -> assertThat(receipt.toToolResponse().responseData()).isEqualTo("done"));
+        assertThat(events).extracting(AgentEvent::getType).containsExactly(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
+    }
+
+    private static List<ToolCallback> tools(BiFunction<String, ToolContext, String> callback) {
+        return List.of(tool(callback));
     }
 
     private static ToolCallback tool(BiFunction<String, ToolContext, String> callback) {
@@ -279,16 +323,22 @@ class ToolInterceptorSemanticsTest {
         };
     }
 
-    private static List<ToolResultPart> execute(AgentToolCallingManager manager, String toolName, ToolInterceptor interceptor) {
+    private List<ToolResultPart> execute(List<ToolCallback> tools, String toolName, ToolInterceptor interceptor) {
         List<ToolResultPart> receipts = new ArrayList<>();
-        manager.executeToolCalls(prepare(manager, Map.of(), receipts), response(toolName), List.of(interceptor));
+        manager.executeToolCalls(prepare(tools, Map.of()), response(toolName), List.of(interceptor), null, lifecycle(receipts));
         return receipts;
     }
 
-    private static Prompt prepare(AgentToolCallingManager manager, Map<String, Object> context, List<ToolResultPart> receipts) {
-        return manager.prepareToolExecution(new Prompt(List.of(new UserMessage("write")),
-                manager.modelOptions(null, "agent", "session", context)), "session", "run", 1, 1, ignored -> {},
+    private static ToolCallLifecycle lifecycle(List<ToolResultPart> receipts) {
+        return new ToolCallLifecycle(List.of(), DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build(),
                 (receipt, duration) -> receipts.add(receipt));
+    }
+
+    private static Prompt prepare(List<ToolCallback> tools, Map<String, Object> context) {
+        return new Prompt(List.of(new UserMessage("write")), ToolCallingChatOptions.builder().toolCallbacks(tools)
+                .toolContext(context).toolContext("agentName", "agent").toolContext(ToolCallRequestContext.SESSION_ID, "session")
+                .toolContext(ToolCallRequestContext.RUN_ID, "run").toolContext(ToolCallRequestContext.MODEL_ITERATION, 1)
+                .toolContext(ToolCallRequestContext.ASSISTANT_MESSAGE_SEQUENCE, 1).build());
     }
 
     private static ChatResponse response(String toolName) {

@@ -18,7 +18,8 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
+import org.springframework.ai.tool.ToolCallback;
+import java.util.Comparator;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.runtime.persistence.Saver;
@@ -39,19 +40,19 @@ public class ChatService {
     /** 供配置端点生成公开模型配置的服务端设置。 */
     private final ChatProperties properties;
 
-    /** 配置端点和聊天执行共用同一个工具管理器。 */
-    private final AgentToolCallingManager agentToolCallingManager;
+    /** 应用业务工具的公开目录，不包含运行专用控制工具。 */
+    private final List<ToolCallback> tools;
 
     /** 在多次提问间共享的持久化会话历史。 */
     private final Saver saver;
     private final AccountService accounts;
     private final WorkflowChatRuntime workflows;
 
-    public ChatService(ChatProperties properties, Saver saver, AgentToolCallingManager agentToolCallingManager,
+    public ChatService(ChatProperties properties, Saver saver, List<ToolCallback> tools,
             AccountService accounts, WorkflowChatRuntime workflows) {
         this.properties = properties;
         this.saver = saver;
-        this.agentToolCallingManager = agentToolCallingManager;
+        this.tools = tools.stream().sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList();
         this.accounts = accounts;
         this.workflows = workflows;
     }
@@ -70,7 +71,7 @@ public class ChatService {
         return new ChatConfigResponse(workflows.configured(),
                 StringUtils.hasText(chat.model()) ? chat.model() : null,
                 chat.baseUrl(), this.properties.getMaxIterations(), List.copyOf(missing),
-                agentToolCallingManager.toolDefinitions().stream()
+                tools.stream().map(ToolCallback::getToolDefinition)
                         .map(tool -> new ChatToolDescriptor(tool.name(), tool.description())).toList());
     }
 

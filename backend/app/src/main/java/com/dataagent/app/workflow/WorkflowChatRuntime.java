@@ -9,6 +9,10 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.dataagent.app.PostgresSaver;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
+import org.springframework.ai.tool.ToolCallback;
+import java.util.Comparator;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
@@ -22,6 +26,7 @@ import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.ReactIterationLimitException;
+import com.dataagent.runtime.agent.ToolScopeChangedException;
 import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.runtime.workflow.NodeContext;
@@ -40,12 +45,22 @@ public final class WorkflowChatRuntime {
     private final Supplier<ReactAgent.Builder> agents;
     private final List<WorkflowGraph> graphs;
     private final WorkflowDriver driver;
+    private final List<ToolCallback> chatTools;
 
-    public WorkflowChatRuntime(PostgresSaver saver, List<AbstractWorkflowGraph> definitions, Supplier<ReactAgent.Builder> agents) {
+    public WorkflowChatRuntime(PostgresSaver saver, List<AbstractWorkflowGraph> definitions, Supplier<ReactAgent.Builder> agents, List<ToolCallback> tools) {
         this.saver = saver;
         this.agents = agents;
         this.graphs = agents == null ? List.of() : definitions.stream().map(definition -> definition.build(agents)).toList();
         this.driver = new WorkflowDriver(graphs.toArray(WorkflowGraph[]::new));
+        List<ToolCallback> callbacks = new ArrayList<>(tools.stream()
+                .sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList());
+        callbacks.add(new AskUserTool());
+        if (!graphs.isEmpty()) {
+            Map<String, String> descriptions = new LinkedHashMap<>();
+            graphs.forEach(graph -> descriptions.put(graph.name(), graph.description()));
+            callbacks.add(new StartWorkflowTool(descriptions));
+        }
+        this.chatTools = List.copyOf(callbacks);
     }
 
     public boolean configured() {
@@ -68,7 +83,7 @@ public final class WorkflowChatRuntime {
                 };
                 workflows.put(graph.name(), new ReactAgent.RegisteredWorkflow(graph.description(), handoff));
             }
-            return agents.get().build().streamAdmitted(identity, message, sessionId, turn, feedback, start, afterAdmission, workflows);
+            return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, feedback, start, afterAdmission, workflows);
         }
         Sinks.Many<AgentEvent> sink = Sinks.many().unicast().onBackpressureBuffer();
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
@@ -110,6 +125,10 @@ public final class WorkflowChatRuntime {
                 }
                 current = saver.advanceWorkflow(identity, runId, current, next);
             }
+        } catch (ToolScopeChangedException failure) {
+            saver.rejectWorkflowResume(identity, runId, current, failure.getMessage());
+            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration,
+                    failure.getMessage(), null, AgentTerminalStatus.FAILED);
         } catch (ReactIterationLimitException limit) {
             saver.finishIncomplete(identity, runId, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
                     sequence, limit.iterations(), null);

@@ -2,7 +2,6 @@ package com.dataagent.tool.workflow;
 
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.BiConsumer;
 
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -14,12 +13,10 @@ public final class StartWorkflowTool implements ToolCallback {
     public static final String NAME = "startWorkFlow";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final Map<String, String> workflows;
-    private final BiConsumer<String, String> start;
     private final ToolDefinition definition;
 
-    public StartWorkflowTool(Map<String, String> descriptions, BiConsumer<String, String> start) {
+    public StartWorkflowTool(Map<String, String> descriptions) {
         this.workflows = new TreeMap<>(descriptions);
-        this.start = start;
         StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，并单独调用此工具。没有匹配项时继续普通对话。");
         workflows.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
         String schema = """
@@ -40,12 +37,18 @@ public final class StartWorkflowTool implements ToolCallback {
 
     @Override
     public String call(String arguments) {
+        throw new IllegalStateException("工作流启动必须作为独立模型调用，由运行时调度");
+    }
+
+    /** 验证声明的工作流目录，运行时负责绑定当前 Run 并移交控制。 */
+    public Selection parse(String arguments) {
         JsonNode input = JSON.readTree(arguments);
         JsonNode workflow = input.path("workflow");
         JsonNode request = input.path("request");
         if (!workflow.isString() || !workflows.containsKey(workflow.asString())) throw new IllegalArgumentException("请选择已注册的工作流");
         if (!request.isString() || request.asString().isBlank()) throw new IllegalArgumentException("工作流请求不能为空");
-        start.accept(workflow.asString(), request.asString());
-        return workflow.asString();
+        return new Selection(workflow.asString(), request.asString());
     }
+
+    public record Selection(String workflow, String request) {}
 }

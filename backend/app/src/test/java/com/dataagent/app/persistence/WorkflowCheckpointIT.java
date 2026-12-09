@@ -96,6 +96,7 @@ class WorkflowCheckpointIT {
             assertThat(claimed.snapshot().answer().text()).isEqualTo("退款发生日");
             AssistantMessage batch = (AssistantMessage) claimed.snapshot().activeReact().messages().get(1);
             assertThat(batch.getToolCalls()).extracting(AssistantMessage.ToolCall::id).containsExactly("T1", "T2");
+            assertThat(batch.getMetadata().get("runtime.allowedToolNames")).isEqualTo(List.of("ask_user", "git_read"));
             assertThatThrownBy(() -> saver.advanceWorkflow(USER, owner, original, initial()))
                     .isInstanceOf(IllegalStateException.class);
             assertThatThrownBy(() -> saver.advanceWorkflow(USER, next.getRunId(), original, initial()))
@@ -110,6 +111,38 @@ class WorkflowCheckpointIT {
                     claimed.instanceId())).isEqualTo("COMPLETED");
             assertThatThrownBy(() -> saver.begin(USER, session, REQUEST, REPLY)).isInstanceOf(StaleQuestionReplyException.class);
             assertThat(saver.begin(USER, session, REQUEST, null).getWorkflow()).isNull();
+        }
+    }
+
+    @Test
+    void rejectedResumeRestoresTheQuestionAndDraftAtomically() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            PostgresSaver saver = app.getBean(PostgresSaver.class);
+            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            String session = "scope-changed";
+            String run = saver.begin(USER, session, REQUEST, null).getRunId();
+            WorkflowBinding original = saver.startWorkflow(USER, session, run, initial());
+            WorkflowSnapshot pending = waiting(original.snapshot());
+            saver.finishWorkflow(USER, run, original, pending, publicState(), 1, 1, new AssistantMessage(QUESTION.question()));
+            RunStartContext resumed = saver.begin(USER, session, new UserMessage("退款日"), REPLY);
+
+            jdbc.execute("ALTER TABLE chat_run ADD CONSTRAINT reject_scope_failure CHECK (status <> 'FAILED')");
+            assertThatThrownBy(() -> saver.rejectWorkflowResume(USER, resumed.getRunId(), resumed.getWorkflow(), "新建会话"))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isNull();
+            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
+                    original.instanceId())).isEqualTo("RUNNING");
+            jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_scope_failure");
+
+            saver.rejectWorkflowResume(USER, resumed.getRunId(), resumed.getWorkflow(), "工具已撤下，请新建会话");
+            assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isEqualTo(QUESTION);
+            assertThat(saver.snapshot(USER, session).orElseThrow().getRuns().get(1).getRunStatus())
+                    .isEqualTo(ConversationRunStatus.FAILED);
+            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
+                    original.instanceId())).isEqualTo("WAITING");
+            RunStartContext retry = saver.begin(USER, session, new UserMessage("重新回答"), REPLY);
+            assertThat(retry.getWorkflow().snapshot().withAnswer(null)).isEqualTo(pending);
+            assertThat(retry.getWorkflow().snapshot().answer().text()).isEqualTo("重新回答");
         }
     }
 
@@ -181,7 +214,8 @@ class WorkflowCheckpointIT {
     private static WorkflowSnapshot waiting(WorkflowSnapshot initial) {
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("T1", "function", "ask_user", "{}"),
-                new AssistantMessage.ToolCall("T2", "function", "git_read", "{}"))).build();
+                new AssistantMessage.ToolCall("T2", "function", "git_read", "{}")))
+                .properties(Map.of("runtime.allowedToolNames", List.of("ask_user", "git_read"))).build();
         ReactFrame frame = new ReactFrame(initial.visitId(), "planner", List.of(REQUEST, batch), 3);
         return new WorkflowSnapshot(initial.definition(), initial.definitionVersion(), initial.node(), initial.visitId(),
                 initial.data(), frame, new Pending(WaitKind.REACT_TOOL, "planner", QUESTION), null);
