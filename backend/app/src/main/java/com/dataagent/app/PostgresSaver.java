@@ -55,7 +55,7 @@ public class PostgresSaver implements Saver {
     private final ChatRunService runs;
     private final HistoryMessageService historyMessages;
     private final CheckpointSaver checkpoints;
-    private final WorkflowStore workflows;
+    private final WorkflowStore workflowStore;
     private final JdbcTemplate jdbc;
 
     @Override
@@ -69,7 +69,7 @@ public class PostgresSaver implements Saver {
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
-        WorkflowBinding waiting = workflows.waiting(userId, sessionId).orElse(null);
+        WorkflowBinding waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         if (waiting == null) {
             PendingQuestion pending = state.system().pendingQuestion();
             if (pending == null ? feedback != null : !pending.accepts(feedback, question.getText())) {
@@ -84,7 +84,7 @@ public class PostgresSaver implements Saver {
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
-        WorkflowBinding claimed = waiting == null ? null : workflows.claim(userId, sessionId, runId, waiting,
+        WorkflowBinding claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
                 new Answer(feedback, question.getText(), Instant.now().toString()));
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
         sessions.touch(userId, sessionId);
@@ -101,14 +101,14 @@ public class PostgresSaver implements Saver {
         if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
-        return workflows.start(identity, sessionId, runId, initial);
+        return workflowStore.start(identity, sessionId, runId, initial);
     }
 
     @Override
     @Transactional
     public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
         lockActiveRunAndGetSessionId(identity.userId(), runId);
-        return workflows.advance(identity, runId, current, next);
+        return workflowStore.advance(identity, runId, current, next);
     }
 
     @Override
@@ -120,7 +120,7 @@ public class PostgresSaver implements Saver {
         }
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
-        workflows.finish(identity, runId, current, next);
+        workflowStore.finish(identity, runId, current, next);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
         CheckpointState transcript = new CheckpointState(new CheckpointState.SystemState(publicState.system().messages(), null),
@@ -170,7 +170,7 @@ public class PostgresSaver implements Saver {
         if (partialMessage != null) {
             appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, partialMessage, true);
         }
-        workflows.finishIncomplete(userId, runId, status);
+        workflowStore.finishIncomplete(userId, runId, status);
         finishRun(userId, sessionId, runId, status, note);
     }
 
@@ -185,7 +185,7 @@ public class PostgresSaver implements Saver {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
         WorkflowSnapshot waiting = current.snapshot().withAnswer(null);
         if (waiting.pending() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
-        workflows.finish(identity, runId, current, waiting);
+        workflowStore.finish(identity, runId, current, waiting);
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
     }
 
@@ -201,7 +201,7 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         return Optional.ofNullable(sessions.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
-                        workflows.publicQuestion(userId, sessionId).or(() -> checkpoints.getLatestCompleted(userId, sessionId)
+                        workflowStore.publicQuestion(userId, sessionId).or(() -> checkpoints.getLatestCompleted(userId, sessionId)
                                 .map(saved -> saved.state().system().pendingQuestion())).orElse(null)));
     }
 
@@ -230,7 +230,7 @@ public class PostgresSaver implements Saver {
     @Transactional
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
-        workflows.interruptActive();
+        workflowStore.interruptActive();
         runs.interruptActive(ConversationRun.RESTART_NOTE);
     }
 

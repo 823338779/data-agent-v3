@@ -76,6 +76,8 @@ public final class ReactAgent {
 
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     final String systemPrompt;
+    private final String instruction;
+    private final String outputKey;
 
     /** 无状态的工具批次执行器。 */
     final AgentToolCallingManager agentToolCallingManager;
@@ -124,6 +126,8 @@ public final class ReactAgent {
         this.streamingInterceptors = List.copyOf(builder.streamingInterceptors);
         this.streamingOutputFilters = builder.hooks.stream().flatMap(hook -> hook.getStreamingOutputFilters().stream()).toList();
         this.systemPrompt = builder.systemPrompt;
+        this.instruction = builder.instruction;
+        this.outputKey = builder.outputKey;
         this.maxIterations = builder.maxIterations;
         Assert.notNull(builder.agentToolCallingManager, "必须提供工具管理器");
         this.agentToolCallingManager = builder.agentToolCallingManager;
@@ -177,7 +181,9 @@ public final class ReactAgent {
 
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
     public Consumer<NodeContext> asNode() {
-        return state -> state.runReact(this, name, systemPrompt);
+        Assert.hasText(instruction, "工作流 Agent 必须配置 instruction");
+        Assert.hasText(outputKey, "工作流 Agent 必须配置 outputKey");
+        return state -> state.runReact(this, name, systemPrompt, instruction, outputKey);
     }
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
@@ -238,6 +244,12 @@ public final class ReactAgent {
 
         /** 应用于新建 Agent 的系统指令。 */
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
+
+        /** 工作流节点的用户消息模板，可通过 {key} 引用业务字段。 */
+        private String instruction;
+
+        /** 工作流节点完成后保存回答的业务字段。 */
+        private String outputKey;
 
         private List<ToolCallback> tools = List.of();
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();

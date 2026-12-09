@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -72,27 +73,29 @@ class WorkflowReactResumeTest {
 
     @Test
     void resumesUnfinishedBatchInOrderAndRetainsIterationBudget() {
+        String spec = "refund $1 \\dbt {{ ref('orders') }} {plan}";
+        String expectedInput = "需求：" + spec + "\n已有计划：上一版计划\n反馈：";
         AssistantMessage first = batch(call("r1","read","{\"path\":1}"));
         AssistantMessage second = batch(call("q1","ask_user","{\"question\":\"日期？\"}"), call("r2","read","{\"path\":2}"));
         when(model.stream(any(Prompt.class))).thenReturn(output(first), output(second)).thenAnswer(call -> {
             Prompt prompt = call.getArgument(0);
+            assertThat(prompt.getInstructions()).filteredOn(UserMessage.class::isInstance)
+                    .extracting(message -> message.getText()).containsExactly(expectedInput);
             ToolResponseMessage responses = (ToolResponseMessage) prompt.getInstructions().get(prompt.getInstructions().size()-1);
             assertThat(responses.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("q1","r2");
             assertThat(responses.getResponses().get(0).responseData()).isEqualTo("退款日");
             return output(new AssistantMessage("计划好了"));
         });
         ReactAgent planner = agentBuilder(3).name("planner").systemPrompt("instructions")
+                .instruction("需求：{spec}\n已有计划：{plan}\n反馈：{feedback}")
+                .outputKey("plan")
                 .build();
         WorkflowGraph graph = new WorkflowGraph("planning", 1, "测试计划生成");
-        graph.addNode("plan", state -> {
-            state.data().put("input", state.data().get("spec"));
-            planner.asNode().accept(state);
-            state.data().put("plan", state.data().get("output"));
-        });
+        graph.addNode("plan", planner.asNode());
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", WorkflowGraph.END);
         WorkflowDriver driver = new WorkflowDriver(graph);
-        WorkflowSnapshot initial = graph.start(Map.of("spec", "refund", "output", "上一节点的结果"));
+        WorkflowSnapshot initial = graph.start(Map.of("spec", spec, "plan", "上一版计划"));
         WorkflowSnapshot pause = driver.step(initial, Map.of(), agent -> {
             assertThat(agent).isSameAs(planner);
             return agent.nodeRunner(identity, "session", "run1", Map.of(), event -> {});
@@ -101,15 +104,15 @@ class WorkflowReactResumeTest {
         assertThat(pause.activeReact().agentName()).isEqualTo("planner");
         assertThat(pause.activeReact().iterations()).isEqualTo(2);
         assertThat(pause.activeReact().messages()).last().isInstanceOf(AssistantMessage.class);
-        assertThat(pause.data()).containsEntry("input", "refund").doesNotContainKeys("plan", "output");
-        assertThat(pause.activeReact().messages()).extracting(message -> message.getText()).contains("refund");
+        assertThat(pause.data()).containsEntry("plan", "上一版计划").doesNotContainKeys("input", "output");
+        assertThat(pause.activeReact().messages()).extracting(message -> message.getText()).contains(expectedInput);
         Pending pending = pause.pending();
         Answer answer = new Answer(new QuestionReply(pending.question().interruptionId(),"q1"),"退款日","now");
         WorkflowSnapshot done = driver.step(pause.withAnswer(answer), Map.of(),
                 agent -> agent.nodeRunner(identity, "session", "run2", Map.of(), event -> {}));
         assertThat(done.node()).isEqualTo(WorkflowGraph.END);
-        assertThat(done.data()).containsEntry("plan", "计划好了").containsEntry("output", "计划好了");
-        assertThat(initial.data()).containsEntry("output", "上一节点的结果");
+        assertThat(done.data()).containsEntry("plan", "计划好了").doesNotContainKey("output");
+        assertThat(initial.data()).containsEntry("plan", "上一版计划");
         verify(read).call(eq("{\"path\":1}"),any());
         verify(read).call(eq("{\"path\":2}"),any());
         verifyNoInteractions(saver);

@@ -69,40 +69,42 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
 
     @Override
     protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agents) {
-        ReactAgent specAnalyst = agents.get().name("spec-analyst").systemPrompt("""
+        ReactAgent specAnalyst = agents.get().name("spec-analyst").instruction("""
                     分析用户想要的 dbt 模型，保留已确认要求。需求足以规划时直接给出需求说明。
                     不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
-                    """).tools(new AskUserTool()).build();
-        ReactAgent planner = agents.get().name("planner").systemPrompt("""
+
+                    原始需求：{request}
+                    已分析需求：{spec}
+                    用户变更：{feedback}
+                    """)
+                .outputKey("spec").tools(new AskUserTool()).build();
+        ReactAgent planner = agents.get().name("planner").instruction("""
                     制定 dbt 模型开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径。
                     需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
                     计划写明目标分支、来源、粒度、日期及金额口径、文件与测试。
-                    """).tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
-        ReactAgent developer = agents.get().name("developer").systemPrompt("""
+
+                    需求说明：{spec}
+                    """)
+                .outputKey("plan").tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
+        ReactAgent developer = agents.get().name("developer").instruction("""
                     依据计划开发 dbt 模型。阅读 dbt-model-development 技能及仓库已有模式。
                     使用 git_begin_edit 和 git_edit 在同一修改集中维护 SQL、YAML 和数据测试。
                     保留无关改动；按用户返工意见修订。用 git_diff 核实实际文件并报告文件路径、
                     粒度、口径及测试覆盖。明确说明测试实际运行情况。零改动时列出核对过的分支和文件。
-                    """).tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build();
+
+                    开发计划：{plan}
+                    已有草稿：{draftSummary}
+                    修改意见：{feedback}
+                    """)
+                .outputKey("draftSummary").tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build();
         graph.addNode("spec", state -> {
-            Map<String, Object> data = state.data();
-            data.put("input", "原始需求：" + data.get("request") + "\n已分析需求：" + data.getOrDefault("spec", "")
-                    + "\n用户变更：" + data.getOrDefault("feedback", ""));
             specAnalyst.asNode().accept(state);
-            data.put("spec", data.get("output"));
-            data.remove("feedback");
+            state.data().remove("feedback");
         });
-        graph.addNode("plan", state -> {
-            state.data().put("input", state.data().get("spec"));
-            planner.asNode().accept(state);
-            state.data().put("plan", state.data().get("output"));
-        });
+        graph.addNode("plan", planner.asNode());
         graph.addNode("draft", state -> {
             Map<String, Object> data = state.data();
-            data.put("input", data.get("plan") + "\n已有草稿：" + data.getOrDefault("draftSummary", "")
-                    + "\n修改意见：" + data.getOrDefault("feedback", ""));
             developer.asNode().accept(state);
-            data.put("draftSummary", data.get("output"));
             data.remove("feedback");
             data.remove("reviewAction");
         });

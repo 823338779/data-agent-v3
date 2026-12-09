@@ -12,17 +12,15 @@
 
 `ask_user` 和 `startWorkFlow` 都必须显式声明。应用的聊天装配提供业务工具和 `ask_user`；有可用图时再提供 `startWorkFlow`。工作流节点通过自己的 Builder 清单覆盖工具。`StartWorkflowTool` 只维护目录和解析参数，独立调用由 ReactLoop 分派到当前 Run 的工作流；普通工具链不能通过改名启动工作流或暂停问答。
 
-工作流节点的输入输出保存在 state 的固定字段中：`state.data().get("input")` 是本节点的输入文本，完成后 `state.data().get("output")` 是最终回答。ReactAgent 和 Builder 不保存输入输出回调。工作流节点负责准备输入和保存业务结果，例如：
+工作流 Agent 通过 `instruction(...)` 编写用户消息模板，以 `{字段名}` 引用当前节点的业务数据。下面的计划节点读取 `spec`，完成后把回答写入 `plan`。
 
 ```java
-graph.addNode("plan", state -> {
-    state.data().put("input", state.data().get("spec"));
-    planner.asNode().accept(state);
-    state.data().put("plan", state.data().get("output"));
-});
+ReactAgent planner = agents.get().name("planner")
+        .instruction("根据以下需求制定 dbt 模型开发计划：\n{spec}").outputKey("plan").build();
+graph.addNode("plan", planner.asNode());
 ```
 
-执行前清除上一节点的 `output`，暂停时保留 `input` 和原模型批次，完成后才写入本次 `output` 并继续节点后续逻辑。输入输出都是已有工作流业务状态中的文本字段，沿用现有快照保存机制。
+模板引用顶层业务字段，字段名由英文字母、数字和下划线组成，以字母或下划线开头。缺失字段展开为空文本，字段值中的花括号按原文传给模型。每次进入节点时生成一次用户消息，暂停后从快照里的原消息继续。重新生成计划时，已有的 `plan` 会保留到本次回答完成。
 
 `ReactAgent.Builder.hooks(...)` 接收 `Hook` 实现，包括 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`；`streamingInterceptors(...)` 注册 `StreamingModelInterceptor`。三者支持列表和可变参数。Spring 配置会分别收集这三类扩展，因此自定义实现可以用 `@Component` 注册。
 

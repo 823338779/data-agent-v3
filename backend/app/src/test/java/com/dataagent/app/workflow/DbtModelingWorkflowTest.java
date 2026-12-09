@@ -58,7 +58,7 @@ class DbtModelingWorkflowTest {
             declared(GitSearchTool.class, "git_search"), declared(GitReadTool.class, "git_read"),
             declared(GitBeginEditTool.class, "git_begin_edit"), declared(GitEditTool.class, "git_edit"),
             declared(ReadSkillTool.class, "read_skill")).build(
-            () -> new ReactAgent.Builder().model(model).saver(mock(Saver.class)));
+            () -> new ReactAgent.Builder().model(model).saver(mock(Saver.class)).systemPrompt("平台通用规则"));
     private final WorkflowDriver driver = new WorkflowDriver(graph);
     private final Function<ReactAgent, NodeContext.ReactRunner> runner = agent -> (frame, pending, answer, input, instructions) ->
             new NodeContext.ReactResult(input, null, null);
@@ -71,13 +71,16 @@ class DbtModelingWorkflowTest {
     }
 
     @Test
-    void eachAgentDeclaresOnlyItsStageTools() {
+    void eachAgentReceivesItsStageInputAndTools() {
         List<List<String>> names = new ArrayList<>();
+        List<String> inputs = new ArrayList<>();
         when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
             Prompt prompt = invocation.getArgument(0);
+            assertThat(prompt.getSystemMessage().getText()).isEqualTo("平台通用规则");
+            inputs.add(prompt.getUserMessage().getText());
             names.add(((ToolCallingChatOptions) prompt.getOptions()).getToolCallbacks().stream()
                     .map(tool -> tool.getToolDefinition().name()).toList());
-            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("done")))));
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("结果" + inputs.size())))));
         });
         WorkflowSnapshot snapshot = graph.start(Map.of("request", "开发模型"));
         for (int index = 0; index < 3; index++) {
@@ -85,6 +88,11 @@ class DbtModelingWorkflowTest {
                     "session", "run", turn, event -> {}));
         }
         assertThat(snapshot.node()).isEqualTo("review");
+        assertThat(snapshot.data()).doesNotContainKey("input");
+        assertThat(inputs).satisfiesExactly(
+                spec -> assertThat(spec).contains("分析用户想要的 dbt 模型", "原始需求：开发模型\n已分析需求：\n用户变更："),
+                plan -> assertThat(plan).contains("制定 dbt 模型开发计划", "需求说明：结果1"),
+                draft -> assertThat(draft).contains("依据计划开发 dbt 模型", "开发计划：结果2\n已有草稿：\n修改意见："));
         assertThat(names).containsExactly(List.of("ask_user"),
                 List.of("git_branches", "git_list", "git_search", "git_read", "git_diff", "ask_user"),
                 List.of("read_skill", "git_list", "git_search", "git_read", "git_begin_edit", "git_edit", "git_diff"));

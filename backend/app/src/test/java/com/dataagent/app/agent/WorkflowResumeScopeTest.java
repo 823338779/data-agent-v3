@@ -48,12 +48,8 @@ class WorkflowResumeScopeTest {
                 .thenReturn(new RunStartContext("run2", CheckpointState.empty(), true, binding));
         AbstractWorkflowGraph definition = new AbstractWorkflowGraph("test", 1, "test workflow") {
             protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agents) {
-                ReactAgent agent = agents.get().name("agent").build();
-                graph.addNode("node", state -> {
-                    state.data().put("input", "request");
-                    agent.asNode().accept(state);
-                    state.data().put("result", state.data().get("output"));
-                });
+                ReactAgent agent = agents.get().name("agent").instruction("request").outputKey("result").build();
+                graph.addNode("node", agent.asNode());
                 graph.addEdge(WorkflowGraph.START, "node");
                 graph.addEdge("node", WorkflowGraph.END);
             }

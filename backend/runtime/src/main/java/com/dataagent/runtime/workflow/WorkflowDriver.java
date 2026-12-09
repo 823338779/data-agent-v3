@@ -25,6 +25,7 @@ public final class WorkflowDriver {
         } catch (NodeContext.Paused waiting) {
             return context.waiting();
         }
-        return WorkflowSnapshot.start(graph.name(), graph.version(), graph.next(snapshot.node(), context), context.data());
+        String nextNodeId = graph.next(snapshot.node(), context);
+        return WorkflowSnapshot.start(graph.name(), graph.version(), nextNodeId, context.data());
     }
 }
