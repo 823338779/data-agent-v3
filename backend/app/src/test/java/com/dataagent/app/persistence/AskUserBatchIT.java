@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -44,15 +45,14 @@ class AskUserBatchIT {
     @Test
     void chatExecutesToolMarkedForConfirmationInTheSameRun() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(any(), anyString(), any(), isNull())).thenReturn(
-                new RunStartContext("run", CheckpointState.empty(), false));
+        RunStartContext start = new RunStartContext("run", CheckpointState.empty(), false);
         ToolCallback write = writeTool();
         ChatModel model = mock(ChatModel.class);
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(call("W1", 1))).build();
         when(model.stream(any(Prompt.class))).thenReturn(output(batch), output(new AssistantMessage("完成")));
         ReactAgent agent = new ReactAgent.Builder().model(model).saver(saver)
                 .tools(write).build();
-        AgentEvent completed = agent.stream(IDENTITY, "执行写入", "direct", Map.of(), null, Runnable::run).blockLast();
+        AgentEvent completed = agent.streamAdmitted(IDENTITY, "执行写入", "direct", Map.of(), null, start, Runnable::run, Map.of()).blockLast();
         assertThat(completed.getText()).isEqualTo("完成");
         assertThat(completed.getPendingQuestion()).isNull();
         verify(write).call(eq("{\"n\":1}"), any());
@@ -70,15 +70,19 @@ class AskUserBatchIT {
             when(model.stream(any(Prompt.class))).thenReturn(output(batch), output(new AssistantMessage("完成")));
             ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model)
                     .tools(ask,write);
-            List<AgentEvent> events = agent.build().stream(IDENTITY,"请统计","mixed",Map.of(),null,Runnable::run).collectList().block();
+            RunStartContext start = saver.begin(IDENTITY, "mixed", new UserMessage("请统计"), null);
+            List<AgentEvent> events = agent.build().streamAdmitted(IDENTITY, "请统计", "mixed", Map.of(), null,
+                    start, Runnable::run, Map.of()).collectList().block();
             verify(ask).call(anyString());
             verify(write, never()).call(anyString(), any());
             assertThat(events).extracting(AgentEvent::getType).doesNotContain(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
             PendingQuestion question = saver.snapshot(IDENTITY,"mixed").orElseThrow().getPendingQuestion();
             QuestionReply feedback = new QuestionReply(question.interruptionId(), "Q7");
             AtomicReference<Runnable> resume = new AtomicReference<>();
-            Flux<AgentEvent> winner = agent.build().stream(IDENTITY,"上周","mixed",Map.of(),feedback,resume::set);
-            assertThatThrownBy(() -> agent.build().stream(IDENTITY,"重发","mixed",Map.of(),feedback,Runnable::run))
+            RunStartContext resumed = saver.begin(IDENTITY, "mixed", new UserMessage("上周"), feedback);
+            Flux<AgentEvent> winner = agent.build().streamAdmitted(IDENTITY, "上周", "mixed", Map.of(), feedback,
+                    resumed, resume::set, Map.of());
+            assertThatThrownBy(() -> saver.begin(IDENTITY, "mixed", new UserMessage("重发"), feedback))
                     .isInstanceOf(ActiveConversationRunException.class);
             resume.get().run();
             assertThat(winner.blockLast().getText()).isEqualTo("完成");
@@ -95,8 +99,7 @@ class AskUserBatchIT {
     @Test
     void validatesWholeBatchAndPublishesOnlyCommittedQuestions() {
         Saver saver = mock(Saver.class);
-        when(saver.begin(any(), anyString(), any(), isNull())).thenReturn(
-                new RunStartContext("run", CheckpointState.empty(), false));
+        RunStartContext start = new RunStartContext("run", CheckpointState.empty(), false);
         doThrow(new IllegalStateException("存储失败")).when(saver).finishCompleted(any(),anyString(),anyInt(),anyInt(),any(),any());
         ChatModel model = mock(ChatModel.class);
         AskUserTool tool = spy(new AskUserTool());
@@ -106,7 +109,8 @@ class AskUserBatchIT {
         for (List<AssistantMessage.ToolCall> calls : List.of(List.of(ask,call("unknown",1)),List.of(ask,
                 new AssistantMessage.ToolCall("Q8","function","ask_user",ask.arguments())),List.of(ask))) {
             when(model.stream(any(Prompt.class))).thenReturn(output(AssistantMessage.builder().toolCalls(calls).build()));
-            List<AgentEvent> events = agent.build().stream(IDENTITY,"提问","save-fails",Map.of(),null,Runnable::run).collectList().block();
+            List<AgentEvent> events = agent.build().streamAdmitted(IDENTITY, "提问", "save-fails", Map.of(), null,
+                    start, Runnable::run, Map.of()).collectList().block();
             assertThat(events).extracting(AgentEvent::getType).contains(AgentEventTypeEnum.ERROR).doesNotContain(AgentEventTypeEnum.COMPLETED);
             assertThat(events).allMatch(event -> event.getPendingQuestion() == null);
         }

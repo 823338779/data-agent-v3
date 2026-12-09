@@ -8,7 +8,7 @@
 
 工程支持的 OpenAI Responses/Chat Completions 选项也遵守这个边界：模型默认选项和拦截器都不能提供 `hostedTools`，或通过 `extraBody` 的 `tools`、`functions`、`web_search_options`、`plugins` 另行声明工具。托管工具没有本地 ToolCallback，本版本不支持。其他供应商扩展参数仍保留；接入新的供应商工具入口时必须在运行时补充相应约束，不能借扩展参数开放工具。
 
-`toolCallListeners(...)` 与 `toolExecutionExceptionProcessor(...)` 也在 Agent Builder 配置。`AgentToolCallingManager` 是可共用的无状态执行器，没有 Builder、工具目录和默认监听器。每次 `executeToolCalls(prompt, response, interceptors, executionContext, lifecycle)` 从 Prompt 读取当次回调与公开工具上下文；`ToolCallLifecycle` 单独传入监听器、异常处理器及回执写入函数，内部对象不放入工具上下文。ReactLoop 将当前 Run 的 SSE 监听器与 Agent 监听器组合。
+`toolCallListeners(...)` 与 `toolExecutionExceptionProcessor(...)` 也在 Agent Builder 配置。`AgentToolCallingManager` 是可共用的无状态执行器。`executeToolCalls(options, assistant, interceptors, executionContext, lifecycle)` 使用当次有效选项中的工具和公开上下文，执行助手消息中的调用，按原调用顺序返回一条包含整批回执的 `ToolResponseMessage`。`ToolCallLifecycle` 单独传入监听器、异常处理器及回执写入函数。ReactLoop 将当前 Run 的 SSE 监听器与 Agent 监听器组合。`afterToolCall(context, outcome)` 通过 `outcome.getRequest()` 读取原始请求。
 
 `ask_user` 和 `startWorkFlow` 都必须显式声明。应用的聊天装配提供业务工具和 `ask_user`；有可用图时再提供 `startWorkFlow`。工作流节点通过自己的 Builder 清单覆盖工具。`StartWorkflowTool` 只维护目录和解析参数，独立调用由 ReactLoop 分派到当前 Run 的工作流；普通工具链不能通过改名启动工作流或暂停问答。
 
@@ -52,7 +52,7 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 
 Hook 也可通过 `getModelInterceptors()`、`getToolInterceptors()` 提供配套拦截器。模型和工具分别按名称合并：显式注册优先，Hook 提供的同名项跳过，其余按 Hook 注册顺序追加。
 
-共享的 Hook/Interceptor 不存储当前 Agent、会话或运行状态。Hook 从 `RunnableConfig.threadId()` 和 `metadata(...)` 获取身份。`ModelRequest.context` 是本轮 `state.data()` 与 config metadata 的合并副本，同名键由 metadata 覆盖；Hook 写入的业务状态可在其中读取，对该 Map 的改动不自动回写工作状态。
+共享的 Hook/Interceptor 不存储当前 Agent、会话或运行状态。Hook 通过 `RunnableConfig.threadId()` 读取会话标识。`metadata()` 返回只读 Map，`metadata(key)` 返回该键的 Optional 值。`ModelRequest.context` 是本轮 `state.data()` 与 config metadata 的合并副本，同名键由 metadata 覆盖；Hook 写入的业务状态可在其中读取，对该 Map 的改动不自动回写工作状态。
 
 `ToolCallRequest.context` 只承载 config metadata；`getExecutionContext()` 提供可选的 `ToolCallExecutionContext`，可读取本次 `config()`、`state()`、`threadId()`。`checkpointId()` 只在配置实际提供时有值。真正调用工具时，将原工具上下文与拦截器传入的 context 合并，后者覆盖同名键。内部 SSE 和回执写入函数不会暴露给拦截器或工具。
 

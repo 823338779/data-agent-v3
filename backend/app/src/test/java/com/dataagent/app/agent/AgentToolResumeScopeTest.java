@@ -131,7 +131,7 @@ class AgentToolResumeScopeTest {
         List<Message> messages;
         if (node) {
             messages = agent.nodeRunner(IDENTITY, "session", "run1", Map.of(), event -> {})
-                    .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question", "instructions").frame().messages();
+                    .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question").frame().messages();
         } else {
             agent.streamAdmitted(IDENTITY, "question", "session", Map.of(), null,
                     new RunStartContext("run1", CheckpointState.empty(), false), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
@@ -162,7 +162,7 @@ class AgentToolResumeScopeTest {
         if (node) {
             return agent.nodeRunner(IDENTITY, "session", "run2", Map.of(), event -> {})
                     .run(new ReactFrame("visit", "node", history, 1), new Pending(WaitKind.REACT_TOOL, "node", QUESTION),
-                            new Answer(REPLY, "answer", "now"), "question", "instructions").text();
+                            new Answer(REPLY, "answer", "now"), "question").text();
         }
         CheckpointState state = new CheckpointState(new CheckpointState.SystemState(history, QUESTION), Map.of());
         AgentEvent result = agent.streamAdmitted(IDENTITY, "answer", "session", Map.of(), REPLY,

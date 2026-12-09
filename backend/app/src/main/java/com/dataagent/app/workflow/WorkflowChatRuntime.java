@@ -72,7 +72,7 @@ public final class WorkflowChatRuntime {
             Consumer<Runnable> afterAdmission) {
         RunStartContext start = saver.begin(identity, sessionId, new UserMessage(message), feedback);
         if (start.getWorkflow() == null) {
-            Map<String, ReactAgent.RegisteredWorkflow> workflows = new LinkedHashMap<>();
+            Map<String, ReactAgent.WorkflowStarter> workflows = new LinkedHashMap<>();
             for (WorkflowGraph graph : graphs) {
                 ReactAgent.WorkflowStarter starter = (confirmed, events, sequence, iteration, admittedState) -> {
                     String request = message + "\n已确认的对话上下文：" + confirmed;
@@ -81,7 +81,7 @@ public final class WorkflowChatRuntime {
                     drive(identity, sessionId, turn, start.getRunId(), admittedState, binding,
                             events, sequence, iteration);
                 };
-                workflows.put(graph.name(), new ReactAgent.RegisteredWorkflow(graph.description(), starter));
+                workflows.put(graph.name(), starter);
             }
             return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, feedback, start, afterAdmission, workflows);
         }

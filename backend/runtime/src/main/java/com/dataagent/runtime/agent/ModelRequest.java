@@ -60,7 +60,7 @@ public class ModelRequest {
         return new Prompt(instructions, options);
     }
 
-    private static ToolCallingChatOptions toolOptions(ChatOptions options) {
+    static ToolCallingChatOptions toolOptions(ChatOptions options) {
         if (options == null) {
             return null;
         }

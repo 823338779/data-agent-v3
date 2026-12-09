@@ -60,7 +60,7 @@ class DbtModelingWorkflowTest {
             declared(ReadSkillTool.class, "read_skill")).build(
             () -> new ReactAgent.Builder().model(model).saver(mock(Saver.class)).systemPrompt("平台通用规则"));
     private final WorkflowDriver driver = new WorkflowDriver(graph);
-    private final Function<ReactAgent, NodeContext.ReactRunner> runner = agent -> (frame, pending, answer, input, instructions) ->
+    private final Function<ReactAgent, NodeContext.ReactRunner> runner = agent -> (frame, pending, answer, input) ->
             new NodeContext.ReactResult(input, null, null);
 
     private static <T extends ToolCallback> T declared(Class<T> type, String name) {

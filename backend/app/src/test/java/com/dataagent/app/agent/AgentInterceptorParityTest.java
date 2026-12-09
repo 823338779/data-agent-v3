@@ -85,8 +85,8 @@ class AgentInterceptorParityTest {
                 return ModelResponse.of(Flux.firstWithSignal(stream(handler.call(first)), stream(handler.call(second))));
             }
         };
-        AgentEvent last = new ReactAgent.Builder().model(model).saver(saver()).interceptors(racing).tools(primary, fallback).build()
-                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+        AgentEvent last = new ReactAgent.Builder().model(model).saver(mock(Saver.class)).interceptors(racing).tools(primary, fallback).build()
+                .streamAdmitted(IDENTITY, "question", "session", Map.of(), null, newRun(), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
         assertThat(last.getTerminalStatus()).isEqualTo(fabricated ? AgentTerminalStatus.FAILED : AgentTerminalStatus.COMPLETED);
         verify(primary, times(fabricated ? 0 : 1)).call(anyString(), any(ToolContext.class));
         verify(fallback, times(0)).call(anyString(), any(ToolContext.class));
@@ -110,8 +110,8 @@ class AgentInterceptorParityTest {
                 return ModelResponse.of(Flux.concat(stream(handler.call(first)), stream(handler.call(second))));
             }
         };
-        AgentEvent result = new ReactAgent.Builder().model(model).saver(saver()).interceptors(merge).tools(lookup).build()
-                .stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+        AgentEvent result = new ReactAgent.Builder().model(model).saver(mock(Saver.class)).interceptors(merge).tools(lookup).build()
+                .streamAdmitted(IDENTITY, "question", "session", Map.of(), null, newRun(), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
         assertThat(result.getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
         verify(lookup, times(0)).call(anyString(), any(ToolContext.class));
     }
@@ -139,9 +139,10 @@ class AgentInterceptorParityTest {
                 return ModelResponse.of(primaryStream.onErrorResume(error -> fallbackStream));
             }
         };
-        List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(saver()).interceptors(routing)
+        List<AgentEvent> events = new ReactAgent.Builder().model(model).saver(mock(Saver.class)).interceptors(routing)
                 .tools(List.of(primary, fallback))
-                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
+                .build()
+                .streamAdmitted(IDENTITY, "question", "session", Map.of(), null, newRun(), Runnable::run, Map.of()).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         verify(primary, times(primaryFails ? 0 : 1)).call(anyString(), any(ToolContext.class));
         verify(fallback, times(primaryFails ? 1 : 0)).call(anyString(), any(ToolContext.class));
@@ -177,10 +178,11 @@ class AgentInterceptorParityTest {
         };
         ChatModel model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenReturn(toolCall(), answer());
-        List<AgentEvent> events = new ReactAgent.Builder().saver(saver()).model(model)
+        List<AgentEvent> events = new ReactAgent.Builder().saver(mock(Saver.class)).model(model)
                 .hooks(contributed, duplicateHook).interceptors(explicitModel, explicitTool)
                 .tools(List.of(tool("result")))
-                .build().stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).collectList().block(Duration.ofSeconds(10));
+                .build()
+                .streamAdmitted(IDENTITY, "question", "session", Map.of(), null, newRun(), Runnable::run, Map.of()).collectList().block(Duration.ofSeconds(10));
         assertThat(events.get(events.size() - 1).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
         assertThat(calls).containsExactly("explicit-model", "hook-model", "explicit-tool", "hook-tool",
                 "explicit-model", "hook-model");
@@ -188,7 +190,7 @@ class AgentInterceptorParityTest {
 
     @Test
     void modelContextContainsHookStateWithMetadataPrecedenceButDoesNotWriteRequestChangesBack() {
-        Saver saver = saver();
+        Saver saver = mock(Saver.class);
         AtomicReference<Map<String, Object>> received = new AtomicReference<>();
         ModelHook stateHook = TestHooks.beforeModel((state, config) -> CompletableFuture.completedFuture(
                 Map.of("business", "approved", "runId", "state-run")));
@@ -203,7 +205,7 @@ class AgentInterceptorParityTest {
         ChatModel model = mock(ChatModel.class);
         when(model.stream(any(Prompt.class))).thenReturn(answer());
         new ReactAgent.Builder().model(model).saver(saver).hooks(stateHook).interceptors(interceptor).build()
-                .stream(IDENTITY, "question", "session", Map.of("tool-only", "configured"), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+                .streamAdmitted(IDENTITY, "question", "session", Map.of("tool-only", "configured"), null, newRun(), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
         assertThat(received.get()).containsEntry("business", "approved").containsEntry("runId", "run")
                 .containsEntry("sessionId", "session").containsKey("messages").doesNotContainKey("tool-only");
         ArgumentCaptor<CheckpointState> state = ArgumentCaptor.forClass(CheckpointState.class);
@@ -242,10 +244,8 @@ class AgentInterceptorParityTest {
         return tool;
     }
 
-    private static Saver saver() {
-        Saver saver = mock(Saver.class);
-        when(saver.begin(eq(IDENTITY), any(), any(), any())).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
-        return saver;
+    private static RunStartContext newRun() {
+        return new RunStartContext("run", CheckpointState.empty(), false);
     }
 
     private static Flux<ChatResponse> answer() {

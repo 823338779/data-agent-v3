@@ -11,5 +11,5 @@ public interface ToolCallLifecycleListener {
     default void beforeToolCall(ToolCallRequestContext request, ToolContext context) {}
 
     /** 每条请求只通知一次最终结果。批次中尚未开始就被跳过的请求也在这里报告。 */
-    default void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) {}
+    default void afterToolCall(ToolContext context, ToolCallOutcome outcome) {}
 }

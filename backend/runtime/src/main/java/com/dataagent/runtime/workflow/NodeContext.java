@@ -53,29 +53,29 @@ public final class NodeContext {
     }
 
     /** 首次进入节点时展开用户指令，恢复时沿用已保存的消息。 */
-    public void runReact(ReactAgent agent, String agentName, String systemPrompt, String instruction, String outputKey) {
+    public void runReact(ReactAgent agent) {
         String input = null;
         if (frame == null) {
-            input = STATE_FIELD.matcher(instruction).replaceAll(field ->
+            input = STATE_FIELD.matcher(agent.instruction()).replaceAll(field ->
                     Matcher.quoteReplacement(Objects.toString(data.get(field.group(1)), "")));
-            frame = new ReactFrame(snapshot.visitId(), agentName, List.of(), 0);
+            frame = new ReactFrame(snapshot.visitId(), agent.name(), List.of(), 0);
         }
-        if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agentName)) {
+        if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agent.name())) {
             throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
         }
         if (pending != null) {
-            requireTarget(WaitKind.REACT_TOOL, agentName);
+            requireTarget(WaitKind.REACT_TOOL, agent.name());
             if (answer == null) throw new Paused();
         }
-        ReactResult result = runners.apply(agent).run(frame, pending, answer, input, systemPrompt);
+        ReactResult result = runners.apply(agent).run(frame, pending, answer, input);
         answer = null;
         frame = result.frame();
         if (result.question() != null) {
-            pending = new Pending(WaitKind.REACT_TOOL, agentName, result.question());
+            pending = new Pending(WaitKind.REACT_TOOL, agent.name(), result.question());
             throw new Paused();
         }
         pending = null;
-        data.put(outputKey, result.text());
+        data.put(agent.outputKey(), result.text());
     }
 
     private void requireTarget(WaitKind kind, String key) {
@@ -93,7 +93,7 @@ public final class NodeContext {
     }
 
     public interface ReactRunner {
-        ReactResult run(ReactFrame frame, Pending pending, Answer answer, String input, String instructions);
+        ReactResult run(ReactFrame frame, Pending pending, Answer answer, String input);
     }
 
     public record ReactResult(String text, ReactFrame frame, PendingQuestion question) {}

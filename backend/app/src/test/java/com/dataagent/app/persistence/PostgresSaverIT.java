@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import com.dataagent.runtime.hook.ModelHook;
 import static com.dataagent.app.agent.TestHooks.beforeModel;
+import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -52,6 +53,7 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
@@ -206,11 +208,12 @@ class PostgresSaverIT {
         SummarizationHook hook = new SummarizationHook(prompt -> new ChatResponse(List.of(
                 new Generation(new AssistantMessage("{\"进度\":\"摘要" + count.incrementAndGet() + "\"}")))), 1, 1);
         try (ConfigurableApplicationContext app = database.startApp()) {
-            ReactAgent.Builder agent = new ReactAgent.Builder().saver(app.getBean(PostgresSaver.class)).model(model)
+            Saver saver = app.getBean(PostgresSaver.class);
+            ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model)
                     .systemPrompt("固定指令").hooks(List.of(hook, beforeModel((state, config) -> CompletableFuture.completedFuture(
                             Map.of("checkedRound", state.value("checkedRound", Integer.class).orElse(0) + 1)))));
             for (int i = 1; i <= 4; i++) {
-                assertThat(agent.build().stream(IDENTITY, "问题" + i, "history", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10))
+                assertThat(runChat(agent.build(), saver, "问题" + i, "history")
                         .getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
             }
             assertThat(count.get()).isEqualTo(3);
@@ -228,13 +231,13 @@ class PostgresSaverIT {
             });
             ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model).systemPrompt("新配置指令")
                     .hooks(List.of(restoredState));
-            agent.build().stream(IDENTITY, "问题5", "history", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+            runChat(agent.build(), saver, "问题5", "history");
             assertThat(requests.get(4).getInstructions()).extracting(Message::getText)
                     .containsSubsequence("固定指令", "历史摘要\n{\"进度\":\"摘要3\"}", "问题4", "问题4" + "的原始回答".repeat(15), "问题5");
             assertThat(requests.get(4).getInstructions()).hasSize(6);
             assertThat(SummarizationHelper.isSummary(requests.get(4).getInstructions().get(1))).isTrue();
 
-            agent.build().stream(IDENTITY, "问题6", "history", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+            runChat(agent.build(), saver, "问题6", "history");
             assertThat(requests.get(5).getInstructions()).extracting(Message::getText)
                     .containsSubsequence("固定指令", "历史摘要\n{\"进度\":\"摘要3\"}", "问题4", "问题4" + "的原始回答".repeat(15),
                             "问题5", "问题5" + "的原始回答".repeat(15), "问题6");
@@ -315,12 +318,13 @@ class PostgresSaverIT {
             ModelHook replaceWindow = beforeModel((state, config) -> CompletableFuture.completedFuture(
                     Map.of(ModelHook.MESSAGES, new ReplaceAllWith(state.messages()))));
             ReactAgent.Builder agents = new ReactAgent.Builder().saver(saver).model(model)
+                    .tools(FunctionToolCallback.builder("lookup", () -> "已查到").description("查询").build())
                     .hooks(List.of(replaceWindow));
-            assertThat(agents.build().stream(IDENTITY, "查两次", "tools", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10)).getTerminalStatus())
+            assertThat(runChat(agents.build(), saver, "查两次", "tools").getTerminalStatus())
                     .isEqualTo(AgentTerminalStatus.COMPLETED);
-            assertThat(agents.build().stream(IDENTITY, "再查", "tools", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10)).getTerminalStatus())
+            assertThat(runChat(agents.build(), saver, "再查", "tools").getTerminalStatus())
                     .isEqualTo(AgentTerminalStatus.FAILED);
-            assertThat(agents.maxIterations(1).build().stream(IDENTITY, "限一次", "tools", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10)).getTerminalStatus())
+            assertThat(runChat(agents.maxIterations(1).build(), saver, "限一次", "tools").getTerminalStatus())
                     .isEqualTo(AgentTerminalStatus.ITERATION_LIMIT);
             assertThat(countsDuringInference).containsExactly(0, 0, 0, 1, 1);
             Checkpoint checkpoint = app.getBean(CheckpointSaver.class).getLatest(ADMIN, "tools").orElseThrow();
@@ -378,9 +382,8 @@ class PostgresSaverIT {
                     assertThat(state.value("checkedRound", Integer.class)).isEmpty();
                     return CompletableFuture.completedFuture(Map.of());
                 });
-                assertThat(new ReactAgent.Builder().saver(saver).model(model).systemPrompt("系统指令")
-                        .hooks(List.of(emptyBusinessState)).build().stream(IDENTITY, "当前问题", session, Map.of(), null, Runnable::run)
-                        .blockLast(Duration.ofSeconds(10)).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
+                assertThat(runChat(new ReactAgent.Builder().saver(saver).model(model).systemPrompt("系统指令")
+                        .hooks(List.of(emptyBusinessState)).build(), saver, "当前问题", session).getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);
                 assertThat(saver.snapshot(IDENTITY, session).orElseThrow().getRuns().get(0).getMessages()).hasSize(4);
             }
         }
@@ -420,8 +423,7 @@ class PostgresSaverIT {
                 assertThat(restored.value(ConversationTranscript.MODEL_ITERATION, Integer.class)).contains(1);
                 return CompletableFuture.completedFuture(Map.of("checkedRound", 8));
             });
-            assertThat(new ReactAgent.Builder().saver(saver).model(model).hooks(List.of(hook)).build()
-                    .stream(IDENTITY, "继续", "restart", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10)).getTerminalStatus())
+            assertThat(runChat(new ReactAgent.Builder().saver(saver).model(model).hooks(List.of(hook)).build(), saver, "继续", "restart").getTerminalStatus())
                     .isEqualTo(AgentTerminalStatus.COMPLETED);
             assertThat(app.getBean(CheckpointSaver.class).getLatest(ADMIN, "restart").orElseThrow().state().businessData())
                     .containsEntry("checkedRound", 8);
@@ -443,8 +445,7 @@ class PostgresSaverIT {
             ChatModel model = mock(ChatModel.class);
             when(model.stream(any(Prompt.class))).thenReturn(Flux.just(new ChatResponse(List.of(
                     new Generation(new AssistantMessage("本轮正文"))))));
-            assertThat(new ReactAgent.Builder().saver(saver).model(model).build().stream(IDENTITY, "失败问题", "atomic", Map.of(), null, Runnable::run)
-                    .blockLast(Duration.ofSeconds(10)).getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
+            assertThat(runChat(new ReactAgent.Builder().saver(saver).model(model).build(), saver, "失败问题", "atomic").getTerminalStatus()).isEqualTo(AgentTerminalStatus.FAILED);
             assertThat(checkpoints.getLatest(ADMIN, "atomic")).contains(previous);
             ConversationRun failed = saver.snapshot(IDENTITY, "atomic").orElseThrow().getRuns().get(1);
             assertThat(failed.getRunStatus()).isEqualTo(ConversationRunStatus.FAILED);
@@ -527,6 +528,12 @@ class PostgresSaverIT {
             assertThat(saver.begin(IDENTITY, "first", new UserMessage("重新开始"), null).getState()).isEqualTo(CheckpointState.empty());
             assertThat(checkpoints.getLatest(ADMIN, "second")).isPresent();
         }
+    }
+
+    private static AgentEvent runChat(ReactAgent agent, Saver saver, String input, String sessionId) {
+        RunStartContext start = saver.begin(IDENTITY, sessionId, new UserMessage(input), null);
+        return agent.streamAdmitted(IDENTITY, input, sessionId, Map.of(), null, start, Runnable::run, Map.of())
+                .blockLast(Duration.ofSeconds(10));
     }
 
     @SuppressWarnings("unchecked")

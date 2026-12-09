@@ -13,7 +13,6 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowSnapshot.*;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.agent.ReactAgent.RegisteredWorkflow;
 import com.dataagent.runtime.persistence.Saver;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowDriver;
@@ -118,7 +117,7 @@ class WorkflowReactResumeTest {
         verifyNoInteractions(saver);
         assertThatThrownBy(() -> agent(2).nodeRunner(identity,"session","run3",Map.of(),event -> {})
                 .run(new ReactFrame("visit","planner",List.of(new AssistantMessage("history")),2),null,null,
-                        "plan","instructions")).hasMessageContaining("轮次");
+                        "plan")).hasMessageContaining("轮次");
         verify(model,times(3)).stream(any(Prompt.class));
     }
 
@@ -139,8 +138,8 @@ class WorkflowReactResumeTest {
         AtomicReference<String> request = new AtomicReference<>();
         agentBuilder(3).tools(read, new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型", "report", "生成报表"))).build().streamAdmitted(identity,"生成退款报表","session",Map.of(),null,
                 new RunStartContext("run", CheckpointState.empty(),false),Runnable::run,
-                Map.of("dbt-modeling", new RegisteredWorkflow("开发模型", (confirmed,events,sequence,iteration,history) -> { throw new AssertionError("wrong workflow"); }),
-                        "report", new RegisteredWorkflow("生成报表", (confirmed,events,sequence,iteration,history) -> request.set(confirmed)))).blockLast();
+                Map.of("dbt-modeling", (confirmed,events,sequence,iteration,history) -> { throw new AssertionError("wrong workflow"); },
+                        "report", (confirmed,events,sequence,iteration,history) -> request.set(confirmed))).blockLast();
         assertThat(request).hasValue("refund");
         verify(read,never()).call(anyString(),any());
         verify(saver,never()).begin(any(),any(),any(),any());
@@ -158,7 +157,7 @@ class WorkflowReactResumeTest {
         AtomicReference<CheckpointState> handed = new AtomicReference<>();
         agentBuilder(2).tools(new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型"))).build().streamAdmitted(identity, "退款日", "session", Map.of(), new QuestionReply("old", "q"),
                 new RunStartContext("r", before, true), Runnable::run,
-                Map.of("dbt-modeling", new RegisteredWorkflow("开发模型", (confirmed, events, sequence, iteration, history) -> handed.set(history)))).blockLast();
+                Map.of("dbt-modeling", (confirmed, events, sequence, iteration, history) -> handed.set(history))).blockLast();
         assertThat(handed.get().businessData()).containsEntry("prior","preserved");
         assertThat(handed.get().system().pendingQuestion()).isNull();
         assertThat(handed.get().system().messages()).hasSize(3);
@@ -175,7 +174,7 @@ class WorkflowReactResumeTest {
             return output(batch(call("r","read","{}")));
         });
         assertThatThrownBy(() -> agentBuilder(2).tools(new AskUserTool()).build().nodeRunner(identity,"s","r",Map.of(),event -> {})
-                .run(new ReactFrame("v","analyst",List.of(),0),null,null,"in","sys"))
+                .run(new ReactFrame("v","analyst",List.of(),0),null,null,"in"))
                 .isInstanceOf(IllegalArgumentException.class);
         verify(read,never()).call(anyString(),any());
     }

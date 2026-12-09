@@ -1,6 +1,7 @@
 package com.dataagent.tool.workflow;
 
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 
 import org.springframework.ai.tool.ToolCallback;
@@ -12,11 +13,12 @@ import tools.jackson.databind.json.JsonMapper;
 public final class StartWorkflowTool implements ToolCallback {
     public static final String NAME = "startWorkFlow";
     private static final JsonMapper JSON = JsonMapper.builder().build();
-    private final Map<String, String> workflows;
+    private final Set<String> workflowNames;
     private final ToolDefinition definition;
 
     public StartWorkflowTool(Map<String, String> descriptions) {
-        this.workflows = new TreeMap<>(descriptions);
+        Map<String, String> workflows = new TreeMap<>(descriptions);
+        this.workflowNames = Set.copyOf(workflows.keySet());
         StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，并单独调用此工具。没有匹配项时继续普通对话。");
         workflows.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
         String schema = """
@@ -45,7 +47,7 @@ public final class StartWorkflowTool implements ToolCallback {
         JsonNode input = JSON.readTree(arguments);
         JsonNode workflow = input.path("workflow");
         JsonNode request = input.path("request");
-        if (!workflow.isString() || !workflows.containsKey(workflow.asString())) throw new IllegalArgumentException("请选择已注册的工作流");
+        if (!workflow.isString() || !workflowNames.contains(workflow.asString())) throw new IllegalArgumentException("请选择已注册的工作流");
         if (!request.isString() || request.asString().isBlank()) throw new IllegalArgumentException("工作流请求不能为空");
         return new Selection(workflow.asString(), request.asString());
     }

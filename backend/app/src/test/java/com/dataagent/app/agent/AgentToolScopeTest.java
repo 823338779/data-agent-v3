@@ -235,17 +235,17 @@ class AgentToolScopeTest {
                 return handler.call(ModelRequest.builder(request).options(options.build()).build());
             }
         };
-        ReactAgent agent = builder(model).tools(read, ask).interceptors(fresh).build();
+        ReactAgent agent = builder(model).name("researcher").tools(read, ask).interceptors(fresh).build();
         Map<String, Object> turn = Map.of("account", "current-user", "repository", "repo", "route", "default");
         if (node) {
             assertThat(agent.nodeRunner(IDENTITY, "session", "run", turn, event -> {})
-                    .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question", "instructions").question().question()).isEqualTo("which?");
+                    .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question").question().question()).isEqualTo("which?");
         } else {
-            AgentEvent event = agent.stream(IDENTITY, "question", "session", turn, null, Runnable::run).blockLast(Duration.ofSeconds(10));
+            AgentEvent event = agent.streamAdmitted(IDENTITY, "question", "session", turn, null, newRun(), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
             assertThat(event.getPendingQuestion().question()).isEqualTo("which?");
         }
         assertThat(observed.get()).containsEntry("account", "current-user").containsEntry("repository", "repo")
-                .containsEntry("route", overrideContext ? "selected" : "default");
+                .containsEntry("route", overrideContext ? "selected" : "default").containsEntry("agentName", "researcher");
     }
 
     @Test
@@ -347,17 +347,19 @@ class AgentToolScopeTest {
     private static String complete(ReactAgent agent, boolean node) {
         if (!node) return run(agent).getText();
         return agent.nodeRunner(IDENTITY, "session", "run", Map.of(), event -> {})
-                .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question", "instructions").text();
+                .run(new ReactFrame("visit", "node", List.of(), 0), null, null, "question").text();
     }
 
     private static ReactAgent.Builder builder(ChatModel model) {
-        Saver saver = mock(Saver.class);
-        when(saver.begin(any(), anyString(), any(), any())).thenReturn(new RunStartContext("run", CheckpointState.empty(), false));
-        return new ReactAgent.Builder().model(model).saver(saver).maxIterations(3);
+        return new ReactAgent.Builder().model(model).saver(mock(Saver.class)).maxIterations(3);
+    }
+
+    private static RunStartContext newRun() {
+        return new RunStartContext("run", CheckpointState.empty(), false);
     }
 
     private static AgentEvent run(ReactAgent agent) {
-        return agent.stream(IDENTITY, "question", "session", Map.of(), null, Runnable::run).blockLast(Duration.ofSeconds(10));
+        return agent.streamAdmitted(IDENTITY, "question", "session", Map.of(), null, newRun(), Runnable::run, Map.of()).blockLast(Duration.ofSeconds(10));
     }
 
     private static ToolCallback tool(String name, String result, List<String> calls) {

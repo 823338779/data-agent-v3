@@ -25,8 +25,8 @@ public final class RunnableConfig {
         return Optional.ofNullable(metadata.get(key));
     }
 
-    public Optional<Map<String, Object>> metadata() {
-        return Optional.of(metadata);
+    public Map<String, Object> metadata() {
+        return metadata;
     }
 
     public Map<String, Object> context() {

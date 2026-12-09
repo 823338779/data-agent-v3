@@ -10,7 +10,6 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.ObjLongConsumer;
 
 import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
@@ -22,18 +21,13 @@ import com.dataagent.tool.chat.UserInputRequired;
 import com.dataagent.model.agent.ToolCallOutcome.Status;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.model.tool.ToolExecutionResult;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
@@ -54,16 +48,14 @@ public final class AgentToolCallingManager {
     }
 
     /** 按模型顺序执行当前有效工具，生命周期依赖由调用方逐批传入。 */
-    public ToolExecutionResult executeToolCalls(Prompt prompt, ChatResponse response, List<ToolInterceptor> interceptors,
-            ToolCallExecutionContext executionContext, ToolCallLifecycle lifecycle) {
-        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+    public ToolResponseMessage executeToolCalls(ToolCallingChatOptions options, AssistantMessage assistant,
+            List<ToolInterceptor> interceptors, ToolCallExecutionContext executionContext, ToolCallLifecycle lifecycle) {
         Map<String, ToolCallback> availableTools = new LinkedHashMap<>();
         for (ToolCallback tool : options.getToolCallbacks()) {
             availableTools.put(tool.getToolDefinition().name(), tool);
         }
         ToolContext context = new ToolContext(options.getToolContext());
         List<ToolCallLifecycleListener> listeners = lifecycle.listeners();
-        AssistantMessage assistant = response.getResult().getOutput();
         List<ToolCallRequestContext> requests = assistant.getToolCalls().stream()
                 .map(call -> ToolCallRequestContext.from(context, call))
                 .toList();
@@ -73,22 +65,17 @@ public final class AgentToolCallingManager {
             long started = System.nanoTime();
             notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             try {
-                receipts.add(executeAndCommit(request, context, started, lifecycle.saveReceipt(), listeners, interceptors,
-                        availableTools, executionContext, lifecycle.exceptionProcessor()));
+                receipts.add(executeAndCommit(request, context, started, interceptors, availableTools, executionContext, lifecycle));
             } catch (RuntimeException failure) {
                 skipRemaining(listeners, context, requests, index + 1, failure);
                 throw failure;
             }
         }
-        List<Message> history = new ArrayList<>(prompt.getInstructions());
-        history.add(assistant);
-        history.add(ToolResponseMessage.builder().results(receipts).build());
-        return ToolExecutionResult.builder().conversationHistory(history).build();
+        return ToolResponseMessage.builder().results(receipts).build();
     }
 
-    public UserInputRequired invokeAskUser(Prompt prompt, AssistantMessage.ToolCall call,
+    public UserInputRequired invokeAskUser(ToolCallingChatOptions options, AssistantMessage.ToolCall call,
             List<ToolInterceptor> interceptors, ToolCallExecutionContext executionContext) {
-        ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
         Assert.state(AskUserTool.NAME.equals(call.name()), "待答调用必须是 ask_user");
         ToolCallback tool = options.getToolCallbacks().stream().filter(t -> call.name().equals(t.getToolDefinition().name()))
                 .findFirst().orElseThrow(() -> new IllegalStateException("未提供提问工具"));
@@ -122,7 +109,7 @@ public final class AgentToolCallingManager {
 
     private static ToolCallRequest toolRequest(AssistantMessage.ToolCall call, ToolCallExecutionContext executionContext) {
         return ToolCallRequest.builder().toolCall(call)
-                .context(executionContext == null ? Map.of() : executionContext.config().metadata().orElse(Map.of()))
+                .context(executionContext == null ? Map.of() : executionContext.config().metadata())
                 .executionContext(executionContext).build();
     }
 
@@ -134,9 +121,8 @@ public final class AgentToolCallingManager {
     }
 
     private ToolResultPart executeAndCommit(ToolCallRequestContext request, ToolContext context, long started,
-            ObjLongConsumer<ToolResultPart> saveReceipt, List<ToolCallLifecycleListener> listeners,
             List<ToolInterceptor> interceptors, Map<String, ToolCallback> availableTools,
-            ToolCallExecutionContext executionContext, ToolExecutionExceptionProcessor exceptionProcessor) {
+            ToolCallExecutionContext executionContext, ToolCallLifecycle lifecycle) {
         AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
@@ -159,7 +145,7 @@ public final class AgentToolCallingManager {
                 } catch (ToolExecutionException failure) {
                     toolFailure.set(failure);
                     return ToolCallResponse.of(next.getToolCallId(), next.getToolName(),
-                            exceptionProcessor.process(failure));
+                            lifecycle.exceptionProcessor().process(failure));
                 } catch (Exception failure) {
                     toolFailure.set(failure);
                     return ToolCallResponse.error(next.getToolCallId(), next.getToolName(), failure);
@@ -175,17 +161,17 @@ public final class AgentToolCallingManager {
                 result.isError(), null, Map.of());
         long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         try {
-            saveReceipt.accept(receipt, durationMs);
+            lifecycle.saveReceipt().accept(receipt, durationMs);
         } catch (RuntimeException storageFailure) {
-            afterToolCall(listeners, context, new ToolCallOutcome(request, Status.RECEIPT_WRITE_FAILED, receipt, durationMs, storageFailure));
+            afterToolCall(lifecycle.listeners(), context, new ToolCallOutcome(request, Status.RECEIPT_WRITE_FAILED, receipt, durationMs, storageFailure));
             throw storageFailure;
         }
-        afterToolCall(listeners, context, new ToolCallOutcome(request, Status.RECEIPT_COMMITTED, receipt, durationMs, toolFailure.get()));
+        afterToolCall(lifecycle.listeners(), context, new ToolCallOutcome(request, Status.RECEIPT_COMMITTED, receipt, durationMs, toolFailure.get()));
         return receipt;
     }
 
     private void afterToolCall(List<ToolCallLifecycleListener> listeners, ToolContext context, ToolCallOutcome outcome) {
-        notifyListeners(listeners, outcome.getRequest(), listener -> listener.afterToolCall(outcome.getRequest(), context, outcome));
+        notifyListeners(listeners, outcome.getRequest(), listener -> listener.afterToolCall(context, outcome));
     }
 
     private void notifyListeners(List<ToolCallLifecycleListener> listeners, ToolCallRequestContext request,

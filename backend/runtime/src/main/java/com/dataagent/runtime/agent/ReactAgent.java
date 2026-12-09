@@ -25,7 +25,6 @@ import java.util.function.UnaryOperator;
 import lombok.Setter;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -55,7 +54,7 @@ public final class ReactAgent {
     /** 没有显式配置时随每次模型请求发送的系统指令。 */
     private static final String DEFAULT_SYSTEM_PROMPT = "你是一个能够使用工具完成任务的助手。根据工具结果回答，信息不足时说明限制。";
 
-    /** 传给工具上下文的 Agent 名称。 */
+    /** 工作流节点和工具上下文使用的 Agent 名称。 */
     final String name;
 
     /** 负责本轮推理和流式输出的模型客户端。 */
@@ -147,16 +146,9 @@ public final class ReactAgent {
         return List.copyOf(merged);
     }
 
-    public synchronized Flux<AgentEvent> stream(AccountIdentity identity, String input, String sessionId,
-            Map<String, Object> toolContext, QuestionReply feedback, Consumer<Runnable> afterAdmission) {
-        validateAdmission(input, sessionId);
-        RunStartContext start = saver.begin(identity, sessionId, new UserMessage(input), feedback);
-        return streamAdmitted(identity, input, sessionId, toolContext, feedback, start, afterAdmission, Map.of());
-    }
-
     public synchronized Flux<AgentEvent> streamAdmitted(AccountIdentity identity, String input, String sessionId,
             Map<String, Object> toolContext, QuestionReply feedback, RunStartContext start,
-            Consumer<Runnable> afterAdmission, Map<String, RegisteredWorkflow> workflows) {
+            Consumer<Runnable> afterAdmission, Map<String, WorkflowStarter> workflows) {
         validateAdmission(input, sessionId);
         admitted = true;
         Instant receivedAt = Instant.now();
@@ -164,7 +156,7 @@ public final class ReactAgent {
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
-                        events::tryEmitNext, name, false);
+                        events::tryEmitNext, false);
                 loop.chat(input, feedback, start, receivedAt, workflows);
             } finally {
                 events.tryEmitComplete();
@@ -179,18 +171,24 @@ public final class ReactAgent {
         Assert.state(!admitted, "每个 ReactAgent 只能受理一次提问");
     }
 
+    public String name() { return name; }
+
+    public String instruction() { return instruction; }
+
+    public String outputKey() { return outputKey; }
+
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
     public Consumer<NodeContext> asNode() {
         Assert.hasText(instruction, "工作流 Agent 必须配置 instruction");
         Assert.hasText(outputKey, "工作流 Agent 必须配置 outputKey");
-        return state -> state.runReact(this, name, systemPrompt, instruction, outputKey);
+        return state -> state.runReact(this);
     }
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
-        return (frame, pending, answer, input, instructions) -> {
-            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, frame.agentName(), true);
-            return loop.run(frame, pending, answer, input, instructions);
+        return (frame, pending, answer, input) -> {
+            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true);
+            return loop.run(frame, pending, answer, input);
         };
     }
 
@@ -210,8 +208,6 @@ public final class ReactAgent {
             }
         }
     }
-
-    public record RegisteredWorkflow(String description, WorkflowStarter starter) {}
 
     @FunctionalInterface
     public interface WorkflowStarter {

@@ -40,8 +40,9 @@ public final class AgentRunHelper {
             }
 
             @Override
-            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) {
+            public void afterToolCall(ToolContext context, ToolCallOutcome outcome) {
                 if (outcome.getStatus() != ToolCallOutcome.Status.RECEIPT_COMMITTED) return;
+                ToolCallRequestContext request = outcome.getRequest();
                 AssistantMessage.ToolCall call = request.getToolCall();
                 ToolResultPart receipt = outcome.getReceipt();
                 publish(events, AgentEventTypeEnum.TOOL_COMPLETED, request.getSessionId(), request.getModelIteration(), null,

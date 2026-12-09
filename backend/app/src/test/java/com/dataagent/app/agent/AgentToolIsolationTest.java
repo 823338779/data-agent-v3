@@ -4,7 +4,6 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.ToolCallOutcome;
-import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -72,8 +71,8 @@ class AgentToolIsolationTest {
                 }
             };
             ToolCallLifecycleListener listener = new ToolCallLifecycleListener() {
-                public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) {
-                    notifications.add(request.getRunId() + ":" + outcome.getStatus());
+                public void afterToolCall(ToolContext context, ToolCallOutcome outcome) {
+                    notifications.add(outcome.getRequest().getRunId() + ":" + outcome.getStatus());
                 }
             };
             agent = new ReactAgent.Builder().name(name).model(model).saver(saver).agentToolCallingManager(manager)

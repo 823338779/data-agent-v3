@@ -30,12 +30,9 @@ import java.util.function.BiFunction;
 import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -62,14 +59,14 @@ class ToolInterceptorSemanticsTest {
         };
         List<ToolCallback> tools = List.of(counted, tool((arguments, context) -> Integer.toString(writes.incrementAndGet())));
         List<ToolResultPart> receipts = new ArrayList<>();
-        Prompt prompt = prepare(tools, Map.of());
+        ToolCallingChatOptions options = toolOptions(tools, Map.of());
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("Q7", "function", "ask_user",
                 "{\"question\":\"查哪一周？\",\"options\":[\"上周\",\"本周\"]}");
         ToolInterceptor retry = interceptor((request, handler) -> {
             try { return handler.call(request); }
             catch (UserInputRequired signal) { return handler.call(request); }
         });
-        UserInputRequired signal = manager.invokeAskUser(prompt, call, List.of(retry), null);
+        UserInputRequired signal = manager.invokeAskUser(options, call, List.of(retry), null);
         assertThat(invocations).hasValue(1);
         assertThat(signal.question()).isEqualTo("查哪一周？");
         assertThat(signal.options()).containsExactly("上周", "本周");
@@ -83,7 +80,7 @@ class ToolInterceptorSemanticsTest {
         for (ToolInterceptor invalid : List.of(cached, swallowed, replaced,
                 interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolName("write").build())),
                 interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolCallId("other").build())))) {
-            assertThatThrownBy(() -> manager.invokeAskUser(prompt, call, List.of(invalid), null)).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> manager.invokeAskUser(options, call, List.of(invalid), null)).isInstanceOf(IllegalStateException.class);
         }
         assertThat(writes).hasValue(0);
         assertThat(receipts).isEmpty();
@@ -96,7 +93,7 @@ class ToolInterceptorSemanticsTest {
                 "{\"question\":\"哪一天？\"}");
         ToolInterceptor followUp = interceptor((request, handler) -> handler.call(ToolCallRequest.builder(request)
                 .arguments("{\"question\":\"哪一周？\"}").build()));
-        UserInputRequired shown = manager.invokeAskUser(prepare(tools, Map.of()),
+        UserInputRequired shown = manager.invokeAskUser(toolOptions(tools, Map.of()),
                 question, List.of(followUp), null);
         assertThat(shown.question()).isEqualTo("哪一周？");
     }
@@ -111,7 +108,8 @@ class ToolInterceptorSemanticsTest {
         };
         List<ToolCallback> tools = List.of(write);
         List<ToolResultPart> receipts = new ArrayList<>();
-        manager.executeToolCalls(prepare(tools, Map.of()), response("write"), List.of(), null, lifecycle(receipts));
+        ToolResponseMessage response = manager.executeToolCalls(toolOptions(tools, Map.of()), toolCall("write"), List.of(), null, lifecycle(receipts));
+        assertThat(response.getResults()).containsExactlyElementsOf(receipts);
         assertThat(executions).hasValue(1);
         assertThat(receipts).singleElement().satisfies(result -> assertThat(result.isError()).isFalse());
     }
@@ -178,7 +176,7 @@ class ToolInterceptorSemanticsTest {
         List<ToolCallback> tools = tools((arguments, context) -> { throw failure; });
         List<ToolResultPart> receipts = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(new ToolCallLifecycleListener() {
-            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome result) {
+            public void afterToolCall(ToolContext context, ToolCallOutcome result) {
                 outcome.set(result);
             }
         }), exception -> {
@@ -187,7 +185,7 @@ class ToolInterceptorSemanticsTest {
         }, (receipt, duration) -> receipts.add(receipt));
         AtomicReference<ToolCallResponse> observed = new AtomicReference<>();
 
-        manager.executeToolCalls(prepare(tools, Map.of()), response("write"), List.of(interceptor((request, handler) -> {
+        manager.executeToolCalls(toolOptions(tools, Map.of()), toolCall("write"), List.of(interceptor((request, handler) -> {
             ToolCallResponse response = handler.call(request);
             observed.set(response);
             return response;
@@ -226,10 +224,10 @@ class ToolInterceptorSemanticsTest {
             return "done";
         });
         List<ToolResultPart> receipts = new ArrayList<>();
-        Prompt prompt = prepare(tools, Map.of("businessValue", "state value", "shared", "option"));
+        ToolCallingChatOptions options = toolOptions(tools, Map.of("businessValue", "state value", "shared", "option"));
 
-        manager.executeToolCalls(prompt, response("write"), List.of(interceptor((request, handler) -> {
-            assertThat(request.getContext()).isEqualTo(config.metadata().orElseThrow());
+        manager.executeToolCalls(options, toolCall("write"), List.of(interceptor((request, handler) -> {
+            assertThat(request.getContext()).isEqualTo(config.metadata());
             assertThat(request.getExecutionContext()).containsSame(executionContext);
             assertThat(executionContext.config()).isSameAs(config);
             assertThat(executionContext.state()).isSameAs(state);
@@ -266,15 +264,15 @@ class ToolInterceptorSemanticsTest {
         List<AgentEvent> events = new ArrayList<>();
         RuntimeException failure = new IllegalStateException("database unavailable");
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(new ToolCallLifecycleListener() {
-            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome result) {
+            public void afterToolCall(ToolContext context, ToolCallOutcome result) {
                 outcomes.add(result.getStatus());
             }
         }, AgentRunHelper.sseToolListener(events::add)), exception -> "error", (receipt, duration) -> { throw failure; });
-        ChatResponse batch = new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(List.of(
+        AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("first", "function", "write", "{}"),
-                new AssistantMessage.ToolCall("second", "function", "write", "{}"))).build())));
+                new AssistantMessage.ToolCall("second", "function", "write", "{}"))).build();
 
-        assertThatThrownBy(() -> manager.executeToolCalls(prepare(tools((arguments, context) -> {
+        assertThatThrownBy(() -> manager.executeToolCalls(toolOptions(tools((arguments, context) -> {
             calls.incrementAndGet(); return "done";
         }), Map.of()), batch, List.of(), null, lifecycle)).isSameAs(failure);
 
@@ -289,11 +287,11 @@ class ToolInterceptorSemanticsTest {
         List<AgentEvent> events = new ArrayList<>();
         ToolCallLifecycleListener broken = new ToolCallLifecycleListener() {
             public void beforeToolCall(ToolCallRequestContext request, ToolContext context) { throw new IllegalStateException("before"); }
-            public void afterToolCall(ToolCallRequestContext request, ToolContext context, ToolCallOutcome outcome) { throw new IllegalStateException("after"); }
+            public void afterToolCall(ToolContext context, ToolCallOutcome outcome) { throw new IllegalStateException("after"); }
         };
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(broken, AgentRunHelper.sseToolListener(events::add)),
                 exception -> "error", (receipt, duration) -> receipts.add(receipt));
-        manager.executeToolCalls(prepare(tools((arguments, context) -> "done"), Map.of()), response("write"), List.of(), null, lifecycle);
+        manager.executeToolCalls(toolOptions(tools((arguments, context) -> "done"), Map.of()), toolCall("write"), List.of(), null, lifecycle);
         assertThat(receipts).singleElement().satisfies(receipt -> assertThat(receipt.toToolResponse().responseData()).isEqualTo("done"));
         assertThat(events).extracting(AgentEvent::getType).containsExactly(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
     }
@@ -325,7 +323,7 @@ class ToolInterceptorSemanticsTest {
 
     private List<ToolResultPart> execute(List<ToolCallback> tools, String toolName, ToolInterceptor interceptor) {
         List<ToolResultPart> receipts = new ArrayList<>();
-        manager.executeToolCalls(prepare(tools, Map.of()), response(toolName), List.of(interceptor), null, lifecycle(receipts));
+        manager.executeToolCalls(toolOptions(tools, Map.of()), toolCall(toolName), List.of(interceptor), null, lifecycle(receipts));
         return receipts;
     }
 
@@ -334,15 +332,15 @@ class ToolInterceptorSemanticsTest {
                 (receipt, duration) -> receipts.add(receipt));
     }
 
-    private static Prompt prepare(List<ToolCallback> tools, Map<String, Object> context) {
-        return new Prompt(List.of(new UserMessage("write")), ToolCallingChatOptions.builder().toolCallbacks(tools)
+    private static ToolCallingChatOptions toolOptions(List<ToolCallback> tools, Map<String, Object> context) {
+        return ToolCallingChatOptions.builder().toolCallbacks(tools)
                 .toolContext(context).toolContext("agentName", "agent").toolContext(ToolCallRequestContext.SESSION_ID, "session")
                 .toolContext(ToolCallRequestContext.RUN_ID, "run").toolContext(ToolCallRequestContext.MODEL_ITERATION, 1)
-                .toolContext(ToolCallRequestContext.ASSISTANT_MESSAGE_SEQUENCE, 1).build());
+                .toolContext(ToolCallRequestContext.ASSISTANT_MESSAGE_SEQUENCE, 1).build();
     }
 
-    private static ChatResponse response(String toolName) {
-        return new ChatResponse(List.of(new Generation(AssistantMessage.builder().toolCalls(List.of(
-                new AssistantMessage.ToolCall("call", "function", toolName, "{}"))).build())));
+    private static AssistantMessage toolCall(String toolName) {
+        return AssistantMessage.builder().toolCalls(List.of(
+                new AssistantMessage.ToolCall("call", "function", toolName, "{}"))).build();
     }
 }
