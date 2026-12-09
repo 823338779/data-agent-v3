@@ -205,10 +205,10 @@ public final class ReactAgent {
         }
     }
 
-    public record RegisteredWorkflow(String description, Handoff handoff) {}
+    public record RegisteredWorkflow(String description, WorkflowStarter starter) {}
 
     @FunctionalInterface
-    public interface Handoff {
+    public interface WorkflowStarter {
         void start(String confirmedRequest, Consumer<AgentEvent> events, int nextSequence, int iteration, CheckpointState admittedState);
     }
 

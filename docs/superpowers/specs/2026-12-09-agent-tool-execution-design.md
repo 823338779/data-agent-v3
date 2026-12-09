@@ -35,7 +35,7 @@
 | `backend/app/.../workflow/DbtModelingWorkflow.java` | 三个 Agent 共享工具注册表，依赖不同 `nodeTools` 限制 | 每个 Agent 直接声明自己需要的 ToolCallback |
 | `backend/app/.../workflow/WorkflowChatRuntime.java` | 同一 Builder 供应器构造聊天 Agent 和工作流节点 | 明确聊天工具装配与节点工具装配，避免节点继承全部聊天工具 |
 | `backend/app/.../api/ChatService.java` | 配置接口从 Manager 读取 `toolDefinitions()` | 从应用显式提供的工具清单生成描述，移除对 Manager 的目录依赖 |
-| `backend/tool/.../workflow/StartWorkflowTool.java` | 创建时捕获当前运行的 handoff 回调 | 将固定声明与当次运行的 handoff 调度分开，允许构建 Agent 前显式声明 |
+| `backend/tool/.../workflow/StartWorkflowTool.java` | 创建时捕获当前运行的工作流启动回调 | 将固定声明与当次运行的工作流启动调度分开，允许构建 Agent 前显式声明 |
 
 表内 `...` 是各模块的 Java 包前缀：`src/main/java/com/dataagent/runtime`、`src/main/java/com/dataagent/app` 或 `src/main/java/com/dataagent/tool`。
 
@@ -136,9 +136,9 @@ Manager 每批在局部建立名称到回调的索引。这是解析调用，不
 
 工作流启动工具也必须在构建聊天 Agent 时显式加入 `tools(...)`，不能作为绕过 `D` 的运行时附加工具；节点不声明它。保留已有名称 `startWorkFlow`，不在此次重构中修改模型协议。
 
-具体方案为：将 `StartWorkflowTool` 的工作流目录、schema 和参数解析，与当前 Run 的 handoff 回调解耦。它可由注册图的名称/描述构造；ReactLoop 在现有专用 handoff 分支取得经验证的 workflow/request，并调用该 Run 的 `RegisteredWorkflow.handoff`。当前捕获 `events`、序号、轮次和 checkpoint 的启动闭包由 ReactLoop 调度，不保存在共享 ToolCallback 中。
+具体方案为：将 `StartWorkflowTool` 的工作流目录、schema 和参数解析，与当前 Run 的工作流启动回调解耦。它可由注册图的名称/描述构造；ReactLoop 在现有专用启动分支取得经验证的 workflow/request，并调用该 Run 的 `RegisteredWorkflow.starter()`。当前捕获 `events`、序号、轮次和 checkpoint 的启动闭包由 ReactLoop 调度，不保存在共享 ToolCallback 中。
 
-`StartWorkflowTool` 提供无副作用的参数解析方法，返回 workflow/request；ReactLoop 的独立启动分支调用该方法后调度 handoff。其 `ToolCallback.call(...)` 明确拒绝普通工具执行路径，抛出说明必须由运行时独立调度的异常。工具拦截器把普通调用重定向到 `startWorkFlow` 时，按现有普通工具异常规则产生错误结果，不启动工作流，也不能返回虚假的启动成功回执。Manager 无须新增工作流知识。普通调用被改为 `ask_user` 时，专用暂停流程不会被触发；其提问信号沿现有普通工具异常路径转为错误，不保存待答问题。上述控制调用边界是设计者的明确取舍，需要回归测试。
+`StartWorkflowTool` 提供无副作用的参数解析方法，返回 workflow/request；ReactLoop 的独立启动分支调用该方法后启动工作流。其 `ToolCallback.call(...)` 明确拒绝普通工具执行路径，抛出说明必须由运行时独立调度的异常。工具拦截器把普通调用重定向到 `startWorkFlow` 时，按现有普通工具异常规则产生错误结果，不启动工作流，也不能返回虚假的启动成功回执。Manager 无须新增工作流知识。普通调用被改为 `ask_user` 时，专用暂停流程不会被触发；其提问信号沿现有普通工具异常路径转为错误，不保存待答问题。上述控制调用边界是设计者的明确取舍，需要回归测试。
 
 不新增通用控制信号框架。工作流启动仍要求单独一条调用；与其他工具混合时沿用当前整批不执行并要求模型重新选择的行为。有声明但没有对应注册工作流时不能启动；没有注册图时应用不声明此工具。
 
@@ -206,7 +206,7 @@ review/commit 普通业务节点继续使用已有审阅及提交逻辑；不向
 | 暂停期间工具撤下、原请求子集缩小、旧快照缺元数据 | 不扩大能力、不执行部分批次；兼容结果符合第 6 节 |
 | 空工具 Agent、未声明 ask_user/startWorkFlow | 不自动获得内置工具；伪造调用无法执行 |
 | 普通工具拦截器把目标改成已声明的控制工具 | 不暂停、不切换工作流，返回错误结果；独立控制调用仍按专用分支执行 |
-| dbt 三个 Agent 及 handoff | 工具集合符合第 5 节；review/commit/返工行为保持 |
+| dbt 三个 Agent 及工作流启动 | 工具集合符合第 5 节；review/commit/返工行为保持 |
 | 配置接口 | 工具列表和排序保持，不依赖 Manager 注册表 |
 
 ### 8.2 复用现有验证位置

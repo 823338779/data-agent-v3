@@ -101,14 +101,14 @@ final class ReactLoop {
             Outcome outcome = iterate(state, startWorkflow);
             if (outcome == null) {
                 finishAtIterationLimit();
-            } else if (outcome.handoff() != null) {
-                List<Message> beforeHandoff = new ArrayList<>(state.messages());
-                beforeHandoff.remove(beforeHandoff.lastIndexOf(outcome.reply()));
-                state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(beforeHandoff)));
-                StartWorkflowTool.Selection selection = startWorkflow.parse(outcome.handoff().arguments());
+            } else if (outcome.workflowStartCall() != null) {
+                List<Message> messagesBeforeWorkflowStart = new ArrayList<>(state.messages());
+                messagesBeforeWorkflowStart.remove(messagesBeforeWorkflowStart.lastIndexOf(outcome.reply()));
+                state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messagesBeforeWorkflowStart)));
+                StartWorkflowTool.Selection selection = startWorkflow.parse(outcome.workflowStartCall().arguments());
                 ReactAgent.RegisteredWorkflow workflow = workflows.get(selection.workflow());
                 Assert.state(workflow != null, "请选择当前运行已注册的工作流");
-                workflow.handoff().start(selection.request(), events, nextMessageSequence, modelIteration, state.checkpoint());
+                workflow.starter().start(selection.request(), events, nextMessageSequence, modelIteration, state.checkpoint());
             } else {
                 AssistantMessage reply = outcome.reply();
                 agent.saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
@@ -203,7 +203,7 @@ final class ReactLoop {
                 (receipt, duration) -> appendTool(sequence, receipt, duration));
     }
 
-    private record Outcome(AssistantMessage reply, AssistantMessage.ToolCall handoff) {}
+    private record Outcome(AssistantMessage reply, AssistantMessage.ToolCall workflowStartCall) {}
 
     private Outcome iterate(OverAllState state, StartWorkflowTool startWorkflow) {
         while (modelIteration < agent.maxIterations) {
@@ -230,7 +230,7 @@ final class ReactLoop {
                     requireAvailableTools(reply.getToolCalls(), request.getOptions().getToolCallbacks());
                     return new Outcome(reply, reply.getToolCalls().get(0));
                 }
-                rejectMixedHandoff(state, reply);
+                rejectMixedWorkflowStartCalls(state, reply);
                 continue;
             }
             PendingQuestion pending = askChatQuestion(reply, request, state);
@@ -266,7 +266,7 @@ final class ReactLoop {
         return null;
     }
 
-    private void rejectMixedHandoff(OverAllState state, AssistantMessage batch) {
+    private void rejectMixedWorkflowStartCalls(OverAllState state, AssistantMessage batch) {
         List<ToolResultPart> results = batch.getToolCalls().stream().map(call -> ToolResultPart.of(
                 new ToolResponseMessage.ToolResponse(call.id(), call.name(), "本批次未执行。请单独调用工作流启动工具，或重新选择其他工具。"))).toList();
         int sequence = appendAssistant(batch);

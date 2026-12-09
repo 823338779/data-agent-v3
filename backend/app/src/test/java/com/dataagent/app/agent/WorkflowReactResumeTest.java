@@ -120,10 +120,10 @@ class WorkflowReactResumeTest {
     }
 
     @Test
-    void mixedHandoffCallsCauseReselectionBeforeAnySideEffect() {
+    void mixedWorkflowStartCallsCauseReselectionBeforeAnySideEffect() {
         String arguments = "{\"workflow\":\"report\",\"request\":\"refund\"}";
         AssistantMessage mixed = batch(call("h1","startWorkFlow", arguments),call("r","read","{}"));
-        AssistantMessage handoff = batch(call("h2","startWorkFlow", arguments));
+        AssistantMessage workflowStartBatch = batch(call("h2","startWorkFlow", arguments));
         when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
             Prompt prompt = invocation.getArgument(0);
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
@@ -132,7 +132,7 @@ class WorkflowReactResumeTest {
                     .satisfies(definition -> assertThat(definition.description())
                             .contains("dbt-modeling — 开发模型", "report — 生成报表"));
             return output(mixed);
-        }).thenReturn(output(handoff));
+        }).thenReturn(output(workflowStartBatch));
         AtomicReference<String> request = new AtomicReference<>();
         agentBuilder(3).tools(read, new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型", "report", "生成报表"))).build().streamAdmitted(identity,"生成退款报表","session",Map.of(),null,
                 new RunStartContext("run", CheckpointState.empty(),false),Runnable::run,
@@ -145,7 +145,7 @@ class WorkflowReactResumeTest {
     }
 
     @Test
-    void handoffKeepsTheResolvedChatQuestionAndToolReceipts() {
+    void workflowStartKeepsTheResolvedChatQuestionAndToolReceipts() {
         PendingQuestion question = new PendingQuestion("old", "q", "哪天？", List.of());
         AssistantMessage asked = batch(call("q", "ask_user", "{\"question\":\"哪天？\"}"));
         CheckpointState before = new CheckpointState(new CheckpointState.SystemState(

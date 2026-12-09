@@ -24,7 +24,7 @@
 - 空工具声明不能因模型默认选项、内置工具或模型短路响应而获得额外能力；任务 1 用空集合/外来回调/短路批次测试覆盖。
 - 预先创建但未订阅的备用流不能覆盖实际请求；任务 1 保留主/备用子集测试。
 - 已暂停的批次不能因恢复或工具撤下扩大范围、部分执行或误报成功；任务 2 覆盖元数据缺失/收缩/撤下及错误提示。
-- 普通工具改目标为控制工具不能误触发暂停或 handoff；任务 1 覆盖控制工具重定向和独立 handoff。
+- 普通工具改目标为控制工具不能误触发暂停或工作流启动；任务 1 覆盖控制工具重定向和单独启动工作流。
 - 监听器异常和回执存储失败必须区别处理；任务 3 结合多 Agent 交错调用覆盖依赖隔离及后续调用跳过。
 
 ## 文件与接口
@@ -34,7 +34,7 @@
 - `backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactAgent.java`：新增 `tools(ToolCallback...)` / `tools(List<? extends ToolCallback>)`、`toolCallListeners(...)` 和异常处理器配置，清单替换与构建快照。
 - `backend/runtime/src/main/java/com/dataagent/runtime/toolexecutor/ToolCallLifecycle.java`：新增 record，字段 `List<ToolCallLifecycleListener> listeners`、`ToolExecutionExceptionProcessor exceptionProcessor`、`ObjLongConsumer<ToolResultPart> saveReceipt`。
 - `backend/runtime/src/main/java/com/dataagent/runtime/toolexecutor/AgentToolCallingManager.java`：公开无参构造，唯一批次入口 `executeToolCalls(Prompt, ChatResponse, List<ToolInterceptor>, ToolCallExecutionContext, ToolCallLifecycle): ToolExecutionResult`；Prompt 显式承载当次工具和公开上下文，生命周期单独传入。保留结构校验及专用 `invokeAskUser`，删除注册/配置/prepare API。
-- `backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactLoop.java`：组装选项、统一工具范围、运行上下文、生命周期、暂停元数据及 handoff；用 `boolean nodeExecution` 区分事件/Hook 策略。
+- `backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactLoop.java`：组装选项、统一工具范围、运行上下文、生命周期、暂停元数据及工作流启动；用 `boolean nodeExecution` 区分事件/Hook 策略。
 - `backend/runtime/src/main/java/com/dataagent/runtime/agent/ToolScopeChangedException.java`：恢复范围无效时的业务异常，携带新建会话提示，聊天及工作流顶层转为失败事件。
 - `backend/runtime/src/main/java/com/dataagent/runtime/workflow/NodeContext.java`：删除 `runReact`/`ReactRunner.run` 中工具集合参数。
 - `backend/tool/src/main/java/com/dataagent/tool/workflow/StartWorkflowTool.java`：构造仅接收描述 Map；`parse(String): Selection` 返回 `Selection(String workflow, String request)`；`call` 拒绝普通执行。
@@ -53,7 +53,7 @@
 - [x] 运行 `bash mvnw -q -pl backend/app -am -Dtest=AgentToolScopeTest -Dsurefire.failIfNoSpecifiedTests=false test`，确认失败来自上述新行为。
 - [x] 新增生命周期 record，迁移 Agent 配置与 Manager 唯一入口；保存现有执行顺序，删除 Manager Builder、工具目录、Spring 接口与私有上下文键。
 - [x] ReactLoop 对每个实际模型请求按声明名称映射回原回调，过滤/去重；统一整批验证并为正常执行组装生命周期；`ask_user` 改为显式声明。
-- [x] 解耦 StartWorkflowTool.parse 与 handoff；更新 NodeContext、Spring 装配、dbt 工具构造注入、ChatService 工具列表，迁移全部受影响测试使编译通过。
+- [x] 解耦 StartWorkflowTool.parse 与工作流启动回调；更新 NodeContext、Spring 装配、dbt 工具构造注入、ChatService 工具列表，迁移全部受影响测试使编译通过。
 - [x] 扩充测试：Builder 替换/不可变快照/重复名称/returnDirect；显式 ask_user；主备用流预声明不同工具名、只执行实际订阅子集；同名新回调不可替换；控制调用重定向产生错误且不启动。
 - [x] 运行任务测试与单元测试：`bash mvnw -q -pl backend/app -am test`。Expected: 所有默认单元测试通过；IT 留到任务 3。
 - [x] 提交：`refactor: make agents own tool execution configuration`。
