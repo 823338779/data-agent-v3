@@ -9,7 +9,7 @@ import com.dataagent.persistence.mapper.GitChangeSetMapper;
 import org.springframework.stereotype.Service;
 
 /** 按账号和会话读写代码修改集主表。 */
-@Service
+@Service("gitChangeSetPersistenceService")
 public class GitChangeSetService extends ServiceImpl<GitChangeSetMapper, GitChangeSetEntity> {
     public GitChangeSetEntity find(UUID userId, String sessionId) {
         return lambdaQuery()
