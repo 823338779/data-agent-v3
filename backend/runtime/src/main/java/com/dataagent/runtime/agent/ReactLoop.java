@@ -20,13 +20,11 @@ import com.dataagent.runtime.hook.AgentHook;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.hook.ModelHook;
 import com.dataagent.runtime.interceptor.InterceptorChain;
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager.BatchControl;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
+import com.dataagent.runtime.toolexecutor.ToolBatchOutcome;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycle;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.NodeContext.ReactResult;
-import com.dataagent.tool.chat.UserInputRequired;
-import com.dataagent.tool.workflow.WorkflowStartRequested;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -119,10 +117,10 @@ final class ReactLoop {
                 finishAtIterationLimit();
             } else if (outcome.workflow() != null) {
                 // 顶层聊天把当前已受理 Run 交给工作流，不再走普通聊天的收尾分支。
-                WorkflowStartRequested signal = outcome.workflow();
-                ReactAgent.WorkflowStarter workflow = workflows.get(signal.selection().workflow());
+                ToolBatchOutcome.StartWorkflow startWorkflow = outcome.workflow();
+                ReactAgent.WorkflowStarter workflow = workflows.get(startWorkflow.workflowName());
                 Assert.state(workflow != null, "请选择当前运行已注册的工作流");
-                workflow.start(signal.selection().request(), events, nextMessageSequence.get(), modelIteration, state.checkpoint(),
+                workflow.start(startWorkflow.confirmedRequest(), events, nextMessageSequence.get(), modelIteration, state.checkpoint(),
                         outcome.assistantSequence(), outcome.unwritten());
             } else {
                 AssistantMessage reply = outcome.reply();
@@ -240,14 +238,6 @@ final class ReactLoop {
         return options.mutate().toolCallbacks(selected).toolContext(context).build();
     }
 
-    private ToolCallingChatOptions executionOptions(ToolCallingChatOptions options, int sequence) {
-        return options.mutate()
-                .toolContext(AgentRunContext.SESSION_ID, sessionId)
-                .toolContext(AgentRunContext.RUN_ID, runId)
-                .toolContext(AgentRunContext.MODEL_ITERATION, modelIteration)
-                .toolContext(AgentRunContext.ASSISTANT_MESSAGE_SEQUENCE, sequence).build();
-    }
-
     private ToolCallLifecycle lifecycle(BatchLocation location) {
         List<ToolCallLifecycleListener> listeners = new ArrayList<>(agent.toolCallListeners);
         listeners.add(AgentRunHelper.sseToolListener(events));
@@ -257,7 +247,7 @@ final class ReactLoop {
 
     private record BatchLocation(String runId, int sequence) {}
 
-    private record Outcome(AssistantMessage reply, WorkflowStartRequested workflow, int assistantSequence, List<ToolResultPart> unwritten) {
+    private record Outcome(AssistantMessage reply, ToolBatchOutcome.StartWorkflow workflow, int assistantSequence, List<ToolResultPart> unwritten) {
         Outcome(AssistantMessage reply) { this(reply, null, 0, List.of()); }
     }
 
@@ -270,14 +260,14 @@ final class ReactLoop {
             Prompt prompt = new Prompt(ConversationTranscript.copyMessages(state.messages()), options);
             ChatResponse response = callModel(prompt, executedRequest);
             AssistantMessage reply = requireAssistant(response);
-            agent.agentToolCallingManager.validateToolCalls(reply);
+            agent.toolBatchExecutor.validateToolCalls(reply);
             state.appendMessage(reply);
             ToolCallingChatOptions effectiveOptions = executedRequest.get().getOptions();
             AgentRunContext completedContext = baseContext.withIteration(modelIteration);
             runHooks(agent.afterHooks, ModelHook.class, hook -> hook.afterModel(state, completedContext));
             // Hook 可以替换助手消息；以最终消息和实际采用的模型请求重新校验整批。
             reply = latestAssistant(state);
-            agent.agentToolCallingManager.validateToolCalls(reply);
+            agent.toolBatchExecutor.validateToolCalls(reply);
             // 所有工具名必须在实际提供的列表中，否则在运行任何工具回调和写入工具回执前停止。
             requireAvailableTools(reply.getToolCalls(), effectiveOptions.getToolCallbacks());
             if (!reply.hasToolCalls()) {
@@ -297,40 +287,47 @@ final class ReactLoop {
             List<ToolResultPart> prefix, BatchLocation location, String receivedAt) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         // 初次执行前序为空；恢复时前序已包含用户答复，所以这里只执行后缀。
-        AssistantMessage remaining = AssistantMessage.builder().toolCalls(calls.subList(prefix.size(), calls.size())).build();
-        AgentRunContext batchContext = baseContext.withIteration(modelIteration).withAssistantSequence(location.sequence());
-        try {
-            prefix.addAll(agent.agentToolCallingManager.executeToolCalls(executionOptions(options, location.sequence()), remaining,
-                    agent.toolInterceptors, batchContext, state, lifecycle(location)).getResults());
-        } catch (BatchControl control) {
-            // 控制信号携带触发点之前已完成的回执，暂停或接管都必须保留它们。
-            prefix.addAll(control.receipts());
-            if (control.signal() instanceof UserInputRequired ask) {
-                return pause(state, batch, options, prefix, control.call(), ask, location);
-            }
-            if (control.signal() instanceof WorkflowStartRequested start) {
-                // 这些是待提交的启动与未执行回执，由工作流绑定时一起写入。
-                List<ToolResultPart> unwritten = new ArrayList<>();
-                unwritten.add(ToolBatchProgress.result(control.call(), "工作流已启动"));
-                for (AssistantMessage.ToolCall call : calls.subList(prefix.size() + 1, calls.size())) {
-                    unwritten.add(new ToolResultPart(call.id(), call.name(), List.of(TextPart.of("工作流已接管，本次未执行")),
-                            false, null, Map.of(ConversationTranscript.TOOL_SKIPPED, "true")));
-                }
-                // 补齐原批次的模型消息，但不会把未执行的调用当成真正完成。
-                prefix.addAll(unwritten);
-                insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix).build());
-                return new Outcome(batch, start, location.sequence(), unwritten.stream().map(receipt -> located(receipt, location)).toList());
-            }
-            throw control;
+        List<AssistantMessage.ToolCall> remaining = calls.subList(prefix.size(), calls.size());
+        Map<String, ToolCallback> availableTools = new LinkedHashMap<>();
+        for (ToolCallback tool : options.getToolCallbacks()) {
+            availableTools.put(tool.getToolDefinition().name(), tool);
         }
-        insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix)
-                .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
-        return null;
+        Map<String, Object> mergedContext = new LinkedHashMap<>(toolContext);
+        if (options.getToolContext() != null) {
+            mergedContext.putAll(options.getToolContext());
+        }
+        AgentRunContext batchContext = new AgentRunContext(
+                sessionId, runId, agent.name, modelIteration, location.sequence(), mergedContext);
+        ToolBatchOutcome outcome = agent.toolBatchExecutor.executeBatch(
+                remaining, availableTools, agent.toolInterceptors, batchContext, state, lifecycle(location));
+        if (outcome instanceof ToolBatchOutcome.Completed completed) {
+            prefix.addAll(completed.receipts());
+            insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix)
+                    .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+            return null;
+        }
+        if (outcome instanceof ToolBatchOutcome.NeedUserInput needUserInput) {
+            prefix.addAll(needUserInput.completedPrefix());
+            return pause(state, batch, options, prefix, needUserInput.question(), location);
+        }
+        ToolBatchOutcome.StartWorkflow startWorkflow = (ToolBatchOutcome.StartWorkflow) outcome;
+        prefix.addAll(startWorkflow.completedPrefix());
+        // 这些是待提交的启动与未执行回执，由工作流绑定时一起写入。
+        List<ToolResultPart> unwritten = new ArrayList<>();
+        unwritten.add(ToolBatchProgress.result(startWorkflow.call(), "工作流已启动"));
+        for (AssistantMessage.ToolCall call : calls.subList(prefix.size() + 1, calls.size())) {
+            unwritten.add(new ToolResultPart(call.id(), call.name(), List.of(TextPart.of("工作流已接管，本次未执行")),
+                    false, null, Map.of(ConversationTranscript.TOOL_SKIPPED, "true")));
+        }
+        // 补齐原批次的模型消息，但不会把未执行的调用当成真正完成。
+        prefix.addAll(unwritten);
+        insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix).build());
+        return new Outcome(batch, startWorkflow, location.sequence(),
+                unwritten.stream().map(receipt -> located(receipt, location)).toList());
     }
 
     private Outcome pause(AgentState state, AssistantMessage batch, ToolCallingChatOptions options,
-            List<ToolResultPart> prefix, AssistantMessage.ToolCall call, UserInputRequired ask, BatchLocation location) {
-        PendingQuestion question = new PendingQuestion(call.id(), ask.question(), ask.options());
+            List<ToolResultPart> prefix, PendingQuestion question, BatchLocation location) {
         state.setPendingQuestion(question);
         Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
         metadata.put(ALLOWED_TOOL_NAMES, options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList());

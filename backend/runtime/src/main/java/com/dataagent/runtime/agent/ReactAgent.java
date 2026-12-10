@@ -9,7 +9,7 @@ import java.time.Instant;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.*;
 import com.dataagent.runtime.persistence.Saver;
-import com.dataagent.runtime.toolexecutor.AgentToolCallingManager;
+import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.NodeContext;
 import java.util.ArrayList;
@@ -71,7 +71,7 @@ public final class ReactAgent {
     private final String outputKey;
 
     /** 无状态的工具批次执行器。 */
-    final AgentToolCallingManager agentToolCallingManager;
+    final ToolBatchExecutor toolBatchExecutor;
 
     final List<ToolCallback> tools;
     final List<ToolCallLifecycleListener> toolCallListeners;
@@ -124,8 +124,8 @@ public final class ReactAgent {
         this.instruction = builder.instruction;
         this.outputKey = builder.outputKey;
         this.maxIterations = builder.maxIterations;
-        Assert.notNull(builder.agentToolCallingManager, "必须提供工具管理器");
-        this.agentToolCallingManager = builder.agentToolCallingManager;
+        Assert.notNull(builder.toolBatchExecutor, "必须提供工具批次执行器");
+        this.toolBatchExecutor = builder.toolBatchExecutor;
     }
 
     public synchronized Flux<AgentEvent> streamAdmitted(AccountIdentity identity, String input, String sessionId,
@@ -247,7 +247,7 @@ public final class ReactAgent {
                 DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build();
 
         /** 可跨 Agent 复用，不携带工具和监听器配置。 */
-        private AgentToolCallingManager agentToolCallingManager = new AgentToolCallingManager();
+        private ToolBatchExecutor toolBatchExecutor = new ToolBatchExecutor();
 
         /** 新建 Agent 在单次提问中允许的模型调用次数。 */
         private int maxIterations = DEFAULT_MAX_ITERATIONS;

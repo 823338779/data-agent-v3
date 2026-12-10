@@ -1,11 +1,14 @@
 package com.dataagent.tool.chat;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
-import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.ToolDefinition;
 import java.util.ArrayList;
 import java.util.List;
+
+import com.dataagent.model.chat.PendingQuestion;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 聊天中的提问工具，工具结果由用户回复提供。 */
 public final class AskUserTool implements ToolCallback {
@@ -35,18 +38,34 @@ public final class AskUserTool implements ToolCallback {
 
     @Override
     public String call(String arguments) {
-        JsonNode args = JSON.readTree(arguments);
+        throw new UnsupportedOperationException("ask_user 由 ToolBatchExecutor 直接处理");
+    }
+
+    /** 解析并校验提问参数，供 ToolBatchExecutor 构造待答问题。 */
+    public PendingQuestion parseQuestion(String toolCallId, String arguments) {
+        JsonNode args;
+        try {
+            args = JSON.readTree(arguments);
+        } catch (JacksonException failure) {
+            throw new IllegalArgumentException("提问参数格式无效", failure);
+        }
         JsonNode question = args.path("question");
-        if (!question.isString() || question.asString().isBlank()) throw new IllegalArgumentException("提问不能为空");
+        if (!question.isString() || question.asString().isBlank()) {
+            throw new IllegalArgumentException("提问不能为空");
+        }
         List<String> options = new ArrayList<>();
         if (args.has("options")) {
             JsonNode choices = args.get("options");
-            if (!choices.isArray()) throw new IllegalArgumentException("选项必须是字符串数组");
+            if (!choices.isArray()) {
+                throw new IllegalArgumentException("选项必须是字符串数组");
+            }
             for (JsonNode choice : choices) {
-                if (!choice.isString()) throw new IllegalArgumentException("选项必须是字符串");
+                if (!choice.isString()) {
+                    throw new IllegalArgumentException("选项必须是字符串");
+                }
                 options.add(choice.asString());
             }
         }
-        throw new UserInputRequired(question.asString().trim(), options);
+        return new PendingQuestion(toolCallId, question.asString().trim(), options);
     }
 }
