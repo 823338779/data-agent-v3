@@ -65,3 +65,5 @@
 代码保存在 `C:\Users\82333\.codex\worktrees\java-naming-unification\agent`，尚未合并或推送。
 
 原工作区的运行时简化文档保持原暂存/未跟踪状态；未将其纳入本轮提交。
+
+临时资源：测试用 PostgreSQL 容器已停止。本轮执行草稿目录的递归清理命令被自动审批以 blocked by policy 拒绝，故保留 .superpowers/sdd/2026-12-10-java-naming-unification/（Git 忽略目录）；未改用其他方式删除。
