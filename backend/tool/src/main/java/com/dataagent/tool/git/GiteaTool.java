@@ -47,8 +47,8 @@ public abstract class GiteaTool implements ToolCallback {
         throw error(missingToolContext(), null);
     }
 
-    private static GitRepository.Failure missingToolContext() {
-        return new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
+    private static GitRepository.GitRepositoryException missingToolContext() {
+        return new GitRepository.GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }
 
     <T> T parse(String json, Class<T> type) {
@@ -58,10 +58,10 @@ public abstract class GiteaTool implements ToolCallback {
         } catch (JsonProcessingException invalid) {
             // 输入错误回执不包含用户原文。
         }
-        throw new GitRepository.Failure("INVALID_ARGUMENT", "请按 " + definition.name() + " 的参数定义提供 JSON 对象。");
+        throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "请按 " + definition.name() + " 的参数定义提供 JSON 对象。");
     }
 
-    ToolExecutionException error(GitRepository.Failure failure, GitRepository.Snapshot snapshot) {
+    ToolExecutionException error(GitRepository.GitRepositoryException failure, GitRepository.Snapshot snapshot) {
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
         result.put("code", failure.code);
         result.put("message", failure.getMessage());

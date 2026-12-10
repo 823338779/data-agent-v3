@@ -24,39 +24,39 @@ public class AccountController {
                     + expectedVersion + "]";
         }
     }
-    private final AccountService accounts;
+    private final AccountService accountService;
 
     public record PlatformTokenRequest(@NotBlank String token, @NotNull Long expectedVersion) {
         @Override public String toString() { return "PlatformTokenRequest[token=[REDACTED]]"; }
     }
 
-    public AccountController(AccountService accounts) { this.accounts = accounts; }
+    public AccountController(AccountService accountService) { this.accountService = accountService; }
 
     @GetMapping("/api/account/repository")
     public AccountService.RepositoryConfiguration configuration(@AuthenticationPrincipal AccountPrincipal principal) {
-        return accounts.configuration(principal.userId());
+        return accountService.configuration(principal.userId());
     }
 
     @PutMapping("/api/account/repository")
     public AccountService.RepositoryConfiguration save(@AuthenticationPrincipal AccountPrincipal principal,
                                                        @Valid @RequestBody ConfigurationRequest request) {
-        return accounts.saveConfiguration(principal.userId(), request.repository(), request.token(), request.expectedVersion());
+        return accountService.saveConfiguration(principal.userId(), request.repository(), request.token(), request.expectedVersion());
     }
 
     @GetMapping("/api/account/repository/blockers")
     public List<AccountService.Blocker> blockers(@AuthenticationPrincipal AccountPrincipal principal) {
-        return accounts.blockers(principal.userId());
+        return accountService.blockers(principal.userId());
     }
 
     @PutMapping("/api/account/metric-platform-token")
     public AccountService.RepositoryConfiguration savePlatformToken(@AuthenticationPrincipal AccountPrincipal principal,
             @Valid @RequestBody PlatformTokenRequest request) {
-        return accounts.savePlatformToken(principal.userId(), request.token(), request.expectedVersion());
+        return accountService.savePlatformToken(principal.userId(), request.token(), request.expectedVersion());
     }
 
     @DeleteMapping("/api/conversations/{sessionId}/git-draft")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void discard(@AuthenticationPrincipal AccountPrincipal principal, @PathVariable String sessionId) {
-        accounts.discardDraft(principal.userId(), sessionId);
+        accountService.discardDraft(principal.userId(), sessionId);
     }
 }

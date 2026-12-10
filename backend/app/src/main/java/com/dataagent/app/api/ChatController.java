@@ -40,17 +40,17 @@ import tools.jackson.databind.node.ObjectNode;
 public class ChatController {
 
     /** 处理配置查询、提问和会话历史的应用服务。 */
-    private final ChatService service;
+    private final ChatService chatService;
 
     @GetMapping("/config")
     public ChatConfigResponse configuration() {
-        return this.service.configuration();
+        return this.chatService.configuration();
     }
 
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody ChatRequest request) {
         // HTTP 层从登录主体取身份，只负责把运行事件封装成 SSE。
-        Flux<ServerSentEvent<AgentEvent>> events = this.service.stream(new AccountIdentity(account.userId()), request)
+        Flux<ServerSentEvent<AgentEvent>> events = this.chatService.stream(new AccountIdentity(account.userId()), request)
                 .map(event -> ServerSentEvent.builder(event).event(event.getType().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
@@ -58,13 +58,13 @@ public class ChatController {
 
     @GetMapping("/conversations")
     public ResponseEntity<List<ConversationSummary>> recent(@AuthenticationPrincipal AccountPrincipal account) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.service.recent(new AccountIdentity(account.userId())));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(this.chatService.recent(new AccountIdentity(account.userId())));
     }
 
     @GetMapping("/conversations/{sessionId}")
     public ResponseEntity<ObjectNode> history(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        return this.service.history(new AccountIdentity(account.userId()), sessionId).map(body -> ResponseEntity.ok()
+        return this.chatService.history(new AccountIdentity(account.userId()), sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))
                 .orElseGet(() -> ResponseEntity.notFound().build());
     }
@@ -73,14 +73,14 @@ public class ChatController {
     public ResponseEntity<ConversationTitleRequest> rename(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId,
             @Valid @RequestBody ConversationTitleRequest request) {
-        this.service.rename(new AccountIdentity(account.userId()), sessionId, request.title());
+        this.chatService.rename(new AccountIdentity(account.userId()), sessionId, request.title());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(request);
     }
 
     @DeleteMapping("/conversations/{sessionId}")
     public ResponseEntity<Void> clearMemory(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
-        this.service.clearMemory(new AccountIdentity(account.userId()), sessionId);
+        this.chatService.clearMemory(new AccountIdentity(account.userId()), sessionId);
         return ResponseEntity.noContent().build();
     }
 }

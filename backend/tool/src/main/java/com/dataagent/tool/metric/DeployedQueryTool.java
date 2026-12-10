@@ -1,6 +1,6 @@
 package com.dataagent.tool.metric;
 
-import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
@@ -71,7 +71,7 @@ abstract class DeployedQueryTool implements ToolCallback {
         String token;
         try {
             token = tokenForUser.apply(account.userId());
-        } catch (AccountFailure failure) {
+        } catch (AccountException failure) {
             throw error(failure.code() + " " + failure.getMessage());
         }
         return query(arguments, token, account);

@@ -124,7 +124,7 @@ final class ReactLoop {
             } else {
                 AssistantMessage reply = outcome.reply();
                 // 先落库答复及快照，再发布终态；未提交的待答问题不能出现在前端。
-                agent.saver.finishCompleted(identity, runId, nextMessageSequence.get(), modelIteration, state.checkpoint(), reply);
+                agent.conversationStore.finishCompleted(identity, runId, nextMessageSequence.get(), modelIteration, state.checkpoint(), reply);
                 AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                         AgentTerminalStatus.COMPLETED, state.pendingQuestion()));
@@ -498,7 +498,7 @@ final class ReactLoop {
 
     private int appendAssistant(AssistantMessage message) {
         int assistantMessageSequence = nextMessageSequence.get();
-        agent.saver.appendAssistant(identity, runId, assistantMessageSequence,
+        agent.conversationStore.appendAssistant(identity, runId, assistantMessageSequence,
                 nodeExecution ? publicIteration.get() : modelIteration, message);
         nextMessageSequence.incrementAndGet();
         pendingAssistantText.setLength(0);
@@ -509,7 +509,7 @@ final class ReactLoop {
         // 执行线程被中断时仍保留已经返回的工具回执。
         boolean interrupted = Thread.interrupted();
         try {
-            agent.saver.appendToolResult(identity, runId, nextMessageSequence.get(),
+            agent.conversationStore.appendToolResult(identity, runId, nextMessageSequence.get(),
                     nodeExecution ? publicIteration.get() : modelIteration, assistantMessageSequence, receipt, durationMs);
             nextMessageSequence.incrementAndGet();
         } finally {
@@ -522,7 +522,7 @@ final class ReactLoop {
         try {
             AssistantMessage partialMessage = pendingAssistantText.isEmpty()
                     ? null : new AssistantMessage(pendingAssistantText.toString());
-            agent.saver.finishIncomplete(identity, runId, status, note, nextMessageSequence.get(), modelIteration, partialMessage);
+            agent.conversationStore.finishIncomplete(identity, runId, status, note, nextMessageSequence.get(), modelIteration, partialMessage);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }

@@ -30,7 +30,7 @@ public final class GitToolContext {
                 && !turn.sessionId.isBlank()) {
             return turn;
         }
-        throw new GitRepository.Failure("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
+        throw new GitRepository.GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }
 
     UUID userId() { return account.userId(); }

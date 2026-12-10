@@ -22,7 +22,7 @@ import org.springframework.ai.tool.ToolCallback;
 import java.util.Comparator;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.model.config.ChatProperties;
-import com.dataagent.runtime.persistence.Saver;
+import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.model.persistence.ConversationSummary;
 
 import org.springframework.http.HttpStatus;
@@ -44,16 +44,16 @@ public class ChatService {
     private final List<ToolCallback> tools;
 
     /** 在多次提问间共享的持久化会话历史。 */
-    private final Saver saver;
-    private final AccountService accounts;
+    private final ConversationStore conversationStore;
+    private final AccountService accountService;
     private final WorkflowChatRuntime workflows;
 
-    public ChatService(ChatProperties properties, Saver saver, List<ToolCallback> tools,
-            AccountService accounts, WorkflowChatRuntime workflows) {
+    public ChatService(ChatProperties properties, ConversationStore conversationStore, List<ToolCallback> tools,
+            AccountService accountService, WorkflowChatRuntime workflows) {
         this.properties = properties;
-        this.saver = saver;
+        this.conversationStore = conversationStore;
         this.tools = tools.stream().sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList();
-        this.accounts = accounts;
+        this.accountService = accountService;
         this.workflows = workflows;
     }
 
@@ -83,8 +83,8 @@ public class ChatService {
         }
         UUID userId = identity.userId();
         // 本次 Run 的工具上下文从已认证账号读取，不接受请求方指定的账号身份。
-        accounts.lock(userId);
-        AccountToolContext account = accounts.toolContext(userId);
+        accountService.lock(userId);
+        AccountToolContext account = accountService.toolContext(userId);
         String sessionId = request.getSessionId();
         Map<String, Object> turn = GitToolContext.forTurn(account, sessionId);
         // 工作流入口统一受理普通聊天、澄清回复和已暂停工作流的回复。
@@ -107,18 +107,18 @@ public class ChatService {
     }
 
     public List<ConversationSummary> recent(AccountIdentity identity) {
-        return this.saver.recent(identity);
+        return this.conversationStore.recent(identity);
     }
 
     public Optional<ObjectNode> history(AccountIdentity identity, String sessionId) {
-        return this.saver.snapshot(identity, sessionId).map(ConversationViewMapper::from);
+        return this.conversationStore.snapshot(identity, sessionId).map(ConversationViewMapper::from);
     }
 
     public void rename(AccountIdentity identity, String sessionId, String title) {
-        this.saver.rename(identity, sessionId, title);
+        this.conversationStore.rename(identity, sessionId, title);
     }
 
     public void clearMemory(AccountIdentity identity, String sessionId) {
-        this.saver.clear(identity, sessionId);
+        this.conversationStore.clear(identity, sessionId);
     }
 }

@@ -13,11 +13,11 @@ public final class GitDiffTool extends GiteaTool {
 
     private static final ToolDefinition DEFINITION = definition(NAME,
             "查看当前修改集状态、文件清单和 unified diff，可用 path 限定文件。truncated 表示 diff 超出显示上限，可结合 git_read 核对。", Input.class);
-    private final GitChangeSetService service;
+    private final GitChangeSetService changeSetService;
 
-    public GitDiffTool(GitChangeSetService service) {
+    public GitDiffTool(GitChangeSetService changeSetService) {
         super(DEFINITION);
-        this.service = service;
+        this.changeSetService = changeSetService;
     }
 
     @Override
@@ -25,8 +25,8 @@ public final class GitDiffTool extends GiteaTool {
         try {
             Input input = parse(toolInput, Input.class);
             GitToolContext turn = GitToolContext.from(context);
-            return JSON.toJson(service.diff(turn.sessionId(), turn.userId(), input.path()));
-        } catch (GitRepository.Failure failure) {
+            return JSON.toJson(changeSetService.diff(turn.sessionId(), turn.userId(), input.path()));
+        } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }
     }

@@ -10,7 +10,7 @@ import org.springframework.stereotype.Service;
 
 /** 账号身份查询、创建与并发入场行锁。 */
 @Service
-public class UserAccountService extends ServiceImpl<UserAccountMapper, UserAccountEntity> {
+public class UserAccountPersistenceService extends ServiceImpl<UserAccountMapper, UserAccountEntity> {
     private static final String FOR_UPDATE = "FOR UPDATE";
 
     public void create(UUID userId, String username, String passwordHash) {

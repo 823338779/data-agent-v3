@@ -13,7 +13,7 @@ import org.springframework.stereotype.Service;
 
 /** 会话表操作，跨表事务由 PostgresSaver 统一控制。 */
 @Service
-public class ChatSessionService extends ServiceImpl<ChatSessionMapper, ChatSessionEntity> {
+public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper, ChatSessionEntity> {
     /** 每次受理或结束提问时由数据库更新最近活动时间。 */
     private static final String TOUCH_TIMESTAMP = "updated_at = CURRENT_TIMESTAMP";
     /** 最近会话接口最多返回 50 项。 */

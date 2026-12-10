@@ -16,11 +16,11 @@ public final class GitBranchesTool extends GiteaTool {
     private static final ToolDefinition DEFINITION = definition(NAME,
             "列出当前账号绑定仓库的分支名称。page 默认 1；有 nextPage 时据此续页。", Input.class);
 
-    private final GitRepositoryFactory repositories;
+    private final GitRepositoryFactory repositoryFactory;
 
-    public GitBranchesTool(GitRepositoryFactory repositories) {
+    public GitBranchesTool(GitRepositoryFactory repositoryFactory) {
         super(DEFINITION);
-        this.repositories = repositories;
+        this.repositoryFactory = repositoryFactory;
     }
 
     @Override
@@ -28,8 +28,8 @@ public final class GitBranchesTool extends GiteaTool {
         try {
             GitToolContext turn = GitToolContext.from(context);
             Input input = parse(toolInput, Input.class);
-            return JSON.toJson(turn.repository(repositories).branches(Objects.requireNonNullElse(input.page(), 1)));
-        } catch (GitRepository.Failure failure) {
+            return JSON.toJson(turn.repository(repositoryFactory).branches(Objects.requireNonNullElse(input.page(), 1)));
+        } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }
     }

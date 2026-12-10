@@ -11,7 +11,7 @@ import org.springframework.stereotype.Service;
 
 /** Run 表的状态转换与历史顺序。 */
 @Service
-public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
+public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
     /** 结束运行时由数据库写入的时间。 */
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
     private static final String FOR_UPDATE = "FOR UPDATE";

@@ -10,7 +10,7 @@ import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.runtime.persistence.CheckpointSaver;
+import com.dataagent.runtime.persistence.CheckpointStore;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
 import lombok.RequiredArgsConstructor;
@@ -21,13 +21,13 @@ import org.springframework.transaction.annotation.Transactional;
 /** 按会话存取完整 Agent 状态，所有快照列均用 Fastjson2 读写。 */
 @Service
 @RequiredArgsConstructor
-public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointSaver {
-    private final ChatRunService runs;
+public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointStore {
+    private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Override
     public Optional<Checkpoint> getLatestCompleted(UUID userId, String sessionId) {
         // 供对话恢复使用：只选择属于已完成 Run 的快照，不是简单取最新写入。
-        List<String> completedRunIds = runs.completedRunIds(userId, sessionId);
+        List<String> completedRunIds = chatRunPersistenceService.completedRunIds(userId, sessionId);
         if (completedRunIds.isEmpty()) return Optional.empty();
         return lambdaQuery()
                 .eq(ChatCheckpointEntity::getUserId, userId)

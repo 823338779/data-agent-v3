@@ -49,7 +49,7 @@ public final class QuerySqlTool extends DeployedQueryTool {
     private boolean matchesRepository(String repository, String configuredRepository) {
         try {
             return configuredRepository.equals(gitea.repositoryName(repository));
-        } catch (GitRepository.Failure otherRepository) {
+        } catch (GitRepository.GitRepositoryException otherRepository) {
             return false;
         }
     }

@@ -4,7 +4,7 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
-import com.dataagent.persistence.service.WorkflowStore;
+import com.dataagent.persistence.service.WorkflowInstanceStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
@@ -14,8 +14,8 @@ import com.dataagent.model.persistence.ConversationSnapshot;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.persistence.ActiveConversationRunException;
-import com.dataagent.runtime.persistence.CheckpointSaver;
-import com.dataagent.runtime.persistence.Saver;
+import com.dataagent.runtime.persistence.CheckpointStore;
+import com.dataagent.runtime.persistence.ConversationStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -25,18 +25,18 @@ import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
 
-import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountException;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.ToolBatchProgress;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.persistence.entity.ChatSessionEntity;
-import com.dataagent.persistence.service.ChatRunService;
-import com.dataagent.persistence.service.ChatSessionService;
-import com.dataagent.persistence.service.GitChangeSetService;
-import com.dataagent.persistence.service.HistoryMessageService;
-import com.dataagent.persistence.service.UserAccountService;
+import com.dataagent.persistence.service.ChatRunPersistenceService;
+import com.dataagent.persistence.service.ChatSessionPersistenceService;
+import com.dataagent.persistence.service.GitChangeSetPersistenceService;
+import com.dataagent.persistence.service.HistoryMessagePersistenceService;
+import com.dataagent.persistence.service.UserAccountPersistenceService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -51,17 +51,17 @@ import org.springframework.transaction.annotation.Transactional;
 /** 跨表事务的入口；不在模型或工具调用期间持有数据库事务。 */
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
-public class PostgresSaver implements Saver {
+public class PostgresConversationStore implements ConversationStore {
 
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
-    private final ChatSessionService sessions;
+    private final ChatSessionPersistenceService chatSessionPersistenceService;
     /** 登记每次提问，锁定活动运行并提交终态。 */
-    private final ChatRunService runs;
-    private final HistoryMessageService historyMessages;
-    private final CheckpointSaver checkpoints;
-    private final WorkflowStore workflowStore;
-    private final UserAccountService accounts;
-    private final GitChangeSetService changeSets;
+    private final ChatRunPersistenceService chatRunPersistenceService;
+    private final HistoryMessagePersistenceService historyMessagePersistenceService;
+    private final CheckpointStore checkpoints;
+    private final WorkflowInstanceStore workflowStore;
+    private final UserAccountPersistenceService userAccountPersistenceService;
+    private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
 
     @Override
     @Transactional
@@ -70,9 +70,9 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
-        sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
-        if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
-        if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
+        chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
+        if (!chatSessionPersistenceService.lock(userId, sessionId)) throw new AccountException(404, "NOT_FOUND", "会话不存在");
+        if (chatRunPersistenceService.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的对话快照开始。
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
@@ -99,7 +99,7 @@ public class PostgresSaver implements Saver {
                 List<Message> messages = new ArrayList<>(target.activeReact().messages());
                 AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
                 String originRun = (String) batch.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
-                AssistantMessage stored = historyMessages.workflowQuestion(userId, sessionId, originRun, pending, batch,
+                AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, originRun, pending, batch,
                         target.activeReact().pendingBatch().completedPrefix());
                 Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
                 metadata.put(ConversationTranscript.TOOL_ORIGIN_SEQUENCE, stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE));
@@ -113,12 +113,12 @@ public class PostgresSaver implements Saver {
             }
         }
         String runId = UUID.randomUUID().toString();
-        runs.create(userId, runId, sessionId);
+        chatRunPersistenceService.create(userId, runId, sessionId);
         // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
         WorkflowBinding claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
                 new Answer(feedback, question.getText(), Instant.now().toString()));
-        historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
-        sessions.touch(userId, sessionId);
+        historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
+        chatSessionPersistenceService.touch(userId, sessionId);
         // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
         return new RunStartContext(runId, state, checkpoint.isPresent(), claimed);
     }
@@ -201,7 +201,7 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
-        AssistantMessage question = historyMessages.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pending());
+        AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pending());
         int assistantSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
         ToolResultPart receipt = ToolBatchProgress.result(question.getToolCalls().get(0), snapshot.answer().text())
                 .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
@@ -231,7 +231,7 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
-        historyMessages.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
+        historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
                 sequence, modelIteration, assistantSequence, result, durationMs));
     }
 
@@ -265,8 +265,8 @@ public class PostgresSaver implements Saver {
     }
 
     private void finishRun(UUID userId, String sessionId, String runId, ConversationRunStatus status, String note) {
-        if (!runs.finish(userId, runId, status, note)) throw new IllegalStateException("运行已结束");
-        sessions.touch(userId, sessionId);
+        if (!chatRunPersistenceService.finish(userId, runId, status, note)) throw new IllegalStateException("运行已结束");
+        chatSessionPersistenceService.touch(userId, sessionId);
     }
 
     /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
@@ -283,14 +283,14 @@ public class PostgresSaver implements Saver {
     @Override
     public List<ConversationSummary> recent(AccountIdentity identity) {
         UUID userId = identity.userId();
-        return sessions.recent(userId).stream().map(PostgresSaver::summary).toList();
+        return chatSessionPersistenceService.recent(userId).stream().map(PostgresConversationStore::summary).toList();
     }
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();
-        return Optional.ofNullable(sessions.find(userId, sessionId))
+        return Optional.ofNullable(chatSessionPersistenceService.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         workflowStore.publicQuestion(userId, sessionId).or(() -> checkpoints.getLatestCompleted(userId, sessionId)
                                 .map(saved -> saved.state().system().pendingQuestion())).orElse(null)));
@@ -298,8 +298,8 @@ public class PostgresSaver implements Saver {
 
     @Override
     public void rename(AccountIdentity identity, String sessionId, String title) {
-        if (!sessions.rename(identity.userId(), sessionId, title)) {
-            throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
+        if (!chatSessionPersistenceService.rename(identity.userId(), sessionId, title)) {
+            throw new AccountException(404, "NOT_FOUND", "会话不存在");
         }
     }
 
@@ -308,44 +308,44 @@ public class PostgresSaver implements Saver {
     public void clear(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();
         lockAccount(userId);
-        if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
-        if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
-        if (changeSets.hasSubmitting(userId, sessionId)) {
-            throw new AccountFailure(409, "COMMIT_PENDING", "提交结果尚未确认");
+        if (!chatSessionPersistenceService.lock(userId, sessionId)) throw new AccountException(404, "NOT_FOUND", "会话不存在");
+        if (chatRunPersistenceService.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
+        if (gitChangeSetPersistenceService.hasSubmitting(userId, sessionId)) {
+            throw new AccountException(409, "COMMIT_PENDING", "提交结果尚未确认");
         }
-        sessions.delete(userId, sessionId);
+        chatSessionPersistenceService.delete(userId, sessionId);
     }
 
     @Transactional
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
         workflowStore.interruptActive();
-        runs.interruptActive(ConversationRun.RESTART_NOTE);
+        chatRunPersistenceService.interruptActive(ConversationRun.RESTART_NOTE);
     }
 
     private void appendAssistantMessage(UUID userId, String sessionId, String runId, int sequence, int iteration,
             AssistantMessage message, boolean partial) {
         // 历史只保存公开正文与工具请求，模型的隐藏推理和供应商元数据不落库。
-        historyMessages.append(userId, sessionId, runId, ConversationTranscript.restoreAssistant(
+        historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreAssistant(
                 sequence, iteration, message.getText(), message.getToolCalls(), partial));
     }
 
     private List<ConversationRun> readRuns(UUID userId, String sessionId) {
         // 聊天历史从公开消息表组装，不序列化或返回内部恢复快照。
-        Map<String, List<Message>> messagesByRunId = historyMessages.messagesByRun(userId, sessionId);
-        return runs.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
+        Map<String, List<Message>> messagesByRunId = historyMessagePersistenceService.messagesByRun(userId, sessionId);
+        return chatRunPersistenceService.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
                 row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
     }
 
     private String lockActiveRunAndGetSessionId(UUID userId, String runId) {
         // 只有仍在运行且属于当前账号的 Run 可以继续写入。
-        String sessionId = runs.lockActive(userId, runId);
+        String sessionId = chatRunPersistenceService.lockActive(userId, runId);
         if (sessionId == null) throw new IllegalStateException("运行不存在或已结束");
         return sessionId;
     }
 
     private void lockAccount(UUID userId) {
-        if (!accounts.lock(userId)) throw new AccountFailure(404, "NOT_FOUND", "未找到请求的资源。");
+        if (!userAccountPersistenceService.lock(userId)) throw new AccountException(404, "NOT_FOUND", "未找到请求的资源。");
     }
 
     private static ConversationSummary summary(ChatSessionEntity row) {

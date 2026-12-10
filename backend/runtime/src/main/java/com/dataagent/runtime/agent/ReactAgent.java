@@ -8,7 +8,7 @@ import com.dataagent.model.persistence.CheckpointState;
 import java.time.Instant;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.*;
-import com.dataagent.runtime.persistence.Saver;
+import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.NodeContext;
@@ -81,7 +81,7 @@ public final class ReactAgent {
     final int maxIterations;
 
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
-    final Saver saver;
+    final ConversationStore conversationStore;
 
     /** 标记本实例是否已受理聊天请求；受理后不重置，仅限制聊天入口复用，节点执行不检查。 */
     private boolean admitted;
@@ -95,8 +95,8 @@ public final class ReactAgent {
             Assert.isTrue(options.getToolCallbacks() == null || options.getToolCallbacks().isEmpty(),
                     "工具必须通过 ReactAgent.Builder.tools 声明，不能配置在模型默认选项中");
         }
-        Assert.notNull(builder.saver, "必须提供对话存储");
-        this.saver = builder.saver;
+        Assert.notNull(builder.conversationStore, "必须提供对话存储");
+        this.conversationStore = builder.conversationStore;
         this.name = builder.name;
         this.tools = List.copyOf(builder.tools);
         for (ToolCallback tool : tools) {
@@ -230,7 +230,7 @@ public final class ReactAgent {
         private List<Interceptor> interceptors = List.of();
 
         /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
-        private Saver saver;
+        private ConversationStore conversationStore;
 
         /** 应用于新建 Agent 的系统指令。 */
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;

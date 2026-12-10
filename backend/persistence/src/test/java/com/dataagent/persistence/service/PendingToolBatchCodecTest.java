@@ -87,7 +87,7 @@ class PendingToolBatchCodecTest {
         String legacy = CheckpointJson.write(JSONObject.of("node", "plan", "visitId", "visit-1", "data", Map.of("spec", "s"),
                 "activeReact", react, "pending", question(), "answer", null));
 
-        WorkflowSnapshot snapshot = WorkflowStore.decodeSnapshot("dbt-modeling", 1, legacy);
+        WorkflowSnapshot snapshot = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, legacy);
 
         PendingToolBatch batch = snapshot.activeReact().pendingBatch();
         assertEquals(question(), batch.question());
@@ -104,7 +104,7 @@ class PendingToolBatchCodecTest {
                 List.of(batchMessage(Map.of())), 2, batch);
         WorkflowSnapshot snapshot = new WorkflowSnapshot("dbt-modeling", 1, "plan", "visit-1", Map.of(), frame, question(), null);
 
-        WorkflowSnapshot decoded = WorkflowStore.decodeSnapshot("dbt-modeling", 1, WorkflowStore.encodeSnapshot(snapshot));
+        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, WorkflowInstanceStore.encodeSnapshot(snapshot));
 
         assertEquals(batch.allowedToolNames(), decoded.activeReact().pendingBatch().allowedToolNames());
         assertEquals("run-1", decoded.activeReact().pendingBatch().originRunId());

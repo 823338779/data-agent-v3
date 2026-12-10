@@ -21,7 +21,7 @@ import com.dataagent.app.api.ChatService;
 import com.dataagent.app.workflow.WorkflowChatRuntime;
 import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.app.account.AccountService;
-import com.dataagent.app.PostgresSaver;
+import com.dataagent.app.PostgresConversationStore;
 
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
@@ -57,7 +57,7 @@ public class ChatConfiguration {
     }
 
     @Bean
-    WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresSaver saver,
+    WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresConversationStore conversationStore,
             List<AbstractWorkflowGraph> definitions, List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
             List<Interceptor> interceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
@@ -76,21 +76,21 @@ public class ChatConfiguration {
             configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
         Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
-                .model(model).saver(saver).toolCallListeners(listeners).hooks(configuredHooks)
+                .model(model).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
                 .interceptors(interceptors)
                 .maxIterations(properties.getMaxIterations())
                 .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。");
-        return new WorkflowChatRuntime(saver, definitions, agents, tools);
+        return new WorkflowChatRuntime(conversationStore, definitions, agents, tools);
     }
 
     @Bean
     @DependsOnDatabaseInitialization
-    ChatService chatService(ChatProperties properties, PostgresSaver saver, WorkflowChatRuntime workflows,
+    ChatService chatService(ChatProperties properties, PostgresConversationStore conversationStore, WorkflowChatRuntime workflows,
             List<ToolCallback> tools, AccountService accounts) {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
-        saver.interruptActive();
-        return new ChatService(properties, saver, tools, accounts, workflows);
+        conversationStore.interruptActive();
+        return new ChatService(properties, conversationStore, tools, accounts, workflows);
     }
 
     private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {

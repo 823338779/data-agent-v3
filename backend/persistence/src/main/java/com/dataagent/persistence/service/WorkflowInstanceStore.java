@@ -24,10 +24,10 @@ import java.util.UUID;
 /** 保存一个实例的唯一执行现场，执行权同时受账号、Run 和版本约束。 */
 @Service
 @RequiredArgsConstructor
-public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowInstanceEntity> {
+public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowInstanceEntity> {
     private static final String BUMP_VERSION = "version = version + 1";
     private static final String FOR_UPDATE = "FOR UPDATE";
-    private final ChatRunService runs;
+    private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
     public WorkflowBinding start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
@@ -92,7 +92,7 @@ public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowI
     }
 
     private void bind(UUID userId, String sessionId, String runId, String instanceId) {
-        requireOwnership(runs.bindWorkflowInstance(userId, sessionId, runId, instanceId));
+        requireOwnership(chatRunPersistenceService.bindWorkflowInstance(userId, sessionId, runId, instanceId));
     }
 
     public WorkflowBinding advance(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {

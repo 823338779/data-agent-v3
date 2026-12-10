@@ -13,11 +13,11 @@ public final class GitDiscardTool extends GiteaTool {
 
     private static final ToolDefinition DEFINITION = definition(NAME,
             "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", Input.class);
-    private final GitChangeSetService service;
+    private final GitChangeSetService changeSetService;
 
-    public GitDiscardTool(GitChangeSetService service) {
+    public GitDiscardTool(GitChangeSetService changeSetService) {
         super(DEFINITION);
-        this.service = service;
+        this.changeSetService = changeSetService;
     }
 
     @Override
@@ -25,8 +25,8 @@ public final class GitDiscardTool extends GiteaTool {
         try {
             Input input = parse(toolInput, Input.class);
             GitToolContext turn = GitToolContext.from(context);
-            return JSON.toJson(service.discard(turn, input.path()));
-        } catch (GitRepository.Failure failure) {
+            return JSON.toJson(changeSetService.discard(turn, input.path()));
+        } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }
     }

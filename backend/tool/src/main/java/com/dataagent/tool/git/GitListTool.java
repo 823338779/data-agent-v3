@@ -17,11 +17,11 @@ public final class GitListTool extends GiteaTool {
     private static final ToolDefinition DEFINITION = definition(NAME,
             "列出指定分支上目录的直接子项。path 省略时从根目录开始，续页传 nextOffset。", Input.class);
 
-    private final GitRepositoryFactory repositories;
+    private final GitRepositoryFactory repositoryFactory;
 
-    public GitListTool(GitRepositoryFactory repositories) {
+    public GitListTool(GitRepositoryFactory repositoryFactory) {
         super(DEFINITION);
-        this.repositories = repositories;
+        this.repositoryFactory = repositoryFactory;
     }
 
     @Override
@@ -29,9 +29,9 @@ public final class GitListTool extends GiteaTool {
         GitRepository.Snapshot snapshot = null;
         try {
             Input input = parse(toolInput, Input.class);
-            snapshot = GitToolContext.from(context).repository(repositories).snapshot(input.branch());
+            snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
             return JSON.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
-        } catch (GitRepository.Failure failure) {
+        } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, snapshot);
         }
     }

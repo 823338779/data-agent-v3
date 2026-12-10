@@ -131,7 +131,7 @@ public class GitChangeSetService {
             store.save(repository.userId(), changes);
             try {
                 result = repository.client().commit(changes);
-            } catch (GitRepository.Failure failure) {
+            } catch (GitRepository.GitRepositoryException failure) {
                 if ("COMMIT_REJECTED".equals(failure.code)) {
                     changes.setStatus(Status.DRAFT);
                     store.save(repository.userId(), changes);
@@ -191,8 +191,8 @@ public class GitChangeSetService {
         } catch (IOException failure) { throw new IllegalStateException(failure); }
     }
 
-    private static GitRepository.Failure failure(String code, String message) {
-        return new GitRepository.Failure(code, message);
+    private static GitRepository.GitRepositoryException failure(String code, String message) {
+        return new GitRepository.GitRepositoryException(code, message);
     }
 
     /** 用共同前后缀生成单个 unified diff hunk；保留换行差异及末行无换行标记。 */

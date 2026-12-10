@@ -23,7 +23,7 @@ import org.springframework.stereotype.Service;
 
 /** 使用 Fastjson2 保存运行消息，读取时按写入顺序归入对应的运行。 */
 @Service
-public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, HistoryMessageEntity> {
+public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessageMapper, HistoryMessageEntity> {
     private static final String RUN_ID = "runId";
 
     public void append(UUID userId, String sessionId, String runId, Message message) {

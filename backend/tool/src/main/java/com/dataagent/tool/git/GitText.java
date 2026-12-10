@@ -45,8 +45,8 @@ final class GitText {
         }
     }
 
-    private static GitRepository.Failure notText() {
-        return new GitRepository.Failure("NOT_TEXT", "该文件不是可读取的 UTF-8 文本");
+    private static GitRepository.GitRepositoryException notText() {
+        return new GitRepository.GitRepositoryException("NOT_TEXT", "该文件不是可读取的 UTF-8 文本");
     }
 
     private static final class LineBuffer {

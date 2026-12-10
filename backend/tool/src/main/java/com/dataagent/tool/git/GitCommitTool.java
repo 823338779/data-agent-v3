@@ -12,13 +12,13 @@ public final class GitCommitTool extends GiteaTool {
 
     private static final ToolDefinition DEFINITION = definition(NAME,
             "将当前修改集一次提交到绑定的已有分支，message 为提交说明。仅在用户要求提交时使用；SUBMITTING 时重复调用只查询结果，COMMITTED 时返回已有提交。", Input.class);
-    private final GitRepositoryFactory repositories;
-    private final GitChangeSetService service;
+    private final GitRepositoryFactory repositoryFactory;
+    private final GitChangeSetService changeSetService;
 
-    public GitCommitTool(GitChangeSetService service, GitRepositoryFactory repositories) {
+    public GitCommitTool(GitChangeSetService changeSetService, GitRepositoryFactory repositoryFactory) {
         super(DEFINITION);
-        this.repositories = repositories;
-        this.service = service;
+        this.repositoryFactory = repositoryFactory;
+        this.changeSetService = changeSetService;
     }
 
     @Override
@@ -26,8 +26,8 @@ public final class GitCommitTool extends GiteaTool {
         try {
             Input input = parse(toolInput, Input.class);
             GitToolContext turn = GitToolContext.from(context);
-            return JSON.toJson(service.commit(turn.sessionId(), turn.repository(repositories), input.message()));
-        } catch (GitRepository.Failure failure) {
+            return JSON.toJson(changeSetService.commit(turn.sessionId(), turn.repository(repositoryFactory), input.message()));
+        } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }
     }

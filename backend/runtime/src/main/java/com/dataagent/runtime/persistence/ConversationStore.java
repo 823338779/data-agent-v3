@@ -18,7 +18,7 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 按显式账号身份保存会话与执行进度。多个账号可共用同一个实例。 */
-public interface Saver {
+public interface ConversationStore {
     /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
     RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
             QuestionReply feedback);

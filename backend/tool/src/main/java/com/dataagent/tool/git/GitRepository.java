@@ -27,14 +27,14 @@ public final class GitRepository {
 
     GiteaClient client() {
         if (account.repository() == null || account.repository().isBlank()) {
-            throw new Failure("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 metric_store 仓库和 Gitea token。");
+            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 metric_store 仓库和 Gitea token。");
         }
-        if (account.credentialError() != null) throw new Failure("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialError());
+        if (account.credentialError() != null) throw new GitRepositoryException("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialError());
         if (account.token() == null || account.token().isBlank()) {
-            throw new Failure("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea token。");
+            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea token。");
         }
         if (!GiteaClient.validToken(account.token())) {
-            throw new Failure("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
+            throw new GitRepositoryException("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
         }
         return gitea;
     }
@@ -42,7 +42,7 @@ public final class GitRepository {
     void requireRepository(String repository) {
         client();
         if (!account.repository().equals(gitea.repositoryName(repository))) {
-            throw new Failure("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
+            throw new GitRepositoryException("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
         }
     }
 
@@ -57,7 +57,7 @@ public final class GitRepository {
         List<String> missing = new ArrayList<>(2);
         if (repository == null || repository.isBlank()) missing.add("repository");
         if (branch == null || branch.isBlank()) missing.add("branch");
-        if (!missing.isEmpty()) throw new Failure(missing);
+        if (!missing.isEmpty()) throw new GitRepositoryException(missing);
         Target target = new Target(gitea.repositoryName(repository), branch.strip());
         GitChangeSet draft = changes.get();
         if (draft != null && draft.getStatus() != GitChangeSet.Status.COMMITTED
@@ -76,16 +76,16 @@ public final class GitRepository {
         snapshots.remove(new Target(repository, branch));
     }
 
-    public static final class Failure extends RuntimeException {
+    public static final class GitRepositoryException extends RuntimeException {
         final String code;
         final List<String> missingFields;
         public String code() { return code; }
-        Failure(String code, String message) {
+        GitRepositoryException(String code, String message) {
             super(message);
             this.code = code;
             this.missingFields = List.of();
         }
-        Failure(List<String> missing) {
+        GitRepositoryException(List<String> missing) {
             super("请向用户询问以下缺失信息：" + String.join("、", missing) + "。获得信息后再调用工具。");
             this.code = "MISSING_REMOTE_INFO";
             this.missingFields = List.copyOf(missing);
@@ -143,7 +143,7 @@ public final class GitRepository {
 
         Entry findFile(String path) {
             try { return resolve(path, "file", GiteaClient.deadline()); }
-            catch (Failure failure) {
+            catch (GitRepositoryException failure) {
                 if ("NOT_FOUND".equals(failure.code)) return null;
                 throw failure;
             }
@@ -152,7 +152,7 @@ public final class GitRepository {
         void requireParentDirectories(String path) {
             for (int slash = path.indexOf('/'); slash >= 0; slash = path.indexOf('/', slash + 1)) {
                 try { resolve(path.substring(0, slash), "directory", GiteaClient.deadline()); }
-                catch (Failure failure) {
+                catch (GitRepositoryException failure) {
                     if ("NOT_FOUND".equals(failure.code)) return;
                     throw failure;
                 }
@@ -189,13 +189,13 @@ public final class GitRepository {
                 }
             }
             if ("unsupported".equals(current.type()) || required != null && !required.equals(current.type())) {
-                throw new Failure("WRONG_TYPE", "git_list 用于目录，git_read 用于普通文件。");
+                throw new GitRepositoryException("WRONG_TYPE", "git_list 用于目录，git_read 用于普通文件。");
             }
             return current;
         }
 
-        private static Failure missing() {
-            return new Failure("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
+        private static GitRepositoryException missing() {
+            return new GitRepositoryException("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
         }
 
         Map<String, Object> list(String path, int offset) {
@@ -270,13 +270,13 @@ public final class GitRepository {
                 page.copyFrom(candidate);
             } catch (IOException failure) {
                 throw unavailable();
-            } catch (Failure failure) {
+            } catch (GitRepositoryException failure) {
                 if (!"NOT_TEXT".equals(failure.code)) throw failure;
             }
         }
 
         Map<String, Object> read(String path, int startLine, Integer endLine) {
-            if (scope(path).isEmpty()) throw new Failure("INVALID_PATH", "请指定仓库相对文件路径");
+            if (scope(path).isEmpty()) throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
             if (startLine < 1 || endLine != null && endLine < startLine) throw invalid("行号从 1 开始，结束行须大于等于起始行");
             long deadline = GiteaClient.deadline();
             Entry file = resolve(path, "file", deadline);
@@ -290,7 +290,7 @@ public final class GitRepository {
                     if (total < startLine || next != null) return;
                     int size = line.text().getBytes(StandardCharsets.UTF_8).length + (lines.isEmpty() ? 0 : 1);
                     if (total > last || line.tooLong() || bytes + size > GitText.PAGE_BYTES) {
-                        if (lines.isEmpty()) throw new Failure("LINE_TOO_LONG", "该行超过单次读取上限 16 KiB");
+                        if (lines.isEmpty()) throw new GitRepositoryException("LINE_TOO_LONG", "该行超过单次读取上限 16 KiB");
                         next = total;
                         return;
                     }
@@ -372,7 +372,7 @@ public final class GitRepository {
 
     private static String scope(String path) {
         if (path == null || path.isEmpty() || ".".equals(path)) return "";
-        if (!validPath(path)) throw new Failure("INVALID_PATH", "请使用仓库相对路径");
+        if (!validPath(path)) throw new GitRepositoryException("INVALID_PATH", "请使用仓库相对路径");
         return path;
     }
 
@@ -385,7 +385,7 @@ public final class GitRepository {
         return true;
     }
 
-    private static Failure unavailable() { return new Failure("REPOSITORY_UNAVAILABLE", "无法读取 Gitea 文件内容"); }
+    private static GitRepositoryException unavailable() { return new GitRepositoryException("REPOSITORY_UNAVAILABLE", "无法读取 Gitea 文件内容"); }
 
-    private static Failure invalid(String message) { return new Failure("INVALID_ARGUMENT", message); }
+    private static GitRepositoryException invalid(String message) { return new GitRepositoryException("INVALID_ARGUMENT", message); }
 }

@@ -9,7 +9,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import com.dataagent.app.PostgresSaver;
+import com.dataagent.app.PostgresConversationStore;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import org.springframework.ai.tool.ToolCallback;
@@ -45,14 +45,14 @@ import reactor.core.scheduler.Schedulers;
 
 /** 在聊天已受理的 Run 内启动或恢复业务图。 */
 public final class WorkflowChatRuntime {
-    private final PostgresSaver saver;
+    private final PostgresConversationStore conversationStore;
     private final Supplier<ReactAgent.Builder> agents;
     private final List<WorkflowGraph> graphs;
     private final WorkflowDriver driver;
     private final List<ToolCallback> chatTools;
 
-    public WorkflowChatRuntime(PostgresSaver saver, List<AbstractWorkflowGraph> definitions, Supplier<ReactAgent.Builder> agents, List<ToolCallback> tools) {
-        this.saver = saver;
+    public WorkflowChatRuntime(PostgresConversationStore conversationStore, List<AbstractWorkflowGraph> definitions, Supplier<ReactAgent.Builder> agents, List<ToolCallback> tools) {
+        this.conversationStore = conversationStore;
         this.agents = agents;
         this.graphs = agents == null ? List.of() : definitions.stream().map(definition -> definition.build(agents)).toList();
         this.driver = new WorkflowDriver(graphs.toArray(WorkflowGraph[]::new));
@@ -74,7 +74,7 @@ public final class WorkflowChatRuntime {
     public Flux<AgentEvent> stream(AccountIdentity identity, String sessionId, String message,
             QuestionReply feedback, Map<String, Object> turn,
             Consumer<Runnable> afterAdmission) {
-        RunStartContext start = saver.begin(identity, sessionId, new UserMessage(message), feedback);
+        RunStartContext start = conversationStore.begin(identity, sessionId, new UserMessage(message), feedback);
         // 未领取到工作流实例时由普通聊天开始，已领取的实例直接由驱动器恢复。
         if (start.getWorkflow() == null) {
             Map<String, ReactAgent.WorkflowStarter> workflows = new LinkedHashMap<>();
@@ -84,7 +84,7 @@ public final class WorkflowChatRuntime {
                     // 工作流只收到约定的请求数据，原聊天快照另用于后续对话连续性。
                     WorkflowSnapshot initial = graph.start(Map.of("request", request));
                     // 同一事务绑定当前 Run 并写入启动和未执行回执；成功后再发事件。
-                    WorkflowBinding binding = saver.startWorkflow(identity, sessionId, start.getRunId(), initial,
+                    WorkflowBinding binding = conversationStore.startWorkflow(identity, sessionId, start.getRunId(), initial,
                             sequence, iteration, assistantSequence, receipts);
                     List<Message> messages = admittedState.system().messages();
                     AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 2);
@@ -155,7 +155,7 @@ public final class WorkflowChatRuntime {
                     CheckpointState visible = new CheckpointState(new CheckpointState.SystemState(history, null),
                             transcript.businessData());
                     // 一次提交公开回复、聊天快照和工作流等待/结束状态，再通知前端。
-                    saver.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), publicIteration.get(), answer);
+                    conversationStore.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), publicIteration.get(), answer);
                     if (question == null) {
                         AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, publicIteration.get(), text, null, null);
                     } else if (directQuestion) {
@@ -168,22 +168,22 @@ public final class WorkflowChatRuntime {
                     return;
                 }
                 // 先保存下一节点的快照和版本，再开始下一次推进。
-                current = saver.advanceWorkflow(identity, runId, current, next);
+                current = conversationStore.advanceWorkflow(identity, runId, current, next);
             }
         } catch (ToolScopeChangedException failure) {
             // 恢复工具范围不满足时归还待答，不能用新配置贸然执行剩余工具。
-            saver.rejectWorkflowResume(identity, runId, current, failure.getMessage());
+            conversationStore.rejectWorkflowResume(identity, runId, current, failure.getMessage());
             AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration,
                     failure.getMessage(), null, AgentTerminalStatus.FAILED);
         } catch (ReactIterationLimitException limit) {
-            saver.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
+            conversationStore.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
                     nextSequence.get(), publicIteration.get());
             AgentRunHelper.publish(events, AgentEventTypeEnum.COMPLETED, sessionId, publicIteration.get(), null, null,
                     AgentTerminalStatus.ITERATION_LIMIT);
         } catch (RuntimeException failure) {
             AgentRunHelper.logFailure(failure);
             String note = "工作流执行中断，已保存的草稿可以继续核对。";
-            saver.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.FAILED, note, nextSequence.get(), publicIteration.get());
+            conversationStore.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.FAILED, note, nextSequence.get(), publicIteration.get());
             AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, publicIteration.get(), note, null, AgentTerminalStatus.FAILED);
         }
     }

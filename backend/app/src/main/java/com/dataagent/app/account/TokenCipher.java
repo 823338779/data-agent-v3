@@ -1,6 +1,6 @@
 package com.dataagent.app.account;
 
-import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountException;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -60,7 +60,7 @@ public class TokenCipher {
         return cipher;
     }
 
-    private AccountFailure unavailable() {
-        return new AccountFailure(503, "CREDENTIAL_STORAGE_UNAVAILABLE", "服务端凭据配置不可用，请联系管理员。");
+    private AccountException unavailable() {
+        return new AccountException(503, "CREDENTIAL_STORAGE_UNAVAILABLE", "服务端凭据配置不可用，请联系管理员。");
     }
 }

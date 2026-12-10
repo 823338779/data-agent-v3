@@ -22,7 +22,7 @@ import org.springframework.util.Assert;
 
 /** 按命名空间和键读取或替换跨会话记忆。 */
 @Service
-public class MemoryStoreService extends ServiceImpl<MemoryItemMapper, MemoryItemEntity> implements MemoryStore {
+public class PostgresMemoryStore extends ServiceImpl<MemoryItemMapper, MemoryItemEntity> implements MemoryStore {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     public Optional<MemoryItemEntity> find(UUID userId, List<String> namespace, String key) {

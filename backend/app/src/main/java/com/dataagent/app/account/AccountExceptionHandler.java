@@ -1,6 +1,6 @@
 package com.dataagent.app.account;
 
-import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountException;
 
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -16,12 +16,12 @@ import java.util.Map;
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class AccountExceptionHandler {
-    @ExceptionHandler(AccountFailure.class)
-    public ResponseEntity<?> accountFailure(AccountFailure failure) {
-        Object body = failure instanceof AccountService.ConfigurationBlocked blocked
+    @ExceptionHandler(AccountException.class)
+    public ResponseEntity<?> accountFailure(AccountException failure) {
+        Object body = failure instanceof AccountService.RepositoryConfigurationBlockedException blocked
                 ? Map.of("code", blocked.code(), "message", blocked.getMessage(), "blockers", blocked.blockers())
                 : Map.of("code", failure.code(), "message", failure.getMessage());
-        return ResponseEntity.status(failure.status()).contentType(MediaType.APPLICATION_JSON)
+        return ResponseEntity.status(failure.httpStatus()).contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(CacheControl.noStore()).body(body);
     }
 }

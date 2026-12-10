@@ -87,7 +87,7 @@ public final class GiteaClient {
     }
 
     Map<String, Object> branches(String repository, int page) {
-        if (page < 1) throw new GitRepository.Failure("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
+        if (page < 1) throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
         HttpResponse<byte[]> response = request(repository, "/branches?limit=30&page=" + page,
                 JSON, METADATA_LIMIT, deadline());
         JsonNode items = parseJson(response.body());
@@ -168,12 +168,12 @@ public final class GiteaClient {
                     new BoundedBody<>(HttpResponse.BodySubscribers.ofByteArray(), TREE_LIMIT));
             int status = response.statusCode();
             if (status == 401 || status == 403) {
-                throw new GitRepository.Failure("COMMIT_REJECTED", status == 401
+                throw new GitRepository.GitRepositoryException("COMMIT_REJECTED", status == 401
                         ? "Gitea 认证失败（HTTP 401），草稿已保留。请在账号设置中更新 Gitea token。"
                         : "Gitea 拒绝写入（HTTP 403），草稿已保留。请检查 token 的 write:repository 权限及账号的仓库写权限。");
             }
             if (status == 400 || status == 401 || status == 403 || status == 404 || status == 409 || status == 422 || status == 423) {
-                throw new GitRepository.Failure("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
+                throw new GitRepository.GitRepositoryException("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
                         + "），草稿已保留。请核对文件是否变化、已有分支及写入权限；冲突时放弃草稿并基于新版本重新编辑。");
             }
             if (status != 201) throw unknownCommit();
@@ -184,7 +184,7 @@ public final class GiteaClient {
             throw unknownCommit();
         } catch (IOException failure) {
             throw unknownCommit();
-        } catch (GitRepository.Failure failure) {
+        } catch (GitRepository.GitRepositoryException failure) {
             if ("COMMIT_REJECTED".equals(failure.code)) throw failure;
             throw unknownCommit();
         }
@@ -222,8 +222,8 @@ public final class GiteaClient {
         return null;
     }
 
-    private static GitRepository.Failure unknownCommit() {
-        return new GitRepository.Failure("COMMIT_UNKNOWN", "提交结果待确认，草稿保持 SUBMITTING；再次调用 git_commit 只查询结果，不会重复提交。");
+    private static GitRepository.GitRepositoryException unknownCommit() {
+        return new GitRepository.GitRepositoryException("COMMIT_UNKNOWN", "提交结果待确认，草稿保持 SUBMITTING；再次调用 git_commit 只查询结果，不会重复提交。");
     }
 
     private static String objectId(JsonNode value) {
@@ -261,7 +261,7 @@ public final class GiteaClient {
     }
 
     public String repositoryName(String repository) {
-        if (repository == null || repository.isBlank()) throw new GitRepository.Failure(List.of("repository"));
+        if (repository == null || repository.isBlank()) throw new GitRepository.GitRepositoryException(List.of("repository"));
         String name = repository.strip();
         if (name.contains("://")) {
             URI remote;
@@ -318,7 +318,7 @@ public final class GiteaClient {
                 throw unavailable("Gitea 请求超时，请重试。");
             } catch (ExecutionException failed) {
                 for (Throwable cause = failed.getCause(); cause != null; cause = cause.getCause()) {
-                    if (cause instanceof GitRepository.Failure known) throw known;
+                    if (cause instanceof GitRepository.GitRepositoryException known) throw known;
                 }
                 throw new IOException("Gitea HTTP 请求失败", failed);
             } finally {
@@ -353,16 +353,16 @@ public final class GiteaClient {
         return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
     }
 
-    private static GitRepository.Failure invalidRepository() {
-        return new GitRepository.Failure("INVALID_REPOSITORY", "请向用户确认该 Gitea 实例上的 owner/repo、HTTP(S) 或 SSH 仓库地址。");
+    private static GitRepository.GitRepositoryException invalidRepository() {
+        return new GitRepository.GitRepositoryException("INVALID_REPOSITORY", "请向用户确认该 Gitea 实例上的 owner/repo、HTTP(S) 或 SSH 仓库地址。");
     }
 
-    private static GitRepository.Failure unavailable(String message) {
-        return new GitRepository.Failure("REPOSITORY_UNAVAILABLE", message);
+    private static GitRepository.GitRepositoryException unavailable(String message) {
+        return new GitRepository.GitRepositoryException("REPOSITORY_UNAVAILABLE", message);
     }
 
-    private static GitRepository.Failure tooLarge() {
-        return new GitRepository.Failure("RESPONSE_TOO_LARGE", "Gitea 响应超过单次读取上限。");
+    private static GitRepository.GitRepositoryException tooLarge() {
+        return new GitRepository.GitRepositoryException("RESPONSE_TOO_LARGE", "Gitea 响应超过单次读取上限。");
     }
 
     /** 同时限制分块传输的响应，超限立即取消订阅。 */

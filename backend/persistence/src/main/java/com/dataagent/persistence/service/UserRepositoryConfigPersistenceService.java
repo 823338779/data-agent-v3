@@ -9,7 +9,7 @@ import org.springframework.stereotype.Service;
 
 /** 账号仓库与凭据配置的读写及乐观版本递增。 */
 @Service
-public class UserRepositoryConfigService extends ServiceImpl<UserRepositoryConfigMapper, UserRepositoryConfigEntity> {
+public class UserRepositoryConfigPersistenceService extends ServiceImpl<UserRepositoryConfigMapper, UserRepositoryConfigEntity> {
     private static final String BUMP_VERSION = "config_version = config_version + 1, updated_at = CURRENT_TIMESTAMP";
 
     public void create(UUID userId) {

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Service;
 
 /** 按账号和会话读写草稿文件明细。 */
 @Service
-public class GitFileChangeService extends ServiceImpl<GitFileChangeMapper, GitFileChangeEntity> {
+public class GitFileChangePersistenceService extends ServiceImpl<GitFileChangeMapper, GitFileChangeEntity> {
     public List<GitFileChangeEntity> find(UUID userId, String sessionId) {
         return list(forSession(userId, sessionId).orderByAsc(GitFileChangeEntity::getFileSequence));
     }

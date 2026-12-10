@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.dataagent.model.account.AccountFailure;
+import com.dataagent.model.account.AccountException;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSet.FileChange;
 import com.dataagent.model.git.GitChangeSetRepository;
@@ -19,15 +19,15 @@ import org.springframework.transaction.annotation.Transactional;
 /** 每次工具修改独立提交，不依赖聊天成功结束时的 checkpoint。 */
 @Service
 @RequiredArgsConstructor
-public class GitChangeSetStore implements GitChangeSetRepository {
-    private final GitChangeSetService changeSets;
-    private final GitFileChangeService files;
-    private final ChatSessionService sessions;
+public class PostgresGitChangeSetRepository implements GitChangeSetRepository {
+    private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
+    private final GitFileChangePersistenceService gitFileChangePersistenceService;
+    private final ChatSessionPersistenceService chatSessionPersistenceService;
 
     @Override
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<GitChangeSet> find(UUID userId, String sessionId) {
-        GitChangeSetEntity entity = changeSets.find(userId, sessionId);
+        GitChangeSetEntity entity = gitChangeSetPersistenceService.find(userId, sessionId);
         if (entity == null) return Optional.empty();
         GitChangeSet changes = new GitChangeSet();
         changes.setSessionId(entity.getSessionId());
@@ -39,7 +39,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         changes.setCommitMessage(entity.getCommitMessage());
         changes.setCommittedSha(entity.getCommittedSha());
         changes.setCommitUrl(entity.getCommitUrl());
-        files.find(userId, sessionId).forEach(file -> changes.getFiles().put(file.getPath(),
+        gitFileChangePersistenceService.find(userId, sessionId).forEach(file -> changes.getFiles().put(file.getPath(),
                 new FileChange(file.getOriginalBlobSha(), file.getOriginalContent(), file.getCurrentContent())));
         return Optional.of(changes);
     }
@@ -48,7 +48,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
     @Transactional
     public void save(UUID userId, GitChangeSet changes) {
         // 同一会话的保存排队执行，包括第一次创建草稿。
-        if (!sessions.lock(userId, changes.getSessionId())) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
+        if (!chatSessionPersistenceService.lock(userId, changes.getSessionId())) throw new AccountException(404, "NOT_FOUND", "会话不存在");
         GitChangeSetEntity entity = new GitChangeSetEntity();
         entity.setUserId(userId);
         entity.setSessionId(changes.getSessionId());
@@ -60,7 +60,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         entity.setCommitMessage(changes.getCommitMessage());
         entity.setCommittedSha(changes.getCommittedSha());
         entity.setCommitUrl(changes.getCommitUrl());
-        changeSets.saveChangeSet(entity);
+        gitChangeSetPersistenceService.saveChangeSet(entity);
         List<GitFileChangeEntity> entries = new ArrayList<>();
         changes.getFiles().forEach((path, change) -> {
             GitFileChangeEntity file = new GitFileChangeEntity();
@@ -73,11 +73,11 @@ public class GitChangeSetStore implements GitChangeSetRepository {
             file.setCurrentContent(change.currentContent());
             entries.add(file);
         });
-        files.replace(userId, changes.getSessionId(), entries);
+        gitFileChangePersistenceService.replace(userId, changes.getSessionId(), entries);
     }
 
     @Override
     public void delete(UUID userId, String sessionId) {
-        changeSets.deleteForSession(userId, sessionId);
+        gitChangeSetPersistenceService.deleteForSession(userId, sessionId);
     }
 }

@@ -20,9 +20,9 @@ public class AuthenticationController {
         @Override public String toString() { return "Registration[username=" + username + ", password=[REDACTED]]"; }
     }
     public record CsrfResponse(String token, String headerName) { }
-    private final AccountService accounts;
+    private final AccountService accountService;
 
-    public AuthenticationController(AccountService accounts) { this.accounts = accounts; }
+    public AuthenticationController(AccountService accountService) { this.accountService = accountService; }
 
     @GetMapping("/csrf")
     public CsrfResponse csrf(CsrfToken csrf) { return new CsrfResponse(csrf.getToken(), csrf.getHeaderName()); }
@@ -30,7 +30,7 @@ public class AuthenticationController {
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
     public AccountService.Identity register(@Valid @RequestBody Registration request) {
-        return accounts.register(request.username(), request.password());
+        return accountService.register(request.username(), request.password());
     }
 
     @GetMapping("/me")
