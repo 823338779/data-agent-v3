@@ -18,6 +18,7 @@ public record ToolBatchProgress(List<ToolResultPart> receipts) {
         receipts = List.copyOf(receipts);
     }
 
+    // 用 JSON 可往返的字段重建前序结果，不从公开聊天历史猜测节点内部执行状态。
     public static ToolBatchProgress read(AssistantMessage batch) {
         List<ToolResultPart> receipts = new ArrayList<>();
         if (batch.getMetadata().get(PREFIX) instanceof List<?> prefix) {
@@ -35,6 +36,7 @@ public record ToolBatchProgress(List<ToolResultPart> receipts) {
                 "text", receipt.toToolResponse().responseData(), "error", receipt.isError())).toList());
     }
 
+    // 按断点恢复后清除内部元数据，模型只接收正常的调用和响应。
     public static Map<String, Object> modelMetadata(AssistantMessage batch) {
         Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
         metadata.remove(PREFIX);
@@ -50,6 +52,7 @@ public record ToolBatchProgress(List<ToolResultPart> receipts) {
 
     public void requireQuestion(AssistantMessage batch, String callId) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        // 回执必须连续对应原批次的前缀；第一个未完成位置必须是当前问题。
         for (int i = 0; i < receipts.size(); i++) {
             if (i >= calls.size() || !receipts.get(i).id().equals(calls.get(i).id())) {
                 throw new IllegalStateException("已完成回执与原批次不匹配");

@@ -28,6 +28,7 @@ public class WorkflowStore {
 
     @Transactional
     public WorkflowBinding start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+        // 启动生成独立工作流实例；工作流实例跨回复保持不变，拥有它的 Run 可以变化。
         String instanceId = UUID.randomUUID().toString();
         jdbc.update("""
                 INSERT INTO workflow_instance(instance_id,user_id,session_id,owner_run_id,definition,definition_version,status,checkpoint)
@@ -37,6 +38,7 @@ public class WorkflowStore {
         return new WorkflowBinding(instanceId, 0, initial);
     }
 
+    // 受理事务用行锁领取等待实例，避免两个回复都拿到执行权。
     public Optional<WorkflowBinding> waiting(UUID userId, String sessionId) {
         return jdbc.query("""
                 SELECT * FROM workflow_instance WHERE user_id=? AND session_id=? AND status='WAITING'
@@ -44,6 +46,7 @@ public class WorkflowStore {
                 """, this::decode, userId, sessionId).stream().findFirst();
     }
 
+    // 历史接口只投影 WAITING 实例的待答问题，不读取公开接口不需要的内部帧。
     public Optional<PendingQuestion> publicQuestion(UUID userId, String sessionId) {
         return jdbc.query("""
                 SELECT checkpoint->'pending' FROM workflow_instance
@@ -54,12 +57,14 @@ public class WorkflowStore {
 
     @Transactional
     public WorkflowBinding claim(UUID userId, String sessionId, String runId, WorkflowBinding waiting, Answer answer) {
+        // 领取保留原节点和访问；在同一写入里记录答复并切换拥有它的 Run。
         WorkflowSnapshot claimed = waiting.snapshot().withAnswer(answer);
         int changed = jdbc.update("""
                 UPDATE workflow_instance SET owner_run_id=?, status='RUNNING', version=version+1, checkpoint=CAST(? AS jsonb)
                 WHERE instance_id=? AND user_id=? AND session_id=? AND version=? AND status='WAITING' AND NOT is_deleted
                 """, runId, encode(claimed), waiting.instanceId(), userId, sessionId, waiting.version());
         requireOwnership(changed);
+        // 新聊天 Run 指向同一个实例，而不是从图的入口新建工作流。
         bind(userId, sessionId, runId, waiting.instanceId());
         return new WorkflowBinding(waiting.instanceId(), waiting.version() + 1, claimed);
     }
@@ -79,6 +84,7 @@ public class WorkflowStore {
         save(identity, runId, current, next, next.pending() == null ? "COMPLETED" : "WAITING");
     }
 
+    // 更新同时比对账号、拥有者、实例、定义和旧版本；过期运行不能覆盖新快照。
     private WorkflowBinding save(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next, String status) {
         int changed = jdbc.update("""
                 UPDATE workflow_instance SET checkpoint=CAST(? AS jsonb), version=version+1, status=?
@@ -87,6 +93,7 @@ public class WorkflowStore {
                 """, encode(next), status, identity.userId(), runId, current.version(), current.instanceId(),
                 next.definition(), next.definitionVersion());
         requireOwnership(changed);
+        // 后续推进必须使用提交后返回的新版本。
         return new WorkflowBinding(current.instanceId(), current.version() + 1, next);
     }
 
@@ -98,6 +105,7 @@ public class WorkflowStore {
                 """, status, userId, runId);
     }
 
+    // 冷启动只把原来运行中的实例标为中断，不重放外部操作；等待实例保留。
     public void interruptActive() {
         jdbc.update("UPDATE workflow_instance SET status='INTERRUPTED',version=version+1 WHERE status='RUNNING' AND NOT is_deleted");
     }
@@ -107,6 +115,7 @@ public class WorkflowStore {
     }
 
     private static String encode(WorkflowSnapshot snapshot) {
+        // 业务数据、节点帧和待答信息一起保存，不把临时工具上下文写进去。
         ReactFrame frame = snapshot.activeReact();
         JSONObject react = frame == null ? null : JSONObject.of("visitId", frame.visitId(), "agentName", frame.agentName(),
                 "iterations", frame.iterations(), "messages", frame.messages().stream().map(CheckpointJson::encodeMessage).toList());
@@ -119,6 +128,7 @@ public class WorkflowStore {
         JSONObject react = value.getJSONObject("activeReact");
         ReactFrame frame = react == null ? null : new ReactFrame(react.getString("visitId"), react.getString("agentName"),
                 CheckpointJson.readMessages(react.getJSONArray("messages")), react.getIntValue("iterations"));
+        // 图定义和版本从实例列读取，节点位置与当前访问从 JSON 快照恢复。
         WorkflowSnapshot snapshot = new WorkflowSnapshot(row.getString("definition"), row.getInt("definition_version"),
                 value.getString("node"), value.getString("visitId"), value.getJSONObject("data"), frame,
                 value.getObject("pending", PendingQuestion.class), value.getObject("answer", Answer.class));

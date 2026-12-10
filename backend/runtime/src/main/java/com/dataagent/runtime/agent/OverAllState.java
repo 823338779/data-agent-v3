@@ -28,6 +28,7 @@ public final class OverAllState {
     }
 
     public OverAllState(CheckpointState state) {
+        // 运行中的修改留在内存副本，不改动此前读取的持久化状态。
         messages = List.copyOf(ConversationTranscript.copyMessages(state.system().messages()));
         pendingQuestion = state.system().pendingQuestion();
         businessData = ConversationTranscript.copyValues(state.businessData());
@@ -35,6 +36,7 @@ public final class OverAllState {
 
     /** 导出可持久化快照；Run 内轮次、模型选项和身份不随快照跨 Run。 */
     public CheckpointState checkpoint() {
+        // 系统保存模型消息和待答问题；业务容器单独复制，不用它解释恢复位置。
         return new CheckpointState(new SystemState(ConversationTranscript.copyMessages(messages),
                 pendingQuestion), ConversationTranscript.copyValues(businessData));
     }

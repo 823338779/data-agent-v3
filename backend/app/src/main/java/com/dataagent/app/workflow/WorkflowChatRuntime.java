@@ -74,12 +74,15 @@ public final class WorkflowChatRuntime {
             QuestionReply feedback, Map<String, Object> turn,
             Consumer<Runnable> afterAdmission) {
         RunStartContext start = saver.begin(identity, sessionId, new UserMessage(message), feedback);
+        // 未领取到工作流实例时由普通聊天开始，已领取的实例直接由驱动器恢复。
         if (start.getWorkflow() == null) {
             Map<String, ReactAgent.WorkflowStarter> workflows = new LinkedHashMap<>();
             for (WorkflowGraph graph : graphs) {
                 ReactAgent.WorkflowStarter starter = (confirmed, events, sequence, iteration, admittedState, assistantSequence, receipts) -> {
                     String request = message + "\n已确认的对话上下文：" + confirmed;
+                    // 工作流只收到约定的请求数据，原聊天快照另用于后续对话连续性。
                     WorkflowSnapshot initial = graph.start(Map.of("request", request));
+                    // 同一事务绑定当前 Run 并写入启动和未执行回执；成功后再发事件。
                     WorkflowBinding binding = saver.startWorkflow(identity, sessionId, start.getRunId(), initial,
                             sequence, iteration, assistantSequence, receipts);
                     List<Message> messages = admittedState.system().messages();
@@ -100,11 +103,13 @@ public final class WorkflowChatRuntime {
             }
             return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, feedback, start, afterAdmission, workflows);
         }
+        // 工作流回复已由 Saver 领取，等受理事务提交再调度节点。
         Sinks.Many<AgentEvent> sink = Sinks.many().unicast().onBackpressureBuffer();
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             Consumer<AgentEvent> events = sink::tryEmitNext;
             try {
                 AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
+                // 这里拼接的是公开聊天记录，节点恢复仍从已领取实例的快照取数据。
                 CheckpointState previous = start.getState();
                 List<Message> history = new ArrayList<>(previous.system().messages());
                 history.add(new UserMessage(message));
@@ -123,6 +128,7 @@ public final class WorkflowChatRuntime {
         try {
             Function<ReactAgent, NodeContext.ReactRunner> runners = agent -> agent.nodeRunner(identity, sessionId, runId, turn, events);
             while (true) {
+                // 一次推进只执行当前快照指向的节点或恢复它，不从图的起点重放。
                 WorkflowSnapshot next = driver.step(current.snapshot(), turn, runners);
                 if (next.pending() != null || WorkflowGraph.END.equals(next.node())) {
                     PendingQuestion question = next.pending();
@@ -132,15 +138,18 @@ public final class WorkflowChatRuntime {
                     history.add(answer);
                     CheckpointState visible = new CheckpointState(new CheckpointState.SystemState(history, null),
                             transcript.businessData());
+                    // 一次提交公开回复、聊天快照和工作流等待/结束状态，再通知前端。
                     saver.finishWorkflow(identity, runId, current, next, visible, sequence, iteration, answer);
                     AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, iteration, text, null, null);
                     events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, iteration, text, null,
                             AgentTerminalStatus.COMPLETED, question));
                     return;
                 }
+                // 先保存下一节点的快照和版本，再开始下一次推进。
                 current = saver.advanceWorkflow(identity, runId, current, next);
             }
         } catch (ToolScopeChangedException failure) {
+            // 恢复工具范围不满足时归还待答，不能用新配置贸然执行剩余工具。
             saver.rejectWorkflowResume(identity, runId, current, failure.getMessage());
             AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration,
                     failure.getMessage(), null, AgentTerminalStatus.FAILED);

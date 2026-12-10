@@ -23,6 +23,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> implements CheckpointSaver {
     @Override
     public Optional<Checkpoint> getLatestCompleted(UUID userId, String sessionId) {
+        // 供对话恢复使用：只选择属于已完成 Run 的快照，不是简单取最新写入。
         return Optional.ofNullable(getBaseMapper().latestCompleted(userId, sessionId)).map(this::decode);
     }
 
@@ -35,6 +36,7 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     @Override
     @Transactional
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
+        // 内部模型消息、待答问题和业务数据分别写入各自的字段。
         List<JSONObject> messages = state.system().messages().stream().map(CheckpointJson::encodeMessage).toList();
         PendingQuestion pending = state.system().pendingQuestion();
         String question = pending == null ? null : CheckpointJson.write(pending);
@@ -45,6 +47,7 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     private Checkpoint decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJson.readMessages(row.getModelMessages());
         PendingQuestion question = JSON.parseObject(row.getPendingQuestion(), PendingQuestion.class);
+        // 还原系统状态和业务数据的边界，不从历史工具卡片反推执行位置。
         SystemState system = new SystemState(messages, question);
         CheckpointState state = new CheckpointState(system, CheckpointJson.readObject(row.getBusinessData()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());

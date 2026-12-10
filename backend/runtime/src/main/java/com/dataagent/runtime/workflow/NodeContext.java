@@ -27,6 +27,7 @@ public final class NodeContext {
         this.snapshot = snapshot;
         this.toolContext = toolContext;
         this.runners = runners;
+        // 节点只改自己的工作副本；驱动器决定何时把变化提交为快照。
         data = ConversationTranscript.copyValues(snapshot.data());
         frame = snapshot.activeReact();
         pending = snapshot.pending();
@@ -39,9 +40,11 @@ public final class NodeContext {
     public PendingQuestion pending() { return pending; }
 
     public Answer askHuman(PendingQuestion question) {
+        // 恢复时用原问题，不重新生成问题 ID 或重新展示一份不同的审阅内容。
         if (pending == null) pending = question;
         requireReply();
         if (answer == null) throw new Paused();
+        // 消费答复后立即清掉当前问题，后面的等待必须创建新的问题。
         Answer result = answer;
         pending = null;
         answer = null;
@@ -56,6 +59,7 @@ public final class NodeContext {
                     Matcher.quoteReplacement(Objects.toString(data.get(field.group(1)), "")));
             frame = new ReactFrame(snapshot.visitId(), agent.name(), List.of(), 0);
         }
+        // 返工重访同一节点不复用上次访问的模型消息或轮次。
         if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agent.name())) {
             throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
         }
@@ -63,6 +67,7 @@ public final class NodeContext {
             requireReply();
             if (answer == null) throw new Paused();
         }
+        // 把模型帧和当前答复交给节点 Agent；这里不解释工具批次。
         ReactResult result = runners.apply(agent).run(frame, pending, answer, input);
         answer = null;
         frame = result.frame();
@@ -71,6 +76,7 @@ public final class NodeContext {
             throw new Paused();
         }
         pending = null;
+        // 节点只有在 ReAct 完成时才写业务输出，暂停不会覆盖上一版输出。
         data.put(agent.outputKey(), result.text());
     }
 
@@ -79,6 +85,7 @@ public final class NodeContext {
     }
 
     WorkflowSnapshot waiting() {
+        // 待答快照仍指向当前访问，已经消费的答复不能随快照再次交付。
         return new WorkflowSnapshot(snapshot.definition(), snapshot.definitionVersion(), snapshot.node(),
                 snapshot.visitId(), data, frame, pending, null);
     }

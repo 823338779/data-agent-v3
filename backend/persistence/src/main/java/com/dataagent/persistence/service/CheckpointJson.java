@@ -59,6 +59,7 @@ final class CheckpointJson {
 
     static JSONObject encodeMessage(Message message) {
         JSONObject node = encodeMessageBody(message);
+        // 内部快照用角色恢复消息类型；公开历史的消息角色另由历史表保存。
         node.put("role", message.getMessageType().name());
         return node;
     }
@@ -76,6 +77,7 @@ final class CheckpointJson {
 
     static Message decodeMessage(MessageType role, JSONObject json) {
         Map<String, Object> metadata = json.getJSONObject("metadata");
+        // 按角色重建消息对象，工具响应不能被降级成一段普通助手文本。
         return switch (role) {
             case SYSTEM -> SystemMessage.builder().text(json.getString("text")).metadata(metadata).build();
             case USER -> UserMessage.builder().parts(decodeParts(json, "parts")).metadata(metadata).build();
@@ -90,10 +92,12 @@ final class CheckpointJson {
             node = JSONObject.of("type", "text", "text", text.text());
         } else if (part instanceof ReasoningPart reasoning) {
             node = JSONObject.of("type", "reasoning", "text", reasoning.text(), "summary", reasoning.summary());
+        // 调用 ID、名称和原参数需要逐项保留，续答才可对齐原工具协议。
         } else if (part instanceof ToolCallPart request) {
             AssistantMessage.ToolCall call = request.toolCall();
             node = JSONObject.of("type", "tool_call", "id", call.id(), "callType", call.type(),
                     "name", call.name(), "arguments", call.arguments());
+        // 工具错误标志和内容分开保存；未执行标记随后随属性一并往返。
         } else if (part instanceof ToolResultPart result) {
             node = JSONObject.of("type", "tool_result", "id", result.id(), "name", result.name(), "error",
                     result.isError(), "content", result.content().stream().map(CheckpointJson::encodePart).toList());

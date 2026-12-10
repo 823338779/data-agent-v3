@@ -50,6 +50,7 @@ public final class AgentToolCallingManager {
     /** 按模型顺序执行当前有效工具，生命周期依赖由调用方逐批传入。 */
     public ToolResponseMessage executeToolCalls(ToolCallingChatOptions options, AssistantMessage assistant,
             List<ToolInterceptor> interceptors, ToolCallExecutionContext executionContext, ToolCallLifecycle lifecycle) {
+        // 只使用调用方给出的有效回调，本执行器不持有全局工具注册表。
         Map<String, ToolCallback> availableTools = new LinkedHashMap<>();
         for (ToolCallback tool : options.getToolCallbacks()) {
             availableTools.put(tool.getToolDefinition().name(), tool);
@@ -60,12 +61,14 @@ public final class AgentToolCallingManager {
                 .map(call -> ToolCallRequestContext.from(context, call))
                 .toList();
         List<ToolResultPart> receipts = new ArrayList<>(requests.size());
+        // 保持模型提交的调用顺序；每个工具单独写回执，不把整个批次当作一个数据库事务。
         for (int index = 0; index < requests.size(); index++) {
             ToolCallRequestContext request = requests.get(index);
             long started = System.nanoTime();
             notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             try {
                 receipts.add(executeAndCommit(request, context, started, interceptors, availableTools, executionContext, lifecycle));
+            // 等待和接管不是异常失败；先把触发点前的真实回执交回 ReAct。
             } catch (ToolControlSignal signal) {
                 throw new BatchControl(request.getToolCall(), receipts, signal);
             } catch (RuntimeException failure) {
@@ -110,11 +113,14 @@ public final class AgentToolCallingManager {
         AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
+        // 记下真实回调发出的信号，即使拦截器吞掉或包装异常也不会丢失。
         AtomicReference<ToolControlSignal> control = new AtomicReference<>();
         try {
             ToolCallRequest invocation = toolRequest(call, executionContext);
             result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
+                // 某次真实调用已产生控制信号，拦截器重试也不能再次调用该工具。
                 if (control.get() != null) throw control.get();
+                // 身份校验发生在分派这一项时，拦截器可改参数，但不能把普通工具换成控制工具。
                 if ((isControlTool(call.name()) || isControlTool(next.getToolName()))
                         && (!call.id().equals(next.getToolCallId()) || !call.name().equals(next.getToolName()))) {
                     return ToolCallResponse.error(call.id(), call.name(), "拦截器不能改变控制工具的身份");
@@ -154,6 +160,7 @@ public final class AgentToolCallingManager {
             result = ToolCallResponse.error(call.id(), call.name(), text);
         }
         if (control.get() != null) throw control.get();
+        // 拦截器短路返回成功并不代表提问已经暂停或工作流已经绑定。
         if (isControlTool(call.name()) && !result.isError()) {
             result = ToolCallResponse.error(call.id(), call.name(), "控制工具未发出信号");
         }
@@ -162,6 +169,7 @@ public final class AgentToolCallingManager {
                 result.isError(), null, Map.of());
         long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         try {
+            // 先提交回执，提交成功后才通知监听器该回执已经落库。
             lifecycle.saveReceipt().accept(receipt, durationMs);
         } catch (RuntimeException storageFailure) {
             afterToolCall(lifecycle.listeners(), context, new ToolCallOutcome(request, Status.RECEIPT_WRITE_FAILED, receipt, durationMs, storageFailure));

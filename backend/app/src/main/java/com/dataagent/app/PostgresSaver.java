@@ -66,11 +66,14 @@ public class PostgresSaver implements Saver {
             QuestionReply feedback) {
         UUID userId = identity.userId();
         lockAccount(userId);
+        // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
         sessions.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
+        // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的对话快照开始。
         Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
+        // 工作流待答从实例快照读取；没有等待实例才检查普通聊天的待答问题。
         WorkflowBinding waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         if (waiting == null) {
             PendingQuestion pending = state.system().pendingQuestion();
@@ -86,14 +89,17 @@ public class PostgresSaver implements Saver {
             WorkflowSnapshot target = waiting.snapshot();
             PendingQuestion pending = target.pending();
             if (!pending.accepts(feedback, question.getText())) throw new StaleQuestionReplyException();
+            // 节点内工具提问要校验原批次；节点自己发起的审阅不要求模型工具消息。
             if (target.activeReact() != null) verifyToolBatch(pending, target.activeReact().messages());
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
+        // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
         WorkflowBinding claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
                 new Answer(feedback, question.getText(), Instant.now().toString()));
         historyMessages.append(userId, sessionId, runId, new UserMessage(question.getText()));
         sessions.touch(userId, sessionId);
+        // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
         return new RunStartContext(runId, state, checkpoint.isPresent(), claimed);
     }
 
@@ -108,6 +114,7 @@ public class PostgresSaver implements Saver {
         AssistantMessage batch = (AssistantMessage) messages.remove(messages.size() - 1);
         List<ToolResultPart> receipts = new ArrayList<>(ToolBatchProgress.read(batch).receipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        // 备用快照补齐模型协议：未确认的工具结果明确标未知，不能把它解释为回执成功。
         for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
             receipts.add(ToolBatchProgress.result(call, call.id().equals(pending.toolCallId())
                     ? answer : "执行结果未确认，不自动重试"));
@@ -130,6 +137,7 @@ public class PostgresSaver implements Saver {
     @Transactional
     public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int sequence, int modelIteration, int assistantSequence, List<ToolResultPart> receipts) {
+        // 启动回执和尾部未执行状态只有在同一事务成功绑定工作流时才可见。
         WorkflowBinding binding = startWorkflow(identity, sessionId, runId, initial);
         for (ToolResultPart receipt : receipts) {
             appendToolResult(identity, runId, sequence++, modelIteration, assistantSequence, receipt, 0);
@@ -153,6 +161,7 @@ public class PostgresSaver implements Saver {
         }
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
+        // 工作流保存实际执行现场，公开聊天只保存这一轮给用户看的回复。
         workflowStore.finish(identity, runId, current, next);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
@@ -176,6 +185,7 @@ public class PostgresSaver implements Saver {
             ToolResultPart result, long durationMs) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
+        // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
         historyMessages.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
                 sequence, modelIteration, assistantSequence, result, durationMs));
     }
@@ -187,6 +197,7 @@ public class PostgresSaver implements Saver {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, answer, false);
+        // 普通聊天最后的回复、快照和成功终态需要同时提交。
         checkpoints.put(userId, sessionId, runId, state);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
@@ -203,6 +214,7 @@ public class PostgresSaver implements Saver {
         if (partialMessage != null) {
             appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, partialMessage, true);
         }
+        // 失败只记录状态和可见正文，不把未完成的消息覆盖为新的可恢复快照。
         workflowStore.finishIncomplete(userId, runId, status);
         finishRun(userId, sessionId, runId, status, note);
     }
@@ -216,6 +228,7 @@ public class PostgresSaver implements Saver {
     @Transactional
     public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note) {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
+        // 归还的是原节点的等待快照，清掉这次领取的答复后可重新回答。
         WorkflowSnapshot waiting = current.snapshot().withAnswer(null);
         if (waiting.pending() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
@@ -275,12 +288,14 @@ public class PostgresSaver implements Saver {
     }
 
     private List<ConversationRun> readRuns(UUID userId, String sessionId) {
+        // 聊天历史从公开消息表组装，不序列化或返回内部恢复快照。
         Map<String, List<Message>> messagesByRunId = historyMessages.messagesByRun(userId, sessionId);
         return runs.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
                 row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
     }
 
     private String lockActiveRunAndGetSessionId(UUID userId, String runId) {
+        // 只有仍在运行且属于当前账号的 Run 可以继续写入。
         String sessionId = runs.lockActive(userId, runId);
         if (sessionId == null) throw new IllegalStateException("运行不存在或已结束");
         return sessionId;

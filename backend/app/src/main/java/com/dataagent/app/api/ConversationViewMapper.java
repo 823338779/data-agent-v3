@@ -29,6 +29,7 @@ final class ConversationViewMapper {
         ObjectNode view = JSON.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
         if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON.valueToTree(snapshot.getPendingQuestion()));
+        // 先建立全会话回执索引，因为恢复后的回执可能写在另一个 Run。
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByRun = indexReceipts(snapshot);
         for (ConversationRun run : snapshot.getRuns()) {
             ArrayNode parts = JSON.createArrayNode();
@@ -80,6 +81,7 @@ final class ConversationViewMapper {
             for (Message message : run.getMessages()) {
                 if (!(message instanceof ToolResponseMessage receipt)) continue;
                 org.springframework.ai.chat.messages.part.ToolResultPart part = receipt.getResults().get(0);
+                // 跨 Run 回执按发起调用的 Run 配对；普通回执使用它实际写入的 Run。
                 String origin = part.attributes().getOrDefault(ConversationTranscript.TOOL_ORIGIN_RUN, run.getRunId());
                 int sequence = ((Number) receipt.getMetadata().get(ConversationTranscript.ASSISTANT_SEQUENCE)).intValue();
                 index.computeIfAbsent(origin, ignored -> new HashMap<>()).computeIfAbsent(sequence, ignored -> new HashMap<>())
@@ -92,6 +94,7 @@ final class ConversationViewMapper {
     /** 活动运行仍可能提交回执，结束后缺少回执表示结果未确认。 */
     private static String toolState(ConversationRunStatus runStatus, ToolResponseMessage receipt) {
         if (receipt == null) return runStatus == ConversationRunStatus.RUNNING ? "pending" : "unknown";
+        // 未执行是明确状态，不能因回执没有错误旗标就显示为成功。
         if (receipt.getResults().get(0).attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)) return "skipped";
         return receipt.getResults().get(0).isError() ? "error" : "success";
     }

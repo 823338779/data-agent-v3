@@ -82,10 +82,12 @@ public class ChatService {
                     "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。");
         }
         UUID userId = identity.userId();
+        // 本次 Run 的工具上下文从已认证账号读取，不接受请求方指定的账号身份。
         accounts.lock(userId);
         AccountToolContext account = accounts.toolContext(userId);
         String sessionId = request.getSessionId();
         Map<String, Object> turn = GitToolContext.forTurn(account, sessionId);
+        // 工作流入口统一受理普通聊天、澄清回复和已暂停工作流的回复。
         return workflows.stream(identity, sessionId, request.getMessage(), request.getFeedback(),
                 turn, ChatService::afterAdmissionCommit);
     }
@@ -95,6 +97,7 @@ public class ChatService {
             start.run();
             return;
         }
+        // 受理事务提交后才启动异步执行，避免模型或工具读到尚未提交的 Run。
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {

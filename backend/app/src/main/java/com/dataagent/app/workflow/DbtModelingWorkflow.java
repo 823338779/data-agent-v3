@@ -135,6 +135,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
                     ? List.of("commit", "keepDraft", "revise", "changeSpec")
                     : List.of("keepDraft", "revise", "changeSpec"));
         } else {
+            // 恢复直接消费已审阅的那份问题，不重新取 diff 替换之前的展示内容。
             question = ctx.pending();
         }
         Answer reply = ctx.askHuman(question);
@@ -163,12 +164,14 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         Map<String, Object> result;
         if (ctx.pending() != null) {
             ctx.askHuman(ctx.pending());
+            // 提交节点在这里等待的是原提交结果，回复后只查被批准的原修改集。
             result = lookupCommit(turn, id);
         } else if (id.isEmpty()) {
             result = Map.of("status", "REJECTED", "message", "当前会话没有待提交的草稿。");
         } else {
             result = submitDraft(turn, "dbt: " + firstLine((String) data.get("spec")));
         }
+        // 结果未确认继续保存待答快照，不把通信失败当成提交未发生。
         if ("UNKNOWN".equals(result.get("status"))) {
             ctx.askHuman(question("提交结果待核实。可查询原修改集的提交结果。",
                     "lookup", List.of("lookupCommit")));

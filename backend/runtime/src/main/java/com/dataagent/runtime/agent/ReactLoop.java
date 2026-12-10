@@ -74,6 +74,7 @@ final class ReactLoop {
         this.sessionId = sessionId;
         this.runId = runId;
         this.toolContext = toolContext;
+        // 工作流负责向外发布自己的正文和终态，节点只透出工具进度。
         this.events = !nodeExecution ? events : event -> {
             if (event.getType() == AgentEventTypeEnum.TOOL_STARTED || event.getType() == AgentEventTypeEnum.TOOL_COMPLETED) {
                 events.accept(event);
@@ -88,18 +89,22 @@ final class ReactLoop {
     void chat(String input, QuestionReply feedback, RunStartContext start, Instant receivedAt, Map<String, ReactAgent.WorkflowStarter> workflows) {
         try {
             OverAllState state = new OverAllState(start.getState());
+            // 系统提示词只在会话没有恢复快照时初始化，续答沿用已存消息。
             if (!start.isCheckpointRestored() && StringUtils.hasText(agent.systemPrompt)) {
                 state.updateState(Map.of(Hook.MESSAGES, new SystemMessage(agent.systemPrompt)));
             }
+            // 澄清答复不是一条新的模型提问；恢复时它会作为原工具调用的回执。
             if (state.pendingQuestion() == null) state.updateState(Map.of(Hook.MESSAGES, new UserMessage(input)));
             AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             runHooks(agent.hooks, AgentHook.class, state, hook -> hook.beforeAgent(state, config));
+            // 先处理已领取的待答批次，只有没有新暂停或接管时才进入模型循环。
             Outcome outcome = state.pendingQuestion() == null ? null
                     : resume(state, start.getState().system().messages(), state.pendingQuestion(), feedback, input, receivedAt.toString());
             if (outcome == null) outcome = iterate(state);
             if (outcome == null) {
                 finishAtIterationLimit();
             } else if (outcome.workflow() != null) {
+                // 顶层聊天把当前已受理 Run 交给工作流，不再走普通聊天的收尾分支。
                 WorkflowStartRequested signal = outcome.workflow();
                 ReactAgent.WorkflowStarter workflow = workflows.get(signal.selection().workflow());
                 Assert.state(workflow != null, "请选择当前运行已注册的工作流");
@@ -107,6 +112,7 @@ final class ReactLoop {
                         outcome.assistantSequence(), outcome.unwritten());
             } else {
                 AssistantMessage reply = outcome.reply();
+                // 先落库答复及快照，再发布终态；未提交的待答问题不能出现在前端。
                 agent.saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
                 AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
@@ -121,6 +127,7 @@ final class ReactLoop {
     }
 
     ReactResult run(ReactFrame frame, PendingQuestion pending, Answer answer, String input) {
+        // 节点从当前访问的帧恢复模型轮次，用户回复不会重置迭代预算。
         modelIteration = frame.iterations();
         OverAllState state = new OverAllState(frame.messages());
         if (frame.messages().isEmpty()) {
@@ -132,6 +139,7 @@ final class ReactLoop {
         if (outcome == null) outcome = iterate(state);
         if (outcome == null) throw new ReactIterationLimitException(modelIteration);
         if (state.pendingQuestion() == null) return new ReactResult(outcome.reply().getText(), null, null);
+        // 把节点消息和轮次交给驱动器保存，不写成普通聊天的快照。
         return new ReactResult(null, new ReactFrame(frame.visitId(), agent.name, state.messages(), modelIteration), state.pendingQuestion());
     }
 
@@ -139,17 +147,21 @@ final class ReactLoop {
             String text, String receivedAt) {
         if (!question.matches(feedback)) throw new StaleQuestionReplyException();
         Assert.hasText(text, "用户回答不能为空");
+        // 暂存在快照末尾的是原工具批次，已完成前序结果记录在其内部元数据中。
         AssistantMessage saved = (AssistantMessage) history.get(history.size() - 1);
         question.verifyAgainst(saved);
         List<AssistantMessage.ToolCall> calls = saved.getToolCalls();
         ToolBatchProgress progress = ToolBatchProgress.read(saved);
         progress.requireQuestion(saved, question.toolCallId());
         List<ToolResultPart> prefix = new ArrayList<>(progress.receipts());
+        // 前序回执的数量就是提问调用的位置；回答补上提问回执，不重跑前序工具。
         int questionIndex = prefix.size();
         List<AssistantMessage.ToolCall> remaining = calls.subList(questionIndex + 1, calls.size());
+        // 先验证后续工具仍在允许范围，再写入本次问答回执或调用工具。
         ToolCallingChatOptions options = remaining.isEmpty() ? options() : resumedOptions(history, remaining);
         prefix.add(ToolBatchProgress.result(calls.get(questionIndex), text));
         Map<String, Object> original = ToolBatchProgress.modelMetadata(saved);
+        // 回复 Run 中产生的回执仍指向原调用所在的 Run 和助手消息序号。
         String originRun = (String) saved.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
         Object originSequence = saved.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_SEQUENCE);
         BatchLocation location = originRun == null ? null : new BatchLocation(originRun, ((Number) originSequence).intValue());
@@ -159,6 +171,7 @@ final class ReactLoop {
         messages.add(batch);
         state.setPendingQuestion(null);
         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(messages)));
+        // 提问已经是最后一个调用时，补齐批次响应即可，不再调用执行器。
         if (remaining.isEmpty()) {
             insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix)
                     .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
@@ -176,6 +189,7 @@ final class ReactLoop {
         if (!(scope instanceof List<?> names) || names.stream().anyMatch(name -> !(name instanceof String))) {
             throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
         }
+        // 从回复 Run 重新取上下文，只复用暂停时保存的工具名称范围。
         ToolCallingChatOptions options = options();
         List<ToolCallback> available = options.getToolCallbacks().stream()
                 .filter(tool -> names.contains(tool.getToolDefinition().name())).toList();
@@ -247,14 +261,17 @@ final class ReactLoop {
             agent.agentToolCallingManager.validateToolCalls(reply);
             state.updateState(Map.of(Hook.MESSAGES, reply));
             runHooks(agent.afterHooks, ModelHook.class, state, hook -> hook.afterModel(state, config));
+            // Hook 可以替换助手消息；以最终消息和实际采用的模型请求重新校验整批。
             reply = latestAssistant(state);
             agent.agentToolCallingManager.validateToolCalls(reply);
             ToolCallingChatOptions effectiveOptions = executedRequest.get().getOptions();
+            // 所有工具名必须在实际提供的列表中，否则在运行任何工具回调和写入工具回执前停止。
             requireAvailableTools(reply.getToolCalls(), effectiveOptions.getToolCallbacks());
             if (!reply.hasToolCalls()) {
                 runHooks(agent.afterHooks, AgentHook.class, state, hook -> hook.afterAgent(state, config));
                 return new Outcome(latestAssistant(state));
             }
+            // 先保留调用方消息，后续每条回执按该消息序号与原调用 ID 配对。
             int sequence = appendAssistant(reply);
             AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
             Outcome paused = executeBatch(state, reply, effectiveOptions, new ArrayList<>(), new BatchLocation(runId, sequence), null);
@@ -266,22 +283,26 @@ final class ReactLoop {
     private Outcome executeBatch(OverAllState state, AssistantMessage batch, ToolCallingChatOptions options,
             List<ToolResultPart> prefix, BatchLocation location, String receivedAt) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        // 初次执行前序为空；恢复时前序已包含用户答复，所以这里只执行后缀。
         AssistantMessage remaining = AssistantMessage.builder().toolCalls(calls.subList(prefix.size(), calls.size())).build();
         try {
             prefix.addAll(agent.agentToolCallingManager.executeToolCalls(executionOptions(options, location.sequence()), remaining,
                     agent.toolInterceptors, new ToolCallExecutionContext(config, state), lifecycle(location)).getResults());
         } catch (BatchControl control) {
+            // 控制信号携带触发点之前已完成的回执，暂停或接管都必须保留它们。
             prefix.addAll(control.receipts());
             if (control.signal() instanceof UserInputRequired ask) {
                 return pause(state, batch, options, prefix, control.call(), ask, location);
             }
             if (control.signal() instanceof WorkflowStartRequested start) {
+                // 这些是待提交的启动与未执行回执，由工作流绑定时一起写入。
                 List<ToolResultPart> unwritten = new ArrayList<>();
                 unwritten.add(ToolBatchProgress.result(control.call(), "工作流已启动"));
                 for (AssistantMessage.ToolCall call : calls.subList(prefix.size() + 1, calls.size())) {
                     unwritten.add(new ToolResultPart(call.id(), call.name(), List.of(TextPart.of("工作流已接管，本次未执行")),
                             false, null, Map.of(ConversationTranscript.TOOL_SKIPPED, "true")));
                 }
+                // 补齐原批次的模型消息，但不会把未执行的调用当成真正完成。
                 prefix.addAll(unwritten);
                 insertReceipts(state, batch, ToolResponseMessage.builder().results(prefix).build());
                 return new Outcome(batch, start, location.sequence(), unwritten.stream().map(receipt -> located(receipt, location)).toList());
@@ -301,9 +322,11 @@ final class ReactLoop {
         metadata.put(ALLOWED_TOOL_NAMES, options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList());
         metadata.put(ConversationTranscript.TOOL_ORIGIN_RUN, location.runId());
         metadata.put(ConversationTranscript.TOOL_ORIGIN_SEQUENCE, location.sequence());
+        // 保存的是恢复所需的前序结果和工具名称，不保存原 Run 的 ToolContext。
         new ToolBatchProgress(prefix).write(metadata);
         List<Message> waiting = new ArrayList<>(state.messages());
         waiting.set(waiting.lastIndexOf(batch), AssistantMessage.builder().parts(batch.getParts()).properties(metadata).build());
+        // 普通聊天对外展示问题文本；内部则保留原调用批次供回复后恢复。
         AssistantMessage visible = batch;
         if (!nodeExecution) {
             List<Message> working = new ArrayList<>(state.messages());
@@ -313,11 +336,13 @@ final class ReactLoop {
             runHooks(agent.afterHooks, AgentHook.class, state, hook -> hook.afterAgent(state, config));
             visible = latestAssistant(state);
         }
+        // 把内部等待快照放回工作状态，不能用展示文本代替待恢复的调用。
         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(waiting)));
         return new Outcome(visible);
     }
 
     private ToolResultPart located(ToolResultPart receipt, BatchLocation location) {
+        // 只有跨 Run 的回执需要显式标记来源，本 Run 回执沿用原有配对方式。
         if (runId.equals(location.runId())) return receipt;
         Map<String, String> attributes = new LinkedHashMap<>(receipt.attributes());
         attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, location.runId());
@@ -326,6 +351,7 @@ final class ReactLoop {
 
     private void insertReceipts(OverAllState state, AssistantMessage batch, ToolResponseMessage receipts) {
         List<Message> updated = new ArrayList<>(state.messages());
+        // 完整工具响应紧跟原调用消息，不能将未完成批次提交给模型。
         updated.add(updated.lastIndexOf(batch) + 1, receipts);
         state.updateState(Map.of(Hook.MESSAGES, new ReplaceAllWith(updated)));
     }
@@ -354,6 +380,7 @@ final class ReactLoop {
             ModelRequest effective = ModelRequest.builder(intercepted)
                     .options(limitTools(intercepted.getOptions())).build();
             String requestId = UUID.randomUUID().toString();
+            // 只登记真正订阅的模型请求，未采用的备选请求不决定工具权限。
             Flux<ChatResponse> source = Flux.defer(() -> {
                 subscribed.put(requestId, effective);
                 return agent.model.stream(SummarizationHelper.forInference(effective.toPrompt()));
@@ -371,6 +398,7 @@ final class ReactLoop {
                 Assert.state(subscribed.size() <= 1, "多路模型响应必须保留原响应 metadata，以确定工具范围");
                 selected = subscribed.isEmpty() ? request : subscribed.values().iterator().next();
             }
+            // 同一次输出不能混入工具范围或上下文不同的模型请求。
             ModelRequest previous = accepted.getAndSet(selected);
             Assert.state(previous == null || previous.getOptions().equals(selected.getOptions()),
                     "不能合并工具范围或上下文不同的模型响应");
@@ -416,6 +444,7 @@ final class ReactLoop {
             Flux<ChatResponse> stream = (Flux<ChatResponse>) modelResponse.getMessage();
             source = stream;
         }
+        // 先确定响应的请求来源，再区分可见正文和供应商的思考输出。
         Flux<ChatResponse> visible = source.doOnNext(acceptRequest).map(this::separateLegacyReasoning);
         if (!agent.streamingOutputFilters.isEmpty()) visible = filterCompleteReply(visible);
         Flux<ChatResponse> chunks = visible.doOnNext(chunk -> {
@@ -437,6 +466,7 @@ final class ReactLoop {
                 }
             }
         });
+        // 正文可以先发，工具执行要等模型流聚合出完整调用。
         new MessageAggregator().aggregate(chunks, response::set).blockLast(Duration.ofMinutes(2));
         return response.get();
     }

@@ -152,11 +152,13 @@ public final class ReactAgent {
         validateAdmission(input, sessionId);
         admitted = true;
         Instant receivedAt = Instant.now();
+        // 事件流是输出通道，Run 由受理后的任务驱动，不由浏览器的订阅生命周期驱动。
         Sinks.Many<AgentEvent> events = Sinks.many().unicast().onBackpressureBuffer();
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
                         events::tryEmitNext, false, tools);
+                // 每次受理创建独立的 ReAct 循环，轮次、会话和运行标识不跨 Run 共享。
                 loop.chat(input, feedback, start, receivedAt, workflows);
             } finally {
                 events.tryEmitComplete();
@@ -186,6 +188,7 @@ public final class ReactAgent {
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+        // 工作流节点只拿到本次调用的工具子集；不修改顶层 Agent 的声明列表。
         List<ToolCallback> nodeTools = tools.stream()
                 .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name())).toList();
         return (frame, pending, answer, input) -> {
