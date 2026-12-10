@@ -33,7 +33,7 @@ public class WorkflowStore {
         jdbc.update("""
                 INSERT INTO workflow_instance(instance_id,user_id,session_id,owner_run_id,definition,definition_version,status,checkpoint)
                 VALUES (?,?,?,?,?,?,'RUNNING',CAST(? AS jsonb))
-                """, instanceId, identity.userId(), sessionId, runId, initial.definitionName(), initial.definitionVersion(), encode(initial));
+                """, instanceId, identity.userId(), sessionId, runId, initial.workflowName(), initial.definitionVersion(), encode(initial));
         bind(identity.userId(), sessionId, runId, instanceId);
         return new WorkflowBinding(instanceId, 0, initial);
     }
@@ -91,7 +91,7 @@ public class WorkflowStore {
                 WHERE user_id=? AND owner_run_id=? AND version=? AND instance_id=? AND definition=? AND definition_version=?
                     AND status='RUNNING' AND NOT is_deleted
                 """, encode(next), status, identity.userId(), runId, current.version(), current.instanceId(),
-                next.definitionName(), next.definitionVersion());
+                next.workflowName(), next.definitionVersion());
         requireOwnership(changed);
         // 后续推进必须使用提交后返回的新版本。
         return new WorkflowBinding(current.instanceId(), current.version() + 1, next);

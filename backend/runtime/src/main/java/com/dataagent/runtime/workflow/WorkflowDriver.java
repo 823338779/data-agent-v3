@@ -18,8 +18,8 @@ public final class WorkflowDriver {
             Function<ReactAgent, NodeContext.ReactRunner> runners) {
         // 恢复使用快照记录的定义及版本，不静默切换到其他版本的图。
         WorkflowGraph graph = definitions.stream()
-                .filter(candidate -> candidate.name().equals(snapshot.definitionName()) && candidate.version() == snapshot.definitionVersion())
-                .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用：" + snapshot.definitionName() + "@" + snapshot.definitionVersion()));
+                .filter(candidate -> candidate.name().equals(snapshot.workflowName()) && candidate.version() == snapshot.definitionVersion())
+                .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用：" + snapshot.workflowName() + "@" + snapshot.definitionVersion()));
         NodeContext context = new NodeContext(snapshot, toolContext, runners);
         try {
             // 按快照中的节点恢复；驱动器不需要知道该节点因哪个业务动作停下。

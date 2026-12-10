@@ -215,7 +215,7 @@ class WorkflowCheckpointIT {
                 new AssistantMessage.ToolCall("T2", "function", "git_read", "{}")))
                 .properties(Map.of("runtime.allowedToolNames", List.of("ask_user", "git_read"))).build();
         ReactFrame frame = new ReactFrame(initial.visitId(), "planner", List.of(REQUEST, batch), 3);
-        return new WorkflowSnapshot(initial.definitionName(), initial.definitionVersion(), initial.node(), initial.visitId(),
+        return new WorkflowSnapshot(initial.workflowName(), initial.definitionVersion(), initial.node(), initial.visitId(),
                 initial.data(), frame, QUESTION, null);
     }
 
