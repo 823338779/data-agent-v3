@@ -270,7 +270,7 @@ class ChatSummarizationTest {
         ChatConfiguration config = new ChatConfiguration();
         List<org.springframework.ai.tool.ToolCallback> tools = List.of(new CalculateTool());
         WorkflowChatRuntime workflows = config.workflowChatRuntime(properties, beans.getBeanProvider(ChatModel.class),
-                saver, List.of(), tools, List.of(), List.of(hooks), List.of(), List.of(), 1, 1);
+                saver, List.of(), tools, List.of(), List.of(hooks), List.of(), 1, 1);
         ChatService chat = config.chatService(properties, saver, workflows, tools, accounts);
         AgentEvent terminal = chat.stream(new AccountIdentity(USER), new ChatRequest("session", "当前问题")).blockLast(Duration.ofSeconds(10));
         assertThat(terminal.getTerminalStatus()).isEqualTo(AgentTerminalStatus.COMPLETED);

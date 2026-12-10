@@ -21,10 +21,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import lombok.Setter;
 import lombok.experimental.Accessors;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -68,10 +66,6 @@ public final class ReactAgent {
     final List<ModelInterceptor> modelInterceptors;
 
     final List<ToolInterceptor> toolInterceptors;
-
-    final List<StreamingModelInterceptor> streamingInterceptors;
-
-    final List<UnaryOperator<AssistantMessage>> streamingOutputFilters;
 
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     final String systemPrompt;
@@ -122,8 +116,6 @@ public final class ReactAgent {
         Collections.reverse(afterHooks);
         this.modelInterceptors = mergeInterceptors(builder, ModelInterceptor.class, Hook::getModelInterceptors);
         this.toolInterceptors = mergeInterceptors(builder, ToolInterceptor.class, Hook::getToolInterceptors);
-        this.streamingInterceptors = List.copyOf(builder.streamingInterceptors);
-        this.streamingOutputFilters = builder.hooks.stream().flatMap(hook -> hook.getStreamingOutputFilters().stream()).toList();
         this.systemPrompt = builder.systemPrompt;
         this.instruction = builder.instruction;
         this.outputKey = builder.outputKey;
@@ -239,8 +231,6 @@ public final class ReactAgent {
         /** 模型与工具的环绕拦截器，首个注册者为最外层。 */
         private List<Interceptor> interceptors = List.of();
 
-        private List<StreamingModelInterceptor> streamingInterceptors = List.of();
-
         /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
         private Saver saver;
 
@@ -294,15 +284,6 @@ public final class ReactAgent {
 
         public Builder interceptors(List<? extends Interceptor> interceptors) {
             this.interceptors = List.copyOf(interceptors);
-            return this;
-        }
-
-        public Builder streamingInterceptors(StreamingModelInterceptor... interceptors) {
-            return streamingInterceptors(List.of(interceptors));
-        }
-
-        public Builder streamingInterceptors(List<StreamingModelInterceptor> interceptors) {
-            this.streamingInterceptors = List.copyOf(interceptors);
             return this;
         }
 

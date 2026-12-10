@@ -7,15 +7,12 @@ import com.dataagent.model.account.AccountIdentity;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventTypeEnum;
 import com.dataagent.model.agent.AgentTerminalStatus;
-import com.dataagent.runtime.agent.ModelRequest;
-import com.dataagent.runtime.interceptor.StreamingModelInterceptor;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.app.PostgresSaver;
@@ -59,37 +56,6 @@ class ChatSkillsIntegrationTest {
     private static final UUID USER = UUID.fromString("00000000-0000-0000-0000-000000000001");
     @TempDir
     Path directory;
-
-    @Test
-    void injectsStreamingBeansAfterSkillsAndPersistsTheirTransformedResponse() throws Exception {
-        skill("source-review", "审查源码", "审查正文");
-        List<ModelRequest> requests = new ArrayList<>();
-        List<String> completed = new ArrayList<>();
-        StreamingModelInterceptor streaming = new StreamingModelInterceptor() {
-            public ModelRequest beforeStreamCall(ModelRequest request) {
-                requests.add(request);
-                return request;
-            }
-            public ChatResponse onStreamChunk(ChatResponse response, ModelRequest request) {
-                return "完成".equals(response.getResult().getOutput().getText())
-                        ? new ChatResponse(List.of(new Generation(new AssistantMessage("流式改写完成")))) : response;
-            }
-            public void afterStreamComplete(AssistantMessage response, ModelRequest request) {
-                completed.add(response.getText());
-            }
-        };
-        try (AnnotationConfigApplicationContext context = context(4000, 20, streaming)) {
-            when(context.getBean(ChatModel.class).stream(any(Prompt.class))).thenReturn(read("source-review"), answer());
-            List<AgentEvent> events = run(context.getBean(ChatService.class), "streaming");
-            assertThat(events.get(events.size() - 1).getText()).isEqualTo("流式改写完成");
-            assertThat(requests).hasSize(2).allSatisfy(request -> {
-                assertThat(request.getSystemMessage().getText()).contains("source-review", "read_skill");
-                assertThat(request.getContext()).containsEntry("sessionId", "streaming").containsKey("messages");
-            });
-            assertThat(completed).hasSize(2).last().isEqualTo("流式改写完成");
-            assertSavedWithoutCatalog(context);
-        }
-    }
 
     @Test
     void doesNotExecuteSkillInterceptionWhileDecidingWhetherToSummarizeHistory() throws Exception {
@@ -195,8 +161,7 @@ class ChatSkillsIntegrationTest {
         return context(4000, 20);
     }
 
-    private AnnotationConfigApplicationContext context(int threshold, int retainedMessages,
-            StreamingModelInterceptor... streamingInterceptors) {
+    private AnnotationConfigApplicationContext context(int threshold, int retainedMessages) {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.setEnvironment(new MockEnvironment()
                 .withProperty("app.chat.max-iterations", "5")
@@ -212,10 +177,6 @@ class ChatSkillsIntegrationTest {
         when(accounts.toolContext(USER)).thenReturn(new AccountToolContext(USER, "team/docs", "account-secret", 1, null));
         context.registerBean(AccountService.class, () -> accounts);
         context.registerBean(ChatModel.class, () -> mock(ChatModel.class));
-        for (int index = 0; index < streamingInterceptors.length; index++) {
-            StreamingModelInterceptor interceptor = streamingInterceptors[index];
-            context.registerBean("streaming" + index, StreamingModelInterceptor.class, () -> interceptor);
-        }
         context.register(ChatConfiguration.class);
         context.scan("com.dataagent.tool.skills");
         context.register(com.dataagent.runtime.interceptor.SkillsInterceptor.class);

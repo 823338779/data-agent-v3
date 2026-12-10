@@ -22,9 +22,9 @@ graph.addNode("plan", planner.asNode());
 
 模板引用顶层业务字段，字段名由英文字母、数字和下划线组成，以字母或下划线开头。缺失字段展开为空文本，字段值中的花括号按原文传给模型。每次进入节点时生成一次用户消息，暂停后从快照里的原消息继续。重新生成计划时，已有的 `plan` 会保留到本次回答完成。
 
-`ReactAgent.Builder.hooks(...)` 接收 `Hook` 实现，包括 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`；`streamingInterceptors(...)` 注册 `StreamingModelInterceptor`。三者支持列表和可变参数。Spring 配置会分别收集这三类扩展，因此自定义实现可以用 `@Component` 注册。
+`ReactAgent.Builder.hooks(...)` 接收 `Hook` 实现，包括 `AgentHook` 和 `ModelHook`，`interceptors(...)` 同时接收 `ModelInterceptor` 和 `ToolInterceptor`。两者支持列表和可变参数。Spring 配置会分别收集 Hook 和 Interceptor，因此自定义实现可以用 `@Component` 注册。
 
-Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称；流式拦截器与上游一样不要求名称。Hook 按 `getOrder()` 从小到大排序，同优先级保持注册顺序；默认值为 0。调度器按类型调用生命周期方法。`AgentHook` 提供 `beforeAgent()` 和 `afterAgent()`，`ModelHook` 提供 `beforeModel()` 和 `afterModel()`。子类只需重写关心的方法，默认实现返回空更新。
+Hook 和模型／工具环绕拦截器通过 `getName()` 提供名称。Hook 按 `getOrder()` 从小到大排序，同优先级保持注册顺序；默认值为 0。调度器按类型调用生命周期方法。`AgentHook` 提供 `beforeAgent()` 和 `afterAgent()`，`ModelHook` 提供 `beforeModel()` 和 `afterModel()`。子类只需重写关心的方法，默认实现返回空更新。
 
 一次正常完成的运行顺序：
 
@@ -86,19 +86,6 @@ public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handl
 `ToolExecutionException` 按上游的特殊分支交给 `ToolExecutionExceptionProcessor`，处理文本包装为 `of(...)`，不自动标记 error。默认处理器为 `DefaultToolExecutionExceptionProcessor(alwaysThrow=false)`，可在 ReactAgent Builder 配置处理器。客户端断开时，已受理 Run 的工具仍按正常规则执行、提交回执。回执使用模型原始调用的 ID 和名称配对，在整条链返回后提交一次。
 
 `ToolCallLifecycleListener` 继续负责回执提交状态和 SSE 通知。它观察的是持久化结果，与环绕工具执行的 `ToolInterceptor` 职责不同。
-
-## 流式生命周期
-
-每次订阅（包括重试重新订阅）都创建独立请求副本和聚合缓冲：
-
-1. 按注册顺序执行 `beforeStreamCall(request)`，将返回请求传给下一项。
-2. 按注册顺序执行 `onStreamChunk(chunk, finalRequest)`；首项最先看到原始 chunk，返回 null 丢弃 chunk。
-3. 每一层正常完成时执行 `afterStreamComplete(assistantMessage, finalRequest)`，消息由该层实际发出的 chunk 聚合。
-4. 流错误触发 `onStreamError(error, finalRequest)`；错误和取消不会触发正常完成回调。前置回调失败时通知所有流式拦截器，传入本次订阅的初始请求副本。
-
-`beforeStreamCall` 返回的请求只传递回调上下文，不改变实际发给模型的请求；实际请求应由 `ModelInterceptor` 修改。环绕拦截器短路返回助手消息时，没有模型流订阅，因此不触发流式拦截器。
-
-Hook 可通过 `getStreamingOutputFilters()` 返回完整回复过滤器。配置后先聚合、顺序过滤整条助手回复，再发布 SSE、进入 `afterModel` 和持久化，跨 chunk 的敏感文本不会提前发送。没有过滤器时仍逐 chunk 输出。缓冲中发生错误时不发布未过滤的部分正文。
 
 ## 当前边界
 

@@ -37,7 +37,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.UnaryOperator;
 import org.springframework.ai.chat.messages.*;
 import org.springframework.ai.chat.messages.part.*;
 import org.springframework.ai.chat.metadata.FinishReasonCategory;
@@ -385,8 +384,8 @@ final class ReactLoop {
                 subscribed.put(requestId, effective);
                 return agent.model.stream(SummarizationHelper.forInference(effective.toPrompt()));
             });
-            return ModelResponse.of(InterceptorChain.applyStreamingInterceptors(agent.streamingInterceptors, source, effective)
-                    .map(chunk -> ChatResponse.builder().from(chunk).metadata(MODEL_REQUEST_ID, requestId).build()));
+            return ModelResponse.of(source.map(chunk ->
+                    ChatResponse.builder().from(chunk).metadata(MODEL_REQUEST_ID, requestId).build()));
         });
         return streamModel(handler.call(request), chunk -> {
             String requestId = chunk.getMetadata().get(MODEL_REQUEST_ID);
@@ -446,17 +445,12 @@ final class ReactLoop {
         }
         // 先确定响应的请求来源，再区分可见正文和供应商的思考输出。
         Flux<ChatResponse> visible = source.doOnNext(acceptRequest).map(this::separateLegacyReasoning);
-        if (!agent.streamingOutputFilters.isEmpty()) visible = filterCompleteReply(visible);
         Flux<ChatResponse> chunks = visible.doOnNext(chunk -> {
             if (chunk.getResult() == null) {
                 return;
             }
             AssistantMessage output = chunk.getResult().getOutput();
             if (Boolean.TRUE.equals(output.getMetadata().get("isThought"))) {
-                return;
-            }
-            if (!agent.streamingOutputFilters.isEmpty()) {
-                publishText(output.getText());
                 return;
             }
             for (MessagePart part : output.getParts()) {
@@ -469,19 +463,6 @@ final class ReactLoop {
         // 正文可以先发，工具执行要等模型流聚合出完整调用。
         new MessageAggregator().aggregate(chunks, response::set).blockLast(Duration.ofMinutes(2));
         return response.get();
-    }
-
-    private Flux<ChatResponse> filterCompleteReply(Flux<ChatResponse> source) {
-        return Flux.defer(() -> {
-            AtomicReference<ChatResponse> aggregated = new AtomicReference<>();
-            return new MessageAggregator().aggregate(source, aggregated::set)
-                    .then(Mono.fromSupplier(aggregated::get)).map(response -> {
-                        Generation generation = response.getResult();
-                        AssistantMessage output = generation.getOutput();
-                        for (UnaryOperator<AssistantMessage> filter : agent.streamingOutputFilters) output = filter.apply(output);
-                        return new ChatResponse(List.of(new Generation(output, generation.getMetadata())), response.getMetadata());
-                    }).flux();
-        });
     }
 
     private void publishText(String text) {
