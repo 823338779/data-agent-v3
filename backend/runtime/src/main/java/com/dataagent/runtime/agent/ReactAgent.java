@@ -15,13 +15,10 @@ import com.dataagent.runtime.workflow.NodeContext;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 import lombok.Setter;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.model.ChatModel;
@@ -115,28 +112,20 @@ public final class ReactAgent {
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
         this.afterHooks = new ArrayList<>(hooks);
         Collections.reverse(afterHooks);
-        this.modelInterceptors = mergeInterceptors(builder, ModelInterceptor.class, Hook::getModelInterceptors);
-        this.toolInterceptors = mergeInterceptors(builder, ToolInterceptor.class, Hook::getToolInterceptors);
+        this.modelInterceptors = builder.interceptors.stream()
+                .filter(ModelInterceptor.class::isInstance)
+                .map(ModelInterceptor.class::cast)
+                .toList();
+        this.toolInterceptors = builder.interceptors.stream()
+                .filter(ToolInterceptor.class::isInstance)
+                .map(ToolInterceptor.class::cast)
+                .toList();
         this.systemPrompt = builder.systemPrompt;
         this.instruction = builder.instruction;
         this.outputKey = builder.outputKey;
         this.maxIterations = builder.maxIterations;
         Assert.notNull(builder.agentToolCallingManager, "必须提供工具管理器");
         this.agentToolCallingManager = builder.agentToolCallingManager;
-    }
-
-    /** 显式注册优先；Hook 提供的同名扩展只保留首次出现者，模型和工具各自合并。 */
-    private static <T extends Interceptor> List<T> mergeInterceptors(Builder builder, Class<T> type,
-                                                                     Function<Hook, List<T>> suppliedByHook) {
-        List<T> merged = new ArrayList<>(builder.interceptors.stream().filter(type::isInstance).map(type::cast).toList());
-        Set<String> names = new HashSet<>();
-        merged.forEach(interceptor -> names.add(interceptor.getName()));
-        for (Hook hook : builder.hooks) {
-            for (T interceptor : suppliedByHook.apply(hook)) {
-                if (names.add(interceptor.getName())) merged.add(interceptor);
-            }
-        }
-        return List.copyOf(merged);
     }
 
     public synchronized Flux<AgentEvent> streamAdmitted(AccountIdentity identity, String input, String sessionId,

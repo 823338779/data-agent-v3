@@ -1,7 +1,7 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.ToolCallRequestContext;
+import com.dataagent.model.agent.AgentRunContext;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
@@ -19,14 +19,14 @@ public final class GitToolContext {
     }
 
     public static Map<String, Object> forTurn(AccountToolContext account, String sessionId) {
-        return Map.of(AccountToolContext.KEY, account, ToolCallRequestContext.SESSION_ID, sessionId,
+        return Map.of(AccountToolContext.KEY, account, AgentRunContext.SESSION_ID, sessionId,
                 KEY, new GitToolContext(account, sessionId));
     }
 
     static GitToolContext from(ToolContext context) {
         if (context != null && context.getContext().get(KEY) instanceof GitToolContext turn
                 && turn.account.equals(context.getContext().get(AccountToolContext.KEY))
-                && turn.sessionId.equals(context.getContext().get(ToolCallRequestContext.SESSION_ID))
+                && turn.sessionId.equals(context.getContext().get(AgentRunContext.SESSION_ID))
                 && !turn.sessionId.isBlank()) {
             return turn;
         }

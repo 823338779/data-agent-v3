@@ -1,21 +1,21 @@
 package com.dataagent.runtime.interceptor;
 
-import com.dataagent.tool.skills.FileSystemSkillRegistry;
-
 import java.util.List;
 import java.util.Map;
 
-import com.dataagent.runtime.agent.ModelRequest;
-import com.dataagent.runtime.agent.ModelResponse;
 import com.dataagent.runtime.agent.ModelCallHandler;
+import com.dataagent.runtime.agent.ModelRequest;
+import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.util.JsonHelper;
 import org.springframework.stereotype.Component;
-import org.springframework.ai.tool.ToolCallback;
+import reactor.core.publisher.Flux;
 
 /** 每次模型请求都从注册表获取技能目录，仅增强该请求的系统指令。 */
 @Component
-public final class SkillsInterceptor extends ModelInterceptor {
+public final class SkillsInterceptor implements ModelInterceptor {
     private static final JsonHelper JSON = new JsonHelper();
     private final FileSystemSkillRegistry registry;
 
@@ -27,15 +27,15 @@ public final class SkillsInterceptor extends ModelInterceptor {
     public String getName() { return "skills"; }
 
     @Override
-    public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handler) {
+    public Flux<ChatResponse> interceptModel(ModelRequest request, ModelCallHandler next) {
         List<ToolCallback> callbacks = request.getOptions() == null ? null : request.getOptions().getToolCallbacks();
         if (callbacks == null || callbacks.stream().noneMatch(tool -> "read_skill".equals(tool.getToolDefinition().name()))) {
-            return handler.call(request);
+            return next.call(request);
         }
         List<Map<String, String>> skills = registry.listSkills().stream().map(skill -> Map.of(
                 "name", skill.name(), "description", skill.description(), "skillPath", skill.skillPath().toString())).toList();
         if (skills.isEmpty()) {
-            return handler.call(request);
+            return next.call(request);
         }
         String instructions = """
                 可用技能目录：以下只包含名称、适用场景和 SKILL.md 路径，不包含执行指令。
@@ -47,6 +47,6 @@ public final class SkillsInterceptor extends ModelInterceptor {
         SystemMessage system = request.getSystemMessage();
         SystemMessage enhanced = system == null ? new SystemMessage(instructions)
                 : system.mutate().text(system.getText() + "\n\n" + instructions).build();
-        return handler.call(ModelRequest.builder(request).systemMessage(enhanced).build());
+        return next.call(ModelRequest.builder(request).systemMessage(enhanced).build());
     }
 }

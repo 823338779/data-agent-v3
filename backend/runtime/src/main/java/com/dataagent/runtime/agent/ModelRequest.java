@@ -1,10 +1,9 @@
 package com.dataagent.runtime.agent;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
+import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -17,14 +16,14 @@ public class ModelRequest {
     private final SystemMessage systemMessage;
     private final List<Message> messages;
     private final ToolCallingChatOptions options;
-    private final Map<String, Object> context;
+    private final AgentRunContext context;
 
     public ModelRequest(SystemMessage systemMessage, List<Message> messages, ToolCallingChatOptions options,
-                        Map<String, Object> context) {
+                        AgentRunContext context) {
         this.systemMessage = systemMessage;
         this.messages = new ArrayList<>(messages);
         this.options = options;
-        this.context = new HashMap<>(context);
+        this.context = context;
     }
 
     public static Builder builder() {
@@ -37,7 +36,7 @@ public class ModelRequest {
     }
 
     /** 只提取第一条系统规则；摘要和其余消息仍属于会话历史。 */
-    public static ModelRequest fromPrompt(Prompt prompt, Map<String, Object> context) {
+    public static ModelRequest fromPrompt(Prompt prompt, AgentRunContext context) {
         SystemMessage system = null;
         List<Message> messages = new ArrayList<>();
         for (Message message : prompt.getInstructions()) {
@@ -86,7 +85,7 @@ public class ModelRequest {
         return options;
     }
 
-    public Map<String, Object> getContext() {
+    public AgentRunContext getContext() {
         return context;
     }
 
@@ -94,7 +93,7 @@ public class ModelRequest {
         private SystemMessage systemMessage;
         private List<Message> messages = List.of();
         private ToolCallingChatOptions options;
-        private Map<String, Object> context = Map.of();
+        private AgentRunContext context;
 
         public Builder systemMessage(SystemMessage systemMessage) {
             this.systemMessage = systemMessage;
@@ -111,7 +110,7 @@ public class ModelRequest {
             return this;
         }
 
-        public Builder context(Map<String, Object> context) {
+        public Builder context(AgentRunContext context) {
             this.context = context;
             return this;
         }

@@ -3,12 +3,10 @@ package com.dataagent.runtime.hook;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 
-import com.dataagent.runtime.agent.OverAllState;
-import com.dataagent.runtime.agent.OverAllState.ReplaceAllWith;
-import com.dataagent.runtime.agent.RunnableConfig;
+import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.runtime.agent.AgentState;
 import com.dataagent.runtime.helper.SummarizationHelper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.Message;
@@ -18,9 +16,9 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.metadata.FinishReasonCategory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 import tools.jackson.databind.JsonNode;
@@ -29,7 +27,7 @@ import tools.jackson.databind.node.ObjectNode;
 
 /** 在模型输入达到 token 阈值时，用一条摘要替换较早的工作消息。 */
 @Slf4j
-public final class SummarizationHook extends ModelHook {
+public final class SummarizationHook implements ModelHook {
     private static final SystemMessage SUMMARY_INSTRUCTION = new SystemMessage(
             "从新增历史中提取值得后续轮次使用的事实。仅返回扁平 JSON 对象，键是具体且稳定的事项，值是简短字符串。"
                     + "每个独立事实单列一个键，原样保留用户要求记住的值、标识符、工具返回的名称和错误码。"
@@ -41,6 +39,7 @@ public final class SummarizationHook extends ModelHook {
     private final ChatModel model;
     private final int maxTokensBeforeSummary;
     private final int messagesToKeep;
+
     public SummarizationHook(ChatModel model, int maxTokensBeforeSummary, int messagesToKeep) {
         Assert.isTrue(maxTokensBeforeSummary > 0, "摘要触发阈值必须大于 0");
         Assert.isTrue(messagesToKeep > 0, "至少保留一条最近消息");
@@ -53,17 +52,13 @@ public final class SummarizationHook extends ModelHook {
     public String getName() { return "summarization"; }
 
     @Override
-    public CompletableFuture<Map<String, Object>> beforeModel(OverAllState state, RunnableConfig config) {
-        ChatOptions options = (ChatOptions) config.context().get(MODEL_OPTIONS);
-        return CompletableFuture.completedFuture(compress(new Prompt(state.messages(), options)));
-    }
-
-    private Map<String, Object> compress(Prompt prompt) {
+    public void beforeModel(AgentState state, ToolCallingChatOptions options, AgentRunContext context) {
+        Prompt prompt = new Prompt(state.messages(), options);
         List<Message> messages = prompt.getInstructions();
         // beforeModel 只估算当前工作消息和工具定义，不执行有副作用的拦截器链。
         if (messages.size() <= messagesToKeep
                 || SummarizationHelper.estimateTokens(prompt) < maxTokensBeforeSummary) {
-            return Map.of();
+            return;
         }
 
         int cutoff = messages.size() - messagesToKeep;
@@ -89,18 +84,18 @@ public final class SummarizationHook extends ModelHook {
             }
         }
         if (history.isEmpty() || (history.size() == 1 && SummarizationHelper.isSummary(history.get(0)))) {
-            return Map.of();
+            return;
         }
 
-        if (!updateFacts(facts, history)) return Map.of();
+        if (!updateFacts(facts, history)) return;
         SystemMessage summaryMessage = SummarizationHelper.summaryMessage(facts);
         int historyTokens = history.stream().mapToInt(SummarizationHelper::messageTokens).sum();
         if (SummarizationHelper.messageTokens(summaryMessage) >= historyTokens) {
-            return Map.of();
+            return;
         }
         retained.add(summaryIndex, summaryMessage);
         retained.addAll(messages.subList(cutoff, messages.size()));
-        return Map.of(MESSAGES, new ReplaceAllWith(retained));
+        state.replaceMessages(retained);
     }
 
     private boolean updateFacts(ObjectNode facts, List<Message> history) {
@@ -115,7 +110,7 @@ public final class SummarizationHook extends ModelHook {
             if (finish == FinishReasonCategory.TRUNCATED || finish == FinishReasonCategory.FILTERED) return false;
             JsonNode changes = JSON.readTree(CODE_BLOCKS.clean(result.getOutput().getText()));
             if (!(changes instanceof ObjectNode updates)) return false;
-            for (var entry : updates.properties()) {
+            for (Map.Entry<String, JsonNode> entry : updates.properties()) {
                 if (!StringUtils.hasText(entry.getKey()) || !entry.getValue().isString()
                         || !StringUtils.hasText(entry.getValue().asString())) return false;
             }

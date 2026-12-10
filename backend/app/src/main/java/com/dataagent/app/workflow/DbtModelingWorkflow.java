@@ -11,7 +11,7 @@ import java.util.function.Supplier;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.ToolCallRequestContext;
+import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.tool.git.GitCommitTool;
@@ -190,7 +190,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
 
     private Optional<GitChangeSet> currentChangeSet(Map<String, Object> turn) {
         AccountToolContext account = (AccountToolContext) turn.get(AccountToolContext.KEY);
-        return changes.find(account.userId(), (String) turn.get(ToolCallRequestContext.SESSION_ID));
+        return changes.find(account.userId(), (String) turn.get(AgentRunContext.SESSION_ID));
     }
 
     private Optional<GitChangeSet> currentDraft(Map<String, Object> turn) {
