@@ -99,12 +99,14 @@ public class PostgresSaver implements Saver {
                 List<Message> messages = new ArrayList<>(target.activeReact().messages());
                 AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
                 String originRun = (String) batch.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
-                AssistantMessage stored = historyMessages.workflowQuestion(userId, sessionId, originRun, pending, batch);
+                AssistantMessage stored = historyMessages.workflowQuestion(userId, sessionId, originRun, pending, batch,
+                        target.activeReact().pendingBatch().completedPrefix());
                 Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
                 metadata.put(ConversationTranscript.TOOL_ORIGIN_SEQUENCE, stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE));
                 messages.set(messages.size() - 1, AssistantMessage.builder().parts(batch.getParts()).properties(metadata).build());
                 WorkflowSnapshot.ReactFrame frame = new WorkflowSnapshot.ReactFrame(target.activeReact().visitId(),
-                        target.activeReact().agentName(), messages, target.activeReact().iterations());
+                        target.activeReact().agentName(), messages, target.activeReact().iterations(),
+                        target.activeReact().pendingBatch());
                 target = new WorkflowSnapshot(target.workflowName(), target.definitionVersion(), target.node(), target.visitId(),
                         target.data(), frame, target.pending(), target.answer());
                 waiting = new WorkflowBinding(waiting.instanceId(), waiting.version(), target);

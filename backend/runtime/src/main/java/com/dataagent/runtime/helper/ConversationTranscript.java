@@ -22,6 +22,8 @@ public final class ConversationTranscript {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
+    /** 旧版助手消息中的工具来源序号，保留用于历史断点兼容。 */
+    public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
     /** 消息在一次运行中的写入序号，0 留给用户提问。 */
     public static final String MESSAGE_SEQUENCE = "messageSequence";
     /** 生成助手正文或发起工具调用的模型轮次。 */

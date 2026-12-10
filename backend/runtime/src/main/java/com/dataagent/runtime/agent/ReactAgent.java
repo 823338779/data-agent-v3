@@ -183,7 +183,7 @@ public final class ReactAgent {
                 .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name())).toList();
         return (frame, pending, answer, input) -> {
             ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true, nodeTools, sequence, iteration);
-            return loop.run(frame, pending, answer, input);
+            return loop.run(frame, answer, input);
         };
     }
 

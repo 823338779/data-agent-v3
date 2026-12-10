@@ -57,7 +57,7 @@ public final class NodeContext {
         if (frame == null) {
             input = STATE_FIELD.matcher(agent.instruction()).replaceAll(field ->
                     Matcher.quoteReplacement(Objects.toString(data.get(field.group(1)), "")));
-            frame = new ReactFrame(snapshot.visitId(), agent.name(), List.of(), 0);
+            frame = new ReactFrame(snapshot.visitId(), agent.name(), List.of(), 0, null);
         }
         // 返工重访同一节点不复用上次访问的模型消息或轮次。
         if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agent.name())) {
