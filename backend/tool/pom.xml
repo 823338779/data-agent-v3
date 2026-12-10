@@ -13,6 +13,11 @@
     <description>Agent 可调用的工具及其定义</description>
     <dependencies>
         <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>com.data-agent</groupId>
             <artifactId>model</artifactId>
             <version>${project.version}</version>

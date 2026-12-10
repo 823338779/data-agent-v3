@@ -9,13 +9,13 @@ import java.util.Objects;
 
 /** 列出指定分支上目录的直接子项。 */
 @Component
-public final class GitListTool extends GiteaTool {
+public final class GitListTool extends AbstractGiteaTool {
     static final String NAME = "git_list";
-    private record Input(String branch, @ToolParam(required = false) String path,
+    private record GitListArguments(String branch, @ToolParam(required = false) String path,
                          @ToolParam(required = false) Integer offset) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "列出指定分支上目录的直接子项。path 省略时从根目录开始，续页传 nextOffset。", Input.class);
+            "列出指定分支上目录的直接子项。path 省略时从根目录开始，续页传 nextOffset。", GitListArguments.class);
 
     private final GitRepositoryFactory repositoryFactory;
 
@@ -26,9 +26,9 @@ public final class GitListTool extends GiteaTool {
 
     @Override
     public String call(String toolInput, ToolContext context) {
-        GitRepository.Snapshot snapshot = null;
+        GitRepository.RepositorySnapshot snapshot = null;
         try {
-            Input input = parse(toolInput, Input.class);
+            GitListArguments input = parse(toolInput, GitListArguments.class);
             snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
             return JSON.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.GitRepositoryException failure) {

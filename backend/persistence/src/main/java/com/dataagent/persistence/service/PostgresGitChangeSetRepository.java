@@ -31,15 +31,15 @@ public class PostgresGitChangeSetRepository implements GitChangeSetRepository {
         if (entity == null) return Optional.empty();
         GitChangeSet changes = new GitChangeSet();
         changes.setSessionId(entity.getSessionId());
-        changes.setId(entity.getChangeSetId());
-        changes.setRepository(entity.getRepository());
-        changes.setBranch(entity.getBranch());
+        changes.setChangeSetId(entity.getChangeSetId());
+        changes.setRepositoryName(entity.getRepository());
+        changes.setBranchName(entity.getBranch());
         changes.setBaseCommitSha(entity.getBaseCommitSha());
         changes.setStatus(GitChangeSet.Status.valueOf(entity.getStatus()));
         changes.setCommitMessage(entity.getCommitMessage());
-        changes.setCommittedSha(entity.getCommittedSha());
+        changes.setCommittedCommitSha(entity.getCommittedSha());
         changes.setCommitUrl(entity.getCommitUrl());
-        gitFileChangePersistenceService.find(userId, sessionId).forEach(file -> changes.getFiles().put(file.getPath(),
+        gitFileChangePersistenceService.find(userId, sessionId).forEach(file -> changes.getFileChangesByPath().put(file.getPath(),
                 new FileChange(file.getOriginalBlobSha(), file.getOriginalContent(), file.getCurrentContent())));
         return Optional.of(changes);
     }
@@ -52,17 +52,17 @@ public class PostgresGitChangeSetRepository implements GitChangeSetRepository {
         GitChangeSetEntity entity = new GitChangeSetEntity();
         entity.setUserId(userId);
         entity.setSessionId(changes.getSessionId());
-        entity.setChangeSetId(changes.getId());
-        entity.setRepository(changes.getRepository());
-        entity.setBranch(changes.getBranch());
+        entity.setChangeSetId(changes.getChangeSetId());
+        entity.setRepository(changes.getRepositoryName());
+        entity.setBranch(changes.getBranchName());
         entity.setBaseCommitSha(changes.getBaseCommitSha());
         entity.setStatus(changes.getStatus().name());
         entity.setCommitMessage(changes.getCommitMessage());
-        entity.setCommittedSha(changes.getCommittedSha());
+        entity.setCommittedSha(changes.getCommittedCommitSha());
         entity.setCommitUrl(changes.getCommitUrl());
         gitChangeSetPersistenceService.saveChangeSet(entity);
         List<GitFileChangeEntity> entries = new ArrayList<>();
-        changes.getFiles().forEach((path, change) -> {
+        changes.getFileChangesByPath().forEach((path, change) -> {
             GitFileChangeEntity file = new GitFileChangeEntity();
             file.setUserId(userId);
             file.setSessionId(changes.getSessionId());

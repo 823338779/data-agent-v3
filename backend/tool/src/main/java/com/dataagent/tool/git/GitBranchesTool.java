@@ -9,12 +9,12 @@ import java.util.Objects;
 
 /** 分页列出当前账号绑定仓库的分支。 */
 @Component
-public final class GitBranchesTool extends GiteaTool {
+public final class GitBranchesTool extends AbstractGiteaTool {
     static final String NAME = "git_branches";
-    private record Input(@ToolParam(required = false) Integer page) { }
+    private record GitBranchesArguments(@ToolParam(required = false) Integer page) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "列出当前账号绑定仓库的分支名称。page 默认 1；有 nextPage 时据此续页。", Input.class);
+            "列出当前账号绑定仓库的分支名称。page 默认 1；有 nextPage 时据此续页。", GitBranchesArguments.class);
 
     private final GitRepositoryFactory repositoryFactory;
 
@@ -26,9 +26,9 @@ public final class GitBranchesTool extends GiteaTool {
     @Override
     public String call(String toolInput, ToolContext context) {
         try {
-            GitToolContext turn = GitToolContext.from(context);
-            Input input = parse(toolInput, Input.class);
-            return JSON.toJson(turn.repository(repositoryFactory).branches(Objects.requireNonNullElse(input.page(), 1)));
+            GitToolContext gitToolContext = GitToolContext.from(context);
+            GitBranchesArguments input = parse(toolInput, GitBranchesArguments.class);
+            return JSON.toJson(gitToolContext.repository(repositoryFactory).branches(Objects.requireNonNullElse(input.page(), 1)));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

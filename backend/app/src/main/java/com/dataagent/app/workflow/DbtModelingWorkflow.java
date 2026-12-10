@@ -142,7 +142,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         String action = reply.questionReply().selectedAction();
         data.put("reviewAction", action);
         switch (action) {
-            case "commit" -> data.put("approval", Map.of("changeSetId", currentDraft(turn).map(GitChangeSet::getId).orElse("")));
+            case "commit" -> data.put("approval", Map.of("changeSetId", currentDraft(turn).map(GitChangeSet::getChangeSetId).orElse("")));
             case "revise", "changeSpec" -> data.put("feedback", reply.answerText());
             case "keepDraft" -> {
                 String note;
@@ -204,7 +204,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         // git_diff 限制单文件返回长度，审阅时同时提供该文件的完整前后内容。
         for (JSONObject file : result.getList("diffs", JSONObject.class)) {
             if (file.getBooleanValue("truncated")) {
-                GitChangeSet.FileChange change = draft.get().getFiles().get(file.getString("path"));
+                GitChangeSet.FileChange change = draft.get().getFileChangesByPath().get(file.getString("path"));
                 file.put("diff", file.getString("diff") + "\n\n完整原文：\n" + Objects.toString(change.originalContent(), "")
                         + "\n\n完整新内容：\n" + Objects.toString(change.currentContent(), ""));
             }
@@ -228,7 +228,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
 
     private Map<String, Object> lookupCommit(Map<String, Object> turn, String changeSetId) {
         // 只有原修改集处于已发送状态时，git_commit 才具有只读查询语义。
-        if (currentChangeSet(turn).filter(change -> change.getId().equals(changeSetId)
+        if (currentChangeSet(turn).filter(change -> change.getChangeSetId().equals(changeSetId)
                 && change.getStatus() != GitChangeSet.Status.DRAFT).isEmpty()) return Map.of("status", "UNKNOWN");
         try {
             return callCommit(turn, "");

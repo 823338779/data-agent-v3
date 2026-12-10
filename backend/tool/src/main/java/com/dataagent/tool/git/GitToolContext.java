@@ -24,11 +24,11 @@ public final class GitToolContext {
     }
 
     static GitToolContext from(ToolContext context) {
-        if (context != null && context.getContext().get(KEY) instanceof GitToolContext turn
-                && turn.account.equals(context.getContext().get(AccountToolContext.KEY))
-                && turn.sessionId.equals(context.getContext().get(AgentRunContext.SESSION_ID))
-                && !turn.sessionId.isBlank()) {
-            return turn;
+        if (context != null && context.getContext().get(KEY) instanceof GitToolContext gitToolContext
+                && gitToolContext.account.equals(context.getContext().get(AccountToolContext.KEY))
+                && gitToolContext.sessionId.equals(context.getContext().get(AgentRunContext.SESSION_ID))
+                && !gitToolContext.sessionId.isBlank()) {
+            return gitToolContext;
         }
         throw new GitRepository.GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }

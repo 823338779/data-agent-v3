@@ -6,12 +6,12 @@ import org.springframework.stereotype.Component;
 
 /** 开始或恢复会话的代码修改集。 */
 @Component
-public final class GitBeginEditTool extends GiteaTool {
+public final class GitBeginEditTool extends AbstractGiteaTool {
     static final String NAME = "git_begin_edit";
-    private record Input(String branch) { }
+    private record GitBeginEditArguments(String branch) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。", Input.class);
+            "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。", GitBeginEditArguments.class);
     private final GitRepositoryFactory repositoryFactory;
     private final GitChangeSetService changeSetService;
 
@@ -24,9 +24,9 @@ public final class GitBeginEditTool extends GiteaTool {
     @Override
     public String call(String toolInput, ToolContext context) {
         try {
-            Input input = parse(toolInput, Input.class);
-            GitToolContext turn = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.begin(turn.sessionId(), turn.repository(repositoryFactory), input.branch()));
+            GitBeginEditArguments input = parse(toolInput, GitBeginEditArguments.class);
+            GitToolContext gitToolContext = GitToolContext.from(context);
+            return JSON.toJson(changeSetService.begin(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.branch()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

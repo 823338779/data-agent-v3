@@ -3,7 +3,7 @@ package com.dataagent.tool.git;
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import com.dataagent.tool.git.GiteaClient.Entry;
+import com.dataagent.tool.git.GiteaClient.GitTreeEntry;
 import java.util.*;
 import java.util.function.Supplier;
 import com.dataagent.model.git.GitChangeSet;
@@ -12,15 +12,15 @@ import com.dataagent.model.account.AccountToolContext;
 
 /** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
 public final class GitRepository {
-    private final GiteaClient gitea;
-    private final Map<Target, Snapshot> snapshots = new HashMap<>();
-    private final Supplier<GitChangeSet> changes;
+    private final GiteaClient giteaClient;
+    private final Map<RepositoryBranch, RepositorySnapshot> snapshots = new HashMap<>();
+    private final Supplier<GitChangeSet> changeSetSupplier;
     private final AccountToolContext account;
 
-    public GitRepository(GiteaClient gitea, AccountToolContext account, Supplier<GitChangeSet> changes) {
-        this.gitea = gitea.forToken(account.token() == null ? "" : account.token());
+    public GitRepository(GiteaClient giteaClient, AccountToolContext account, Supplier<GitChangeSet> changeSetSupplier) {
+        this.giteaClient = giteaClient.forToken(account.token() == null ? "" : account.token());
         this.account = account;
-        this.changes = changes;
+        this.changeSetSupplier = changeSetSupplier;
     }
 
     UUID userId() { return account.userId(); }
@@ -36,44 +36,44 @@ public final class GitRepository {
         if (!GiteaClient.validToken(account.token())) {
             throw new GitRepositoryException("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
         }
-        return gitea;
+        return giteaClient;
     }
 
-    void requireRepository(String repository) {
+    void requireRepository(String repositoryName) {
         client();
-        if (!account.repository().equals(gitea.repositoryName(repository))) {
+        if (!account.repository().equals(giteaClient.repositoryName(repositoryName))) {
             throw new GitRepositoryException("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
         }
     }
 
     Map<String, Object> branches(int page) { return client().branches(account.repository(), page); }
 
-    Snapshot snapshot(String branch) { return snapshot(account.repository(), branch); }
+    RepositorySnapshot snapshot(String branchName) { return snapshot(account.repository(), branchName); }
 
-    record Target(String repository, String branch) { }
+    record RepositoryBranch(String repositoryName, String branchName) { }
 
-    synchronized Snapshot snapshot(String repository, String branch) {
-        requireRepository(repository);
+    synchronized RepositorySnapshot snapshot(String repositoryName, String branchName) {
+        requireRepository(repositoryName);
         List<String> missing = new ArrayList<>(2);
-        if (repository == null || repository.isBlank()) missing.add("repository");
-        if (branch == null || branch.isBlank()) missing.add("branch");
+        if (repositoryName == null || repositoryName.isBlank()) missing.add("repository");
+        if (branchName == null || branchName.isBlank()) missing.add("branch");
         if (!missing.isEmpty()) throw new GitRepositoryException(missing);
-        Target target = new Target(gitea.repositoryName(repository), branch.strip());
-        GitChangeSet draft = changes.get();
+        RepositoryBranch target = new RepositoryBranch(giteaClient.repositoryName(repositoryName), branchName.strip());
+        GitChangeSet draft = changeSetSupplier.get();
         if (draft != null && draft.getStatus() != GitChangeSet.Status.COMMITTED
-                && target.repository().equals(draft.getRepository()) && target.branch().equals(draft.getBranch())) {
-            return new Snapshot(gitea, target, draft.getBaseCommitSha(), draft.getFiles());
+                && target.repositoryName().equals(draft.getRepositoryName()) && target.branchName().equals(draft.getBranchName())) {
+            return new RepositorySnapshot(giteaClient, target, draft.getBaseCommitSha(), draft.getFileChangesByPath());
         }
-        return snapshots.computeIfAbsent(target, key -> new Snapshot(gitea, key, gitea.head(key)));
+        return snapshots.computeIfAbsent(target, key -> new RepositorySnapshot(giteaClient, key, giteaClient.head(key)));
     }
 
-    void useCommit(String repository, String branch, String commit) {
-        Target target = new Target(repository, branch);
-        snapshots.put(target, new Snapshot(gitea, target, commit));
+    void useCommit(String repositoryName, String branchName, String commitSha) {
+        RepositoryBranch target = new RepositoryBranch(repositoryName, branchName);
+        snapshots.put(target, new RepositorySnapshot(giteaClient, target, commitSha));
     }
 
-    void refresh(String repository, String branch) {
-        snapshots.remove(new Target(repository, branch));
+    void refresh(String repositoryName, String branchName) {
+        snapshots.remove(new RepositoryBranch(repositoryName, branchName));
     }
 
     public static final class GitRepositoryException extends RuntimeException {
@@ -92,56 +92,56 @@ public final class GitRepository {
         }
     }
 
-    static final class Snapshot {
-        final String sha;
-        final Target target;
-        private final GiteaClient gitea;
-        private final Entry root;
-        private final Map<String, FileChange> changes;
+    static final class RepositorySnapshot {
+        final String baseCommitSha;
+        final RepositoryBranch target;
+        private final GiteaClient giteaClient;
+        private final GitTreeEntry root;
+        private final Map<String, FileChange> fileChangesByPath;
         // 仅在本轮复用目录元数据；文件正文按需读取。
-        private final Map<String, List<Entry>> directories = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<String, List<GitTreeEntry>> directoryEntriesByPath = new java.util.concurrent.ConcurrentHashMap<>();
 
-        Snapshot(GiteaClient gitea, Target target, String commit) {
-            this(gitea, target, commit, null);
+        RepositorySnapshot(GiteaClient giteaClient, RepositoryBranch target, String commitSha) {
+            this(giteaClient, target, commitSha, null);
         }
 
-        Snapshot(GiteaClient gitea, Target target, String commit, Map<String, FileChange> changes) {
-            this.gitea = gitea;
-            this.changes = changes;
-            sha = commit;
+        RepositorySnapshot(GiteaClient giteaClient, RepositoryBranch target, String commitSha, Map<String, FileChange> fileChangesByPath) {
+            this.giteaClient = giteaClient;
+            this.fileChangesByPath = fileChangesByPath;
+            baseCommitSha = commitSha;
             this.target = target;
-            root = new Entry("", "directory", commit);
+            root = new GitTreeEntry("", "directory", commitSha);
         }
 
-        private List<Entry> children(Entry directory, long deadline) {
-            List<Entry> original = directory.sha() == null ? List.of()
-                    : directories.computeIfAbsent(directory.path(), path -> gitea.children(target.repository(), directory, deadline));
-            if (changes == null || changes.isEmpty()) return original;
-            Map<String, Entry> entries = new LinkedHashMap<>();
-            original.forEach(entry -> entries.put(entry.path(), entry));
+        private List<GitTreeEntry> children(GitTreeEntry directory, long deadlineNanos) {
+            List<GitTreeEntry> original = directory.objectSha() == null ? List.of()
+                    : directoryEntriesByPath.computeIfAbsent(directory.path(), path -> giteaClient.children(target.repositoryName(), directory, deadlineNanos));
+            if (fileChangesByPath == null || fileChangesByPath.isEmpty()) return original;
+            Map<String, GitTreeEntry> entriesByPath = new LinkedHashMap<>();
+            original.forEach(entry -> entriesByPath.put(entry.path(), entry));
             String prefix = directory.path().isEmpty() ? "" : directory.path() + "/";
-            changes.forEach((path, change) -> {
+            fileChangesByPath.forEach((path, change) -> {
                 if (!path.startsWith(prefix)) return;
                 String relative = path.substring(prefix.length());
                 int slash = relative.indexOf('/');
                 if (slash < 0) {
-                    if (change.currentContent() == null) entries.remove(path);
-                    else entries.put(path, new Entry(path, "file", change.originalBlobSha()));
+                    if (change.currentContent() == null) entriesByPath.remove(path);
+                    else entriesByPath.put(path, new GitTreeEntry(path, "file", change.originalBlobSha()));
                 } else if (change.currentContent() != null) {
                     String parent = prefix + relative.substring(0, slash);
-                    entries.putIfAbsent(parent, new Entry(parent, "directory", null));
+                    entriesByPath.putIfAbsent(parent, new GitTreeEntry(parent, "directory", null));
                 }
             });
             // Git 不保存空目录；删除最后一个文件时，查询视图也移除对应目录。
-            entries.values().removeIf(entry -> entry.directory()
-                    && changes.keySet().stream().anyMatch(path -> path.startsWith(entry.path() + "/"))
-                    && children(entry, deadline).isEmpty());
-            List<Entry> result = new ArrayList<>(entries.values());
+            entriesByPath.values().removeIf(entry -> entry.directory()
+                    && fileChangesByPath.keySet().stream().anyMatch(path -> path.startsWith(entry.path() + "/"))
+                    && children(entry, deadlineNanos).isEmpty());
+            List<GitTreeEntry> result = new ArrayList<>(entriesByPath.values());
             result.sort(Comparator.comparing(entry -> entry.path() + (entry.directory() ? "/" : "")));
             return result;
         }
 
-        Entry findFile(String path) {
+        GitTreeEntry findFile(String path) {
             try { return resolve(path, "file", GiteaClient.deadline()); }
             catch (GitRepositoryException failure) {
                 if ("NOT_FOUND".equals(failure.code)) return null;
@@ -160,7 +160,7 @@ public final class GitRepository {
         }
 
         String content(String path) {
-            Entry entry = findFile(path);
+            GitTreeEntry entry = findFile(path);
             if (entry == null) return null;
             try (InputStream input = openFile(entry, GiteaClient.deadline())) {
                 byte[] bytes = input.readAllBytes();
@@ -170,21 +170,21 @@ public final class GitRepository {
             } catch (IOException failure) { throw unavailable(); }
         }
 
-        private InputStream openFile(Entry entry, long deadline) {
-            FileChange change = changes == null ? null : changes.get(entry.path());
-            return change == null ? gitea.file(target.repository(), sha, entry.path(), deadline)
+        private InputStream openFile(GitTreeEntry entry, long deadlineNanos) {
+            FileChange change = fileChangesByPath == null ? null : fileChangesByPath.get(entry.path());
+            return change == null ? giteaClient.file(target.repositoryName(), baseCommitSha, entry.path(), deadlineNanos)
                     : new ByteArrayInputStream(change.currentContent().getBytes(StandardCharsets.UTF_8));
         }
 
-        private Entry resolve(String path, String required, long deadline) {
-            Entry current = root;
+        private GitTreeEntry resolve(String path, String required, long deadlineNanos) {
+            GitTreeEntry current = root;
             if (!path.isEmpty()) {
                 String prefix = "";
                 for (String part : path.split("/")) {
                     String child = prefix + part;
                     if (!current.directory()) throw missing();
-                    current = children(current, deadline).stream().filter(entry -> entry.path().equals(child))
-                            .findFirst().orElseThrow(Snapshot::missing);
+                    current = children(current, deadlineNanos).stream().filter(entry -> entry.path().equals(child))
+                            .findFirst().orElseThrow(RepositorySnapshot::missing);
                     prefix = child + "/";
                 }
             }
@@ -199,12 +199,12 @@ public final class GitRepository {
         }
 
         Map<String, Object> list(String path, int offset) {
-            Page page = new Page(offset, 50);
-            long deadline = GiteaClient.deadline();
-            Entry directory = resolve(scope(path), "directory", deadline);
-            for (Entry entry : children(directory, deadline)) {
+            ResultPageAccumulator page = new ResultPageAccumulator(offset, 50);
+            long deadlineNanos = GiteaClient.deadline();
+            GitTreeEntry directory = resolve(scope(path), "directory", deadlineNanos);
+            for (GitTreeEntry entry : children(directory, deadlineNanos)) {
                 if (!"unsupported".equals(entry.type())) page.add(Map.of("path", entry.path(), "type", entry.type()));
-                if (page.more) break;
+                if (page.hasMore) break;
             }
             return result(page.data("entries"));
         }
@@ -214,47 +214,47 @@ public final class GitRepository {
                 throw invalid("query 必须是 1 到 256 个字符的单行字面文本");
             }
             String scope = scope(path);
-            boolean paths = "path".equals(target);
-            if (!paths && target != null && !"content".equals(target)) throw invalid("target 必须为 path 或 content");
-            Page page = new Page(offset, 20);
-            long deadline = GiteaClient.deadline();
-            Deque<Entry> pending = new ArrayDeque<>();
-            pending.push(resolve(scope, null, deadline));
+            boolean searchByPath = "path".equals(target);
+            if (!searchByPath && target != null && !"content".equals(target)) throw invalid("target 必须为 path 或 content");
+            ResultPageAccumulator page = new ResultPageAccumulator(offset, 20);
+            long deadlineNanos = GiteaClient.deadline();
+            Deque<GitTreeEntry> pendingEntries = new ArrayDeque<>();
+            pendingEntries.push(resolve(scope, null, deadlineNanos));
             String suggestedPath = null;
-            while (!pending.isEmpty() && !page.more) {
-                Entry entry = pending.pop();
+            while (!pendingEntries.isEmpty() && !page.hasMore) {
+                GitTreeEntry entry = pendingEntries.pop();
                 if (entry.directory()) {
-                    List<Entry> entries = children(entry, deadline);
-                    for (int i = entries.size() - 1; i >= 0; i--) pending.push(entries.get(i));
+                    List<GitTreeEntry> entries = children(entry, deadlineNanos);
+                    for (int i = entries.size() - 1; i >= 0; i--) pendingEntries.push(entries.get(i));
                 } else if ("file".equals(entry.type())) {
                     String name = entry.path();
-                    if (paths) {
+                    if (searchByPath) {
                         if (name.contains(query)) page.add(Map.of("path", name));
                     } else {
                         if (suggestedPath == null && (name.equals(query) || name.endsWith("/" + query))) {
                             suggestedPath = name;
                         }
-                        searchFile(entry, query, page, deadline);
+                        searchFile(entry, query, page, deadlineNanos);
                     }
                 }
             }
             Map<String, Object> data = page.data("matches");
-            if (suggestedPath != null && page.seen == 0) data.put("suggestedPath", suggestedPath);
+            if (suggestedPath != null && page.matchedItemCount == 0) data.put("suggestedPath", suggestedPath);
             return result(data);
         }
 
-        private void searchFile(Entry entry, String query, Page page, long deadline) {
+        private void searchFile(GitTreeEntry entry, String query, ResultPageAccumulator page, long deadlineNanos) {
             // 全文件通过 UTF-8 校验后才提交命中行及相邻上下文。
-            Page candidate = new Page(page);
-            class Context {
-                GitText.Line previous;
+            ResultPageAccumulator candidate = new ResultPageAccumulator(page);
+            class SearchMatchCollector {
+                GitText.ScannedLine previous;
                 String before;
-                void accept(GitText.Line line) {
-                    if (previous != null && previous.match() != null && !candidate.more) {
+                void accept(GitText.ScannedLine line) {
+                    if (previous != null && previous.matchExcerpt() != null && !candidate.hasMore) {
                         Map<String, Object> hit = new LinkedHashMap<>();
                         hit.put("path", entry.path());
-                        hit.put("line", previous.number());
-                        hit.put("text", previous.match());
+                        hit.put("line", previous.lineNumber());
+                        hit.put("text", previous.matchExcerpt());
                         if (before != null) hit.put("before", before);
                         if (line != null) hit.put("after", line.preview());
                         candidate.add(hit);
@@ -263,8 +263,8 @@ public final class GitRepository {
                     previous = line;
                 }
             }
-            Context context = new Context();
-            try (InputStream input = openFile(entry, deadline)) {
+            SearchMatchCollector context = new SearchMatchCollector();
+            try (InputStream input = openFile(entry, deadlineNanos)) {
                 GitText.scan(input, query, context::accept);
                 context.accept(null);
                 page.copyFrom(candidate);
@@ -278,94 +278,94 @@ public final class GitRepository {
         Map<String, Object> read(String path, int startLine, Integer endLine) {
             if (scope(path).isEmpty()) throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
             if (startLine < 1 || endLine != null && endLine < startLine) throw invalid("行号从 1 开始，结束行须大于等于起始行");
-            long deadline = GiteaClient.deadline();
-            Entry file = resolve(path, "file", deadline);
+            long deadlineNanos = GiteaClient.deadline();
+            GitTreeEntry file = resolve(path, "file", deadlineNanos);
             long last = Math.min((long) startLine + 199, endLine == null ? Integer.MAX_VALUE : endLine);
-            class Range {
+            class ReadLinesCollector {
                 final List<Map<String, Object>> lines = new ArrayList<>();
-                int total, bytes;
-                Integer next;
-                void accept(GitText.Line line) {
-                    total = line.number();
-                    if (total < startLine || next != null) return;
+                int totalLineCount, returnedBytes;
+                Integer nextLineNumber;
+                void accept(GitText.ScannedLine line) {
+                    totalLineCount = line.lineNumber();
+                    if (totalLineCount < startLine || nextLineNumber != null) return;
                     int size = line.text().getBytes(StandardCharsets.UTF_8).length + (lines.isEmpty() ? 0 : 1);
-                    if (total > last || line.tooLong() || bytes + size > GitText.PAGE_BYTES) {
+                    if (totalLineCount > last || line.prefixTruncated() || returnedBytes + size > GitText.MAX_RESPONSE_BYTES) {
                         if (lines.isEmpty()) throw new GitRepositoryException("LINE_TOO_LONG", "该行超过单次读取上限 16 KiB");
-                        next = total;
+                        nextLineNumber = totalLineCount;
                         return;
                     }
-                    lines.add(Map.of("line", total, "text", line.text()));
-                    bytes += size;
+                    lines.add(Map.of("line", totalLineCount, "text", line.text()));
+                    returnedBytes += size;
                 }
             }
-            Range range = new Range();
-            try (InputStream input = openFile(file, deadline)) {
+            ReadLinesCollector range = new ReadLinesCollector();
+            try (InputStream input = openFile(file, deadlineNanos)) {
                 GitText.scan(input, null, range::accept);
             } catch (IOException failure) {
                 throw unavailable();
             }
-            if (startLine > range.total && !(range.total == 0 && startLine == 1)) throw invalid("起始行超出文件范围");
+            if (startLine > range.totalLineCount && !(range.totalLineCount == 0 && startLine == 1)) throw invalid("起始行超出文件范围");
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("path", path);
             data.put("startLine", startLine);
             data.put("endLine", startLine + range.lines.size() - 1);
-            data.put("totalLines", range.total);
+            data.put("totalLines", range.totalLineCount);
             data.put("lines", range.lines);
-            data.put("nextLine", range.next);
+            data.put("nextLine", range.nextLineNumber);
             return result(data);
         }
 
         private Map<String, Object> result(Map<String, Object> data) {
-            if (changes != null) {
-                return Map.of("repository", target.repository(), "baseCommitSha", sha, "branch", target.branch(),
+            if (fileChangesByPath != null) {
+                return Map.of("repository", target.repositoryName(), "baseCommitSha", baseCommitSha, "branch", target.branchName(),
                         "view", "draft", "data", data);
             }
-            return Map.of("repository", target.repository(), "commitSha", sha, "branch", target.branch(), "data", data);
+            return Map.of("repository", target.repositoryName(), "commitSha", baseCommitSha, "branch", target.branchName(), "data", data);
         }
     }
 
-    private static final class Page {
-        final int offset, limit;
-        List<Map<String, Object>> rows = new ArrayList<>();
-        int seen, bytes;
-        boolean more;
+    private static final class ResultPageAccumulator {
+        final int offset, pageSize;
+        List<Map<String, Object>> items = new ArrayList<>();
+        int matchedItemCount, estimatedResponseBytes;
+        boolean hasMore;
 
-        Page(int offset, int limit) {
+        ResultPageAccumulator(int offset, int pageSize) {
             if (offset < 0) throw invalid("offset 必须为非负整数");
             this.offset = offset;
-            this.limit = limit;
+            this.pageSize = pageSize;
         }
 
-        Page(Page other) {
-            this(other.offset, other.limit);
+        ResultPageAccumulator(ResultPageAccumulator other) {
+            this(other.offset, other.pageSize);
             copyFrom(other);
-            rows = new ArrayList<>(other.rows);
+            items = new ArrayList<>(other.items);
         }
 
-        void copyFrom(Page other) {
-            seen = other.seen;
-            bytes = other.bytes;
-            more = other.more;
-            rows = other.rows;
+        void copyFrom(ResultPageAccumulator other) {
+            matchedItemCount = other.matchedItemCount;
+            estimatedResponseBytes = other.estimatedResponseBytes;
+            hasMore = other.hasMore;
+            items = other.items;
         }
 
         void add(Map<String, Object> row) {
-            if (seen++ < offset) return;
+            if (matchedItemCount++ < offset) return;
             int cost = 80;
             for (Object value : row.values()) cost += JsonStringEncoder.getInstance().quoteAsUTF8(value.toString()).length;
-            if (rows.size() == limit || !rows.isEmpty() && bytes + cost > GitText.PAGE_BYTES) {
-                more = true;
+            if (items.size() == pageSize || !items.isEmpty() && estimatedResponseBytes + cost > GitText.MAX_RESPONSE_BYTES) {
+                hasMore = true;
                 return;
             }
-            rows.add(row);
-            bytes += cost;
+            items.add(row);
+            estimatedResponseBytes += cost;
         }
 
         Map<String, Object> data(String field) {
-            if (offset > seen) throw invalid("offset 超出结果范围");
+            if (offset > matchedItemCount) throw invalid("offset 超出结果范围");
             Map<String, Object> data = new LinkedHashMap<>();
-            data.put(field, rows);
-            data.put("nextOffset", more ? offset + rows.size() : null);
+            data.put(field, items);
+            data.put("nextOffset", hasMore ? offset + items.size() : null);
             return data;
         }
     }

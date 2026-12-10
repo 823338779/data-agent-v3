@@ -9,13 +9,13 @@ import java.util.Objects;
 
 /** 按相对路径读取指定分支的文本，返回原始行号和原文。 */
 @Component
-public final class GitReadTool extends GiteaTool {
+public final class GitReadTool extends AbstractGiteaTool {
     static final String NAME = "git_read";
-    private record Input(String branch, String path, @ToolParam(required = false) Integer startLine,
+    private record GitReadArguments(String branch, String path, @ToolParam(required = false) Integer startLine,
                          @ToolParam(required = false) Integer endLine) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "按相对路径读取指定分支的文本，返回原始行号和原文。startLine 默认 1，endLine 可省略，两端均包含，续读用 nextLine。", Input.class);
+            "按相对路径读取指定分支的文本，返回原始行号和原文。startLine 默认 1，endLine 可省略，两端均包含，续读用 nextLine。", GitReadArguments.class);
 
     private final GitRepositoryFactory repositoryFactory;
 
@@ -26,9 +26,9 @@ public final class GitReadTool extends GiteaTool {
 
     @Override
     public String call(String toolInput, ToolContext context) {
-        GitRepository.Snapshot snapshot = null;
+        GitRepository.RepositorySnapshot snapshot = null;
         try {
-            Input input = parse(toolInput, Input.class);
+            GitReadArguments input = parse(toolInput, GitReadArguments.class);
             snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
             return JSON.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
         } catch (GitRepository.GitRepositoryException failure) {

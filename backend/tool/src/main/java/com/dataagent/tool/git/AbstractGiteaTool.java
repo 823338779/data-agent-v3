@@ -16,9 +16,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 
 /** Gitea 工具共享 JSON 输入与错误回执格式。 */
-public abstract class GiteaTool implements ToolCallback {
+public abstract class AbstractGiteaTool implements ToolCallback {
     static final JsonHelper JSON = new JsonHelper();
-    private static final ObjectMapper INPUTS = JsonMapper.builder()
+    private static final ObjectMapper ARGUMENTS_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
                 for (CoercionInputShape shape : List.of(CoercionInputShape.Integer, CoercionInputShape.Float,
@@ -28,7 +28,7 @@ public abstract class GiteaTool implements ToolCallback {
             }).build();
     private final ToolDefinition definition;
 
-    GiteaTool(ToolDefinition definition) {
+    AbstractGiteaTool(ToolDefinition definition) {
         this.definition = definition;
     }
 
@@ -53,7 +53,7 @@ public abstract class GiteaTool implements ToolCallback {
 
     <T> T parse(String json, Class<T> type) {
         try {
-            T input = json == null ? null : INPUTS.readValue(json, type);
+            T input = json == null ? null : ARGUMENTS_MAPPER.readValue(json, type);
             if (input != null) return input;
         } catch (JsonProcessingException invalid) {
             // 输入错误回执不包含用户原文。
@@ -61,15 +61,15 @@ public abstract class GiteaTool implements ToolCallback {
         throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "请按 " + definition.name() + " 的参数定义提供 JSON 对象。");
     }
 
-    ToolExecutionException error(GitRepository.GitRepositoryException failure, GitRepository.Snapshot snapshot) {
+    ToolExecutionException error(GitRepository.GitRepositoryException failure, GitRepository.RepositorySnapshot snapshot) {
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
         result.put("code", failure.code);
         result.put("message", failure.getMessage());
         if (!failure.missingFields.isEmpty()) result.put("missingFields", failure.missingFields);
         if (snapshot != null) {
-            result.put("repository", snapshot.target.repository());
-            result.put("branch", snapshot.target.branch());
-            result.put("commitSha", snapshot.sha);
+            result.put("repository", snapshot.target.repositoryName());
+            result.put("branch", snapshot.target.branchName());
+            result.put("commitSha", snapshot.baseCommitSha);
         }
         return new ToolExecutionException(definition, new IllegalArgumentException(JSON.toJson(result), failure));
     }

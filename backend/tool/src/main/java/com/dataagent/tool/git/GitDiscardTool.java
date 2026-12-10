@@ -7,12 +7,12 @@ import org.springframework.stereotype.Component;
 
 /** 撤销指定文件的修改或放弃整份草稿。 */
 @Component
-public final class GitDiscardTool extends GiteaTool {
+public final class GitDiscardTool extends AbstractGiteaTool {
     static final String NAME = "git_discard";
-    private record Input(@ToolParam(required = false) String path) { }
+    private record GitDiscardArguments(@ToolParam(required = false) String path) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", Input.class);
+            "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", GitDiscardArguments.class);
     private final GitChangeSetService changeSetService;
 
     public GitDiscardTool(GitChangeSetService changeSetService) {
@@ -23,9 +23,9 @@ public final class GitDiscardTool extends GiteaTool {
     @Override
     public String call(String toolInput, ToolContext context) {
         try {
-            Input input = parse(toolInput, Input.class);
-            GitToolContext turn = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.discard(turn, input.path()));
+            GitDiscardArguments input = parse(toolInput, GitDiscardArguments.class);
+            GitToolContext gitToolContext = GitToolContext.from(context);
+            return JSON.toJson(changeSetService.discard(gitToolContext, input.path()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

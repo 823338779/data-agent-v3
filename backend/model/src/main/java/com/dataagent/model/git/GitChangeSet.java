@@ -9,15 +9,15 @@ import lombok.Data;
 public class GitChangeSet {
     public enum Status { DRAFT, SUBMITTING, COMMITTED }
 
-    private String id;
+    private String changeSetId;
     private String sessionId;
-    private String repository;
-    private String branch;
+    private String repositoryName;
+    private String branchName;
     private String baseCommitSha;
     private Status status = Status.DRAFT;
-    private Map<String, FileChange> files = new LinkedHashMap<>();
+    private Map<String, FileChange> fileChangesByPath = new LinkedHashMap<>();
     private String commitMessage;
-    private String committedSha;
+    private String committedCommitSha;
     private String commitUrl;
 
     /** originalContent 为空表示新增，currentContent 为空表示删除；空字符串表示空文件。 */
