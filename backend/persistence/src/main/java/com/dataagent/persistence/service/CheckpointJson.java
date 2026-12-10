@@ -1,6 +1,7 @@
 package com.dataagent.persistence.service;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -12,6 +13,8 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -32,7 +35,60 @@ import org.springframework.util.MimeType;
 
 /** 快照和历史记录共用的 JSON 编解码，消息和片段按声明的类型恢复。 */
 final class CheckpointJson {
+    /** 旧版本把断点写在原批次助手消息的 metadata 里，读取时迁到 PendingToolBatch。 */
+    private static final String LEGACY_PREFIX = "runtime.completedToolPrefix";
+    private static final String LEGACY_ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
+    private static final String LEGACY_ORIGIN_RUN = "runtime.toolOriginRun";
+    private static final String LEGACY_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
+
     private CheckpointJson() {}
+
+    /** 解码后的断点及清掉旧版内部 metadata 的工作消息。 */
+    record RestoredPending(List<Message> messages, PendingToolBatch batch) {}
+
+    static JSONObject encodePendingBatch(PendingToolBatch batch) {
+        return JSONObject.of("question", batch.question(),
+                "completedPrefix", batch.completedPrefix().stream().map(CheckpointJson::encodePart).toList(),
+                "allowedToolNames", batch.allowedToolNames(),
+                "originRunId", batch.originRunId(),
+                "originAssistantSequence", batch.originAssistantSequence());
+    }
+
+    /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
+    static RestoredPending decodePendingBatch(JSONObject stored, List<Message> messages) {
+        if (stored.get("question") instanceof JSONObject question) {
+            List<ToolResultPart> prefix = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
+                    .map(part -> (ToolResultPart) decodePart(part)).toList();
+            JSONArray allowed = stored.getJSONArray("allowedToolNames");
+            PendingToolBatch batch = new PendingToolBatch(question.to(PendingQuestion.class), prefix,
+                    allowed == null ? null : allowed.toJavaList(String.class),
+                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
+            return new RestoredPending(messages, batch);
+        }
+        return restoreLegacyPending(stored.to(PendingQuestion.class), messages);
+    }
+
+    static RestoredPending restoreLegacyPending(PendingQuestion question, List<Message> messages) {
+        List<Message> cleaned = new ArrayList<>(messages);
+        AssistantMessage legacy = (AssistantMessage) cleaned.get(cleaned.size() - 1);
+        Map<String, Object> metadata = new LinkedHashMap<>(legacy.getMetadata());
+        List<ToolResultPart> prefix = new ArrayList<>();
+        if (metadata.remove(LEGACY_PREFIX) instanceof List<?> entries) {
+            for (Object item : entries) {
+                Map<?, ?> entry = (Map<?, ?>) item;
+                prefix.add(new ToolResultPart((String) entry.get("id"), (String) entry.get("name"),
+                        List.of(TextPart.of((String) entry.get("text"))), Boolean.TRUE.equals(entry.get("error")), null, Map.of()));
+            }
+        }
+        List<String> allowed = metadata.remove(LEGACY_ALLOWED_TOOL_NAMES) instanceof List<?> names
+                ? names.stream().map(String.class::cast).toList() : null;
+        String originRun = (String) metadata.remove(LEGACY_ORIGIN_RUN);
+        Object originSequence = metadata.remove(LEGACY_ORIGIN_SEQUENCE);
+        cleaned.set(cleaned.size() - 1, AssistantMessage.builder().parts(legacy.getParts()).properties(metadata).build());
+        PendingToolBatch batch = new PendingToolBatch(question, prefix, allowed, originRun,
+                originSequence == null ? 0 : ((Number) originSequence).intValue());
+        return new RestoredPending(cleaned, batch);
+    }
 
     static String write(Object value) {
         Object normalized = mapDecimals(value, number -> {

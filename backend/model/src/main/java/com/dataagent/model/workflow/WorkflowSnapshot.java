@@ -1,6 +1,7 @@
 package com.dataagent.model.workflow;
 
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -26,7 +27,9 @@ public record WorkflowSnapshot(String workflowName, int definitionVersion, Strin
         return new WorkflowSnapshot(workflowName, definitionVersion, node, visitId, data, activeReact, pending, claimed);
     }
 
-    public record ReactFrame(String visitId, String agentName, List<Message> messages, int iterations) {
+    /** 节点内 ReAct 的工作消息；暂停时 pendingBatch 记录末尾工具批次的断点。 */
+    public record ReactFrame(String visitId, String agentName, List<Message> messages, int iterations,
+            PendingToolBatch pendingBatch) {
         public ReactFrame {
             messages = List.copyOf(messages);
         }

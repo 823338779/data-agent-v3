@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -12,9 +13,11 @@ import com.dataagent.model.workflow.WorkflowSnapshot.ReactFrame;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -38,7 +41,7 @@ public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowI
         instance.setDefinition(initial.workflowName());
         instance.setDefinitionVersion(initial.definitionVersion());
         instance.setStatus("RUNNING");
-        instance.setCheckpoint(encode(initial));
+        instance.setCheckpoint(encodeSnapshot(initial));
         save(instance);
         bind(identity.userId(), sessionId, runId, instanceId);
         return new WorkflowBinding(instanceId, 0, initial);
@@ -73,7 +76,7 @@ public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowI
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
         update.setStatus("RUNNING");
-        update.setCheckpoint(encode(claimed));
+        update.setCheckpoint(encodeSnapshot(claimed));
         boolean changed = lambdaUpdate()
                 .eq(WorkflowInstanceEntity::getInstanceId, waiting.instanceId())
                 .eq(WorkflowInstanceEntity::getUserId, userId)
@@ -103,7 +106,7 @@ public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowI
     // 更新同时比对账号、拥有者、实例、定义和旧版本；过期运行不能覆盖新快照。
     private WorkflowBinding saveSnapshot(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next, String status) {
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
-        update.setCheckpoint(encode(next));
+        update.setCheckpoint(encodeSnapshot(next));
         update.setStatus(status);
         boolean changed = lambdaUpdate()
                 .eq(WorkflowInstanceEntity::getUserId, identity.userId())
@@ -142,24 +145,44 @@ public class WorkflowStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowI
         if (!changed) throw new IllegalStateException("工作流版本或执行权已经变化");
     }
 
-    private static String encode(WorkflowSnapshot snapshot) {
+    static String encodeSnapshot(WorkflowSnapshot snapshot) {
         // 业务数据、节点帧和待答信息一起保存，不把临时工具上下文写进去。
         ReactFrame frame = snapshot.activeReact();
         JSONObject react = frame == null ? null : JSONObject.of("visitId", frame.visitId(), "agentName", frame.agentName(),
-                "iterations", frame.iterations(), "messages", frame.messages().stream().map(CheckpointJson::encodeMessage).toList());
+                "iterations", frame.iterations(), "messages", frame.messages().stream().map(CheckpointJson::encodeMessage).toList(),
+                "pendingBatch", frame.pendingBatch() == null ? null : CheckpointJson.encodePendingBatch(frame.pendingBatch()));
         return CheckpointJson.write(JSONObject.of("node", snapshot.node(), "visitId", snapshot.visitId(), "data", snapshot.data(),
                 "activeReact", react, "pending", snapshot.pending(), "answer", snapshot.answer()));
     }
 
     private WorkflowBinding decode(WorkflowInstanceEntity row) {
-        JSONObject value = CheckpointJson.readObject(row.getCheckpoint());
-        JSONObject react = value.getJSONObject("activeReact");
-        ReactFrame frame = react == null ? null : new ReactFrame(react.getString("visitId"), react.getString("agentName"),
-                CheckpointJson.readMessages(react.getJSONArray("messages")), react.getIntValue("iterations"));
         // 图定义和版本从实例列读取，节点位置与当前访问从 JSON 快照恢复。
-        WorkflowSnapshot snapshot = new WorkflowSnapshot(row.getDefinition(), row.getDefinitionVersion(),
-                value.getString("node"), value.getString("visitId"), value.getJSONObject("data"), frame,
-                value.getObject("pending", PendingQuestion.class), value.getObject("answer", Answer.class));
+        WorkflowSnapshot snapshot = decodeSnapshot(row.getDefinition(), row.getDefinitionVersion(), row.getCheckpoint());
         return new WorkflowBinding(row.getInstanceId(), row.getVersion(), snapshot);
+    }
+
+    static WorkflowSnapshot decodeSnapshot(String definition, int definitionVersion, String checkpoint) {
+        JSONObject value = CheckpointJson.readObject(checkpoint);
+        PendingQuestion pending = value.getObject("pending", PendingQuestion.class);
+        return new WorkflowSnapshot(definition, definitionVersion, value.getString("node"), value.getString("visitId"),
+                value.getJSONObject("data"), decodeFrame(value.getJSONObject("activeReact"), pending), pending,
+                value.getObject("answer", Answer.class));
+    }
+
+    private static ReactFrame decodeFrame(JSONObject react, PendingQuestion pending) {
+        if (react == null) return null;
+        List<Message> messages = CheckpointJson.readMessages(react.getJSONArray("messages"));
+        PendingToolBatch batch = null;
+        JSONObject storedBatch = react.getJSONObject("pendingBatch");
+        if (storedBatch != null) {
+            batch = CheckpointJson.decodePendingBatch(storedBatch, messages).batch();
+        } else if (pending != null) {
+            // 旧快照把节点内断点写在末尾批次的 metadata 里。
+            CheckpointJson.RestoredPending restored = CheckpointJson.restoreLegacyPending(pending, messages);
+            messages = restored.messages();
+            batch = restored.batch();
+        }
+        return new ReactFrame(react.getString("visitId"), react.getString("agentName"), messages,
+                react.getIntValue("iterations"), batch);
     }
 }

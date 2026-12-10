@@ -4,13 +4,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.CheckpointState.SystemState;
-import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
@@ -51,13 +50,14 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
         // 内部模型消息、待答问题和业务数据分别写入各自的字段。
         List<JSONObject> messages = state.system().messages().stream().map(CheckpointJson::encodeMessage).toList();
-        PendingQuestion pending = state.system().pendingQuestion();
+        PendingToolBatch pending = state.system().pendingBatch();
         ChatCheckpointEntity row = new ChatCheckpointEntity();
         row.setUserId(userId);
         row.setSessionId(sessionId);
         row.setRunId(runId);
         row.setModelMessages(CheckpointJson.write(messages));
-        row.setPendingQuestion(pending == null ? null : CheckpointJson.write(pending));
+        // 断点整体写入原 pending_question 列，不新增表结构。
+        row.setPendingQuestion(pending == null ? null : CheckpointJson.write(CheckpointJson.encodePendingBatch(pending)));
         row.setBusinessData(CheckpointJson.write(state.businessData()));
         save(row);
         return decode(getById(row.getCheckpointId()));
@@ -65,9 +65,12 @@ public class ChatCheckpointService extends ServiceImpl<ChatCheckpointMapper, Cha
 
     private Checkpoint decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJson.readMessages(row.getModelMessages());
-        PendingQuestion question = JSON.parseObject(row.getPendingQuestion(), PendingQuestion.class);
-        // 还原系统状态和业务数据的边界，不从历史工具卡片反推执行位置。
-        SystemState system = new SystemState(messages, question);
+        SystemState system = new SystemState(messages, null);
+        if (row.getPendingQuestion() != null) {
+            CheckpointJson.RestoredPending restored = CheckpointJson.decodePendingBatch(
+                    CheckpointJson.readObject(row.getPendingQuestion()), messages);
+            system = new SystemState(restored.messages(), restored.batch());
+        }
         CheckpointState state = new CheckpointState(system, CheckpointJson.readObject(row.getBusinessData()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }

@@ -7,6 +7,7 @@ import java.util.Map;
 
 import org.springframework.ai.chat.messages.Message;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 
 /** 可恢复的 Agent 状态。运行时从 system 恢复执行，不解释 businessData 的键。 */
 public record CheckpointState(SystemState system, Map<String, Object> businessData) {
@@ -18,9 +19,14 @@ public record CheckpointState(SystemState system, Map<String, Object> businessDa
         return new CheckpointState(new SystemState(List.of(), null), Map.of());
     }
 
-    public record SystemState(List<Message> messages, PendingQuestion pendingQuestion) {
+    /** 模型工作消息与待答断点；有断点时消息末尾就是原工具批次。 */
+    public record SystemState(List<Message> messages, PendingToolBatch pendingBatch) {
         public SystemState {
             messages = List.copyOf(messages);
+        }
+
+        public PendingQuestion pendingQuestion() {
+            return pendingBatch == null ? null : pendingBatch.question();
         }
     }
 }

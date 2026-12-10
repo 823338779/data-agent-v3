@@ -22,7 +22,6 @@ public final class ConversationTranscript {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
-    public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
     /** 消息在一次运行中的写入序号，0 留给用户提问。 */
     public static final String MESSAGE_SEQUENCE = "messageSequence";
     /** 生成助手正文或发起工具调用的模型轮次。 */
@@ -35,6 +34,11 @@ public final class ConversationTranscript {
     public static final String TOOL_DURATION_MS = "toolDurationMs";
 
     private ConversationTranscript() {}
+
+    /** 为指定调用生成一条成功的文本回执。 */
+    public static ToolResultPart toolResult(AssistantMessage.ToolCall call, String text) {
+        return ToolResultPart.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), text));
+    }
 
     /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
     public static AssistantMessage workflowQuestion(PendingQuestion question) {

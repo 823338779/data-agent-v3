@@ -15,7 +15,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.runtime.helper.ConversationTranscript;
-import com.dataagent.runtime.helper.ToolBatchProgress;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventType;
@@ -58,11 +57,11 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
 
     /** 旧版本把工作流问题存成纯文本，回复前在原位置补齐调用，保留原消息序号。 */
     public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question) {
-        return workflowQuestion(userId, sessionId, runId, question, ConversationTranscript.workflowQuestion(question));
+        return workflowQuestion(userId, sessionId, runId, question, ConversationTranscript.workflowQuestion(question), List.of());
     }
 
     public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question,
-            AssistantMessage batch) {
+            AssistantMessage batch, List<ToolResultPart> completedPrefix) {
         HistoryMessageEntity row = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId)
                 .eq(HistoryMessageEntity::getSessionId, sessionId).apply("run_id = {0}", runId)
                 .eq(HistoryMessageEntity::getMessageType, MessageType.ASSISTANT.name())
@@ -77,7 +76,7 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
             int sequence = ((Number) message.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
             int iteration = ((Number) message.getMetadata().get(ConversationTranscript.MODEL_ITERATION)).intValue();
             int receiptSequence = sequence + 1;
-            for (ToolResultPart receipt : ToolBatchProgress.read(batch).receipts()) {
+            for (ToolResultPart receipt : completedPrefix) {
                 append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
                         receiptSequence++, iteration, sequence, receipt, 0));
             }
