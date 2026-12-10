@@ -10,8 +10,8 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
-import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
-import com.dataagent.model.workflow.WorkflowSnapshot.ReactFrame;
+import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowReactState;
 import com.dataagent.runtime.helper.AgentRunHelper;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.SummarizationHelper;
@@ -97,9 +97,9 @@ final class ReactLoop {
         this.baseContext = new AgentRunContext(sessionId, runId, agent.name, 0, 0, toolContext);
     }
 
-    void chat(String input, QuestionReply feedback, RunStartContext start, Instant receivedAt, Map<String, ReactAgent.WorkflowStarter> workflows) {
+    void chat(String input, QuestionReply questionReply, RunStartContext start, Instant receivedAt, Map<String, ReactAgent.WorkflowStarter> workflows) {
         try {
-            AgentState state = new AgentState(start.getState());
+            AgentState state = new AgentState(start.getCheckpointState());
             // 系统提示词只在会话没有恢复快照时初始化，续答沿用已存消息。
             if (!start.isCheckpointRestored() && StringUtils.hasText(agent.systemPrompt)) {
                 state.appendMessage(new SystemMessage(agent.systemPrompt));
@@ -109,8 +109,8 @@ final class ReactLoop {
             AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
             runHooks(agent.hooks, AgentHook.class, hook -> hook.beforeAgent(state, baseContext));
             // 先处理已领取的待答批次，只有没有新暂停或接管时才进入模型循环。
-            Outcome outcome = state.pendingBatch() == null ? null
-                    : resume(state, start.getState().system().messages(), state.pendingBatch(), feedback, input, receivedAt.toString());
+            Outcome outcome = state.pendingToolBatch() == null ? null
+                    : resume(state, start.getCheckpointState().executionState().messages(), state.pendingToolBatch(), questionReply, input, receivedAt.toString());
             if (outcome == null) outcome = iterate(state);
             if (outcome == null) {
                 finishAtIterationLimit();
@@ -137,34 +137,34 @@ final class ReactLoop {
         }
     }
 
-    ReactResult run(ReactFrame frame, Answer answer, String input) {
+    ReactResult run(WorkflowReactState frame, WorkflowUserAnswer answer, String input) {
         // 节点从当前访问的帧恢复模型轮次，用户回复不会重置迭代预算。
-        modelIteration = frame.iterations();
+        modelIteration = frame.modelIterationCount();
         AgentState state = new AgentState(frame.messages());
         if (frame.messages().isEmpty()) {
             state.appendMessage(new SystemMessage(agent.systemPrompt));
             state.appendMessage(new UserMessage(input));
             runHooks(agent.hooks, AgentHook.class, hook -> hook.beforeAgent(state, baseContext.withIteration(modelIteration)));
         }
-        Outcome outcome = frame.pendingBatch() == null ? null
-                : resume(state, frame.messages(), frame.pendingBatch(), answer.feedback(), answer.text(), answer.receivedAt());
+        Outcome outcome = frame.pendingToolBatch() == null ? null
+                : resume(state, frame.messages(), frame.pendingToolBatch(), answer.questionReply(), answer.answerText(), answer.receivedAt());
         if (outcome == null) outcome = iterate(state);
         if (outcome == null) throw new ReactIterationLimitException(modelIteration);
-        if (state.pendingBatch() == null) return new ReactResult(outcome.reply().getText(), null, null);
+        if (state.pendingToolBatch() == null) return new ReactResult(outcome.reply().getText(), null, null);
         // 把节点消息、轮次和断点交给驱动器保存，不写成普通聊天的快照。
-        return new ReactResult(null, new ReactFrame(frame.visitId(), agent.name, state.messages(), modelIteration,
-                state.pendingBatch()), state.pendingQuestion());
+        return new ReactResult(null, new WorkflowReactState(frame.nodeVisitId(), agent.name, state.messages(), modelIteration,
+                state.pendingToolBatch()), state.pendingQuestion());
     }
 
-    private Outcome resume(AgentState state, List<Message> history, PendingToolBatch pending, QuestionReply feedback,
+    private Outcome resume(AgentState state, List<Message> history, PendingToolBatch pending, QuestionReply questionReply,
             String text, String receivedAt) {
-        if (!pending.question().matches(feedback)) throw new StaleQuestionReplyException();
+        if (!pending.pendingQuestion().matches(questionReply)) throw new StaleQuestionReplyException();
         Assert.hasText(text, "用户回答不能为空");
         // 快照末尾是原工具批次，已完成的前序回执记录在断点里。
         AssistantMessage batch = (AssistantMessage) history.get(history.size() - 1);
         pending.verifyAgainst(batch);
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        List<ToolResultPart> prefix = new ArrayList<>(pending.completedPrefix());
+        List<ToolResultPart> prefix = new ArrayList<>(pending.completedReceipts());
         // 前序回执的数量就是提问调用的位置；回答补上提问回执，不重跑前序工具。
         int questionIndex = prefix.size();
         List<AssistantMessage.ToolCall> remaining = calls.subList(questionIndex + 1, calls.size());
@@ -173,9 +173,9 @@ final class ReactLoop {
         prefix.add(ConversationTranscript.toolResult(calls.get(questionIndex), text));
         // 回复 Run 中产生的回执仍指向原调用所在的 Run 和助手消息序号。
         BatchLocation location = pending.originRunId() == null ? null
-                : new BatchLocation(pending.originRunId(), pending.originAssistantSequence());
+                : new BatchLocation(pending.originRunId(), pending.originAssistantMessageSequence());
         if (location != null) appendTool(location.sequence(), located(prefix.get(prefix.size() - 1), location), 0);
-        state.setPendingBatch(null);
+        state.setPendingToolBatch(null);
         state.replaceMessages(history);
         // 提问已经是最后一个调用时，补齐批次响应即可，不再调用执行器。
         if (remaining.isEmpty()) {
@@ -299,11 +299,11 @@ final class ReactLoop {
             return null;
         }
         if (outcome instanceof ToolBatchOutcome.NeedUserInput needUserInput) {
-            prefix.addAll(needUserInput.completedPrefix());
+            prefix.addAll(needUserInput.completedReceipts());
             return pause(state, batch, options, prefix, needUserInput.question(), location);
         }
         ToolBatchOutcome.StartWorkflow startWorkflow = (ToolBatchOutcome.StartWorkflow) outcome;
-        prefix.addAll(startWorkflow.completedPrefix());
+        prefix.addAll(startWorkflow.completedReceipts());
         // 这些是待提交的启动与未执行回执，由工作流绑定时一起写入。
         List<ToolResultPart> unwritten = new ArrayList<>();
         unwritten.add(ConversationTranscript.toolResult(startWorkflow.call(), "工作流已启动"));
@@ -322,13 +322,13 @@ final class ReactLoop {
             List<ToolResultPart> prefix, PendingQuestion question, BatchLocation location) {
         // 断点只保存恢复所需的前序回执、工具名称和原调用位置，不保存原 Run 的 ToolContext。
         List<String> allowedToolNames = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList();
-        state.setPendingBatch(new PendingToolBatch(question, prefix, allowedToolNames, location.runId(), location.sequence()));
+        state.setPendingToolBatch(new PendingToolBatch(question, prefix, allowedToolNames, location.runId(), location.sequence()));
         List<Message> waiting = state.messages();
         // 普通聊天对外展示问题文本；内部则保留原调用批次供回复后恢复。
         AssistantMessage visible = batch;
         if (!nodeExecution) {
             List<Message> working = new ArrayList<>(state.messages());
-            String questionText = batch.getText().isBlank() ? question.question() : batch.getText() + "\n" + question.question();
+            String questionText = batch.getText().isBlank() ? question.questionText() : batch.getText() + "\n" + question.questionText();
             working.set(working.lastIndexOf(batch), new AssistantMessage(questionText));
             state.replaceMessages(working);
             runHooks(agent.afterHooks, AgentHook.class, hook -> hook.afterAgent(state, baseContext.withIteration(modelIteration)));

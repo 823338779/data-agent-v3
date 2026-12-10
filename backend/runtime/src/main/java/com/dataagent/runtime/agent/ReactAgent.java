@@ -129,7 +129,7 @@ public final class ReactAgent {
     }
 
     public synchronized Flux<AgentEvent> streamAdmitted(AccountIdentity identity, String input, String sessionId,
-            Map<String, Object> toolContext, QuestionReply feedback, RunStartContext start,
+            Map<String, Object> toolContext, QuestionReply questionReply, RunStartContext start,
             Consumer<Runnable> afterAdmission, Map<String, WorkflowStarter> workflows) {
         validateAdmission(input, sessionId);
         admitted = true;
@@ -142,7 +142,7 @@ public final class ReactAgent {
                         events::tryEmitNext, false, tools, new AtomicInteger(1),
                         new AtomicInteger(0));
                 // 每次受理创建独立的 ReAct 循环，轮次、会话和运行标识不跨 Run 共享。
-                loop.chat(input, feedback, start, receivedAt, workflows);
+                loop.chat(input, questionReply, start, receivedAt, workflows);
             } finally {
                 events.tryEmitComplete();
             }

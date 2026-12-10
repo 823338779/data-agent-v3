@@ -21,7 +21,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 public interface ConversationStore {
     /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
     RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
-            QuestionReply feedback);
+            QuestionReply questionReply);
 
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
 

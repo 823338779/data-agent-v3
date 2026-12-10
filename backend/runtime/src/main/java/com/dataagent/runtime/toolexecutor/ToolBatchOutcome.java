@@ -20,9 +20,9 @@ public sealed interface ToolBatchOutcome {
     record NeedUserInput(
             AssistantMessage.ToolCall call,
             PendingQuestion question,
-            List<ToolResultPart> completedPrefix) implements ToolBatchOutcome {
+            List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
         public NeedUserInput {
-            completedPrefix = List.copyOf(completedPrefix);
+            completedReceipts = List.copyOf(completedReceipts);
         }
     }
 
@@ -31,9 +31,9 @@ public sealed interface ToolBatchOutcome {
             AssistantMessage.ToolCall call,
             String workflowName,
             String confirmedRequest,
-            List<ToolResultPart> completedPrefix) implements ToolBatchOutcome {
+            List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
         public StartWorkflow {
-            completedPrefix = List.copyOf(completedPrefix);
+            completedReceipts = List.copyOf(completedReceipts);
         }
     }
 }

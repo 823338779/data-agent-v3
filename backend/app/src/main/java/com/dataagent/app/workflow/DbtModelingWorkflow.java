@@ -25,7 +25,7 @@ import com.dataagent.tool.skills.ReadSkillTool;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
+import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.runtime.workflow.NodeContext;
@@ -138,18 +138,18 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
             // 恢复直接消费已审阅的那份问题，不重新取 diff 替换之前的展示内容。
             question = ctx.pending();
         }
-        Answer reply = ctx.askHuman(question);
-        String action = reply.feedback().action();
+        WorkflowUserAnswer reply = ctx.askHuman(question);
+        String action = reply.questionReply().selectedAction();
         data.put("reviewAction", action);
         switch (action) {
             case "commit" -> data.put("approval", Map.of("changeSetId", currentDraft(turn).map(GitChangeSet::getId).orElse("")));
-            case "revise", "changeSpec" -> data.put("feedback", reply.text());
+            case "revise", "changeSpec" -> data.put("feedback", reply.answerText());
             case "keepDraft" -> {
                 String note;
-                if (!question.actions().contains("commit")) note = "已结束审阅，本次改动为空。";
+                if (!question.allowedActions().contains("commit")) note = "已结束审阅，本次改动为空。";
                 else if (currentDraft(turn).isPresent()) note = "已保留草稿。";
                 else note = "本次未提交，当前会话没有待提交的草稿。";
-                data.put("result", note + "\n\n" + question.question());
+                data.put("result", note + "\n\n" + question.questionText());
             }
             default -> throw new IllegalArgumentException("未知的审阅动作");
         }

@@ -72,11 +72,11 @@ public final class WorkflowChatRuntime {
     }
 
     public Flux<AgentEvent> stream(AccountIdentity identity, String sessionId, String message,
-            QuestionReply feedback, Map<String, Object> turn,
+            QuestionReply questionReply, Map<String, Object> turn,
             Consumer<Runnable> afterAdmission) {
-        RunStartContext start = conversationStore.begin(identity, sessionId, new UserMessage(message), feedback);
+        RunStartContext start = conversationStore.begin(identity, sessionId, new UserMessage(message), questionReply);
         // 未领取到工作流实例时由普通聊天开始，已领取的实例直接由驱动器恢复。
-        if (start.getWorkflow() == null) {
+        if (start.getWorkflowBinding() == null) {
             Map<String, ReactAgent.WorkflowStarter> workflows = new LinkedHashMap<>();
             for (WorkflowGraph graph : graphs) {
                 ReactAgent.WorkflowStarter starter = (confirmed, events, sequence, iteration, admittedState, assistantSequence, receipts) -> {
@@ -86,7 +86,7 @@ public final class WorkflowChatRuntime {
                     // 同一事务绑定当前 Run 并写入启动和未执行回执；成功后再发事件。
                     WorkflowBinding binding = conversationStore.startWorkflow(identity, sessionId, start.getRunId(), initial,
                             sequence, iteration, assistantSequence, receipts);
-                    List<Message> messages = admittedState.system().messages();
+                    List<Message> messages = admittedState.executionState().messages();
                     AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 2);
                     for (ToolResultPart receipt : receipts) {
                         AssistantMessage.ToolCall call = batch.getToolCalls().stream()
@@ -102,7 +102,7 @@ public final class WorkflowChatRuntime {
                 };
                 workflows.put(graph.name(), starter);
             }
-            return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, feedback, start, afterAdmission, workflows);
+            return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, questionReply, start, afterAdmission, workflows);
         }
         // 工作流回复已由 Saver 领取，等受理事务提交再调度节点。
         Sinks.Many<AgentEvent> sink = Sinks.many().unicast().onBackpressureBuffer();
@@ -111,13 +111,13 @@ public final class WorkflowChatRuntime {
             try {
                 AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
                 // 这里拼接的是公开聊天记录，节点恢复仍从已领取实例的快照取数据。
-                CheckpointState previous = start.getState();
-                List<Message> history = new ArrayList<>(previous.system().messages());
+                CheckpointState previous = start.getCheckpointState();
+                List<Message> history = new ArrayList<>(previous.executionState().messages());
                 history.add(new UserMessage(message));
-                CheckpointState resumed = new CheckpointState(new CheckpointState.SystemState(history, null), previous.businessData());
+                CheckpointState resumed = new CheckpointState(new CheckpointState.AgentExecutionState(history, null), previous.businessData());
                 // 图节点直接提问时预留回执位置；ReAct 节点通过共享序号保存回执。
-                int sequence = start.getWorkflow().snapshot().activeReact() == null ? 2 : 1;
-                drive(identity, sessionId, turn, start.getRunId(), resumed, start.getWorkflow(), events, sequence, 1);
+                int sequence = start.getWorkflowBinding().snapshot().activeReactState() == null ? 2 : 1;
+                drive(identity, sessionId, turn, start.getRunId(), resumed, start.getWorkflowBinding(), events, sequence, 1);
             } finally {
                 sink.tryEmitComplete();
             }
@@ -136,10 +136,10 @@ public final class WorkflowChatRuntime {
             while (true) {
                 // 一次推进只执行当前快照指向的节点或恢复它，不从图的起点重放。
                 WorkflowSnapshot next = driver.step(current.snapshot(), turn, runners);
-                if (next.pending() != null || WorkflowGraph.END.equals(next.node())) {
-                    PendingQuestion question = next.pending();
-                    String text = question == null ? (String) next.data().get("result") : null;
-                    boolean directQuestion = question != null && next.activeReact() == null;
+                if (next.pendingQuestion() != null || WorkflowGraph.END.equals(next.nodeId())) {
+                    PendingQuestion question = next.pendingQuestion();
+                    String text = question == null ? (String) next.businessData().get("result") : null;
+                    boolean directQuestion = question != null && next.activeReactState() == null;
                     AssistantMessage answer;
                     if (question == null) {
                         answer = new AssistantMessage(text);
@@ -149,10 +149,10 @@ public final class WorkflowChatRuntime {
                         // ReAct 节点已经保存原工具批次，等待点只提交工作流状态。
                         answer = new AssistantMessage("");
                     }
-                    List<Message> history = new ArrayList<>(transcript.system().messages());
+                    List<Message> history = new ArrayList<>(transcript.executionState().messages());
                     // 模型聊天上下文保留问题正文，公开历史单独保存工具调用。
-                    history.add(question == null ? answer : new AssistantMessage(question.question()));
-                    CheckpointState visible = new CheckpointState(new CheckpointState.SystemState(history, null),
+                    history.add(question == null ? answer : new AssistantMessage(question.questionText()));
+                    CheckpointState visible = new CheckpointState(new CheckpointState.AgentExecutionState(history, null),
                             transcript.businessData());
                     // 一次提交公开回复、聊天快照和工作流等待/结束状态，再通知前端。
                     conversationStore.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), publicIteration.get(), answer);

@@ -57,7 +57,7 @@ final class ConversationViewMapper {
                 } else if (message instanceof AssistantMessage assistant) {
                     // 兼容升级前以正文保存的工作流待答问题，回复时再补齐原位置的落库调用。
                     if (run == waitingRun && !hasQuestionCall && snapshot.getPendingQuestion() != null
-                            && assistant.getText().equals(snapshot.getPendingQuestion().question()) && !assistant.hasToolCalls()) {
+                            && assistant.getText().equals(snapshot.getPendingQuestion().questionText()) && !assistant.hasToolCalls()) {
                         assistant = AssistantMessage.builder()
                                 .toolCalls(ConversationTranscript.workflowQuestion(snapshot.getPendingQuestion()).getToolCalls())
                                 .properties(assistant.getMetadata()).build();

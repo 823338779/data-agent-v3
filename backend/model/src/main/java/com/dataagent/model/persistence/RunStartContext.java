@@ -13,12 +13,12 @@ public class RunStartContext {
     /** 本次新登记的运行 ID，后续写入均关联此 ID。 */
     private String runId;
     /** 最近成功调用的完整工作状态，本轮提问由 Agent 追加。 */
-    private CheckpointState state;
+    private CheckpointState checkpointState;
     /** 已恢复 checkpoint 时沿用快照中的系统指令。 */
     private boolean checkpointRestored;
-    private WorkflowBinding workflow;
+    private WorkflowBinding workflowBinding;
 
-    public RunStartContext(String runId, CheckpointState state, boolean checkpointRestored) {
-        this(runId, state, checkpointRestored, null);
+    public RunStartContext(String runId, CheckpointState checkpointState, boolean checkpointRestored) {
+        this(runId, checkpointState, checkpointRestored, null);
     }
 }

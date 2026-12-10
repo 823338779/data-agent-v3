@@ -23,12 +23,12 @@ public final class WorkflowDriver {
         NodeContext context = new NodeContext(snapshot, toolContext, runners);
         try {
             // 按快照中的节点恢复；驱动器不需要知道该节点因哪个业务动作停下。
-            graph.visit(snapshot.node(), context);
+            graph.visit(snapshot.nodeId(), context);
         } catch (NodeContext.Paused waiting) {
             // 暂停时返回同一节点、同一次访问的快照，不计算下一条边。
             return context.waiting();
         }
-        String nextNodeId = graph.next(snapshot.node(), context);
+        String nextNodeId = graph.next(snapshot.nodeId(), context);
         // 正常完成才前往下一节点；即使回到同名节点，也开启一次新的访问。
         return WorkflowSnapshot.start(graph.name(), graph.version(), nextNodeId, context.data());
     }

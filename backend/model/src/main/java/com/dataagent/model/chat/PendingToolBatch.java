@@ -14,30 +14,30 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
  * @param originRunId             原批次助手消息所在的 Run；旧快照缺少该信息时为 null
  * @param originAssistantSequence 原批次助手消息在 originRunId 内的序号
  */
-public record PendingToolBatch(PendingQuestion question, List<ToolResultPart> completedPrefix,
-        List<String> allowedToolNames, String originRunId, int originAssistantSequence) {
+public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultPart> completedReceipts,
+        List<String> allowedToolNames, String originRunId, int originAssistantMessageSequence) {
 
     public PendingToolBatch {
-        completedPrefix = List.copyOf(completedPrefix);
+        completedReceipts = List.copyOf(completedReceipts);
         allowedToolNames = allowedToolNames == null ? null : List.copyOf(allowedToolNames);
     }
 
     /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次提问。 */
     public void verifyAgainst(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        for (int index = 0; index < completedPrefix.size(); index++) {
-            if (index >= calls.size() || !completedPrefix.get(index).id().equals(calls.get(index).id())) {
+        for (int index = 0; index < completedReceipts.size(); index++) {
+            if (index >= calls.size() || !completedReceipts.get(index).id().equals(calls.get(index).id())) {
                 throw new IllegalStateException("已完成回执与原批次不匹配");
             }
         }
-        int questionIndex = completedPrefix.size();
-        if (questionIndex >= calls.size() || !calls.get(questionIndex).id().equals(question.toolCallId())
+        int questionIndex = completedReceipts.size();
+        if (questionIndex >= calls.size() || !calls.get(questionIndex).id().equals(pendingQuestion.toolCallId())
                 || !"ask_user".equals(calls.get(questionIndex).name())) {
             throw new IllegalStateException("待答断点与原调用不匹配");
         }
     }
 
     public PendingToolBatch withOriginSequence(int sequence) {
-        return new PendingToolBatch(question, completedPrefix, allowedToolNames, originRunId, sequence);
+        return new PendingToolBatch(pendingQuestion, completedReceipts, allowedToolNames, originRunId, sequence);
     }
 }

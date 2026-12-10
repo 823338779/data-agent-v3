@@ -35,8 +35,8 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
         row.setTimestamp(LocalDateTime.ofInstant(event.getTimestamp(), ZoneOffset.UTC));
         row.setEventType(event.getType().name());
         row.setMessageType(event.getMessageType().name());
-        row.setPayload(CheckpointJson.write(CheckpointJson.encodeMessageBody(message)));
-        row.setMetadata(CheckpointJson.write(Map.of(RUN_ID, runId)));
+        row.setPayload(CheckpointJsonCodec.write(CheckpointJsonCodec.encodeMessageBody(message)));
+        row.setMetadata(CheckpointJsonCodec.write(Map.of(RUN_ID, runId)));
         save(row);
     }
 
@@ -46,9 +46,9 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
                 .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getSeq).list();
         for (HistoryMessageEntity row : rows) {
             EventType type = EventType.of(row.getEventType());
-            if (type.canCarryMessage() && CheckpointJson.readObject(row.getMetadata()).get(RUN_ID) instanceof String runId) {
-                Message message = CheckpointJson.decodeMessage(MessageType.valueOf(row.getMessageType()),
-                        CheckpointJson.readObject(row.getPayload()));
+            if (type.canCarryMessage() && CheckpointJsonCodec.readObject(row.getMetadata()).get(RUN_ID) instanceof String runId) {
+                Message message = CheckpointJsonCodec.decodeMessage(MessageType.valueOf(row.getMessageType()),
+                        CheckpointJsonCodec.readObject(row.getPayload()));
                 messages.computeIfAbsent(runId, key -> new ArrayList<>()).add(message);
             }
         }
@@ -61,22 +61,22 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
     }
 
     public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question,
-            AssistantMessage batch, List<ToolResultPart> completedPrefix) {
+            AssistantMessage batch, List<ToolResultPart> completedReceipts) {
         HistoryMessageEntity row = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId)
                 .eq(HistoryMessageEntity::getSessionId, sessionId).apply("run_id = {0}", runId)
                 .eq(HistoryMessageEntity::getMessageType, MessageType.ASSISTANT.name())
                 .orderByDesc(HistoryMessageEntity::getSeq).last("LIMIT 1").one();
-        AssistantMessage message = (AssistantMessage) CheckpointJson.decodeMessage(MessageType.ASSISTANT,
-                CheckpointJson.readObject(row.getPayload()));
+        AssistantMessage message = (AssistantMessage) CheckpointJsonCodec.decodeMessage(MessageType.ASSISTANT,
+                CheckpointJsonCodec.readObject(row.getPayload()));
         if (!message.hasToolCalls()) {
             message = AssistantMessage.builder().content(batch.getText()).toolCalls(batch.getToolCalls())
                     .properties(message.getMetadata()).build();
             lambdaUpdate().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getId, row.getId())
-                    .set(HistoryMessageEntity::getPayload, CheckpointJson.write(CheckpointJson.encodeMessageBody(message))).update();
+                    .set(HistoryMessageEntity::getPayload, CheckpointJsonCodec.write(CheckpointJsonCodec.encodeMessageBody(message))).update();
             int sequence = ((Number) message.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
             int iteration = ((Number) message.getMetadata().get(ConversationTranscript.MODEL_ITERATION)).intValue();
             int receiptSequence = sequence + 1;
-            for (ToolResultPart receipt : completedPrefix) {
+            for (ToolResultPart receipt : completedReceipts) {
                 append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
                         receiptSequence++, iteration, sequence, receipt, 0));
             }

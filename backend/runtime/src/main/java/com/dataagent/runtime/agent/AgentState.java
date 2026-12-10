@@ -8,14 +8,14 @@ import java.util.Map;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.persistence.CheckpointState;
-import com.dataagent.model.persistence.CheckpointState.SystemState;
+import com.dataagent.model.persistence.CheckpointState.AgentExecutionState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import org.springframework.ai.chat.messages.Message;
 
 /** 一次 Agent 运行的可变工作状态，直接向 Hook 和工具拦截器暴露消息、待答断点和业务数据。 */
 public final class AgentState {
     private List<Message> messages;
-    private PendingToolBatch pendingBatch;
+    private PendingToolBatch pendingToolBatch;
     private final Map<String, Object> businessData;
 
     public AgentState(List<Message> messages) {
@@ -25,8 +25,8 @@ public final class AgentState {
 
     public AgentState(CheckpointState state) {
         // 运行中的修改留在内存副本，不改动此前读取的持久化状态。
-        this.messages = new ArrayList<>(ConversationTranscript.copyMessages(state.system().messages()));
-        this.pendingBatch = state.system().pendingBatch();
+        this.messages = new ArrayList<>(ConversationTranscript.copyMessages(state.executionState().messages()));
+        this.pendingToolBatch = state.executionState().pendingToolBatch();
         this.businessData = ConversationTranscript.copyValues(state.businessData());
     }
 
@@ -42,16 +42,16 @@ public final class AgentState {
         messages = new ArrayList<>(updated);
     }
 
-    public PendingToolBatch pendingBatch() {
-        return pendingBatch;
+    public PendingToolBatch pendingToolBatch() {
+        return pendingToolBatch;
     }
 
     public PendingQuestion pendingQuestion() {
-        return pendingBatch == null ? null : pendingBatch.question();
+        return pendingToolBatch == null ? null : pendingToolBatch.pendingQuestion();
     }
 
-    public void setPendingBatch(PendingToolBatch pending) {
-        this.pendingBatch = pending;
+    public void setPendingToolBatch(PendingToolBatch pending) {
+        this.pendingToolBatch = pending;
     }
 
     public Map<String, Object> businessData() {
@@ -61,7 +61,7 @@ public final class AgentState {
     /** 导出可持久化快照，对消息和业务数据做深拷贝。 */
     public CheckpointState checkpoint() {
         return new CheckpointState(
-                new SystemState(ConversationTranscript.copyMessages(messages), pendingBatch),
+                new AgentExecutionState(ConversationTranscript.copyMessages(messages), pendingToolBatch),
                 ConversationTranscript.copyValues(businessData));
     }
 }

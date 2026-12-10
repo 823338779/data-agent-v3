@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import com.dataagent.model.chat.QuestionReply;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.chat.PendingQuestion;
@@ -22,10 +24,38 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 class PendingToolBatchCodecTest {
 
-    private static final AssistantMessage.ToolCall SEARCH = new AssistantMessage.ToolCall("call-1", "function", "git_search", "{}");
-    private static final AssistantMessage.ToolCall ASK = new AssistantMessage.ToolCall("call-2", "function", "ask_user",
+    @Test
+    void fixedWireKeysSurviveRenaming() {
+        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, "run-1", 3);
+        JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
+        assertEquals(Set.of("question", "completedPrefix", "allowedToolNames", "originRunId",
+                "originAssistantSequence"), stored.keySet());
+        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions"),
+                stored.getJSONObject("question").keySet());
+        assertEquals("run-1", stored.getString("originRunId"));
+        assertEquals(3, stored.getIntValue("originAssistantSequence"));
+        assertNull(stored.get("allowedToolNames"));
+    }
+
+    @Test
+    void workflowAnswerUsesLegacyKeys() {
+        String fixture = """
+                {"node":"plan","visitId":"visit-1","data":{},"activeReact":null,"pending":null,
+                 "answer":{"feedback":{"toolCallId":"call-2","action":"revise"},
+                           "text":"改日期口径","receivedAt":"2026-12-10T01:00:00Z"}}
+                """;
+        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, fixture);
+        assertEquals("改日期口径", decoded.answer().answerText());
+        assertEquals("revise", decoded.answer().questionReply().selectedAction());
+        JSONObject answerJson = CheckpointJsonCodec.readObject(WorkflowInstanceStore.encodeSnapshot(decoded)).getJSONObject("answer");
+        assertEquals(Set.of("feedback", "text", "receivedAt"), answerJson.keySet());
+        assertEquals(Set.of("toolCallId", "action"), answerJson.getJSONObject("feedback").keySet());
+    }
+
+    private static final AssistantMessage.ToolCall SEARCH_CALL = new AssistantMessage.ToolCall("call-1", "function", "git_search", "{}");
+    private static final AssistantMessage.ToolCall ASK_USER_CALL = new AssistantMessage.ToolCall("call-2", "function", "ask_user",
             "{\"question\":\"选哪个分支？\"}");
-    private static final AssistantMessage.ToolCall READ = new AssistantMessage.ToolCall("call-3", "function", "git_read", "{}");
+    private static final AssistantMessage.ToolCall READ_CALL = new AssistantMessage.ToolCall("call-3", "function", "git_read", "{}");
 
     @Test
     void roundTripKeepsEveryBreakpointField() {
@@ -33,34 +63,34 @@ class PendingToolBatchCodecTest {
                 List.of(new ToolResultPart("call-1", "git_search", List.of(TextPart.of("失败")), true, null, Map.of())),
                 List.of("git_search", "ask_user", "git_read"), "run-1", 3);
 
-        JSONObject stored = CheckpointJson.readObject(CheckpointJson.write(CheckpointJson.encodePendingBatch(batch)));
-        CheckpointJson.RestoredPending restored = CheckpointJson.decodePendingBatch(stored, List.of(batchMessage(Map.of())));
+        JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
+        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(stored, List.of(batchMessage(Map.of())));
 
         PendingToolBatch decoded = restored.batch();
-        assertEquals(question(), decoded.question());
-        assertEquals(1, decoded.completedPrefix().size());
-        assertEquals("call-1", decoded.completedPrefix().get(0).id());
-        assertTrue(decoded.completedPrefix().get(0).isError());
-        assertEquals("失败", decoded.completedPrefix().get(0).toToolResponse().responseData());
+        assertEquals(question(), decoded.pendingQuestion());
+        assertEquals(1, decoded.completedReceipts().size());
+        assertEquals("call-1", decoded.completedReceipts().get(0).id());
+        assertTrue(decoded.completedReceipts().get(0).isError());
+        assertEquals("失败", decoded.completedReceipts().get(0).toToolResponse().responseData());
         assertEquals(List.of("git_search", "ask_user", "git_read"), decoded.allowedToolNames());
         assertEquals("run-1", decoded.originRunId());
-        assertEquals(3, decoded.originAssistantSequence());
+        assertEquals(3, decoded.originAssistantMessageSequence());
     }
 
     @Test
     void legacyChatCheckpointMovesBreakpointOutOfAssistantMetadata() {
-        JSONObject legacyQuestion = CheckpointJson.readObject(CheckpointJson.write(question()));
+        JSONObject legacyQuestion = legacyQuestionJson();
         List<Message> messages = List.of(new UserMessage("改模型"), batchMessage(legacyMetadata()));
 
-        CheckpointJson.RestoredPending restored = CheckpointJson.decodePendingBatch(legacyQuestion, messages);
+        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion, messages);
 
         PendingToolBatch batch = restored.batch();
-        assertEquals(question(), batch.question());
-        assertEquals("call-1", batch.completedPrefix().get(0).id());
-        assertEquals("找到 3 个文件", batch.completedPrefix().get(0).toToolResponse().responseData());
+        assertEquals(question(), batch.pendingQuestion());
+        assertEquals("call-1", batch.completedReceipts().get(0).id());
+        assertEquals("找到 3 个文件", batch.completedReceipts().get(0).toToolResponse().responseData());
         assertEquals(List.of("git_search", "ask_user", "git_read"), batch.allowedToolNames());
         assertEquals("run-0", batch.originRunId());
-        assertEquals(1, batch.originAssistantSequence());
+        assertEquals(1, batch.originAssistantMessageSequence());
         AssistantMessage cleaned = (AssistantMessage) restored.messages().get(1);
         assertFalse(cleaned.getMetadata().keySet().stream().anyMatch(key -> key.startsWith("runtime.")));
         assertEquals("keep", cleaned.getMetadata().get("custom"));
@@ -69,56 +99,61 @@ class PendingToolBatchCodecTest {
 
     @Test
     void legacyChatCheckpointWithoutScopeKeepsScopeMissing() {
-        JSONObject legacyQuestion = CheckpointJson.readObject(CheckpointJson.write(question()));
+        JSONObject legacyQuestion = legacyQuestionJson();
 
-        CheckpointJson.RestoredPending restored = CheckpointJson.decodePendingBatch(legacyQuestion,
+        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion,
                 List.of(batchMessage(Map.of())));
 
         assertNull(restored.batch().allowedToolNames());
         assertNull(restored.batch().originRunId());
-        assertTrue(restored.batch().completedPrefix().isEmpty());
+        assertTrue(restored.batch().completedReceipts().isEmpty());
     }
 
     @Test
     void legacyWorkflowFrameRestoresPendingBatchFromTopLevelQuestion() {
-        JSONObject react = JSONObject.of("visitId", "visit-1", "agentName", "planner", "iterations", 2,
-                "messages", List.of(CheckpointJson.encodeMessage(new UserMessage("制定计划")),
-                        CheckpointJson.encodeMessage(batchMessage(legacyMetadata()))));
-        String legacy = CheckpointJson.write(JSONObject.of("node", "plan", "visitId", "visit-1", "data", Map.of("spec", "s"),
-                "activeReact", react, "pending", question(), "answer", null));
+        JSONObject legacyReactStateJson = JSONObject.of("visitId", "visit-1", "agentName", "planner", "iterations", 2,
+                "messages", List.of(CheckpointJsonCodec.encodeMessage(new UserMessage("制定计划")),
+                        CheckpointJsonCodec.encodeMessage(batchMessage(legacyMetadata()))));
+        String legacyWorkflowSnapshotJson = CheckpointJsonCodec.write(JSONObject.of("node", "plan", "visitId", "visit-1", "data", Map.of("spec", "s"),
+                "activeReact", legacyReactStateJson, "pending", legacyQuestionJson(), "answer", null));
 
-        WorkflowSnapshot snapshot = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, legacy);
+        WorkflowSnapshot snapshot = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, legacyWorkflowSnapshotJson);
 
-        PendingToolBatch batch = snapshot.activeReact().pendingBatch();
-        assertEquals(question(), batch.question());
-        assertEquals("call-1", batch.completedPrefix().get(0).id());
+        PendingToolBatch batch = snapshot.activeReactState().pendingToolBatch();
+        assertEquals(question(), batch.pendingQuestion());
+        assertEquals("call-1", batch.completedReceipts().get(0).id());
         assertEquals("run-0", batch.originRunId());
-        AssistantMessage cleaned = (AssistantMessage) snapshot.activeReact().messages().get(1);
+        AssistantMessage cleaned = (AssistantMessage) snapshot.activeReactState().messages().get(1);
         assertFalse(cleaned.getMetadata().keySet().stream().anyMatch(key -> key.startsWith("runtime.")));
     }
 
     @Test
     void workflowFrameRoundTripKeepsPendingBatch() {
         PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("ask_user"), "run-1", 1);
-        WorkflowSnapshot.ReactFrame frame = new WorkflowSnapshot.ReactFrame("visit-1", "planner",
+        WorkflowSnapshot.WorkflowReactState frame = new WorkflowSnapshot.WorkflowReactState("visit-1", "planner",
                 List.of(batchMessage(Map.of())), 2, batch);
         WorkflowSnapshot snapshot = new WorkflowSnapshot("dbt-modeling", 1, "plan", "visit-1", Map.of(), frame, question(), null);
 
         WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("dbt-modeling", 1, WorkflowInstanceStore.encodeSnapshot(snapshot));
 
-        assertEquals(batch.allowedToolNames(), decoded.activeReact().pendingBatch().allowedToolNames());
-        assertEquals("run-1", decoded.activeReact().pendingBatch().originRunId());
-        assertEquals(question(), decoded.pending());
+        assertEquals(batch.allowedToolNames(), decoded.activeReactState().pendingToolBatch().allowedToolNames());
+        assertEquals("run-1", decoded.activeReactState().pendingToolBatch().originRunId());
+        assertEquals(question(), decoded.pendingQuestion());
     }
 
     private static PendingQuestion question() {
-        return new PendingQuestion("call-2", "选哪个分支？", List.of("main", "dev"));
+        return new PendingQuestion("call-2", "选哪个分支？", List.of("main", "dev"), "review", List.of("commit", "revise"));
+    }
+
+    private static JSONObject legacyQuestionJson() {
+        return JSONObject.of("toolCallId", "call-2", "question", "选哪个分支？",
+                "options", List.of("main", "dev"), "kind", "review", "actions", List.of("commit", "revise"));
     }
 
     private static AssistantMessage batchMessage(Map<String, Object> metadata) {
         Map<String, Object> properties = new LinkedHashMap<>(metadata);
         properties.put("custom", "keep");
-        return AssistantMessage.builder().toolCalls(List.of(SEARCH, ASK, READ)).properties(properties).build();
+        return AssistantMessage.builder().toolCalls(List.of(SEARCH_CALL, ASK_USER_CALL, READ_CALL)).properties(properties).build();
     }
 
     private static Map<String, Object> legacyMetadata() {

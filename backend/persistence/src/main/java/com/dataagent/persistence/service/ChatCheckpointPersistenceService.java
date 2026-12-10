@@ -8,7 +8,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
-import com.dataagent.model.persistence.CheckpointState.SystemState;
+import com.dataagent.model.persistence.CheckpointState.AgentExecutionState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.runtime.persistence.CheckpointStore;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
@@ -49,29 +49,29 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
     @Transactional
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
         // 内部模型消息、待答问题和业务数据分别写入各自的字段。
-        List<JSONObject> messages = state.system().messages().stream().map(CheckpointJson::encodeMessage).toList();
-        PendingToolBatch pending = state.system().pendingBatch();
+        List<JSONObject> messages = state.executionState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
+        PendingToolBatch pending = state.executionState().pendingToolBatch();
         ChatCheckpointEntity row = new ChatCheckpointEntity();
         row.setUserId(userId);
         row.setSessionId(sessionId);
         row.setRunId(runId);
-        row.setModelMessages(CheckpointJson.write(messages));
+        row.setModelMessages(CheckpointJsonCodec.write(messages));
         // 断点整体写入原 pending_question 列，不新增表结构。
-        row.setPendingQuestion(pending == null ? null : CheckpointJson.write(CheckpointJson.encodePendingBatch(pending)));
-        row.setBusinessData(CheckpointJson.write(state.businessData()));
+        row.setPendingQuestion(pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending)));
+        row.setBusinessData(CheckpointJsonCodec.write(state.businessData()));
         save(row);
         return decode(getById(row.getCheckpointId()));
     }
 
     private Checkpoint decode(ChatCheckpointEntity row) {
-        List<Message> messages = CheckpointJson.readMessages(row.getModelMessages());
-        SystemState system = new SystemState(messages, null);
+        List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessages());
+        AgentExecutionState system = new AgentExecutionState(messages, null);
         if (row.getPendingQuestion() != null) {
-            CheckpointJson.RestoredPending restored = CheckpointJson.decodePendingBatch(
-                    CheckpointJson.readObject(row.getPendingQuestion()), messages);
-            system = new SystemState(restored.messages(), restored.batch());
+            CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
+                    CheckpointJsonCodec.readObject(row.getPendingQuestion()), messages);
+            system = new AgentExecutionState(restored.messages(), restored.batch());
         }
-        CheckpointState state = new CheckpointState(system, CheckpointJson.readObject(row.getBusinessData()));
+        CheckpointState state = new CheckpointState(system, CheckpointJsonCodec.readObject(row.getBusinessData()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 }

@@ -63,7 +63,7 @@ class ExtensionLayerTest {
         state.replaceMessages(List.of(new UserMessage("replaced")));
 
         assertEquals(1, state.messages().size());
-        assertEquals(2, snapshot.system().messages().size());
+        assertEquals(2, snapshot.executionState().messages().size());
         @SuppressWarnings("unchecked")
         Map<String, Object> copiedDraft = (Map<String, Object>) snapshot.businessData().get("draft");
         @SuppressWarnings("unchecked")

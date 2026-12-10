@@ -19,18 +19,18 @@ public final class NodeContext {
     private final Map<String, Object> data;
     private final Map<String, Object> toolContext;
     private final Function<ReactAgent, ReactRunner> runners;
-    private ReactFrame frame;
+    private WorkflowReactState frame;
     private PendingQuestion pending;
-    private Answer answer;
+    private WorkflowUserAnswer answer;
 
     NodeContext(WorkflowSnapshot snapshot, Map<String, Object> toolContext, Function<ReactAgent, ReactRunner> runners) {
         this.snapshot = snapshot;
         this.toolContext = toolContext;
         this.runners = runners;
         // 节点只改自己的工作副本；驱动器决定何时把变化提交为快照。
-        data = ConversationTranscript.copyValues(snapshot.data());
-        frame = snapshot.activeReact();
-        pending = snapshot.pending();
+        data = ConversationTranscript.copyValues(snapshot.businessData());
+        frame = snapshot.activeReactState();
+        pending = snapshot.pendingQuestion();
         answer = snapshot.answer();
     }
 
@@ -39,13 +39,13 @@ public final class NodeContext {
     public Map<String, Object> toolContext() { return toolContext; }
     public PendingQuestion pending() { return pending; }
 
-    public Answer askHuman(PendingQuestion question) {
+    public WorkflowUserAnswer askHuman(PendingQuestion question) {
         // 恢复时用原问题，不重新生成问题 ID 或重新展示一份不同的审阅内容。
         if (pending == null) pending = question;
         requireReply();
         if (answer == null) throw new Paused();
         // 消费答复后立即清掉当前问题，后面的等待必须创建新的问题。
-        Answer result = answer;
+        WorkflowUserAnswer result = answer;
         pending = null;
         answer = null;
         return result;
@@ -57,10 +57,10 @@ public final class NodeContext {
         if (frame == null) {
             input = STATE_FIELD.matcher(agent.instruction()).replaceAll(field ->
                     Matcher.quoteReplacement(Objects.toString(data.get(field.group(1)), "")));
-            frame = new ReactFrame(snapshot.visitId(), agent.name(), List.of(), 0, null);
+            frame = new WorkflowReactState(snapshot.nodeVisitId(), agent.name(), List.of(), 0, null);
         }
         // 返工重访同一节点不复用上次访问的模型消息或轮次。
-        if (!frame.visitId().equals(snapshot.visitId()) || !frame.agentName().equals(agent.name())) {
+        if (!frame.nodeVisitId().equals(snapshot.nodeVisitId()) || !frame.agentName().equals(agent.name())) {
             throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
         }
         if (pending != null) {
@@ -81,13 +81,13 @@ public final class NodeContext {
     }
 
     private void requireReply() {
-        if (answer != null && !pending.matches(answer.feedback())) throw new IllegalStateException("答复与待答问题不匹配");
+        if (answer != null && !pending.matches(answer.questionReply())) throw new IllegalStateException("答复与待答问题不匹配");
     }
 
     WorkflowSnapshot waiting() {
         // 待答快照仍指向当前访问，已经消费的答复不能随快照再次交付。
-        return new WorkflowSnapshot(snapshot.workflowName(), snapshot.definitionVersion(), snapshot.node(),
-                snapshot.visitId(), data, frame, pending, null);
+        return new WorkflowSnapshot(snapshot.workflowName(), snapshot.definitionVersion(), snapshot.nodeId(),
+                snapshot.nodeVisitId(), data, frame, pending, null);
     }
 
     static final class Paused extends RuntimeException {
@@ -95,8 +95,8 @@ public final class NodeContext {
     }
 
     public interface ReactRunner {
-        ReactResult run(ReactFrame frame, PendingQuestion pending, Answer answer, String input);
+        ReactResult run(WorkflowReactState frame, PendingQuestion pending, WorkflowUserAnswer answer, String input);
     }
 
-    public record ReactResult(String text, ReactFrame frame, PendingQuestion question) {}
+    public record ReactResult(String text, WorkflowReactState frame, PendingQuestion question) {}
 }

@@ -131,10 +131,10 @@ class ToolBatchExecutorTest {
         ToolBatchOutcome.NeedUserInput paused = assertInstanceOf(ToolBatchOutcome.NeedUserInput.class, outcome);
         assertEquals("c2", paused.call().id());
         assertEquals("c2", paused.question().toolCallId());
-        assertEquals("选择哪个环境？", paused.question().question());
-        assertEquals(List.of("dev", "prod"), paused.question().options());
-        assertEquals(1, paused.completedPrefix().size());
-        assertEquals("c1", paused.completedPrefix().get(0).id());
+        assertEquals("选择哪个环境？", paused.question().questionText());
+        assertEquals(List.of("dev", "prod"), paused.question().answerOptions());
+        assertEquals(1, paused.completedReceipts().size());
+        assertEquals("c1", paused.completedReceipts().get(0).id());
         assertEquals(1, savedReceipts.size());
         assertFalse(secondToolExecuted.get());
         assertEquals(List.of(
@@ -183,8 +183,8 @@ class ToolBatchExecutorTest {
         assertEquals("c2", handoff.call().id());
         assertEquals("dbt", handoff.workflowName());
         assertEquals("构建订单汇总表", handoff.confirmedRequest());
-        assertEquals(1, handoff.completedPrefix().size());
-        assertEquals("c1", handoff.completedPrefix().get(0).id());
+        assertEquals(1, handoff.completedReceipts().size());
+        assertEquals("c1", handoff.completedReceipts().get(0).id());
         assertFalse(trailingToolExecuted.get());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "after:c1:RECEIPT_COMMITTED",

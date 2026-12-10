@@ -45,7 +45,7 @@ public final class ConversationTranscript {
     /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
     public static AssistantMessage workflowQuestion(PendingQuestion question) {
         String arguments = JSON.writeValueAsString(
-                Map.of("question", question.question(), "options", question.options()));
+                Map.of("question", question.questionText(), "options", question.answerOptions()));
         return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
                 question.toolCallId(), "function", "ask_user", arguments))).build();
     }

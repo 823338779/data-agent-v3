@@ -15,6 +15,8 @@ import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -34,60 +36,91 @@ import org.springframework.ai.content.Media;
 import org.springframework.util.MimeType;
 
 /** 快照和历史记录共用的 JSON 编解码，消息和片段按声明的类型恢复。 */
-final class CheckpointJson {
+final class CheckpointJsonCodec {
     /** 旧版本把断点写在原批次助手消息的 metadata 里，读取时迁到 PendingToolBatch。 */
     private static final String LEGACY_PREFIX = "runtime.completedToolPrefix";
     private static final String LEGACY_ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
     private static final String LEGACY_ORIGIN_RUN = "runtime.toolOriginRun";
     private static final String LEGACY_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
 
-    private CheckpointJson() {}
+    private CheckpointJsonCodec() {}
 
     /** 解码后的断点及清掉旧版内部 metadata 的工作消息。 */
-    record RestoredPending(List<Message> messages, PendingToolBatch batch) {}
+    record RestoredToolBatch(List<Message> messages, PendingToolBatch batch) {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        return JSONObject.of("question", batch.question(),
-                "completedPrefix", batch.completedPrefix().stream().map(CheckpointJson::encodePart).toList(),
+        return JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
+                "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.originRunId(),
-                "originAssistantSequence", batch.originAssistantSequence());
+                "originAssistantSequence", batch.originAssistantMessageSequence());
     }
 
     /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
-    static RestoredPending decodePendingBatch(JSONObject stored, List<Message> messages) {
+    static RestoredToolBatch decodePendingBatch(JSONObject stored, List<Message> messages) {
         if (stored.get("question") instanceof JSONObject question) {
-            List<ToolResultPart> prefix = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
+            List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                     .map(part -> (ToolResultPart) decodePart(part)).toList();
-            JSONArray allowed = stored.getJSONArray("allowedToolNames");
-            PendingToolBatch batch = new PendingToolBatch(question.to(PendingQuestion.class), prefix,
-                    allowed == null ? null : allowed.toJavaList(String.class),
+            JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
+            PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
+                    allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class),
                     stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
-            return new RestoredPending(messages, batch);
+            return new RestoredToolBatch(messages, batch);
         }
-        return restoreLegacyPending(stored.to(PendingQuestion.class), messages);
+        return restoreLegacyPending(decodeQuestion(stored), messages);
     }
 
-    static RestoredPending restoreLegacyPending(PendingQuestion question, List<Message> messages) {
-        List<Message> cleaned = new ArrayList<>(messages);
-        AssistantMessage legacy = (AssistantMessage) cleaned.get(cleaned.size() - 1);
-        Map<String, Object> metadata = new LinkedHashMap<>(legacy.getMetadata());
-        List<ToolResultPart> prefix = new ArrayList<>();
+    static JSONObject encodeQuestion(PendingQuestion question) {
+        return JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
+                "options", question.answerOptions(), "kind", question.questionKind(), "actions", question.allowedActions());
+    }
+
+    static PendingQuestion decodeQuestion(JSONObject question) {
+        JSONArray actions = question.getJSONArray("actions");
+        return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
+                question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
+                actions == null ? null : actions.toJavaList(String.class));
+    }
+
+    static JSONObject encodeReply(QuestionReply reply) {
+        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
+    }
+
+    static QuestionReply decodeReply(JSONObject reply) {
+        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
+    }
+
+    static JSONObject encodeAnswer(WorkflowUserAnswer answer) {
+        return JSONObject.of("feedback", answer.questionReply() == null ? null : encodeReply(answer.questionReply()),
+                "text", answer.answerText(), "receivedAt", answer.receivedAt());
+    }
+
+    static WorkflowUserAnswer decodeAnswer(JSONObject answer) {
+        JSONObject reply = answer.getJSONObject("feedback");
+        return new WorkflowUserAnswer(reply == null ? null : decodeReply(reply),
+                answer.getString("text"), answer.getString("receivedAt"));
+    }
+
+    static RestoredToolBatch restoreLegacyPending(PendingQuestion question, List<Message> messages) {
+        List<Message> restoredMessages = new ArrayList<>(messages);
+        AssistantMessage legacyToolCallMessage = (AssistantMessage) restoredMessages.get(restoredMessages.size() - 1);
+        Map<String, Object> metadata = new LinkedHashMap<>(legacyToolCallMessage.getMetadata());
+        List<ToolResultPart> completedReceipts = new ArrayList<>();
         if (metadata.remove(LEGACY_PREFIX) instanceof List<?> entries) {
             for (Object item : entries) {
                 Map<?, ?> entry = (Map<?, ?>) item;
-                prefix.add(new ToolResultPart((String) entry.get("id"), (String) entry.get("name"),
+                completedReceipts.add(new ToolResultPart((String) entry.get("id"), (String) entry.get("name"),
                         List.of(TextPart.of((String) entry.get("text"))), Boolean.TRUE.equals(entry.get("error")), null, Map.of()));
             }
         }
-        List<String> allowed = metadata.remove(LEGACY_ALLOWED_TOOL_NAMES) instanceof List<?> names
+        List<String> allowedToolNames = metadata.remove(LEGACY_ALLOWED_TOOL_NAMES) instanceof List<?> names
                 ? names.stream().map(String.class::cast).toList() : null;
-        String originRun = (String) metadata.remove(LEGACY_ORIGIN_RUN);
-        Object originSequence = metadata.remove(LEGACY_ORIGIN_SEQUENCE);
-        cleaned.set(cleaned.size() - 1, AssistantMessage.builder().parts(legacy.getParts()).properties(metadata).build());
-        PendingToolBatch batch = new PendingToolBatch(question, prefix, allowed, originRun,
-                originSequence == null ? 0 : ((Number) originSequence).intValue());
-        return new RestoredPending(cleaned, batch);
+        String originRunId = (String) metadata.remove(LEGACY_ORIGIN_RUN);
+        Object originAssistantMessageSequence = metadata.remove(LEGACY_ORIGIN_SEQUENCE);
+        restoredMessages.set(restoredMessages.size() - 1, AssistantMessage.builder().parts(legacyToolCallMessage.getParts()).properties(metadata).build());
+        PendingToolBatch batch = new PendingToolBatch(question, completedReceipts, allowedToolNames, originRunId,
+                originAssistantMessageSequence == null ? 0 : ((Number) originAssistantMessageSequence).intValue());
+        return new RestoredToolBatch(restoredMessages, batch);
     }
 
     static String write(Object value) {
@@ -110,7 +143,7 @@ final class CheckpointJson {
     }
 
     static List<Message> readMessages(JSONArray messages) {
-        return messages.stream().map(JSONObject.class::cast).map(CheckpointJson::decodeMessage).toList();
+        return messages.stream().map(JSONObject.class::cast).map(CheckpointJsonCodec::decodeMessage).toList();
     }
 
     static JSONObject encodeMessage(Message message) {
@@ -123,7 +156,7 @@ final class CheckpointJson {
     static JSONObject encodeMessageBody(Message message) {
         JSONObject node = JSONObject.of("metadata", message.getMetadata());
         if (message instanceof SystemMessage) node.put("text", message.getText());
-        else node.put("parts", ((AbstractMessage) message).getParts().stream().map(CheckpointJson::encodePart).toList());
+        else node.put("parts", ((AbstractMessage) message).getParts().stream().map(CheckpointJsonCodec::encodePart).toList());
         return node;
     }
 
@@ -156,7 +189,7 @@ final class CheckpointJson {
         // 工具错误标志和内容分开保存；未执行标记随后随属性一并往返。
         } else if (part instanceof ToolResultPart result) {
             node = JSONObject.of("type", "tool_result", "id", result.id(), "name", result.name(), "error",
-                    result.isError(), "content", result.content().stream().map(CheckpointJson::encodePart).toList());
+                    result.isError(), "content", result.content().stream().map(CheckpointJsonCodec::encodePart).toList());
         } else if (part instanceof MediaPart attachment) {
             Media media = attachment.media();
             JSONObject mediaData = media.getData() instanceof byte[] bytes
@@ -199,7 +232,7 @@ final class CheckpointJson {
     }
 
     private static List<MessagePart> decodeParts(JSONObject json, String key) {
-        return json.getJSONArray(key).stream().map(JSONObject.class::cast).map(CheckpointJson::decodePart).toList();
+        return json.getJSONArray(key).stream().map(JSONObject.class::cast).map(CheckpointJsonCodec::decodePart).toList();
     }
 
     private static Media decodeMedia(JSONObject json) {
