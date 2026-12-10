@@ -86,7 +86,7 @@ public final class NodeContext {
 
     WorkflowSnapshot waiting() {
         // 待答快照仍指向当前访问，已经消费的答复不能随快照再次交付。
-        return new WorkflowSnapshot(snapshot.definition(), snapshot.definitionVersion(), snapshot.node(),
+        return new WorkflowSnapshot(snapshot.definitionName(), snapshot.definitionVersion(), snapshot.node(),
                 snapshot.visitId(), data, frame, pending, null);
     }
 

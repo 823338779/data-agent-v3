@@ -10,20 +10,20 @@ import java.util.UUID;
 import org.springframework.ai.chat.messages.Message;
 
 /** 同一节点访问的业务数据、子执行和人机交互作为一个检查点提交。 */
-public record WorkflowSnapshot(String definition, int definitionVersion, String node, String visitId,
+public record WorkflowSnapshot(String definitionName, int definitionVersion, String node, String visitId,
         Map<String, Object> data, ReactFrame activeReact, PendingQuestion pending, Answer answer) {
     public WorkflowSnapshot {
         data = Collections.unmodifiableMap(new LinkedHashMap<>(data));
     }
 
-    public static WorkflowSnapshot start(String definition, int version, String firstNode, Map<String, Object> data) {
+    public static WorkflowSnapshot start(String definitionName, int version, String firstNode, Map<String, Object> data) {
         // 节点名用于定位代码，visitId 用于区分同一节点的多次访问。
-        return new WorkflowSnapshot(definition, version, firstNode, UUID.randomUUID().toString(), data, null, null, null);
+        return new WorkflowSnapshot(definitionName, version, firstNode, UUID.randomUUID().toString(), data, null, null, null);
     }
 
     public WorkflowSnapshot withAnswer(Answer claimed) {
         // 领取答复只补充当前快照的输入，不移动节点或重置帧。
-        return new WorkflowSnapshot(definition, definitionVersion, node, visitId, data, activeReact, pending, claimed);
+        return new WorkflowSnapshot(definitionName, definitionVersion, node, visitId, data, activeReact, pending, claimed);
     }
 
     public record ReactFrame(String visitId, String agentName, List<Message> messages, int iterations) {
