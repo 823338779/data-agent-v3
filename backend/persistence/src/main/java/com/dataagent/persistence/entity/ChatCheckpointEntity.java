@@ -18,10 +18,10 @@ public class ChatCheckpointEntity extends BaseEntity {
     private Long checkpointId;
     private String sessionId;
     private String runId;
-    @TableField(typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
-    private String modelMessages;
-    @TableField(typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
-    private String pendingQuestion;
-    @TableField(typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
-    private String businessData;
+    @TableField(value = "model_messages", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
+    private String modelMessagesJson;
+    @TableField(value = "pending_question", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
+    private String pendingToolBatchJson;
+    @TableField(value = "business_data", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
+    private String businessDataJson;
 }

@@ -23,7 +23,7 @@ public class GitFileChangePersistenceService extends ServiceImpl<GitFileChangeMa
     public void replace(UUID userId, String sessionId, List<GitFileChangeEntity> files) {
         Set<GitFileChangeEntity> previous = new HashSet<>(find(userId, sessionId));
         Set<GitFileChangeEntity> next = new HashSet<>(files);
-        List<Long> removed = previous.stream().filter(file -> !next.contains(file)).map(GitFileChangeEntity::getFileId).toList();
+        List<Long> removed = previous.stream().filter(file -> !next.contains(file)).map(GitFileChangeEntity::getFileChangeId).toList();
         if (!removed.isEmpty()) removeBatchByIds(removed);
         List<GitFileChangeEntity> added = files.stream().filter(file -> !previous.contains(file)).toList();
         if (!added.isEmpty()) saveBatch(added);

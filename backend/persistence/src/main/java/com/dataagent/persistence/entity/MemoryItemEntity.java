@@ -16,13 +16,16 @@ import lombok.Setter;
 @Setter
 @TableName(value = "agent_memory", autoResultMap = true)
 public class MemoryItemEntity extends BaseEntity {
-    @TableId(type = IdType.AUTO)
-    private Long pkId;
-    private String id;
-    private String idHash;
+    @TableId(value = "pk_id", type = IdType.AUTO)
+    private Long memoryItemId;
+    @TableField("id")
+    private String encodedMemoryKey;
+    @TableField("id_hash")
+    private String memoryKeyHash;
     @TableField(typeHandler = JacksonTypeHandler.class)
     private List<String> namespace;
-    private String keyName;
+    @TableField("key_name")
+    private String memoryKey;
     @TableField(value = "value_json", typeHandler = JacksonTypeHandler.class)
     private Map<String, Object> value;
 }

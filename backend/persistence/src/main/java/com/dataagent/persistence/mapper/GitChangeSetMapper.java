@@ -10,8 +10,8 @@ public interface GitChangeSetMapper extends BaseMapper<GitChangeSetEntity> {
     @Insert("""
             INSERT INTO git_change_set(user_id, session_id, change_set_id, repository, branch, base_commit_sha,
                 status, commit_message, committed_sha, commit_url)
-            VALUES(#{userId}, #{sessionId}, #{changeSetId}, #{repository}, #{branch}, #{baseCommitSha},
-                #{status}, #{commitMessage}, #{committedSha}, #{commitUrl})
+            VALUES(#{userId}, #{sessionId}, #{changeSetId}, #{repositoryName}, #{branchName}, #{baseCommitSha},
+                #{status}, #{commitMessage}, #{committedCommitSha}, #{commitUrl})
             ON CONFLICT (session_id) DO UPDATE SET change_set_id=EXCLUDED.change_set_id, repository=EXCLUDED.repository,
                 branch=EXCLUDED.branch, base_commit_sha=EXCLUDED.base_commit_sha, status=EXCLUDED.status,
                 commit_message=EXCLUDED.commit_message, committed_sha=EXCLUDED.committed_sha, commit_url=EXCLUDED.commit_url,

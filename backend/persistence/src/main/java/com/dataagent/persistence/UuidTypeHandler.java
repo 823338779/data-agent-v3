@@ -16,22 +16,22 @@ import org.springframework.stereotype.Component;
 @MappedTypes(UUID.class)
 public class UuidTypeHandler extends BaseTypeHandler<UUID> {
     @Override
-    public void setNonNullParameter(PreparedStatement statement, int index, UUID value, JdbcType jdbcType) throws SQLException {
-        statement.setObject(index, value);
+    public void setNonNullParameter(PreparedStatement statement, int parameterIndex, UUID value, JdbcType jdbcType) throws SQLException {
+        statement.setObject(parameterIndex, value);
     }
 
     @Override
-    public UUID getNullableResult(ResultSet result, String column) throws SQLException {
-        return result.getObject(column, UUID.class);
+    public UUID getNullableResult(ResultSet resultSet, String columnName) throws SQLException {
+        return resultSet.getObject(columnName, UUID.class);
     }
 
     @Override
-    public UUID getNullableResult(ResultSet result, int column) throws SQLException {
-        return result.getObject(column, UUID.class);
+    public UUID getNullableResult(ResultSet resultSet, int columnIndex) throws SQLException {
+        return resultSet.getObject(columnIndex, UUID.class);
     }
 
     @Override
-    public UUID getNullableResult(CallableStatement statement, int column) throws SQLException {
-        return statement.getObject(column, UUID.class);
+    public UUID getNullableResult(CallableStatement statement, int columnIndex) throws SQLException {
+        return statement.getObject(columnIndex, UUID.class);
     }
 }

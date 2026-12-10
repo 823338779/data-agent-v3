@@ -166,7 +166,7 @@ public class AccountService {
         for (GitChangeSetEntity change : pendingChanges) {
             String title = titles.get(change.getSessionId());
             if (title != null) {
-                result.add(new Blocker(change.getSessionId(), title, change.getRepository(), change.getStatus()));
+                result.add(new Blocker(change.getSessionId(), title, change.getRepositoryName(), change.getStatus()));
             }
         }
         result.sort(Comparator.comparing(Blocker::sessionId).thenComparing(Blocker::status));

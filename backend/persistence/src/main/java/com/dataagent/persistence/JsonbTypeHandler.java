@@ -12,22 +12,22 @@ import org.apache.ibatis.type.JdbcType;
 /** 将 JSON 字符串按 PostgreSQL jsonb 参数写入并按文本读取。 */
 public class JsonbTypeHandler extends BaseTypeHandler<String> {
     @Override
-    public void setNonNullParameter(PreparedStatement statement, int index, String value, JdbcType jdbcType) throws SQLException {
-        statement.setObject(index, value, Types.OTHER);
+    public void setNonNullParameter(PreparedStatement statement, int parameterIndex, String value, JdbcType jdbcType) throws SQLException {
+        statement.setObject(parameterIndex, value, Types.OTHER);
     }
 
     @Override
-    public String getNullableResult(ResultSet result, String column) throws SQLException {
-        return result.getString(column);
+    public String getNullableResult(ResultSet resultSet, String columnName) throws SQLException {
+        return resultSet.getString(columnName);
     }
 
     @Override
-    public String getNullableResult(ResultSet result, int column) throws SQLException {
-        return result.getString(column);
+    public String getNullableResult(ResultSet resultSet, int columnIndex) throws SQLException {
+        return resultSet.getString(columnIndex);
     }
 
     @Override
-    public String getNullableResult(CallableStatement statement, int column) throws SQLException {
-        return statement.getString(column);
+    public String getNullableResult(CallableStatement statement, int columnIndex) throws SQLException {
+        return statement.getString(columnIndex);
     }
 }

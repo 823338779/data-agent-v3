@@ -15,15 +15,17 @@ import lombok.Setter;
 @Setter
 @TableName("chat_message")
 public class HistoryMessageEntity extends BaseEntity {
-    @TableId(type = IdType.INPUT)
-    private String id;
+    @TableId(value = "id", type = IdType.INPUT)
+    private String messageId;
     private String sessionId;
-    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
-    private Long seq;
+    @TableField(value = "seq", insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Long historySequence;
     @TableField("\"timestamp\"")
-    private LocalDateTime timestamp;
+    private LocalDateTime occurredAt;
     private String eventType;
     private String messageType;
-    private String payload;
-    private String metadata;
+    @TableField("payload")
+    private String messagePayloadJson;
+    @TableField("metadata")
+    private String eventMetadataJson;
 }

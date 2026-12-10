@@ -15,15 +15,17 @@ import org.apache.ibatis.type.JdbcType;
 @Setter
 @TableName(value = "workflow_instance", autoResultMap = true)
 public class WorkflowInstanceEntity extends BaseEntity {
-    @TableId(type = IdType.INPUT)
-    private String instanceId;
+    @TableId(value = "instance_id", type = IdType.INPUT)
+    private String workflowInstanceId;
     private String sessionId;
-    private String definition;
+    @TableField("definition")
+    private String workflowName;
     private Integer definitionVersion;
     private String ownerRunId;
-    @TableField(insertStrategy = FieldStrategy.NEVER)
-    private Long version;
-    private String status;
-    @TableField(typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
-    private String checkpoint;
+    @TableField(value = "version", insertStrategy = FieldStrategy.NEVER)
+    private Long instanceVersion;
+    @TableField("status")
+    private String workflowStatus;
+    @TableField(value = "checkpoint", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
+    private String workflowSnapshotJson;
 }

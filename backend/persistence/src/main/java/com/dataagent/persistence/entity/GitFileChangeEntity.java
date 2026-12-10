@@ -4,6 +4,7 @@ import java.util.UUID;
 
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -13,13 +14,14 @@ import lombok.EqualsAndHashCode;
 @EqualsAndHashCode(callSuper = false)
 @TableName("git_file_change")
 public class GitFileChangeEntity extends BaseEntity {
-    @TableId(type = IdType.AUTO)
+    @TableId(value = "file_id", type = IdType.AUTO)
     @EqualsAndHashCode.Exclude
-    private Long fileId;
+    private Long fileChangeId;
 
     private String sessionId;
     private int fileSequence;
-    private String path;
+    @TableField("path")
+    private String filePath;
     private String originalBlobSha;
     private String originalContent;
     private String currentContent;

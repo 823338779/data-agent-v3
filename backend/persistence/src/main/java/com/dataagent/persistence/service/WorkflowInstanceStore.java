@@ -34,14 +34,14 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         // 启动生成独立工作流实例；工作流实例跨回复保持不变，拥有它的 Run 可以变化。
         String instanceId = UUID.randomUUID().toString();
         WorkflowInstanceEntity instance = new WorkflowInstanceEntity();
-        instance.setInstanceId(instanceId);
+        instance.setWorkflowInstanceId(instanceId);
         instance.setUserId(identity.userId());
         instance.setSessionId(sessionId);
         instance.setOwnerRunId(runId);
-        instance.setDefinition(initial.workflowName());
+        instance.setWorkflowName(initial.workflowName());
         instance.setDefinitionVersion(initial.definitionVersion());
-        instance.setStatus("RUNNING");
-        instance.setCheckpoint(encodeSnapshot(initial));
+        instance.setWorkflowStatus("RUNNING");
+        instance.setWorkflowSnapshotJson(encodeSnapshot(initial));
         save(instance);
         bind(identity.userId(), sessionId, runId, instanceId);
         return new WorkflowBinding(instanceId, 0, initial);
@@ -52,7 +52,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         return lambdaQuery()
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
-                .eq(WorkflowInstanceEntity::getStatus, "WAITING")
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
                 .last(FOR_UPDATE)
                 .oneOpt()
                 .map(this::decode);
@@ -61,12 +61,12 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     // 历史接口只投影 WAITING 实例的待答问题，不读取公开接口不需要的内部帧。
     public Optional<PendingQuestion> publicQuestion(UUID userId, String sessionId) {
         return lambdaQuery()
-                .select(WorkflowInstanceEntity::getCheckpoint)
+                .select(WorkflowInstanceEntity::getWorkflowSnapshotJson)
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
-                .eq(WorkflowInstanceEntity::getStatus, "WAITING")
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
                 .oneOpt()
-                .map(row -> CheckpointJsonCodec.readObject(row.getCheckpoint()).getJSONObject("pending"))
+                .map(row -> CheckpointJsonCodec.readObject(row.getWorkflowSnapshotJson()).getJSONObject("pending"))
                 .map(CheckpointJsonCodec::decodeQuestion);
     }
 
@@ -76,14 +76,14 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         WorkflowSnapshot claimed = waiting.snapshot().withAnswer(answer);
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
-        update.setStatus("RUNNING");
-        update.setCheckpoint(encodeSnapshot(claimed));
+        update.setWorkflowStatus("RUNNING");
+        update.setWorkflowSnapshotJson(encodeSnapshot(claimed));
         boolean changed = lambdaUpdate()
-                .eq(WorkflowInstanceEntity::getInstanceId, waiting.workflowInstanceId())
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, waiting.workflowInstanceId())
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
-                .eq(WorkflowInstanceEntity::getVersion, waiting.instanceVersion())
-                .eq(WorkflowInstanceEntity::getStatus, "WAITING")
+                .eq(WorkflowInstanceEntity::getInstanceVersion, waiting.instanceVersion())
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
                 .setSql(BUMP_VERSION)
                 .update(update);
         requireOwnership(changed);
@@ -107,16 +107,16 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     // 更新同时比对账号、拥有者、实例、定义和旧版本；过期运行不能覆盖新快照。
     private WorkflowBinding saveSnapshot(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next, String status) {
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
-        update.setCheckpoint(encodeSnapshot(next));
-        update.setStatus(status);
+        update.setWorkflowSnapshotJson(encodeSnapshot(next));
+        update.setWorkflowStatus(status);
         boolean changed = lambdaUpdate()
                 .eq(WorkflowInstanceEntity::getUserId, identity.userId())
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
-                .eq(WorkflowInstanceEntity::getVersion, current.instanceVersion())
-                .eq(WorkflowInstanceEntity::getInstanceId, current.workflowInstanceId())
-                .eq(WorkflowInstanceEntity::getDefinition, next.workflowName())
+                .eq(WorkflowInstanceEntity::getInstanceVersion, current.instanceVersion())
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, current.workflowInstanceId())
+                .eq(WorkflowInstanceEntity::getWorkflowName, next.workflowName())
                 .eq(WorkflowInstanceEntity::getDefinitionVersion, next.definitionVersion())
-                .eq(WorkflowInstanceEntity::getStatus, "RUNNING")
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
                 .setSql(BUMP_VERSION)
                 .update(update);
         requireOwnership(changed);
@@ -128,16 +128,16 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         String status = runStatus == ConversationRunStatus.ITERATION_LIMIT ? runStatus.name() : "FAILED";
         lambdaUpdate().eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
-                .eq(WorkflowInstanceEntity::getStatus, "RUNNING")
-                .set(WorkflowInstanceEntity::getStatus, status)
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
+                .set(WorkflowInstanceEntity::getWorkflowStatus, status)
                 .setSql(BUMP_VERSION)
                 .update();
     }
 
     // 冷启动只把原来运行中的实例标为中断，不重放外部操作；等待实例保留。
     public void interruptActive() {
-        lambdaUpdate().eq(WorkflowInstanceEntity::getStatus, "RUNNING")
-                .set(WorkflowInstanceEntity::getStatus, "INTERRUPTED")
+        lambdaUpdate().eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
+                .set(WorkflowInstanceEntity::getWorkflowStatus, "INTERRUPTED")
                 .setSql(BUMP_VERSION)
                 .update();
     }
@@ -159,8 +159,8 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
 
     private WorkflowBinding decode(WorkflowInstanceEntity row) {
         // 图定义和版本从实例列读取，节点位置与当前访问从 JSON 快照恢复。
-        WorkflowSnapshot snapshot = decodeSnapshot(row.getDefinition(), row.getDefinitionVersion(), row.getCheckpoint());
-        return new WorkflowBinding(row.getInstanceId(), row.getVersion(), snapshot);
+        WorkflowSnapshot snapshot = decodeSnapshot(row.getWorkflowName(), row.getDefinitionVersion(), row.getWorkflowSnapshotJson());
+        return new WorkflowBinding(row.getWorkflowInstanceId(), row.getInstanceVersion(), snapshot);
     }
 
     static WorkflowSnapshot decodeSnapshot(String definition, int definitionVersion, String checkpoint) {

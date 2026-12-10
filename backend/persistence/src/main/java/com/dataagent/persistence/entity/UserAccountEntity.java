@@ -29,7 +29,8 @@ public class UserAccountEntity {
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant updatedAt;
     @TableLogic(value = "false", delval = "true")
-    private Boolean isDeleted;
+    @TableField("is_deleted")
+    private Boolean deleted;
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant deletedAt;
 

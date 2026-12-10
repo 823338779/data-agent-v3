@@ -49,29 +49,29 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
     @Transactional
     public Checkpoint put(UUID userId, String sessionId, String runId, CheckpointState state) {
         // 内部模型消息、待答问题和业务数据分别写入各自的字段。
-        List<JSONObject> messages = state.executionState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
+        List<JSONObject> encodedMessages = state.executionState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
         PendingToolBatch pending = state.executionState().pendingToolBatch();
         ChatCheckpointEntity row = new ChatCheckpointEntity();
         row.setUserId(userId);
         row.setSessionId(sessionId);
         row.setRunId(runId);
-        row.setModelMessages(CheckpointJsonCodec.write(messages));
+        row.setModelMessagesJson(CheckpointJsonCodec.write(encodedMessages));
         // 断点整体写入原 pending_question 列，不新增表结构。
-        row.setPendingQuestion(pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending)));
-        row.setBusinessData(CheckpointJsonCodec.write(state.businessData()));
+        row.setPendingToolBatchJson(pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending)));
+        row.setBusinessDataJson(CheckpointJsonCodec.write(state.businessData()));
         save(row);
         return decode(getById(row.getCheckpointId()));
     }
 
     private Checkpoint decode(ChatCheckpointEntity row) {
-        List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessages());
+        List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
         AgentExecutionState system = new AgentExecutionState(messages, null);
-        if (row.getPendingQuestion() != null) {
+        if (row.getPendingToolBatchJson() != null) {
             CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
-                    CheckpointJsonCodec.readObject(row.getPendingQuestion()), messages);
+                    CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()), messages);
             system = new AgentExecutionState(restored.messages(), restored.batch());
         }
-        CheckpointState state = new CheckpointState(system, CheckpointJsonCodec.readObject(row.getBusinessData()));
+        CheckpointState state = new CheckpointState(system, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
         return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
     }
 }
