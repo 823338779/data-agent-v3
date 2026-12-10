@@ -25,6 +25,9 @@ public interface Saver {
 
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
 
+    WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+            int sequence, int modelIteration, int assistantSequence, List<ToolResultPart> receipts);
+
     WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next);
 
     /** 同时提交工作流等待或完成状态、用户可见的回复及 Run 终态。 */

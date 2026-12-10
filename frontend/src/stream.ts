@@ -1,7 +1,7 @@
 import type { AgentEvent } from './types';
 
 const eventTypes = new Set(['STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COMPLETED',
-  'TOOL_STARTED', 'TOOL_COMPLETED', 'COMPLETED', 'ERROR']);
+  'TOOL_STARTED', 'TOOL_COMPLETED', 'TOOL_SKIPPED', 'COMPLETED', 'ERROR']);
 const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
 
 function parseEvent(data: string, eventName: string, sessionId: string): AgentEvent {

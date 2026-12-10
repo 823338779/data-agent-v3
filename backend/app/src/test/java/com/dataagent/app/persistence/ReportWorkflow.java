@@ -25,7 +25,7 @@ class ReportWorkflow extends AbstractWorkflowGraph {
     protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agents) {
         builds++;
         graph.addNode("period", ctx -> {
-            String period = ctx.askHuman("period", new PendingQuestion("q-period", "t-period", "报表周期？", List.of())).text();
+            String period = ctx.askHuman(new PendingQuestion("q-period", "t-period", "报表周期？", List.of())).text();
             ctx.data().put("result", ctx.toolContext().get(ToolCallRequestContext.SESSION_ID) + " 的报表周期为" + period);
         });
         graph.addEdge(WorkflowGraph.START, "period");

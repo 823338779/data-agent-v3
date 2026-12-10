@@ -75,14 +75,14 @@ class WorkflowReactResumeTest {
         String spec = "refund $1 \\dbt {{ ref('orders') }} {plan}";
         String expectedInput = "需求：" + spec + "\n已有计划：上一版计划\n反馈：";
         AssistantMessage first = batch(call("r1","read","{\"path\":1}"));
-        AssistantMessage second = batch(call("q1","ask_user","{\"question\":\"日期？\"}"), call("r2","read","{\"path\":2}"));
+        AssistantMessage second = batch(call("prefix","read","{\"path\":0}"), call("q1","ask_user","{\"question\":\"日期？\"}"), call("r2","read","{\"path\":2}"));
         when(model.stream(any(Prompt.class))).thenReturn(output(first), output(second)).thenAnswer(call -> {
             Prompt prompt = call.getArgument(0);
             assertThat(prompt.getInstructions()).filteredOn(UserMessage.class::isInstance)
                     .extracting(message -> message.getText()).containsExactly(expectedInput);
             ToolResponseMessage responses = (ToolResponseMessage) prompt.getInstructions().get(prompt.getInstructions().size()-1);
-            assertThat(responses.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("q1","r2");
-            assertThat(responses.getResponses().get(0).responseData()).isEqualTo("退款日");
+            assertThat(responses.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("prefix","q1","r2");
+            assertThat(responses.getResponses().get(1).responseData()).isEqualTo("退款日");
             return output(new AssistantMessage("计划好了"));
         });
         ReactAgent planner = agentBuilder(3).name("planner").systemPrompt("instructions")
@@ -105,13 +105,16 @@ class WorkflowReactResumeTest {
         assertThat(pause.activeReact().messages()).last().isInstanceOf(AssistantMessage.class);
         assertThat(pause.data()).containsEntry("plan", "上一版计划").doesNotContainKeys("input", "output");
         assertThat(pause.activeReact().messages()).extracting(message -> message.getText()).contains(expectedInput);
-        Pending pending = pause.pending();
-        Answer answer = new Answer(new QuestionReply(pending.question().interruptionId(),"q1"),"退款日","now");
+        verify(read).call(eq("{\"path\":0}"),any());
+        verify(read,never()).call(eq("{\"path\":2}"),any());
+        PendingQuestion pending = pause.pending();
+        Answer answer = new Answer(new QuestionReply(pending.interruptionId(),"q1"),"退款日","now");
         WorkflowSnapshot done = driver.step(pause.withAnswer(answer), Map.of(),
                 agent -> agent.nodeRunner(identity, "session", "run2", Map.of(), event -> {}));
         assertThat(done.node()).isEqualTo(WorkflowGraph.END);
         assertThat(done.data()).containsEntry("plan", "计划好了").doesNotContainKey("output");
         assertThat(initial.data()).containsEntry("plan", "上一版计划");
+        verify(read).call(eq("{\"path\":0}"),any());
         verify(read).call(eq("{\"path\":1}"),any());
         verify(read).call(eq("{\"path\":2}"),any());
         verifyNoInteractions(saver);
@@ -122,9 +125,9 @@ class WorkflowReactResumeTest {
     }
 
     @Test
-    void mixedWorkflowStartCallsCauseReselectionBeforeAnySideEffect() {
+    void mixedWorkflowStartCallsExecuteOnlyThePrefix() {
         String arguments = "{\"workflow\":\"report\",\"request\":\"refund\"}";
-        AssistantMessage mixed = batch(call("h1","startWorkFlow", arguments),call("r","read","{}"));
+        AssistantMessage mixed = batch(call("a","read","{\"order\":1}"),call("h1","startWorkFlow", arguments),call("b","read","{\"order\":2}"));
         AssistantMessage workflowStartBatch = batch(call("h2","startWorkFlow", arguments));
         when(model.stream(any(Prompt.class))).thenAnswer(invocation -> {
             Prompt prompt = invocation.getArgument(0);
@@ -138,10 +141,11 @@ class WorkflowReactResumeTest {
         AtomicReference<String> request = new AtomicReference<>();
         agentBuilder(3).tools(read, new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型", "report", "生成报表"))).build().streamAdmitted(identity,"生成退款报表","session",Map.of(),null,
                 new RunStartContext("run", CheckpointState.empty(),false),Runnable::run,
-                Map.of("dbt-modeling", (confirmed,events,sequence,iteration,history) -> { throw new AssertionError("wrong workflow"); },
-                        "report", (confirmed,events,sequence,iteration,history) -> request.set(confirmed))).blockLast();
+                Map.of("dbt-modeling", (confirmed,events,sequence,iteration,history,assistantSequence,receipts) -> { throw new AssertionError("wrong workflow"); },
+                        "report", (confirmed,events,sequence,iteration,history,assistantSequence,receipts) -> request.set(confirmed))).blockLast();
         assertThat(request).hasValue("refund");
-        verify(read,never()).call(anyString(),any());
+        verify(read).call(eq("{\"order\":1}"),any());
+        verify(read,never()).call(eq("{\"order\":2}"),any());
         verify(saver,never()).begin(any(),any(),any(),any());
         verify(saver,never()).finishCompleted(any(),any(),anyInt(),anyInt(),any(),any());
     }
@@ -157,12 +161,46 @@ class WorkflowReactResumeTest {
         AtomicReference<CheckpointState> handed = new AtomicReference<>();
         agentBuilder(2).tools(new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型"))).build().streamAdmitted(identity, "退款日", "session", Map.of(), new QuestionReply("old", "q"),
                 new RunStartContext("r", before, true), Runnable::run,
-                Map.of("dbt-modeling", (confirmed, events, sequence, iteration, history) -> handed.set(history))).blockLast();
+                Map.of("dbt-modeling", (confirmed, events, sequence, iteration, history, assistantSequence, receipts) -> handed.set(history))).blockLast();
         assertThat(handed.get().businessData()).containsEntry("prior","preserved");
         assertThat(handed.get().system().pendingQuestion()).isNull();
-        assertThat(handed.get().system().messages()).hasSize(3);
+        assertThat(handed.get().system().messages()).hasSize(5);
         ToolResponseMessage result = (ToolResponseMessage) handed.get().system().messages().get(2);
         assertThat(result.getResponses().get(0).responseData()).isEqualTo("退款日");
+    }
+
+    @Test
+    void resumingABatchCanStartTheWorkflowWithoutReplayingThePrefix() {
+        String args = "{\"workflow\":\"report\",\"request\":\"refund\"}";
+        AssistantMessage batch = batch(call("a", "read", "{\"n\":1}"),
+                call("q", "ask_user", "{\"question\":\"哪周？\"}"),
+                call("start", "startWorkFlow", args), call("tail", "read", "{\"n\":2}"));
+        when(model.stream(any(Prompt.class))).thenReturn(output(batch));
+        ReactAgent.Builder builder = agentBuilder(2).tools(read, new AskUserTool(),
+                new StartWorkflowTool(Map.of("report", "生成报表")));
+        AtomicReference<CheckpointState> handoffState = new AtomicReference<>();
+        Map<String, ReactAgent.WorkflowStarter> workflows = Map.of("report",
+                (request, events, sequence, iteration, checkpoint, assistantSequence, receipts) -> {
+                    handoffState.set(checkpoint);
+                    assertThat(receipts).extracting(org.springframework.ai.chat.messages.part.ToolResultPart::id)
+                            .containsExactly("start", "tail");
+                });
+        builder.build().streamAdmitted(identity, "生成报表", "session", Map.of(), null,
+                new RunStartContext("r1", CheckpointState.empty(), false), Runnable::run, workflows).blockLast();
+        org.mockito.ArgumentCaptor<CheckpointState> stored = org.mockito.ArgumentCaptor.forClass(CheckpointState.class);
+        verify(saver).finishCompleted(eq(identity), eq("r1"), anyInt(), anyInt(), stored.capture(), any());
+        PendingQuestion question = stored.getValue().system().pendingQuestion();
+        assertThat(question.toolCallId()).isEqualTo("q");
+        builder.build().streamAdmitted(identity, "上周", "session", Map.of(),
+                new QuestionReply(question.interruptionId(), "q"), new RunStartContext("r2", stored.getValue(), true),
+                Runnable::run, workflows).blockLast();
+        List<org.springframework.ai.chat.messages.Message> messages = handoffState.get().system().messages();
+        ToolResponseMessage response = (ToolResponseMessage) messages.get(messages.size() - 1);
+        assertThat(response.getResponses()).extracting(ToolResponseMessage.ToolResponse::id)
+                .containsExactly("a", "q", "start", "tail");
+        verify(read).call(eq("{\"n\":1}"), any());
+        verify(read, never()).call(eq("{\"n\":2}"), any());
+        verify(model).stream(any(Prompt.class));
     }
 
     @Test

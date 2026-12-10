@@ -1,0 +1,62 @@
+package com.dataagent.runtime.helper;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+
+/** 原批次已确认的文本回执；位置由前序回执数量决定。 */
+public record ToolBatchProgress(List<ToolResultPart> receipts) {
+    private static final String PREFIX = "runtime.completedToolPrefix";
+    public static final String ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
+
+    public ToolBatchProgress {
+        receipts = List.copyOf(receipts);
+    }
+
+    public static ToolBatchProgress read(AssistantMessage batch) {
+        List<ToolResultPart> receipts = new ArrayList<>();
+        if (batch.getMetadata().get(PREFIX) instanceof List<?> prefix) {
+            for (Object item : prefix) {
+                Map<?, ?> entry = (Map<?, ?>) item;
+                receipts.add(new ToolResultPart((String) entry.get("id"), (String) entry.get("name"),
+                        List.of(TextPart.of((String) entry.get("text"))), Boolean.TRUE.equals(entry.get("error")), null, Map.of()));
+            }
+        }
+        return new ToolBatchProgress(receipts);
+    }
+
+    public void write(Map<String, Object> metadata) {
+        metadata.put(PREFIX, receipts.stream().map(receipt -> Map.of("id", receipt.id(), "name", receipt.name(),
+                "text", receipt.toToolResponse().responseData(), "error", receipt.isError())).toList());
+    }
+
+    public static Map<String, Object> modelMetadata(AssistantMessage batch) {
+        Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
+        metadata.remove(PREFIX);
+        metadata.remove(ALLOWED_TOOL_NAMES);
+        metadata.remove(ConversationTranscript.TOOL_ORIGIN_RUN);
+        metadata.remove(ConversationTranscript.TOOL_ORIGIN_SEQUENCE);
+        return metadata;
+    }
+
+    public static ToolResultPart result(AssistantMessage.ToolCall call, String text) {
+        return ToolResultPart.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), text));
+    }
+
+    public void requireQuestion(AssistantMessage batch, String callId) {
+        List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        for (int i = 0; i < receipts.size(); i++) {
+            if (i >= calls.size() || !receipts.get(i).id().equals(calls.get(i).id())) {
+                throw new IllegalStateException("已完成回执与原批次不匹配");
+            }
+        }
+        if (receipts.size() >= calls.size() || !calls.get(receipts.size()).id().equals(callId)) {
+            throw new IllegalStateException("待答断点与原调用不匹配");
+        }
+    }
+}

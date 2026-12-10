@@ -1,12 +1,10 @@
 package com.dataagent.runtime.helper;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.dataagent.model.persistence.ConversationRun;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -19,6 +17,9 @@ import org.springframework.ai.content.Media;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
+    public static final String TOOL_SKIPPED = "runtime.toolSkipped";
+    public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
+    public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
     /** 消息在一次运行中的写入序号，0 留给用户提问。 */
     public static final String MESSAGE_SEQUENCE = "messageSequence";
     /** 生成助手正文或发起工具调用的模型轮次。 */
@@ -46,23 +47,6 @@ public final class ConversationTranscript {
         return ToolResponseMessage.builder().result(result).metadata(Map.of(
                 MESSAGE_SEQUENCE, sequence, MODEL_ITERATION, iteration,
                 ASSISTANT_SEQUENCE, assistantSequence, TOOL_DURATION_MS, durationMs)).build();
-    }
-
-    /** 每条持久化工具消息含一个回执，按发起调用的助手消息序号和工具调用 ID 配对。 */
-    public static Map<Integer, Map<String, ToolResponseMessage>> indexToolResults(ConversationRun run) {
-        return indexToolResults(run.getMessages());
-    }
-
-    private static Map<Integer, Map<String, ToolResponseMessage>> indexToolResults(List<Message> messages) {
-        Map<Integer, Map<String, ToolResponseMessage>> results = new HashMap<>();
-        for (Message message : messages) {
-            if (message instanceof ToolResponseMessage receipt) {
-                int assistantSequence = (int) receipt.getMetadata().get(ASSISTANT_SEQUENCE);
-                results.computeIfAbsent(assistantSequence, key -> new HashMap<>())
-                        .put(receipt.getResults().get(0).id(), receipt);
-            }
-        }
-        return results;
     }
 
     /** 复制本轮工作消息，保留工具回执的元数据。 */

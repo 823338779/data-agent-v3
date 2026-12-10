@@ -7,7 +7,6 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
-import com.dataagent.model.workflow.WorkflowSnapshot.Pending;
 import com.dataagent.model.workflow.WorkflowSnapshot.ReactFrame;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -47,7 +46,7 @@ public class WorkflowStore {
 
     public Optional<PendingQuestion> publicQuestion(UUID userId, String sessionId) {
         return jdbc.query("""
-                SELECT checkpoint #> '{pending,question}' FROM workflow_instance
+                SELECT checkpoint->'pending' FROM workflow_instance
                 WHERE user_id=? AND session_id=? AND status='WAITING' AND NOT is_deleted
                 """, (row, index) -> CheckpointJson.readObject(row.getString(1)).to(PendingQuestion.class),
                 userId, sessionId).stream().findFirst();
@@ -122,7 +121,7 @@ public class WorkflowStore {
                 CheckpointJson.readMessages(react.getJSONArray("messages")), react.getIntValue("iterations"));
         WorkflowSnapshot snapshot = new WorkflowSnapshot(row.getString("definition"), row.getInt("definition_version"),
                 value.getString("node"), value.getString("visitId"), value.getJSONObject("data"), frame,
-                value.getObject("pending", Pending.class), value.getObject("answer", Answer.class));
+                value.getObject("pending", PendingQuestion.class), value.getObject("answer", Answer.class));
         return new WorkflowBinding(row.getString("instance_id"), row.getLong("version"), snapshot);
     }
 }

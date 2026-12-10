@@ -20,7 +20,7 @@ public final class NodeContext {
     private final Map<String, Object> toolContext;
     private final Function<ReactAgent, ReactRunner> runners;
     private ReactFrame frame;
-    private Pending pending;
+    private PendingQuestion pending;
     private Answer answer;
 
     NodeContext(WorkflowSnapshot snapshot, Map<String, Object> toolContext, Function<ReactAgent, ReactRunner> runners) {
@@ -36,15 +36,11 @@ public final class NodeContext {
     public Map<String, Object> data() { return data; }
     /** 仅在当前 Run 内有效，不进入工作流快照。 */
     public Map<String, Object> toolContext() { return toolContext; }
-    public Pending pending() { return pending; }
+    public PendingQuestion pending() { return pending; }
 
-    public Answer askHuman(String key, PendingQuestion question) {
-        return askHuman(WaitKind.NODE_INPUT, key, question);
-    }
-
-    public Answer askHuman(WaitKind kind, String key, PendingQuestion question) {
-        if (pending == null) pending = new Pending(kind, key, question);
-        requireTarget(kind, key);
+    public Answer askHuman(PendingQuestion question) {
+        if (pending == null) pending = question;
+        requireReply();
         if (answer == null) throw new Paused();
         Answer result = answer;
         pending = null;
@@ -64,23 +60,22 @@ public final class NodeContext {
             throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
         }
         if (pending != null) {
-            requireTarget(WaitKind.REACT_TOOL, agent.name());
+            requireReply();
             if (answer == null) throw new Paused();
         }
         ReactResult result = runners.apply(agent).run(frame, pending, answer, input);
         answer = null;
         frame = result.frame();
         if (result.question() != null) {
-            pending = new Pending(WaitKind.REACT_TOOL, agent.name(), result.question());
+            pending = result.question();
             throw new Paused();
         }
         pending = null;
         data.put(agent.outputKey(), result.text());
     }
 
-    private void requireTarget(WaitKind kind, String key) {
-        if (pending.kind() != kind || !pending.key().equals(key)) throw new IllegalStateException("等待目标与节点不匹配");
-        if (answer != null && !pending.question().matches(answer.feedback())) throw new IllegalStateException("答复与等待目标不匹配");
+    private void requireReply() {
+        if (answer != null && !pending.matches(answer.feedback())) throw new IllegalStateException("答复与待答问题不匹配");
     }
 
     WorkflowSnapshot waiting() {
@@ -93,7 +88,7 @@ public final class NodeContext {
     }
 
     public interface ReactRunner {
-        ReactResult run(ReactFrame frame, Pending pending, Answer answer, String input);
+        ReactResult run(ReactFrame frame, PendingQuestion pending, Answer answer, String input);
     }
 
     public record ReactResult(String text, ReactFrame frame, PendingQuestion question) {}

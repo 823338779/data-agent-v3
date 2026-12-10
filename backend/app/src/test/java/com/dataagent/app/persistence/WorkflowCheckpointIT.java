@@ -10,9 +10,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowSnapshot.Pending;
 import com.dataagent.model.workflow.WorkflowSnapshot.ReactFrame;
-import com.dataagent.model.workflow.WorkflowSnapshot.WaitKind;
 import com.dataagent.runtime.persistence.ActiveConversationRunException;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -218,7 +216,7 @@ class WorkflowCheckpointIT {
                 .properties(Map.of("runtime.allowedToolNames", List.of("ask_user", "git_read"))).build();
         ReactFrame frame = new ReactFrame(initial.visitId(), "planner", List.of(REQUEST, batch), 3);
         return new WorkflowSnapshot(initial.definition(), initial.definitionVersion(), initial.node(), initial.visitId(),
-                initial.data(), frame, new Pending(WaitKind.REACT_TOOL, "planner", QUESTION), null);
+                initial.data(), frame, QUESTION, null);
     }
 
     private static CheckpointState publicState() {

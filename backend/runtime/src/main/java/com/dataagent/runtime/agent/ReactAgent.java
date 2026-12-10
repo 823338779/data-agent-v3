@@ -156,7 +156,7 @@ public final class ReactAgent {
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
-                        events::tryEmitNext, false);
+                        events::tryEmitNext, false, tools);
                 loop.chat(input, feedback, start, receivedAt, workflows);
             } finally {
                 events.tryEmitComplete();
@@ -186,8 +186,10 @@ public final class ReactAgent {
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+        List<ToolCallback> nodeTools = tools.stream()
+                .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name())).toList();
         return (frame, pending, answer, input) -> {
-            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true);
+            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true, nodeTools);
             return loop.run(frame, pending, answer, input);
         };
     }
@@ -211,7 +213,8 @@ public final class ReactAgent {
 
     @FunctionalInterface
     public interface WorkflowStarter {
-        void start(String confirmedRequest, Consumer<AgentEvent> events, int nextSequence, int iteration, CheckpointState admittedState);
+        void start(String confirmedRequest, Consumer<AgentEvent> events, int nextSequence, int iteration, CheckpointState admittedState,
+                int assistantSequence, List<org.springframework.ai.chat.messages.part.ToolResultPart> receipts);
     }
 
     /**

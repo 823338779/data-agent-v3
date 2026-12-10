@@ -39,6 +39,7 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import org.springframework.ai.tool.metadata.ToolMetadata;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.chat.UserInputRequired;
@@ -66,7 +67,10 @@ class ToolInterceptorSemanticsTest {
             try { return handler.call(request); }
             catch (UserInputRequired signal) { return handler.call(request); }
         });
-        UserInputRequired signal = manager.invokeAskUser(options, call, List.of(retry), null);
+        AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(call)).build();
+        UserInputRequired signal = (UserInputRequired) catchThrowableOfType(() ->
+                manager.executeToolCalls(options, batch, List.of(retry), null, lifecycle(receipts)),
+                AgentToolCallingManager.BatchControl.class).signal();
         assertThat(invocations).hasValue(1);
         assertThat(signal.question()).isEqualTo("查哪一周？");
         assertThat(signal.options()).containsExactly("上周", "本周");
@@ -77,13 +81,20 @@ class ToolInterceptorSemanticsTest {
         ToolInterceptor replaced = interceptor((r, h) -> {
             try { return h.call(r); } catch (UserInputRequired e) { throw new UserInputRequired(e.question(), e.options()); }
         });
-        for (ToolInterceptor invalid : List.of(cached, swallowed, replaced,
+        for (ToolInterceptor wraps : List.of(swallowed, replaced)) {
+            AgentToolCallingManager.BatchControl actual = catchThrowableOfType(() ->
+                    manager.executeToolCalls(options, batch, List.of(wraps), null, lifecycle(receipts)),
+                    AgentToolCallingManager.BatchControl.class);
+            assertThat(((UserInputRequired) actual.signal()).question()).isEqualTo("查哪一周？");
+        }
+        assertThat(receipts).isEmpty();
+        for (ToolInterceptor invalid : List.of(cached, interceptor((r,h) -> { throw new UserInputRequired("fake", List.of()); }),
                 interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolName("write").build())),
                 interceptor((r,h) -> h.call(ToolCallRequest.builder(r).toolCallId("other").build())))) {
-            assertThatThrownBy(() -> manager.invokeAskUser(options, call, List.of(invalid), null)).isInstanceOf(IllegalStateException.class);
+            assertThat(manager.executeToolCalls(options, batch, List.of(invalid), null, lifecycle(receipts)).getResults())
+                    .singleElement().satisfies(result -> assertThat(result.isError()).isTrue());
         }
         assertThat(writes).hasValue(0);
-        assertThat(receipts).isEmpty();
         assertThatThrownBy(() -> ask.call("{\"question\":\"  \"}")).isInstanceOf(IllegalArgumentException.class);
     }
     @Test
@@ -93,8 +104,9 @@ class ToolInterceptorSemanticsTest {
                 "{\"question\":\"哪一天？\"}");
         ToolInterceptor followUp = interceptor((request, handler) -> handler.call(ToolCallRequest.builder(request)
                 .arguments("{\"question\":\"哪一周？\"}").build()));
-        UserInputRequired shown = manager.invokeAskUser(toolOptions(tools, Map.of()),
-                question, List.of(followUp), null);
+        UserInputRequired shown = (UserInputRequired) catchThrowableOfType(() ->
+                manager.executeToolCalls(toolOptions(tools, Map.of()), AssistantMessage.builder().toolCalls(List.of(question)).build(),
+                        List.of(followUp), null, lifecycle(new ArrayList<>())), AgentToolCallingManager.BatchControl.class).signal();
         assertThat(shown.question()).isEqualTo("哪一周？");
     }
 

@@ -41,7 +41,7 @@ class WorkflowResumeScopeTest {
                 new AssistantMessage.ToolCall("read", "function", "read", "{}"))).build();
         WorkflowSnapshot pending = new WorkflowSnapshot("test", 1, "node", "visit", Map.of("draft", "unchanged"),
                 new ReactFrame("visit", "agent", List.of(batch), 1),
-                new Pending(WaitKind.REACT_TOOL, "agent", new PendingQuestion("interrupt", "q", "which?", List.of())),
+                new PendingQuestion("interrupt", "q", "which?", List.of()),
                 new Answer(reply, "answer", "now"));
         WorkflowBinding binding = new WorkflowBinding("instance", 2, pending);
         when(saver.begin(eq(user), eq("session"), any(UserMessage.class), eq(reply)))

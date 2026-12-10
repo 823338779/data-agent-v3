@@ -4,7 +4,6 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
-import com.dataagent.model.workflow.WorkflowSnapshot.WaitKind;
 import com.dataagent.persistence.service.WorkflowStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.Checkpoint;
@@ -18,6 +17,7 @@ import com.dataagent.runtime.persistence.ActiveConversationRunException;
 import com.dataagent.runtime.persistence.CheckpointSaver;
 import com.dataagent.runtime.persistence.Saver;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,6 +26,7 @@ import java.time.Instant;
 
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.runtime.helper.ToolBatchProgress;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
@@ -38,6 +39,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -75,12 +77,16 @@ public class PostgresSaver implements Saver {
             if (pending == null ? feedback != null : !pending.accepts(feedback, question.getText())) {
                 throw new StaleQuestionReplyException();
             }
-            if (pending != null) verifyToolBatch(pending, state.system().messages());
+            if (pending != null) {
+                verifyToolBatch(pending, state.system().messages());
+                // 领取后的失败不能让旧问题重新可用；完整回复成功时新 checkpoint 覆盖这份收尾状态。
+                checkpoints.put(userId, sessionId, checkpoint.orElseThrow().runId(), closeClaimedQuestion(state, pending, question.getText()));
+            }
         } else {
             WorkflowSnapshot target = waiting.snapshot();
-            PendingQuestion pending = target.pending().question();
+            PendingQuestion pending = target.pending();
             if (!pending.accepts(feedback, question.getText())) throw new StaleQuestionReplyException();
-            if (target.pending().kind() == WaitKind.REACT_TOOL) verifyToolBatch(pending, target.activeReact().messages());
+            if (target.activeReact() != null) verifyToolBatch(pending, target.activeReact().messages());
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
@@ -92,7 +98,23 @@ public class PostgresSaver implements Saver {
     }
 
     private static void verifyToolBatch(PendingQuestion pending, List<Message> messages) {
-        pending.verifyAgainst((AssistantMessage) messages.get(messages.size() - 1));
+        AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
+        pending.verifyAgainst(batch);
+        ToolBatchProgress.read(batch).requireQuestion(batch, pending.toolCallId());
+    }
+
+    private static CheckpointState closeClaimedQuestion(CheckpointState state, PendingQuestion pending, String answer) {
+        List<Message> messages = new ArrayList<>(state.system().messages());
+        AssistantMessage batch = (AssistantMessage) messages.remove(messages.size() - 1);
+        List<ToolResultPart> receipts = new ArrayList<>(ToolBatchProgress.read(batch).receipts());
+        List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
+            receipts.add(ToolBatchProgress.result(call, call.id().equals(pending.toolCallId())
+                    ? answer : "执行结果未确认，不自动重试"));
+        }
+        messages.add(AssistantMessage.builder().parts(batch.getParts()).properties(ToolBatchProgress.modelMetadata(batch)).build());
+        messages.add(ToolResponseMessage.builder().results(receipts).build());
+        return new CheckpointState(new CheckpointState.SystemState(messages, null), state.businessData());
     }
 
     @Override
@@ -102,6 +124,17 @@ public class PostgresSaver implements Saver {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
         return workflowStore.start(identity, sessionId, runId, initial);
+    }
+
+    @Override
+    @Transactional
+    public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+            int sequence, int modelIteration, int assistantSequence, List<ToolResultPart> receipts) {
+        WorkflowBinding binding = startWorkflow(identity, sessionId, runId, initial);
+        for (ToolResultPart receipt : receipts) {
+            appendToolResult(identity, runId, sequence++, modelIteration, assistantSequence, receipt, 0);
+        }
+        return binding;
     }
 
     @Override

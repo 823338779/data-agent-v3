@@ -15,9 +15,9 @@ import com.dataagent.model.agent.ToolCallOutcome;
 import com.dataagent.model.agent.ToolCallRequestContext;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.interceptor.InterceptorChain;
-import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.tool.chat.ToolControlSignal;
 import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.chat.UserInputRequired;
+import com.dataagent.tool.workflow.StartWorkflowTool;
 import com.dataagent.model.agent.ToolCallOutcome.Status;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -66,6 +66,8 @@ public final class AgentToolCallingManager {
             notifyListeners(listeners, request, listener -> listener.beforeToolCall(request, context));
             try {
                 receipts.add(executeAndCommit(request, context, started, interceptors, availableTools, executionContext, lifecycle));
+            } catch (ToolControlSignal signal) {
+                throw new BatchControl(request.getToolCall(), receipts, signal);
             } catch (RuntimeException failure) {
                 skipRemaining(listeners, context, requests, index + 1, failure);
                 throw failure;
@@ -74,37 +76,19 @@ public final class AgentToolCallingManager {
         return ToolResponseMessage.builder().results(receipts).build();
     }
 
-    public UserInputRequired invokeAskUser(ToolCallingChatOptions options, AssistantMessage.ToolCall call,
-            List<ToolInterceptor> interceptors, ToolCallExecutionContext executionContext) {
-        Assert.state(AskUserTool.NAME.equals(call.name()), "待答调用必须是 ask_user");
-        ToolCallback tool = options.getToolCallbacks().stream().filter(t -> call.name().equals(t.getToolDefinition().name()))
-                .findFirst().orElseThrow(() -> new IllegalStateException("未提供提问工具"));
-        class AskInvocation implements ToolCallHandler {
-            private RuntimeException outcome;
-            @Override
-            public synchronized ToolCallResponse call(ToolCallRequest next) {
-                Assert.state(call.id().equals(next.getToolCallId()) && call.name().equals(next.getToolName()),
-                        "提问调用身份已变化");
-                if (outcome != null) throw outcome;
-                Map<String, Object> context = new HashMap<>(options.getToolContext());
-                context.putAll(next.getContext());
-                try {
-                    tool.call(next.getArguments(), new ToolContext(context));
-                    throw new IllegalStateException("提问工具未请求用户回答");
-                } catch (RuntimeException result) {
-                    outcome = result;
-                    throw result;
-                }
-            }
+    public static final class BatchControl extends RuntimeException {
+        private final AssistantMessage.ToolCall call;
+        private final List<ToolResultPart> receipts;
+
+        BatchControl(AssistantMessage.ToolCall call, List<ToolResultPart> receipts, ToolControlSignal signal) {
+            super(signal.getMessage(), signal, false, false);
+            this.call = call;
+            this.receipts = List.copyOf(receipts);
         }
-        AskInvocation invocation = new AskInvocation();
-        try {
-            InterceptorChain.chainToolInterceptors(interceptors, invocation).call(toolRequest(call, executionContext));
-        } catch (UserInputRequired signal) {
-            Assert.state(invocation.outcome == signal, "提问信号与实际工具调用不匹配");
-            return signal;
-        }
-        throw new IllegalStateException("提问调用未发出暂停信号");
+
+        public AssistantMessage.ToolCall call() { return call; }
+        public List<ToolResultPart> receipts() { return receipts; }
+        public ToolControlSignal signal() { return (ToolControlSignal) getCause(); }
     }
 
     private static ToolCallRequest toolRequest(AssistantMessage.ToolCall call, ToolCallExecutionContext executionContext) {
@@ -126,9 +110,15 @@ public final class AgentToolCallingManager {
         AssistantMessage.ToolCall call = request.getToolCall();
         ToolCallResponse result;
         AtomicReference<Throwable> toolFailure = new AtomicReference<>();
+        AtomicReference<ToolControlSignal> control = new AtomicReference<>();
         try {
             ToolCallRequest invocation = toolRequest(call, executionContext);
             result = InterceptorChain.chainToolInterceptors(interceptors, next -> {
+                if (control.get() != null) throw control.get();
+                if ((isControlTool(call.name()) || isControlTool(next.getToolName()))
+                        && (!call.id().equals(next.getToolCallId()) || !call.name().equals(next.getToolName()))) {
+                    return ToolCallResponse.error(call.id(), call.name(), "拦截器不能改变控制工具的身份");
+                }
                 ToolCallback tool = availableTools.get(next.getToolName());
                 if (tool == null) {
                     IllegalArgumentException failure = new IllegalArgumentException("工具未注册：" + next.getToolName());
@@ -142,6 +132,12 @@ public final class AgentToolCallingManager {
                 try {
                     String text = Objects.toString(tool.call(arguments, new ToolContext(callbackContext)), "");
                     return ToolCallResponse.success(next.getToolCallId(), next.getToolName(), text);
+                } catch (ToolControlSignal signal) {
+                    if (!isControlTool(call.name())) {
+                        return ToolCallResponse.error(call.id(), call.name(), "普通工具不能发出控制信号");
+                    }
+                    control.set(signal);
+                    throw signal;
                 } catch (ToolExecutionException failure) {
                     toolFailure.set(failure);
                     return ToolCallResponse.of(next.getToolCallId(), next.getToolName(),
@@ -152,9 +148,14 @@ public final class AgentToolCallingManager {
                 }
             }).call(invocation);
         } catch (RuntimeException failure) {
+            if (control.get() != null) throw control.get();
             toolFailure.set(failure);
             String text = failure instanceof ToolExecutionException ? failure.getMessage() : "工具执行失败：" + failure.getMessage();
             result = ToolCallResponse.error(call.id(), call.name(), text);
+        }
+        if (control.get() != null) throw control.get();
+        if (isControlTool(call.name()) && !result.isError()) {
+            result = ToolCallResponse.error(call.id(), call.name(), "控制工具未发出信号");
         }
         // 拦截器可以改写执行参数和结果，回执仍与模型发起的原始调用配对。
         ToolResultPart receipt = new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(result.getResult())),
@@ -168,6 +169,10 @@ public final class AgentToolCallingManager {
         }
         afterToolCall(lifecycle.listeners(), context, new ToolCallOutcome(request, Status.RECEIPT_COMMITTED, receipt, durationMs, toolFailure.get()));
         return receipt;
+    }
+
+    private static boolean isControlTool(String name) {
+        return AskUserTool.NAME.equals(name) || StartWorkflowTool.NAME.equals(name);
     }
 
     private void afterToolCall(List<ToolCallLifecycleListener> listeners, ToolContext context, ToolCallOutcome outcome) {

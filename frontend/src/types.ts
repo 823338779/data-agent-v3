@@ -29,7 +29,7 @@ export type WorkflowAction = 'commit' | 'keepDraft' | 'revise' | 'changeSpec' | 
 export interface AgentEvent {
   /** 与 SSE event 行相同的事件类型。 */
   type: 'STARTED' | 'MODEL_STARTED' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
-    | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'COMPLETED' | 'ERROR';
+    | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'TOOL_SKIPPED' | 'COMPLETED' | 'ERROR';
   /** 发起此次请求的会话，用于校验事件归属。 */
   sessionId: string;
   /** 模型调用轮次从 1 开始，STARTED 为 0。 */
@@ -60,7 +60,7 @@ export interface AgentConfig {
 }
 
 /** running 来自实时开始事件，pending 来自活动运行快照，unknown 表示缺少回执，当前无法确认工具结果。 */
-type ToolCallState = 'running' | 'pending' | 'success' | 'error' | 'unknown';
+type ToolCallState = 'running' | 'pending' | 'success' | 'error' | 'unknown' | 'skipped';
 
 /** 一次模型迭代产生的正文或单个工具调用，iteration 用于区分跨轮复用的调用 ID。 */
 export type MessagePart =

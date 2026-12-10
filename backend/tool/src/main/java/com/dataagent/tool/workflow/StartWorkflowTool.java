@@ -19,7 +19,7 @@ public final class StartWorkflowTool implements ToolCallback {
     public StartWorkflowTool(Map<String, String> descriptions) {
         Map<String, String> workflows = new TreeMap<>(descriptions);
         this.workflowNames = Set.copyOf(workflows.keySet());
-        StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，并单独调用此工具。没有匹配项时继续普通对话。");
+        StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，选择后调用此工具。没有匹配项时继续普通对话。");
         workflows.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
         String schema = """
                 {"type":"object","properties":{
@@ -39,7 +39,7 @@ public final class StartWorkflowTool implements ToolCallback {
 
     @Override
     public String call(String arguments) {
-        throw new IllegalStateException("工作流启动必须作为独立模型调用，由运行时调度");
+        throw new WorkflowStartRequested(parse(arguments));
     }
 
     /** 验证声明的工作流目录，运行时负责绑定当前 Run 并移交控制。 */

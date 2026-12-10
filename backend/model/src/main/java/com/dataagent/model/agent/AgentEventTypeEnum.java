@@ -16,6 +16,8 @@ public enum AgentEventTypeEnum {
     TOOL_STARTED,
     /** 已保存该工具调用的回执，可能包含执行错误。 */
     TOOL_COMPLETED,
+    /** 工作流接管后，原批次剩余调用未执行。 */
+    TOOL_SKIPPED,
     /** 运行结束，具体原因由终态字段给出。 */
     COMPLETED,
     /** 运行失败，携带可展示的错误说明。 */

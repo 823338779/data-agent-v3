@@ -28,6 +28,9 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.ReactIterationLimitException;
 import com.dataagent.runtime.agent.ToolScopeChangedException;
 import com.dataagent.runtime.helper.AgentRunHelper;
+import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.model.agent.AgentToolCall;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.runtime.workflow.NodeContext;
 import com.dataagent.runtime.workflow.WorkflowDriver;
@@ -74,12 +77,24 @@ public final class WorkflowChatRuntime {
         if (start.getWorkflow() == null) {
             Map<String, ReactAgent.WorkflowStarter> workflows = new LinkedHashMap<>();
             for (WorkflowGraph graph : graphs) {
-                ReactAgent.WorkflowStarter starter = (confirmed, events, sequence, iteration, admittedState) -> {
+                ReactAgent.WorkflowStarter starter = (confirmed, events, sequence, iteration, admittedState, assistantSequence, receipts) -> {
                     String request = message + "\n已确认的对话上下文：" + confirmed;
                     WorkflowSnapshot initial = graph.start(Map.of("request", request));
-                    WorkflowBinding binding = saver.startWorkflow(identity, sessionId, start.getRunId(), initial);
+                    WorkflowBinding binding = saver.startWorkflow(identity, sessionId, start.getRunId(), initial,
+                            sequence, iteration, assistantSequence, receipts);
+                    List<Message> messages = admittedState.system().messages();
+                    AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 2);
+                    for (ToolResultPart receipt : receipts) {
+                        AssistantMessage.ToolCall call = batch.getToolCalls().stream()
+                                .filter(candidate -> candidate.id().equals(receipt.id())).findFirst().orElseThrow();
+                        AgentEventTypeEnum event = receipt.attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)
+                                ? AgentEventTypeEnum.TOOL_SKIPPED : AgentEventTypeEnum.TOOL_COMPLETED;
+                        AgentRunHelper.publish(events, event, sessionId, iteration, null,
+                                new AgentToolCall(call.id(), call.name(), call.arguments(),
+                                        receipt.toToolResponse().responseData(), false, null), null);
+                    }
                     drive(identity, sessionId, turn, start.getRunId(), admittedState, binding,
-                            events, sequence, iteration);
+                            events, sequence + receipts.size(), iteration);
                 };
                 workflows.put(graph.name(), starter);
             }
@@ -110,7 +125,7 @@ public final class WorkflowChatRuntime {
             while (true) {
                 WorkflowSnapshot next = driver.step(current.snapshot(), turn, runners);
                 if (next.pending() != null || WorkflowGraph.END.equals(next.node())) {
-                    PendingQuestion question = next.pending() == null ? null : next.pending().question();
+                    PendingQuestion question = next.pending();
                     String text = question == null ? (String) next.data().get("result") : question.question();
                     AssistantMessage answer = new AssistantMessage(text);
                     List<Message> history = new ArrayList<>(transcript.system().messages());

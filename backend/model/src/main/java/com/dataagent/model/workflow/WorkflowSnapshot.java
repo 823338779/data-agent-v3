@@ -11,7 +11,7 @@ import org.springframework.ai.chat.messages.Message;
 
 /** 同一节点访问的业务数据、子执行和人机交互作为一个检查点提交。 */
 public record WorkflowSnapshot(String definition, int definitionVersion, String node, String visitId,
-        Map<String, Object> data, ReactFrame activeReact, Pending pending, Answer answer) {
+        Map<String, Object> data, ReactFrame activeReact, PendingQuestion pending, Answer answer) {
     public WorkflowSnapshot {
         data = Collections.unmodifiableMap(new LinkedHashMap<>(data));
     }
@@ -29,7 +29,5 @@ public record WorkflowSnapshot(String definition, int definitionVersion, String 
             messages = List.copyOf(messages);
         }
     }
-    public enum WaitKind { REACT_TOOL, NODE_INPUT, COMMIT_LOOKUP }
-    public record Pending(WaitKind kind, String key, PendingQuestion question) {}
     public record Answer(QuestionReply feedback, String text, String receivedAt) {}
 }

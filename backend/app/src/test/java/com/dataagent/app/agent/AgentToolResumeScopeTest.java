@@ -161,7 +161,7 @@ class AgentToolResumeScopeTest {
         List<Message> history = List.of(batch);
         if (node) {
             return agent.nodeRunner(IDENTITY, "session", "run2", Map.of(), event -> {})
-                    .run(new ReactFrame("visit", "node", history, 1), new Pending(WaitKind.REACT_TOOL, "node", QUESTION),
+                    .run(new ReactFrame("visit", "node", history, 1), QUESTION,
                             new Answer(REPLY, "answer", "now"), "question").text();
         }
         CheckpointState state = new CheckpointState(new CheckpointState.SystemState(history, QUESTION), Map.of());

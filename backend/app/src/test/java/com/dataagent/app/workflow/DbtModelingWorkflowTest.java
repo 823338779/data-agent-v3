@@ -111,14 +111,14 @@ class DbtModelingWorkflowTest {
     }
 
     private WorkflowSnapshot reply(WorkflowSnapshot state, String action) {
-        PendingQuestion q = state.pending().question();
+        PendingQuestion q = state.pending();
         return driver.step(state.withAnswer(new WorkflowSnapshot.Answer(
                 new QuestionReply(q.interruptionId(), q.toolCallId(), action), "用户意见", "now")), turn, runner);
     }
 
     @Test void scopeChangeRestartsSpecAndKeepsDraftWhereasRevisionGoesStraightToDeveloper() {
         WorkflowSnapshot review = reachReview(List.of(Map.of("operation", "create", "path", "refund.sql", "diff", "new model")));
-        assertThat(review.pending().question().actions()).contains("commit");
+        assertThat(review.pending().actions()).contains("commit");
         WorkflowSnapshot newSpec = reply(review, "changeSpec");
         assertThat(newSpec.node()).isEqualTo("spec");
         WorkflowSnapshot newPlan = driver.step(newSpec, turn, runner);
@@ -128,10 +128,23 @@ class DbtModelingWorkflowTest {
         assertThat(reply(review, "revise").node()).isEqualTo("draft");
     }
 
+    @Test void aReplyToAnEarlierReviewVisitIsRejected() {
+        WorkflowSnapshot first = reachReview(List.of(Map.of("path", "model.sql", "diff", "new model")));
+        WorkflowSnapshot draftAgain = reply(first, "revise");
+        WorkflowSnapshot second = driver.step(driver.step(draftAgain, turn, runner), turn, runner);
+        assertThat(second.visitId()).isNotEqualTo(first.visitId());
+        PendingQuestion old = first.pending();
+        WorkflowSnapshot.Answer stale = new WorkflowSnapshot.Answer(
+                new QuestionReply(old.interruptionId(), old.toolCallId(), "commit"), "旧答复", "now");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> driver.step(second.withAnswer(stale), turn, runner))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("待答问题");
+        verifyNoInteractions(commit);
+    }
+
     @Test void emptyDraftShowsTargetAndCanFinishWithoutCommitting() {
         WorkflowSnapshot review = reachReview(List.of());
-        assertThat(review.pending().question().question()).contains("本次改动为空", "main");
-        assertThat(review.pending().question().actions()).doesNotContain("commit");
+        assertThat(review.pending().question()).contains("本次改动为空", "main");
+        assertThat(review.pending().actions()).doesNotContain("commit");
         assertThat(reply(review, "keepDraft").node()).isEqualTo(WorkflowGraph.END);
         verifyNoInteractions(commit);
     }
@@ -139,7 +152,7 @@ class DbtModelingWorkflowTest {
     @Test void reviewIncludesFullContentsWhenTheToolTruncatesTheDiff() {
         draft.getFiles().put("model.sql", new GitChangeSet.FileChange("base", "all original rows", "all updated rows"));
         WorkflowSnapshot review = reachReview(List.of(Map.of("path", "model.sql", "diff", "short preview", "truncated", true)));
-        assertThat(review.pending().question().question()).contains("short preview", "all original rows", "all updated rows");
+        assertThat(review.pending().question()).contains("short preview", "all original rows", "all updated rows");
     }
 
     @Test void lookupCannotCommitANewDraftOrResolveAnotherSubmission() {
@@ -148,7 +161,7 @@ class DbtModelingWorkflowTest {
         WorkflowSnapshot approved = reply(review, "commit");
         when(commit.call(anyString(), any())).thenReturn(JSON.toJSONString(Map.of("status", "UNKNOWN")));
         WorkflowSnapshot lookup = driver.step(approved, turn, runner);
-        assertThat(lookup.pending().kind()).isEqualTo(WorkflowSnapshot.WaitKind.COMMIT_LOOKUP);
+        assertThat(lookup.pending().actions()).containsExactly("lookupCommit");
         assertThat(reply(lookup, "lookupCommit").pending()).isNotNull();
         draft.setId("other");
         draft.setStatus(GitChangeSet.Status.SUBMITTING);

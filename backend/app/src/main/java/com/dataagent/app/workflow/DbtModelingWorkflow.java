@@ -26,7 +26,6 @@ import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowSnapshot.Answer;
-import com.dataagent.model.workflow.WorkflowSnapshot.WaitKind;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
 import com.dataagent.runtime.workflow.NodeContext;
@@ -136,9 +135,9 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
                     ? List.of("commit", "keepDraft", "revise", "changeSpec")
                     : List.of("keepDraft", "revise", "changeSpec"));
         } else {
-            question = ctx.pending().question();
+            question = ctx.pending();
         }
-        Answer reply = ctx.askHuman("review-draft", question);
+        Answer reply = ctx.askHuman(question);
         String action = reply.feedback().action();
         data.put("reviewAction", action);
         switch (action) {
@@ -162,8 +161,8 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String id = (String) approved.get("changeSetId");
         Map<String, Object> result;
-        if (ctx.pending() != null && ctx.pending().kind() == WaitKind.COMMIT_LOOKUP) {
-            ctx.askHuman(WaitKind.COMMIT_LOOKUP, id, ctx.pending().question());
+        if (ctx.pending() != null) {
+            ctx.askHuman(ctx.pending());
             result = lookupCommit(turn, id);
         } else if (id.isEmpty()) {
             result = Map.of("status", "REJECTED", "message", "当前会话没有待提交的草稿。");
@@ -171,7 +170,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
             result = submitDraft(turn, "dbt: " + firstLine((String) data.get("spec")));
         }
         if ("UNKNOWN".equals(result.get("status"))) {
-            ctx.askHuman(WaitKind.COMMIT_LOOKUP, id, question("提交结果待核实。可查询原修改集的提交结果。",
+            ctx.askHuman(question("提交结果待核实。可查询原修改集的提交结果。",
                     "lookup", List.of("lookupCommit")));
         }
         data.remove("approval");

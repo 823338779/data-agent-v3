@@ -3,11 +3,11 @@ package com.dataagent.tool.chat;
 import java.util.List;
 
 /** 工具已产生问题，等待用户提供这次调用的结果。 */
-public final class UserInputRequired extends RuntimeException {
+public final class UserInputRequired extends ToolControlSignal {
     private final List<String> options;
 
     public UserInputRequired(String question, List<String> options) {
-        super(question, null, false, false);
+        super(question);
         this.options = List.copyOf(options);
     }
 

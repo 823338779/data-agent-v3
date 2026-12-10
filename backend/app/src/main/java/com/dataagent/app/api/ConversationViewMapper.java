@@ -1,5 +1,6 @@
 package com.dataagent.app.api;
 
+import java.util.HashMap;
 import java.util.Map;
 
 import com.dataagent.model.agent.AgentToolCall;
@@ -28,9 +29,10 @@ final class ConversationViewMapper {
         ObjectNode view = JSON.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
         if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON.valueToTree(snapshot.getPendingQuestion()));
+        Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByRun = indexReceipts(snapshot);
         for (ConversationRun run : snapshot.getRuns()) {
             ArrayNode parts = JSON.createArrayNode();
-            Map<Integer, Map<String, ToolResponseMessage>> receipts = ConversationTranscript.indexToolResults(run);
+            Map<Integer, Map<String, ToolResponseMessage>> receipts = receiptsByRun.getOrDefault(run.getRunId(), Map.of());
             boolean waitingForTool = false;
             for (Message message : run.getMessages()) {
                 if (message instanceof UserMessage user) {
@@ -72,9 +74,25 @@ final class ConversationViewMapper {
         return view;
     }
 
+    private static Map<String, Map<Integer, Map<String, ToolResponseMessage>>> indexReceipts(ConversationSnapshot snapshot) {
+        Map<String, Map<Integer, Map<String, ToolResponseMessage>>> index = new HashMap<>();
+        for (ConversationRun run : snapshot.getRuns()) {
+            for (Message message : run.getMessages()) {
+                if (!(message instanceof ToolResponseMessage receipt)) continue;
+                org.springframework.ai.chat.messages.part.ToolResultPart part = receipt.getResults().get(0);
+                String origin = part.attributes().getOrDefault(ConversationTranscript.TOOL_ORIGIN_RUN, run.getRunId());
+                int sequence = ((Number) receipt.getMetadata().get(ConversationTranscript.ASSISTANT_SEQUENCE)).intValue();
+                index.computeIfAbsent(origin, ignored -> new HashMap<>()).computeIfAbsent(sequence, ignored -> new HashMap<>())
+                        .put(part.id(), receipt);
+            }
+        }
+        return index;
+    }
+
     /** 活动运行仍可能提交回执，结束后缺少回执表示结果未确认。 */
     private static String toolState(ConversationRunStatus runStatus, ToolResponseMessage receipt) {
         if (receipt == null) return runStatus == ConversationRunStatus.RUNNING ? "pending" : "unknown";
+        if (receipt.getResults().get(0).attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)) return "skipped";
         return receipt.getResults().get(0).isError() ? "error" : "success";
     }
 }

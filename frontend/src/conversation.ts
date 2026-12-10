@@ -32,10 +32,11 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
     case 'MODEL_COMPLETED':
       return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '') };
     case 'TOOL_STARTED':
-    case 'TOOL_COMPLETED': {
+    case 'TOOL_COMPLETED':
+    case 'TOOL_SKIPPED': {
       if (!event.tool) return message;
       const tool = event.tool;
-      const state = event.type === 'TOOL_STARTED' ? 'running' : tool.error ? 'error' : 'success';
+      const state = event.type === 'TOOL_STARTED' ? 'running' : event.type === 'TOOL_SKIPPED' ? 'skipped' : tool.error ? 'error' : 'success';
       const part: MessagePart = { kind: 'tool', iteration: event.iteration, tool, state };
       // 模型可以在下一轮复用调用 ID，回执须匹配发起调用的模型轮次。
       const matches = (item: MessagePart) => item.kind === 'tool'

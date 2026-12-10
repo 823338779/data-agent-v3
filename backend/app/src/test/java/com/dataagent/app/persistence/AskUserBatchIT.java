@@ -66,7 +66,7 @@ class AskUserBatchIT {
             ToolCallback write = writeTool();
             ChatModel model = mock(ChatModel.class);
             AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(call("W1",1),
-                    new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}"))).build();
+                    new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}"), call("W2",2))).build();
             when(model.stream(any(Prompt.class))).thenReturn(output(batch), output(new AssistantMessage("完成")));
             ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model)
                     .tools(ask,write);
@@ -74,8 +74,9 @@ class AskUserBatchIT {
             List<AgentEvent> events = agent.build().streamAdmitted(IDENTITY, "请统计", "mixed", Map.of(), null,
                     start, Runnable::run, Map.of()).collectList().block();
             verify(ask).call(anyString());
-            verify(write, never()).call(anyString(), any());
-            assertThat(events).extracting(AgentEvent::getType).doesNotContain(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
+            verify(write).call(eq("{\"n\":1}"), any());
+            verify(write, never()).call(eq("{\"n\":2}"), any());
+            assertThat(events).extracting(AgentEvent::getType).contains(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
             PendingQuestion question = saver.snapshot(IDENTITY,"mixed").orElseThrow().getPendingQuestion();
             QuestionReply feedback = new QuestionReply(question.interruptionId(), "Q7");
             AtomicReference<Runnable> resume = new AtomicReference<>();
@@ -87,12 +88,22 @@ class AskUserBatchIT {
             resume.get().run();
             assertThat(winner.blockLast().getText()).isEqualTo("完成");
             verify(write).call(eq("{\"n\":1}"),any());
+            verify(write).call(eq("{\"n\":2}"),any());
             verify(ask).call(anyString());
             ArgumentCaptor<Prompt> prompts = ArgumentCaptor.forClass(Prompt.class);
             verify(model, times(2)).stream(prompts.capture());
             List<Message> history = prompts.getValue().getInstructions();
             ToolResponseMessage results = (ToolResponseMessage) history.get(history.size()-1);
-            assertThat(results.getResponses()).extracting(r -> r.responseData()).containsExactly("完成写入","上周");
+            assertThat(results.getResponses()).extracting(r -> r.responseData()).containsExactly("完成写入","上周","完成写入");
+            assertThat(results.getResponses()).extracting(ToolResponseMessage.ToolResponse::id).containsExactly("W1","Q7","W2");
+            List<org.springframework.ai.chat.messages.part.ToolResultPart> publicReceipts = saver.snapshot(IDENTITY, "mixed")
+                    .orElseThrow().getRuns().stream().flatMap(run -> run.getMessages().stream())
+                    .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
+                    .flatMap(message -> message.getResults().stream()).toList();
+            assertThat(publicReceipts).extracting(org.springframework.ai.chat.messages.part.ToolResultPart::id)
+                    .containsExactly("W1", "Q7", "W2");
+            assertThat(publicReceipts.get(2).attributes()).containsEntry(
+                    com.dataagent.runtime.helper.ConversationTranscript.TOOL_ORIGIN_RUN, start.getRunId());
         }
     }
 
@@ -107,7 +118,7 @@ class AskUserBatchIT {
                 .tools(tool);
         AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}");
         for (List<AssistantMessage.ToolCall> calls : List.of(List.of(ask,call("unknown",1)),List.of(ask,
-                new AssistantMessage.ToolCall("Q8","function","ask_user",ask.arguments())),List.of(ask))) {
+                new AssistantMessage.ToolCall("Q7","function","ask_user",ask.arguments())),List.of(ask))) {
             when(model.stream(any(Prompt.class))).thenReturn(output(AssistantMessage.builder().toolCalls(calls).build()));
             List<AgentEvent> events = agent.build().streamAdmitted(IDENTITY, "提问", "save-fails", Map.of(), null,
                     start, Runnable::run, Map.of()).collectList().block();
@@ -116,6 +127,32 @@ class AskUserBatchIT {
         }
         verify(tool).call(anyString());
         verify(saver).finishCompleted(any(),anyString(),anyInt(),anyInt(),any(),any());
+    }
+
+    @Test
+    void claimedQuestionCannotReplayAfterTheNextModelFails() {
+        try (ConfigurableApplicationContext app = database.startApp()) {
+            Saver saver = app.getBean(PostgresSaver.class);
+            ToolCallback write = writeTool();
+            ChatModel model = mock(ChatModel.class);
+            AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
+                    new AssistantMessage.ToolCall("Q", "function", "ask_user", "{\"question\":\"哪周？\"}"),
+                    call("W", 2))).build();
+            when(model.stream(any(Prompt.class))).thenReturn(output(batch)).thenThrow(new IllegalStateException("模型故障"));
+            ReactAgent.Builder agent = new ReactAgent.Builder().saver(saver).model(model).tools(new AskUserTool(), write);
+            RunStartContext start = saver.begin(IDENTITY, "failed-reply", new UserMessage("统计"), null);
+            agent.build().streamAdmitted(IDENTITY, "统计", "failed-reply", Map.of(), null, start, Runnable::run, Map.of()).blockLast();
+            PendingQuestion question = saver.snapshot(IDENTITY, "failed-reply").orElseThrow().getPendingQuestion();
+            QuestionReply feedback = new QuestionReply(question.interruptionId(), question.toolCallId());
+            RunStartContext reply = saver.begin(IDENTITY, "failed-reply", new UserMessage("上周"), feedback);
+            AgentEvent failed = agent.build().streamAdmitted(IDENTITY, "上周", "failed-reply", Map.of(), feedback,
+                    reply, Runnable::run, Map.of()).blockLast();
+            assertThat(failed.getType()).isEqualTo(AgentEventTypeEnum.ERROR);
+            assertThatThrownBy(() -> saver.begin(IDENTITY, "failed-reply", new UserMessage("上周"), feedback))
+                    .isInstanceOf(com.dataagent.runtime.toolexecutor.StaleQuestionReplyException.class);
+            verify(write).call(eq("{\"n\":2}"), any());
+            assertThat(saver.snapshot(IDENTITY, "failed-reply").orElseThrow().getPendingQuestion()).isNull();
+        }
     }
 
     private static ToolCallback writeTool() {

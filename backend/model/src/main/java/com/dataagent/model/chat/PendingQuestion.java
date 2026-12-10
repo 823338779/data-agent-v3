@@ -16,8 +16,7 @@ public record PendingQuestion(String interruptionId, String toolCallId, String q
     }
 
     public void verifyAgainst(AssistantMessage batch) {
-        List<AssistantMessage.ToolCall> asks = batch.getToolCalls().stream().filter(call -> "ask_user".equals(call.name())).toList();
-        if (asks.size() != 1 || !toolCallId.equals(asks.get(0).id())) {
+        if (batch.getToolCalls().stream().noneMatch(call -> toolCallId.equals(call.id()) && "ask_user".equals(call.name()))) {
             throw new IllegalStateException("待答问题与原工具调用不匹配");
         }
     }
