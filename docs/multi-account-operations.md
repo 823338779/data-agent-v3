@@ -43,15 +43,12 @@ admin 是存量数据的初始拥有者，不具有绕过其他账号隔离的�
 
 V14 删除未使用的 `ai_session_index` 表及其索引、约束和表内数据。当前账号隔离和会话查询均直接使用业务表的 `user_id`，不依赖该表。会话、消息、草稿和长期记忆保持不变。
 
-保留已执行的 V3、V13 脚本及其历史测试，避免破坏 Flyway 校验。新建数据库完整执行迁移后也不会保留该表。
+保留已执行的 V3、V13 脚本，避免破坏 Flyway 校验。新建数据库完整执行迁移后也不会保留该表。
 
-## 验证命令
+## 构建命令
 
 ```powershell
-mvn -q -pl backend/app -am test '-Dtest=*Test,*IT' '-Dsurefire.failIfNoSpecifiedTests=false'
+mvn -q -pl backend/app -am compile
 cd frontend
-npm test
 npm run build
 ```
-
-账号服务、应用重启、会话、记忆、草稿、隔离和迁移测试使用独立的 Testcontainers PostgreSQL，验证真实 PostgreSQL 的 SQL 与锁行为。

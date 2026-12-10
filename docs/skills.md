@@ -74,10 +74,8 @@ $env:AGENT_SKILLS_DIRECTORY = 'E:\agent-skills'
 
 本次支持本地 SKILL.md 指令加载，不提供 classpath 来源、热加载、技能专用动态工具、Shell/Python 执行或本地 `references/` 附属文件读取。技能只能使用已注册工具，安装技能本身不会增加这些执行能力。部署者应将技能目录作为受管理的服务配置。
 
-## 验证
+## 编译
 
 ```powershell
-mvn -q -pl backend/app -am test '-Dtest=*Test,*IT' '-Dsurefire.failIfNoSpecifiedTests=false'
+mvn -q -pl backend/app -am compile
 ```
-
-Skill 测试使用临时目录及可控模型响应，验证文件解析、按需正文加载、工具回执、多轮恢复、摘要和会话隔离；数据库集成测试使用 Testcontainers。测试不需要真实模型密钥。
