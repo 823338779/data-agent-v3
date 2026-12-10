@@ -22,7 +22,7 @@ class WorkflowDriverTest {
         graph.addNode("review", ctx -> {
             seen.add((String) ctx.toolContext().get("run"));
             assertThat(ctx.data().get("requirement")).isEqualTo("refund");
-            WorkflowSnapshot.Answer answer = ctx.askHuman(new PendingQuestion("q", "t", "OK?", List.of()));
+            WorkflowSnapshot.Answer answer = ctx.askHuman(new PendingQuestion("t", "OK?", List.of()));
             ctx.data().put("decision", answer.text());
         });
         graph.addEdge(WorkflowGraph.START, "spec");
@@ -36,7 +36,7 @@ class WorkflowDriverTest {
         assertThat(waiting.visitId()).isEqualTo(review.visitId());
         assertThat(waiting.pending().toolCallId()).isEqualTo("t");
         WorkflowSnapshot again = driver.step(waiting.withAnswer(new WorkflowSnapshot.Answer(
-                new QuestionReply("q","t"), "revise", "now")), Map.of("run", "resumed-review"), null);
+                new QuestionReply("t"), "revise", "now")), Map.of("run", "resumed-review"), null);
         assertThat(again.node()).isEqualTo("spec");
         assertThat(again.visitId()).isNotEqualTo(first.visitId());
         driver.step(again, Map.of(), null);

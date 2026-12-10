@@ -35,8 +35,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class WorkflowCheckpointIT {
     private static final AccountIdentity USER = new AccountIdentity(PostgresTestDatabase.ADMIN);
     private static final UserMessage REQUEST = new UserMessage("按门店和天统计退款");
-    private static final PendingQuestion QUESTION = new PendingQuestion("Q1", "T1", "退款归属哪一天？", List.of());
-    private static final QuestionReply REPLY = new QuestionReply("Q1", "T1");
+    private static final PendingQuestion QUESTION = new PendingQuestion("T1", "退款归属哪一天？", List.of());
+    private static final QuestionReply REPLY = new QuestionReply("T1");
 
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();

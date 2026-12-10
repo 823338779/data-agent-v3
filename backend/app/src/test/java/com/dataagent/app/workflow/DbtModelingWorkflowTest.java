@@ -113,7 +113,7 @@ class DbtModelingWorkflowTest {
     private WorkflowSnapshot reply(WorkflowSnapshot state, String action) {
         PendingQuestion q = state.pending();
         return driver.step(state.withAnswer(new WorkflowSnapshot.Answer(
-                new QuestionReply(q.interruptionId(), q.toolCallId(), action), "用户意见", "now")), turn, runner);
+                new QuestionReply(q.toolCallId(), action), "用户意见", "now")), turn, runner);
     }
 
     @Test void scopeChangeRestartsSpecAndKeepsDraftWhereasRevisionGoesStraightToDeveloper() {
@@ -135,7 +135,7 @@ class DbtModelingWorkflowTest {
         assertThat(second.visitId()).isNotEqualTo(first.visitId());
         PendingQuestion old = first.pending();
         WorkflowSnapshot.Answer stale = new WorkflowSnapshot.Answer(
-                new QuestionReply(old.interruptionId(), old.toolCallId(), "commit"), "旧答复", "now");
+                new QuestionReply(old.toolCallId(), "commit"), "旧答复", "now");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> driver.step(second.withAnswer(stale), turn, runner))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("待答问题");
         verifyNoInteractions(commit);

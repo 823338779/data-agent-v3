@@ -200,7 +200,6 @@ class DbtWorkflowIT {
         Map<String, Object> body = new LinkedHashMap<>(Map.of("sessionId", SESSION, "message", text));
         if (question != null) {
             Map<String, String> feedback = new LinkedHashMap<>();
-            feedback.put("interruptionId", question.get("interruptionId").asText());
             feedback.put("toolCallId", question.get("toolCallId").asText());
             if (action != null) feedback.put("action", action);
             body.put("feedback", feedback);

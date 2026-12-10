@@ -4,10 +4,10 @@ import java.util.List;
 import org.springframework.ai.chat.messages.AssistantMessage;
 
 /** 公开给聊天界面的待答问题。 */
-public record PendingQuestion(String interruptionId, String toolCallId, String question, List<String> options,
+public record PendingQuestion(String toolCallId, String question, List<String> options,
         String kind, List<String> actions) {
-    public PendingQuestion(String interruptionId, String toolCallId, String question, List<String> options) {
-        this(interruptionId, toolCallId, question, options, null, List.of());
+    public PendingQuestion(String toolCallId, String question, List<String> options) {
+        this(toolCallId, question, options, null, List.of());
     }
 
     public PendingQuestion {
@@ -22,7 +22,7 @@ public record PendingQuestion(String interruptionId, String toolCallId, String q
     }
 
     public boolean matches(QuestionReply reply) {
-        return reply != null && interruptionId.equals(reply.interruptionId()) && toolCallId.equals(reply.toolCallId());
+        return reply != null && toolCallId.equals(reply.toolCallId());
     }
 
     /** 业务动作必须来自本次展示的按钮；普通自由文本问题沿用原协议。 */

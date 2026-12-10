@@ -78,7 +78,7 @@ class AskUserBatchIT {
             verify(write, never()).call(eq("{\"n\":2}"), any());
             assertThat(events).extracting(AgentEvent::getType).contains(AgentEventTypeEnum.TOOL_STARTED, AgentEventTypeEnum.TOOL_COMPLETED);
             PendingQuestion question = saver.snapshot(IDENTITY,"mixed").orElseThrow().getPendingQuestion();
-            QuestionReply feedback = new QuestionReply(question.interruptionId(), "Q7");
+            QuestionReply feedback = new QuestionReply("Q7");
             AtomicReference<Runnable> resume = new AtomicReference<>();
             RunStartContext resumed = saver.begin(IDENTITY, "mixed", new UserMessage("上周"), feedback);
             Flux<AgentEvent> winner = agent.build().streamAdmitted(IDENTITY, "上周", "mixed", Map.of(), feedback,
@@ -143,7 +143,7 @@ class AskUserBatchIT {
             RunStartContext start = saver.begin(IDENTITY, "failed-reply", new UserMessage("统计"), null);
             agent.build().streamAdmitted(IDENTITY, "统计", "failed-reply", Map.of(), null, start, Runnable::run, Map.of()).blockLast();
             PendingQuestion question = saver.snapshot(IDENTITY, "failed-reply").orElseThrow().getPendingQuestion();
-            QuestionReply feedback = new QuestionReply(question.interruptionId(), question.toolCallId());
+            QuestionReply feedback = new QuestionReply(question.toolCallId());
             RunStartContext reply = saver.begin(IDENTITY, "failed-reply", new UserMessage("上周"), feedback);
             AgentEvent failed = agent.build().streamAdmitted(IDENTITY, "上周", "failed-reply", Map.of(), feedback,
                     reply, Runnable::run, Map.of()).blockLast();

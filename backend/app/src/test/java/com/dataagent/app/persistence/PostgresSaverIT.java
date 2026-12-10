@@ -81,7 +81,7 @@ class PostgresSaverIT {
             UserMessage question = new UserMessage("统计指标");
             AssistantMessage.ToolCall ask = new AssistantMessage.ToolCall("Q7","function","ask_user","{\"question\":\"哪周？\"}");
             AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(ask)).build();
-            PendingQuestion pending = new PendingQuestion("i7", ask.id(), "哪周？", List.of("上周"));
+            PendingQuestion pending = new PendingQuestion(ask.id(), "哪周？", List.of("上周"));
             String run = saver.begin(IDENTITY, session, question, null).getRunId();
             saver.finishCompleted(IDENTITY, run, 1, 1,
                     new CheckpointState(new SystemState(List.of(question, batch), pending), Map.of()),
@@ -94,14 +94,14 @@ class PostgresSaverIT {
             AccountIdentity other = new AccountIdentity(java.util.UUID.randomUUID());
             app.getBean(JdbcTemplate.class).update("insert into user_account(user_id, username, password_hash) values (?, 'other', 'test')", other.userId());
             assertThat(saver.snapshot(other, session)).isEmpty();
-            assertThatThrownBy(() -> saver.begin(other, session, answer, new QuestionReply("i7","Q7")))
+            assertThatThrownBy(() -> saver.begin(other, session, answer, new QuestionReply("Q7")))
                     .hasMessage("会话不存在");
-            assertThatThrownBy(() -> saver.begin(IDENTITY, session, answer, new QuestionReply("older","Q7")))
+            assertThatThrownBy(() -> saver.begin(IDENTITY, session, answer, new QuestionReply("older")))
                     .isInstanceOf(StaleQuestionReplyException.class);
-            SystemState loaded = saver.begin(IDENTITY, session, answer, new QuestionReply("i7","Q7")).getState().system();
+            SystemState loaded = saver.begin(IDENTITY, session, answer, new QuestionReply("Q7")).getState().system();
             assertThat(loaded.pendingQuestion()).isEqualTo(pending);
             assertThat(((AssistantMessage) loaded.messages().get(1)).getToolCalls()).containsExactly(ask);
-            PendingQuestion corrupt = new PendingQuestion("i7", "wrong", "哪周？", List.of());
+            PendingQuestion corrupt = new PendingQuestion("wrong", "哪周？", List.of());
             assertThatThrownBy(() -> corrupt.verifyAgainst(batch)).isInstanceOf(IllegalStateException.class);
         }
     }

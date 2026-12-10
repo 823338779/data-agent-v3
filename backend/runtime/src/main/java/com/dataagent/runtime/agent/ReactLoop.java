@@ -316,7 +316,7 @@ final class ReactLoop {
 
     private Outcome pause(OverAllState state, AssistantMessage batch, ToolCallingChatOptions options,
             List<ToolResultPart> prefix, AssistantMessage.ToolCall call, UserInputRequired ask, BatchLocation location) {
-        PendingQuestion question = new PendingQuestion(UUID.randomUUID().toString(), call.id(), ask.question(), ask.options());
+        PendingQuestion question = new PendingQuestion(call.id(), ask.question(), ask.options());
         state.setPendingQuestion(question);
         Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
         metadata.put(ALLOWED_TOOL_NAMES, options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList());

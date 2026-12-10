@@ -8,7 +8,6 @@ import { invalidateIdentity } from './api';
 
 const sessionId = 'saved-analysis';
 const question = {
-  interruptionId: 'i1',
   toolCallId: 'k7',
   question: '需要查询哪一周？',
   options: ['本周', '上周'],
@@ -33,7 +32,7 @@ let snapshot: PendingQuestion | undefined;
 let title: string;
 let renameStatus: number;
 const renameRequests = vi.fn<(body: unknown, csrf: string | null) => void>();
-type ReplyRequest = { sessionId: string; message: string; feedback?: { interruptionId: string; toolCallId: string } };
+type ReplyRequest = { sessionId: string; message: string; feedback?: { toolCallId: string } };
 let stream: (body: ReplyRequest) => Response | Promise<Response>;
 let requests = vi.fn<(body: ReplyRequest) => void>();
 
@@ -111,7 +110,7 @@ it('用 SSE 问题的标识提交选项，完成后恢复普通消息', async ()
   stream = ({ sessionId: id }) => completed(id);
   await click('本周');
   expect(requests).toHaveBeenNthCalledWith(2, {
-    sessionId: id, message: '本周', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
+    sessionId: id, message: '本周', feedback: { toolCallId: 'k7' },
   });
   expect(container.textContent).not.toContain('上周');
   await type('另一个问题');
@@ -136,7 +135,7 @@ it.each([['revise', '修改草稿'], ['changeSpec', '变更需求']] as const)(
     await type('按退款发生日');
     await click(label);
     expect(requests).toHaveBeenCalledWith({ sessionId, message: '按退款发生日',
-      feedback: { interruptionId: 'i1', toolCallId: 'k7', action } });
+      feedback: { toolCallId: 'k7', action } });
   });
 
 it.each([['commit', '提交当前草稿'], ['keepDraft', '保留草稿'], ['lookupCommit', '查询提交结果']] as const)(
@@ -145,7 +144,7 @@ it.each([['commit', '提交当前草稿'], ['keepDraft', '保留草稿'], ['look
     await click('历史分析');
     await click(label);
     expect(requests).toHaveBeenCalledWith({ sessionId, message: label,
-      feedback: { interruptionId: 'i1', toolCallId: 'k7', action } });
+      feedback: { toolCallId: 'k7', action } });
   });
 
 it('用历史问题的相同标识提交所选时段', async () => {
@@ -153,14 +152,14 @@ it('用历史问题的相同标识提交所选时段', async () => {
   expect(container.textContent).toContain(question.question);
   await click('上周');
   expect(requests).toHaveBeenCalledWith({
-    sessionId, message: '上周', feedback: { interruptionId: 'i1', toolCallId: 'k7' },
+    sessionId, message: '上周', feedback: { toolCallId: 'k7' },
   });
 });
 
 it('冲突后刷新问题并保留草稿，用户再次发送时使用刷新后的标识', async () => {
   await click('历史分析');
   await type('按华东门店查');
-  snapshot = { ...question, interruptionId: 'i2', question: '需要查看哪家门店？' };
+  snapshot = { ...question, toolCallId: 'k8', question: '需要查看哪家门店？' };
   stream = () => json({ code: 'CONFLICT', message: '问题已过期' }, 409);
   await click('发送消息');
   expect(container.textContent).toContain(snapshot.question);
@@ -169,7 +168,7 @@ it('冲突后刷新问题并保留草稿，用户再次发送时使用刷新后�
   stream = ({ sessionId: id }) => completed(id);
   await click('发送消息');
   expect(requests).toHaveBeenNthCalledWith(2, {
-    sessionId, message: '按华东门店查', feedback: { interruptionId: 'i2', toolCallId: 'k7' },
+    sessionId, message: '按华东门店查', feedback: { toolCallId: 'k8' },
   });
 });
 
@@ -181,7 +180,7 @@ it('后台会话收到冲突时只刷新发起回复的会话', async () => {
   await click('发送消息');
   await click('新建对话');
   await type('新对话草稿');
-  snapshot = { ...question, interruptionId: 'i2', question: '需要查看哪家门店？' };
+  snapshot = { ...question, toolCallId: 'k8', question: '需要查看哪家门店？' };
   await act(async () => rejectReply(json({ code: 'CONFLICT', message: '问题已过期' }, 409)));
   expect(container.textContent).not.toContain(snapshot.question);
   expect(container.querySelector('textarea')!.value).toBe('新对话草稿');
@@ -230,7 +229,7 @@ it('普通聊天答复失败且服务器保留待答问题时，可以重答原�
   stream = () => completed(sessionId);
   await click('上周');
   expect(requests).toHaveBeenNthCalledWith(2, {
-    sessionId, message: '上周', feedback: { interruptionId: question.interruptionId, toolCallId: question.toolCallId },
+    sessionId, message: '上周', feedback: { toolCallId: question.toolCallId },
   });
 });
 

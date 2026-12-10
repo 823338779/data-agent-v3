@@ -70,7 +70,7 @@ class WorkflowIterationLimitIT {
     }
 
     private static QuestionReply reply(PendingQuestion pending) {
-        return new QuestionReply(pending.interruptionId(), pending.toolCallId());
+        return new QuestionReply(pending.toolCallId());
     }
 
     private static Flux<ChatResponse> call(String id, String name, String arguments) {

@@ -35,13 +35,13 @@ class WorkflowResumeScopeTest {
         PostgresSaver saver = mock(PostgresSaver.class);
         ChatModel model = mock(ChatModel.class);
         AccountIdentity user = new AccountIdentity(UUID.randomUUID());
-        QuestionReply reply = new QuestionReply("interrupt", "q");
+        QuestionReply reply = new QuestionReply("q");
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("q", "function", "ask_user", "{}"),
                 new AssistantMessage.ToolCall("read", "function", "read", "{}"))).build();
         WorkflowSnapshot pending = new WorkflowSnapshot("test", 1, "node", "visit", Map.of("draft", "unchanged"),
                 new ReactFrame("visit", "agent", List.of(batch), 1),
-                new PendingQuestion("interrupt", "q", "which?", List.of()),
+                new PendingQuestion("q", "which?", List.of()),
                 new Answer(reply, "answer", "now"));
         WorkflowBinding binding = new WorkflowBinding("instance", 2, pending);
         when(saver.begin(eq(user), eq("session"), any(UserMessage.class), eq(reply)))

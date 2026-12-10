@@ -279,7 +279,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     const sessionId = selected.id;
     const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { interruptionId: pendingQuestion.interruptionId, toolCallId: pendingQuestion.toolCallId, action }
+      ? { toolCallId: pendingQuestion.toolCallId, action }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };

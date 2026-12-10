@@ -108,7 +108,7 @@ class WorkflowReactResumeTest {
         verify(read).call(eq("{\"path\":0}"),any());
         verify(read,never()).call(eq("{\"path\":2}"),any());
         PendingQuestion pending = pause.pending();
-        Answer answer = new Answer(new QuestionReply(pending.interruptionId(),"q1"),"退款日","now");
+        Answer answer = new Answer(new QuestionReply("q1"),"退款日","now");
         WorkflowSnapshot done = driver.step(pause.withAnswer(answer), Map.of(),
                 agent -> agent.nodeRunner(identity, "session", "run2", Map.of(), event -> {}));
         assertThat(done.node()).isEqualTo(WorkflowGraph.END);
@@ -152,14 +152,14 @@ class WorkflowReactResumeTest {
 
     @Test
     void workflowStartKeepsTheResolvedChatQuestionAndToolReceipts() {
-        PendingQuestion question = new PendingQuestion("old", "q", "哪天？", List.of());
+        PendingQuestion question = new PendingQuestion("q", "哪天？", List.of());
         AssistantMessage asked = batch(call("q", "ask_user", "{\"question\":\"哪天？\"}"));
         CheckpointState before = new CheckpointState(new CheckpointState.SystemState(
                 List.of(new org.springframework.ai.chat.messages.SystemMessage("规则"), asked), question),
                 Map.of("prior", "preserved"));
         when(model.stream(any(Prompt.class))).thenReturn(output(batch(call("h", "startWorkFlow", "{\"workflow\":\"dbt-modeling\",\"request\":\"按退款日\"}"))));
         AtomicReference<CheckpointState> handed = new AtomicReference<>();
-        agentBuilder(2).tools(new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型"))).build().streamAdmitted(identity, "退款日", "session", Map.of(), new QuestionReply("old", "q"),
+        agentBuilder(2).tools(new AskUserTool(), new StartWorkflowTool(Map.of("dbt-modeling", "开发模型"))).build().streamAdmitted(identity, "退款日", "session", Map.of(), new QuestionReply("q"),
                 new RunStartContext("r", before, true), Runnable::run,
                 Map.of("dbt-modeling", (confirmed, events, sequence, iteration, history, assistantSequence, receipts) -> handed.set(history))).blockLast();
         assertThat(handed.get().businessData()).containsEntry("prior","preserved");
@@ -192,7 +192,7 @@ class WorkflowReactResumeTest {
         PendingQuestion question = stored.getValue().system().pendingQuestion();
         assertThat(question.toolCallId()).isEqualTo("q");
         builder.build().streamAdmitted(identity, "上周", "session", Map.of(),
-                new QuestionReply(question.interruptionId(), "q"), new RunStartContext("r2", stored.getValue(), true),
+                new QuestionReply("q"), new RunStartContext("r2", stored.getValue(), true),
                 Runnable::run, workflows).blockLast();
         List<org.springframework.ai.chat.messages.Message> messages = handoffState.get().system().messages();
         ToolResponseMessage response = (ToolResponseMessage) messages.get(messages.size() - 1);

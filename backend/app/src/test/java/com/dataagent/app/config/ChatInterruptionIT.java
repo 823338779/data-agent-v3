@@ -51,6 +51,7 @@ class ChatInterruptionIT {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String ASK = "ask_user";
     private static final String CALL = "K7";
+    private static final String NEXT_CALL = "K8";
     @RegisterExtension
     final PostgresTestDatabase database = new PostgresTestDatabase();
 
@@ -146,8 +147,7 @@ class ChatInterruptionIT {
                     assertThat(app.send(session, "你好", null).path("text").asString()).isEqualTo("你好！");
                     JsonNode next = app.question(session, app.send(session, "再问我一次", null));
                     JsonNode old = JSON.readTree(Files.readString(browserCache));
-                    assertThat(next.path("toolCallId")).isEqualTo(old.path("toolCallId"));
-                    assertThat(next.path("interruptionId")).isNotEqualTo(old.path("interruptionId"));
+                    assertThat(next.path("toolCallId")).isNotEqualTo(old.path("toolCallId"));
                     app.reject(session, "迟到的回答", old);
                     assertThat(app.respond(session, "本周", next).path("text").asString()).isEqualTo("收到");
                 }
@@ -192,30 +192,31 @@ class ChatInterruptionIT {
 
         JsonNode respond(String session, String answer, JsonNode question) throws Exception {
             int before = prompts.size();
+            String toolCallId = question.path("toolCallId").asString();
             JsonNode completed = send(session, answer, question);
             List<Message> messages = prompts.get(before).getInstructions();
             ToolResponseMessage receipt = (ToolResponseMessage) messages.get(messages.size() - 1);
             assertThat(receipt.getResponses()).singleElement().satisfies(r -> {
-                assertThat(r.id()).isEqualTo(CALL);
+                assertThat(r.id()).isEqualTo(toolCallId);
                 assertThat(r.name()).isEqualTo(ASK);
                 assertThat(r.responseData()).isEqualTo(answer);
             });
             AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 2);
             assertThat(batch.getToolCalls()).singleElement().satisfies(call -> {
-                assertThat(call.id()).isEqualTo(CALL);
+                assertThat(call.id()).isEqualTo(toolCallId);
                 assertThat(JSON.readTree(call.arguments()).path("question")).isEqualTo(question.path("question"));
             });
             assertThat(messages.stream().filter(ToolResponseMessage.class::isInstance)
                     .map(ToolResponseMessage.class::cast).flatMap(message -> message.getResponses().stream())
-                    .filter(r -> r.id().equals(CALL) && r.responseData().equals(answer))).hasSize(1);
+                    .filter(r -> r.id().equals(toolCallId) && r.responseData().equals(answer))).hasSize(1);
             assertThat(messages.stream().filter(UserMessage.class::isInstance).map(m -> m.getText())).doesNotContain(answer);
             return completed;
         }
 
         JsonNode question(String session, JsonNode completed) throws Exception {
             JsonNode q = completed.path("pendingQuestion");
-            assertThat(q.path("toolCallId").asString("")).isEqualTo(CALL);
-            assertThat(q.path("interruptionId").asString("")).isNotBlank();
+            assertThat(q.path("toolCallId").asString("")).isNotBlank();
+            assertThat(q.has("interruptionId")).isFalse();
             assertThat(q.path("options").isArray()).isTrue();
             assertThat(history(session).path("pendingQuestion")).isEqualTo(q);
             return q;
@@ -239,8 +240,7 @@ class ChatInterruptionIT {
             Map<String, Object> body = new LinkedHashMap<String,Object>();
             body.put("sessionId", session);
             body.put("message", answer);
-            if (question != null) body.put("feedback", Map.of("interruptionId", question.path("interruptionId").asString(),
-                    "toolCallId", question.path("toolCallId").asString()));
+            if (question != null) body.put("feedback", Map.of("toolCallId", question.path("toolCallId").asString()));
             return post("/api/chat/stream", "application/json", JSON.writeValueAsString(body));
         }
         JsonNode send(String session, String answer, JsonNode question) throws Exception {
@@ -269,7 +269,8 @@ class ChatInterruptionIT {
         Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
         if (last instanceof ToolResponseMessage) return new AssistantMessage("收到");
         if ("你好".equals(last.getText())) return new AssistantMessage("你好！");
-        return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(CALL, "function", ASK,
+        String toolCallId = "再问我一次".equals(last.getText()) ? NEXT_CALL : CALL;
+        return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(toolCallId, "function", ASK,
                 "{\"question\":\"是否确认？\"}"))).build();
     }
 }

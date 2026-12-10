@@ -15,7 +15,6 @@ export interface AgentToolCall {
 }
 
 export interface PendingQuestion {
-  interruptionId: string;
   toolCallId: string;
   question: string;
   options: string[];

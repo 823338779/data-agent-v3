@@ -38,8 +38,8 @@ import static org.mockito.Mockito.*;
 class AgentToolResumeScopeTest {
     private static final String SCOPE = "runtime.allowedToolNames";
     private static final AccountIdentity IDENTITY = new AccountIdentity(UUID.randomUUID());
-    private static final PendingQuestion QUESTION = new PendingQuestion("interrupt", "q", "which?", List.of());
-    private static final QuestionReply REPLY = new QuestionReply("interrupt", "q");
+    private static final PendingQuestion QUESTION = new PendingQuestion("q", "which?", List.of());
+    private static final QuestionReply REPLY = new QuestionReply("q");
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})

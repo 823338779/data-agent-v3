@@ -247,7 +247,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
     }
 
     private static PendingQuestion question(String text, String kind, List<String> actions) {
-        return new PendingQuestion(UUID.randomUUID().toString(), UUID.randomUUID().toString(),
+        return new PendingQuestion(UUID.randomUUID().toString(),
                 text, List.of(), kind, actions);
     }
 
