@@ -25,7 +25,7 @@ public final class GitDiscardTool extends AbstractGiteaTool {
         try {
             GitDiscardArguments input = parse(toolInput, GitDiscardArguments.class);
             GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.discard(gitToolContext, input.path()));
+            return JSON_HELPER.toJson(changeSetService.discard(gitToolContext, input.path()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

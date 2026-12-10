@@ -15,21 +15,21 @@ public final class WorkflowDriver {
     }
 
     public WorkflowSnapshot step(WorkflowSnapshot snapshot, Map<String, Object> toolContext,
-            Function<ReactAgent, WorkflowNodeContext.ReactNodeRunner> runners) {
+            Function<ReactAgent, WorkflowNodeContext.ReactNodeRunner> reactRunnerFactory) {
         // 恢复使用快照记录的定义及版本，不静默切换到其他版本的图。
         WorkflowGraph graph = definitions.stream()
                 .filter(candidate -> candidate.workflowName().equals(snapshot.workflowName()) && candidate.definitionVersion() == snapshot.definitionVersion())
                 .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用：" + snapshot.workflowName() + "@" + snapshot.definitionVersion()));
-        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext, runners);
+        WorkflowNodeContext nodeContext = new WorkflowNodeContext(snapshot, toolContext, reactRunnerFactory);
         try {
             // 按快照中的节点恢复；驱动器不需要知道该节点因哪个业务动作停下。
-            graph.visit(snapshot.nodeId(), context);
+            graph.visit(snapshot.nodeId(), nodeContext);
         } catch (WorkflowNodeContext.WorkflowPausedException waiting) {
             // 暂停时返回同一节点、同一次访问的快照，不计算下一条边。
-            return context.waiting();
+            return nodeContext.waiting();
         }
-        String nextNodeId = graph.next(snapshot.nodeId(), context);
+        String nextNodeId = graph.next(snapshot.nodeId(), nodeContext);
         // 正常完成才前往下一节点；即使回到同名节点，也开启一次新的访问。
-        return WorkflowSnapshot.start(graph.workflowName(), graph.definitionVersion(), nextNodeId, context.businessData());
+        return WorkflowSnapshot.start(graph.workflowName(), graph.definitionVersion(), nextNodeId, nodeContext.businessData());
     }
 }

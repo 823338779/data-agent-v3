@@ -9,7 +9,7 @@ import org.springframework.ai.chat.messages.Message;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 
-/** 可恢复的 Agent 状态。运行时从 system 恢复执行，不解释 businessData 的键。 */
+/** 可恢复的 Agent 状态。运行时从 executionState 恢复执行，不解释 businessData 的键。 */
 public record CheckpointState(AgentExecutionState executionState, Map<String, Object> businessData) {
     public CheckpointState {
         businessData = Collections.unmodifiableMap(new LinkedHashMap<>(businessData));

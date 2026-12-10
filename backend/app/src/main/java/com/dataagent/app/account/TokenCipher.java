@@ -19,11 +19,11 @@ import java.util.UUID;
 public class TokenCipher {
     private static final int NONCE_BYTES = 12;
     private static final int TAG_BITS = 128;
-    private final String configuredKey;
+    private final String encryptionKeyBase64;
     private final SecureRandom random = new SecureRandom();
 
-    public TokenCipher(@Value("${app.account.token-encryption-key:}") String configuredKey) {
-        this.configuredKey = configuredKey;
+    public TokenCipher(@Value("${app.account.token-encryption-key:}") String encryptionKeyBase64) {
+        this.encryptionKeyBase64 = encryptionKeyBase64;
     }
 
     public String encrypt(UUID userId, String token) {
@@ -52,7 +52,7 @@ public class TokenCipher {
     }
 
     private Cipher cipher(int mode, UUID userId, byte[] nonce) throws GeneralSecurityException {
-        byte[] key = Base64.getDecoder().decode(configuredKey);
+        byte[] key = Base64.getDecoder().decode(encryptionKeyBase64);
         if (key.length != 32) throw unavailable();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(TAG_BITS, nonce));

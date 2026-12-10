@@ -163,10 +163,10 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         return new WorkflowBinding(row.getWorkflowInstanceId(), row.getInstanceVersion(), snapshot);
     }
 
-    static WorkflowSnapshot decodeSnapshot(String definition, int definitionVersion, String checkpoint) {
-        JSONObject value = CheckpointJsonCodec.readObject(checkpoint);
+    static WorkflowSnapshot decodeSnapshot(String workflowName, int definitionVersion, String workflowSnapshotJson) {
+        JSONObject value = CheckpointJsonCodec.readObject(workflowSnapshotJson);
         PendingQuestion pending = value.get("pending") == null ? null : CheckpointJsonCodec.decodeQuestion(value.getJSONObject("pending"));
-        return new WorkflowSnapshot(definition, definitionVersion, value.getString("node"), value.getString("visitId"),
+        return new WorkflowSnapshot(workflowName, definitionVersion, value.getString("node"), value.getString("visitId"),
                 value.getJSONObject("data"), decodeFrame(value.getJSONObject("activeReact"), pending), pending,
                 value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
     }

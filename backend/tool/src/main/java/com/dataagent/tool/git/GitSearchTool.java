@@ -30,7 +30,7 @@ public final class GitSearchTool extends AbstractGiteaTool {
         try {
             GitSearchArguments input = parse(toolInput, GitSearchArguments.class);
             snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
-            return JSON.toJson(snapshot.search(input.query(), input.target(), input.path(),
+            return JSON_HELPER.toJson(snapshot.search(input.query(), input.target(), input.path(),
                     Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, snapshot);

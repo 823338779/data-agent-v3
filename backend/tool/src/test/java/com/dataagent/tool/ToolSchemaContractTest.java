@@ -22,13 +22,13 @@ class ToolSchemaContractTest {
     @TempDir Path skillsDirectory;
 
     @Test void toolDefinitionsKeepNamesPropertiesAndRequiredFields() throws Exception {
-        GitChangeSetRepository store = new GitChangeSetRepository() {
+        GitChangeSetRepository changeSetRepository = new GitChangeSetRepository() {
             public Optional<GitChangeSet> find(UUID userId, String sessionId) { return Optional.empty(); }
             public void save(UUID userId, GitChangeSet changeSet) { throw new AssertionError("schema must not write"); }
             public void delete(UUID userId, String sessionId) { throw new AssertionError("schema must not delete"); }
         };
-        GitChangeSetService changeSets = new GitChangeSetService(store);
-        GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), store);
+        GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
+        GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
         check(new CalculateTool(), "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
         check(new CurrentTimeTool(), "current_time", Set.of("zone"), Set.of("zone"));
         check(new ConvertTimeZoneTool(), "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));

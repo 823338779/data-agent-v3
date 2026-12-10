@@ -156,11 +156,11 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
-            int sequence, int modelIteration, int assistantSequence, List<ToolResultPart> receipts) {
+            int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts) {
         // 启动回执和尾部未执行状态只有在同一事务成功绑定工作流时才可见。
         WorkflowBinding binding = startWorkflow(identity, sessionId, runId, initial);
         for (ToolResultPart receipt : receipts) {
-            appendToolResult(identity, runId, sequence++, modelIteration, assistantSequence, receipt, 0);
+            appendToolResult(identity, runId, messageSequence++, modelIteration, assistantMessageSequence, receipt, 0);
         }
         return binding;
     }
@@ -176,7 +176,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
-            CheckpointState publicState, int sequence, int modelIteration, AssistantMessage publicAnswer) {
+            CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
         if (next.pendingQuestion() == null && !WorkflowGraph.END.equals(next.nodeId())) {
             throw new IllegalArgumentException("工作流尚未到达等待点或结束节点");
         }
@@ -186,7 +186,7 @@ public class PostgresConversationStore implements ConversationStore {
         // 问题调用、回答回执与工作流状态在同一事务提交。
         workflowStore.finish(identity, runId, current, next);
         if (publicAnswer.hasToolCalls() || !publicAnswer.getText().isEmpty()) {
-            appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
+            appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, publicAnswer, false);
         }
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
         CheckpointState transcript = new CheckpointState(new CheckpointState.AgentExecutionState(publicState.executionState().messages(), null),
@@ -202,46 +202,46 @@ public class PostgresConversationStore implements ConversationStore {
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
         AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pendingQuestion());
-        int assistantSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
+        int assistantMessageSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
         ToolResultPart receipt = LegacyToolBatchMetadata.result(question.getToolCalls().get(0), snapshot.answer().answerText())
                 .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
-        appendToolResult(identity, runId, 1, 1, assistantSequence, receipt, 0);
+        appendToolResult(identity, runId, 1, 1, assistantMessageSequence, receipt, 0);
     }
 
     /** 节点已接受回答后执行失败，用户回答仍作为原提问的回执保存。 */
     @Transactional
     public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
-            ConversationRunStatus status, String note, int sequence, int iteration) {
+            ConversationRunStatus status, String note, int messageSequence, int modelIteration) {
         appendWorkflowAnswer(identity, runId, current);
-        finishIncomplete(identity, runId, status, note, sequence, iteration, null);
+        finishIncomplete(identity, runId, status, note, messageSequence, modelIteration, null);
     }
 
     @Override
     @Transactional
-    public void appendAssistant(AccountIdentity identity, String runId, int sequence, int modelIteration, AssistantMessage message) {
+    public void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
-        appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, message, false);
+        appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, message, false);
     }
 
     @Override
     @Transactional
-    public void appendToolResult(AccountIdentity identity, String runId, int sequence, int modelIteration, int assistantSequence,
+    public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
             ToolResultPart result, long durationMs) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
         historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
-                sequence, modelIteration, assistantSequence, result, durationMs));
+                messageSequence, modelIteration, assistantMessageSequence, result, durationMs));
     }
 
     @Override
     @Transactional
-    public void finishCompleted(AccountIdentity identity, String runId, int sequence, int modelIteration,
+    public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
             CheckpointState state, AssistantMessage answer) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
-        appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, answer, false);
+        appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, answer, false);
         // 普通聊天最后的回复、快照和成功终态需要同时提交。
         checkpoints.put(userId, sessionId, runId, state);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
@@ -250,14 +250,14 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int sequence, int modelIteration, AssistantMessage partialMessage) {
+            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
         UUID userId = identity.userId();
         if (status == ConversationRunStatus.RUNNING || status == ConversationRunStatus.COMPLETED) {
             throw new IllegalArgumentException("必须提交未完成运行的终态");
         }
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         if (partialMessage != null) {
-            appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, partialMessage, true);
+            appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, partialMessage, true);
         }
         // 失败只记录状态和可见正文，不把未完成的消息覆盖为新的可恢复快照。
         workflowStore.finishIncomplete(userId, runId, status);
@@ -323,11 +323,11 @@ public class PostgresConversationStore implements ConversationStore {
         chatRunPersistenceService.interruptActive(ConversationRun.RESTART_NOTE);
     }
 
-    private void appendAssistantMessage(UUID userId, String sessionId, String runId, int sequence, int iteration,
+    private void appendAssistantMessage(UUID userId, String sessionId, String runId, int messageSequence, int modelIteration,
             AssistantMessage message, boolean partial) {
         // 历史只保存公开正文与工具请求，模型的隐藏推理和供应商元数据不落库。
         historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreAssistant(
-                sequence, iteration, message.getText(), message.getToolCalls(), partial));
+                messageSequence, modelIteration, message.getText(), message.getToolCalls(), partial));
     }
 
     private List<ConversationRun> readRuns(UUID userId, String sessionId) {

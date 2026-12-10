@@ -28,7 +28,7 @@ public final class GitBranchesTool extends AbstractGiteaTool {
         try {
             GitToolContext gitToolContext = GitToolContext.from(context);
             GitBranchesArguments input = parse(toolInput, GitBranchesArguments.class);
-            return JSON.toJson(gitToolContext.repository(repositoryFactory).branches(Objects.requireNonNullElse(input.page(), 1)));
+            return JSON_HELPER.toJson(gitToolContext.repository(repositoryFactory).branches(Objects.requireNonNullElse(input.page(), 1)));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

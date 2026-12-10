@@ -19,13 +19,13 @@ public final class GitToolContext {
     }
 
     public static Map<String, Object> forTurn(AccountToolContext account, String sessionId) {
-        return Map.of(AccountToolContext.KEY, account, AgentRunContext.SESSION_ID, sessionId,
+        return Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentRunContext.SESSION_ID, sessionId,
                 KEY, new GitToolContext(account, sessionId));
     }
 
     static GitToolContext from(ToolContext context) {
         if (context != null && context.getContext().get(KEY) instanceof GitToolContext gitToolContext
-                && gitToolContext.account.equals(context.getContext().get(AccountToolContext.KEY))
+                && gitToolContext.account.equals(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY))
                 && gitToolContext.sessionId.equals(context.getContext().get(AgentRunContext.SESSION_ID))
                 && !gitToolContext.sessionId.isBlank()) {
             return gitToolContext;
@@ -44,9 +44,9 @@ public final class GitToolContext {
         return repository;
     }
 
-    synchronized void refresh(String repositoryName, String branch) {
+    synchronized void refresh(String repositoryName, String branchName) {
         if (repository != null) {
-            repository.refresh(repositoryName, branch);
+            repository.refresh(repositoryName, branchName);
         }
     }
 }

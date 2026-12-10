@@ -1,5 +1,7 @@
 package com.dataagent.model.api;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -25,7 +27,8 @@ public class ChatRequest {
     private String message;
 
     @Valid
-    private QuestionReply feedback;
+    @JsonProperty("feedback")
+    private QuestionReply questionReply;
 
     public ChatRequest(String sessionId, String message) {
         this(sessionId, message, null);

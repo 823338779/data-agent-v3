@@ -86,8 +86,8 @@ final class ReactLoop {
         this.runModelIteration = runModelIteration;
         // 工作流负责向外发布自己的正文和终态，节点只透出工具进度。
         this.eventConsumer = !workflowNodeExecution ? eventConsumer : event -> {
-            if (event.getType() == AgentEventType.TOOL_STARTED || event.getType() == AgentEventType.TOOL_COMPLETED
-                    || event.getType() == AgentEventType.TOOL_SKIPPED) {
+            if (event.getEventType() == AgentEventType.TOOL_STARTED || event.getEventType() == AgentEventType.TOOL_COMPLETED
+                    || event.getEventType() == AgentEventType.TOOL_SKIPPED) {
                 event.setModelIteration(runModelIteration.get());
                 eventConsumer.accept(event);
             }

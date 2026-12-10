@@ -12,11 +12,11 @@
 
 `ask_user` 和 `startWorkFlow` 都必须显式声明。应用的聊天装配提供业务工具和 `ask_user`；有可用图时再提供 `startWorkFlow`。工作流节点通过自己的 Builder 清单覆盖工具。`StartWorkflowTool` 只维护目录和解析参数，独立调用由 ReactLoop 分派到当前 Run 的工作流；普通工具链不能通过改名启动工作流或暂停问答。
 
-工作流 Agent 通过 `instruction(...)` 编写用户消息模板，以 `{字段名}` 引用当前节点的业务数据。下面的计划节点读取 `spec`，完成后把回答写入 `plan`。
+工作流 Agent 通过 `nodeInstructionTemplate(...)` 编写用户消息模板，以 `{字段名}` 引用当前节点的业务数据。下面的计划节点读取 `spec`，完成后把回答写入 `plan`。
 
 ```java
-ReactAgent planner = agents.get().name("planner")
-        .instruction("根据以下需求制定 dbt 模型开发计划：\n{spec}").outputKey("plan").build();
+ReactAgent planner = agentBuilderFactory.get().agentName("planner")
+        .nodeInstructionTemplate("根据以下需求制定 dbt 模型开发计划：\n{spec}").outputDataKey("plan").build();
 graph.addNode("plan", planner.asNode());
 ```
 
@@ -41,8 +41,8 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 
 ### Checkpoint 的状态边界
 
-- `state.system.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
-- 普通聊天调用 `ask_user` 时，`state.system.pendingQuestion` 保存问题，`state.system.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。
+- `state.executionState.messages` 是续聊时送入模型的工作消息，包含系统消息、摘要、可见历史及工具调用/回执，不等同于侧栏打开时展示的原始聊天记录。
+- 普通聊天调用 `ask_user` 时，`state.executionState.pendingQuestion` 保存问题，`state.executionState.messages` 保存模型发起的工具批次。收到匹配的回答后，运行时将原文作为该调用的工具结果，并执行同批其余工具。
 - 暂停时，运行时在原助手消息的 `runtime.allowedToolNames` metadata 中保存实际模型请求的有效工具名称，覆盖模型或 Hook 同名元数据。聊天和节点恢复时使用该范围与当前 Agent 清单的交集，整批验证后才执行剩余工具，并使用新 Run 的上下文和生命周期。
 - 旧待答快照缺少范围但仍有其他工具，或原工具已从 Agent 撤下时，本次 Run 失败并提示新建会话，任何剩余工具都不执行。原问题和草稿保留；工作流重新回到 WAITING。只有问题、没有其他调用的旧批次仍可恢复。恢复声明后可再次回答同一个问题。
 - `state.businessData` 是应用 Hook 自主管理的 JSON 值，例如报表口径、分组或校验标记。后续 Hook 共享它；成功提交后的快照供下一次 Run 恢复。框架不解释业务键，即使业务键叫 `messages` 或 `modelIteration`。失败 Run 不替换上一份成功快照。
@@ -52,7 +52,7 @@ Hook 返回 `CompletableFuture<Map<String, Object>>`。推荐以 `Hook.BUSINESS_
 
 Hook 也可通过 `getModelInterceptors()`、`getToolInterceptors()` 提供配套拦截器。模型和工具分别按名称合并：显式注册优先，Hook 提供的同名项跳过，其余按 Hook 注册顺序追加。
 
-共享的 Hook/Interceptor 不存储当前 Agent、会话或运行状态。Hook 通过 `RunnableConfig.threadId()` 读取会话标识。`metadata()` 返回只读 Map，`metadata(key)` 返回该键的 Optional 值。`ModelRequest.context` 是本轮 `state.data()` 与 config metadata 的合并副本，同名键由 metadata 覆盖；Hook 写入的业务状态可在其中读取，对该 Map 的改动不自动回写工作状态。
+共享的 Hook/Interceptor 不存储当前 Agent、会话或运行状态。Hook 通过 `RunnableConfig.threadId()` 读取会话标识。`metadata()` 返回只读 Map，`metadata(key)` 返回该键的 Optional 值。`ModelRequest.runContext` 是本轮 `state.data()` 与 config metadata 的合并副本，同名键由 metadata 覆盖；Hook 写入的业务状态可在其中读取，对该 Map 的改动不自动回写工作状态。
 
 `ToolCallRequest.context` 只承载 config metadata；`getExecutionContext()` 提供可选的 `ToolCallExecutionContext`，可读取本次 `config()`、`state()`、`threadId()`。`checkpointId()` 只在配置实际提供时有值。真正调用工具时，将原工具上下文与拦截器传入的 context 合并，后者覆盖同名键。内部 SSE 和回执写入函数不会暴露给拦截器或工具。
 
@@ -69,7 +69,7 @@ public ModelResponse interceptModel(ModelRequest request, ModelCallHandler handl
 }
 ```
 
-`ModelRequest` 将 `systemMessage` 与 `messages` 分开，另有模型 `options` 和 `context`。修改请求不会回写会话消息；`SkillsInterceptor` 每次从 Registry 获取技能列表，只修改本次请求的系统规则。
+`ModelRequest` 将 `systemMessage` 与 `messages` 分开，另有模型 `options` 和 `context`。修改请求不会回写会话消息；`SkillCatalogInterceptor` 每次从 Registry 获取技能列表，只修改本次请求的系统规则。
 
 `ModelResponse` 可承载 `AssistantMessage` 或 `Flux<ChatResponse>`。当前 Agent 使用流式模型：`handler.call(request)` 返回响应流，错误也可能在订阅时出现。需要拦截流式内容、恢复错误或重试时，对该 Flux 使用 `map`、`onErrorResume`、`retryWhen` 等操作；同步 `try/catch` 无法捕获稍后发生的流错误。短路返回 `ModelResponse.of(assistantMessage)` 也会经过同一 SSE 和保存流程。
 

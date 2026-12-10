@@ -18,18 +18,18 @@ public class UserRepositoryConfigPersistenceService extends ServiceImpl<UserRepo
         save(configuration);
     }
 
-    public void updatePlatformToken(UUID userId, String ciphertext) {
+    public void updatePlatformToken(UUID userId, String giteaTokenCiphertext) {
         lambdaUpdate().eq(UserRepositoryConfigEntity::getUserId, userId)
-                .set(UserRepositoryConfigEntity::getPlatformTokenCiphertext, ciphertext)
+                .set(UserRepositoryConfigEntity::getPlatformTokenCiphertext, giteaTokenCiphertext)
                 .setSql(BUMP_VERSION)
                 .update();
     }
 
-    public boolean updateConfiguration(UUID userId, String repository, String ciphertext, long expectedVersion) {
+    public boolean updateConfiguration(UUID userId, String repositoryName, String giteaTokenCiphertext, long expectedConfigVersion) {
         return lambdaUpdate().eq(UserRepositoryConfigEntity::getUserId, userId)
-                .eq(UserRepositoryConfigEntity::getConfigVersion, expectedVersion)
-                .set(UserRepositoryConfigEntity::getMetricStoreRepository, repository)
-                .set(UserRepositoryConfigEntity::getGiteaTokenCiphertext, ciphertext)
+                .eq(UserRepositoryConfigEntity::getConfigVersion, expectedConfigVersion)
+                .set(UserRepositoryConfigEntity::getMetricStoreRepository, repositoryName)
+                .set(UserRepositoryConfigEntity::getGiteaTokenCiphertext, giteaTokenCiphertext)
                 .setSql(BUMP_VERSION)
                 .update();
     }

@@ -17,7 +17,7 @@ import java.util.List;
 
 /** Gitea 工具共享 JSON 输入与错误回执格式。 */
 public abstract class AbstractGiteaTool implements ToolCallback {
-    static final JsonHelper JSON = new JsonHelper();
+    static final JsonHelper JSON_HELPER = new JsonHelper();
     private static final ObjectMapper ARGUMENTS_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .withCoercionConfigDefaults(config -> {
@@ -71,6 +71,6 @@ public abstract class AbstractGiteaTool implements ToolCallback {
             result.put("branch", snapshot.target.branchName());
             result.put("commitSha", snapshot.baseCommitSha);
         }
-        return new ToolExecutionException(definition, new IllegalArgumentException(JSON.toJson(result), failure));
+        return new ToolExecutionException(definition, new IllegalArgumentException(JSON_HELPER.toJson(result), failure));
     }
 }

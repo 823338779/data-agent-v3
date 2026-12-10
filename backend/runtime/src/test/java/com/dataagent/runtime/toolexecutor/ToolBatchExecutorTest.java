@@ -303,11 +303,11 @@ class ToolBatchExecutorTest {
     }
 
     private static Map<String, ToolCallback> toolMap(ToolCallback... callbacks) {
-        Map<String, ToolCallback> map = new LinkedHashMap<>();
+        Map<String, ToolCallback> toolsByName = new LinkedHashMap<>();
         for (ToolCallback callback : callbacks) {
-            map.put(callback.getToolDefinition().name(), callback);
+            toolsByName.put(callback.getToolDefinition().name(), callback);
         }
-        return map;
+        return toolsByName;
     }
 
     private static ToolCallLifecycleListener recordingListener(List<String> lifecycleEvents, List<ToolCallOutcome> outcomes) {

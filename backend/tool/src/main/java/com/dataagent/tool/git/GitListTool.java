@@ -30,7 +30,7 @@ public final class GitListTool extends AbstractGiteaTool {
         try {
             GitListArguments input = parse(toolInput, GitListArguments.class);
             snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
-            return JSON.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
+            return JSON_HELPER.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, snapshot);
         }

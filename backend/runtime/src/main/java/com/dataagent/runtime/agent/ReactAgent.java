@@ -229,7 +229,7 @@ public final class ReactAgent {
         /** 模型与工具的环绕拦截器，首个注册者为最外层。 */
         private List<Interceptor> interceptors = List.of();
 
-        /** 注入会话与执行状态的 Saver；复用同一实例及 sessionId 可延续对话。 */
+        /** 注入会话与执行状态的 ConversationStore；复用同一实例及 sessionId 可延续对话。 */
         private ConversationStore conversationStore;
 
         /** 应用于新建 Agent 的系统指令。 */

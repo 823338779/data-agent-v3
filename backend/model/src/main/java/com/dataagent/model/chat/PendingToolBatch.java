@@ -37,7 +37,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         }
     }
 
-    public PendingToolBatch withOriginSequence(int sequence) {
-        return new PendingToolBatch(pendingQuestion, completedReceipts, allowedToolNames, originRunId, sequence);
+    public PendingToolBatch withOriginSequence(int originAssistantMessageSequence) {
+        return new PendingToolBatch(pendingQuestion, completedReceipts, allowedToolNames, originRunId, originAssistantMessageSequence);
     }
 }

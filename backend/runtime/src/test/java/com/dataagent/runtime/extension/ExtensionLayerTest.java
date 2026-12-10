@@ -181,7 +181,7 @@ class ExtensionLayerTest {
         assertEquals(List.of("first-before", "second-before", "base", "second-after", "first-after"), modelOrder);
 
         List<String> toolOrder = new ArrayList<>();
-        ToolInterceptor firstTool = new ToolInterceptor() {
+        ToolInterceptor firstToolInterceptor = new ToolInterceptor() {
             @Override
             public String getName() { return "first"; }
 
@@ -193,7 +193,7 @@ class ExtensionLayerTest {
                 return result;
             }
         };
-        ToolInterceptor secondTool = new ToolInterceptor() {
+        ToolInterceptor secondToolInterceptor = new ToolInterceptor() {
             @Override
             public String getName() { return "second"; }
 
@@ -209,7 +209,7 @@ class ExtensionLayerTest {
                 new AssistantMessage.ToolCall("c1", "function", "echo", "{}"),
                 context,
                 new AgentState(List.of()));
-        ToolResultPart toolReceipt = InterceptorChain.chainToolInterceptors(List.of(firstTool, secondTool), inv -> {
+        ToolResultPart toolReceipt = InterceptorChain.chainToolInterceptors(List.of(firstToolInterceptor, secondToolInterceptor), inv -> {
             toolOrder.add("base");
             return new ToolResultPart("c1", "echo", List.of(TextPart.of("done")), false, null, Map.of());
         }).call(invocation);

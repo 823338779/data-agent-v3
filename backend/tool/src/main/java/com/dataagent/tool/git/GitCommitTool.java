@@ -26,7 +26,7 @@ public final class GitCommitTool extends AbstractGiteaTool {
         try {
             GitCommitArguments input = parse(toolInput, GitCommitArguments.class);
             GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.commit(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.message()));
+            return JSON_HELPER.toJson(changeSetService.commit(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.message()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

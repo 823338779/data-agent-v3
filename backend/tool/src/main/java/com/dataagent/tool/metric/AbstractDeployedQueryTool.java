@@ -58,7 +58,7 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
 
     @Override
     public String call(String toolInput, ToolContext context) {
-        if (context == null || !(context.getContext().get(AccountToolContext.KEY) instanceof AccountToolContext account)) {
+        if (context == null || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext account)) {
             return call(toolInput);
         }
         ObjectNode arguments;

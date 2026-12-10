@@ -25,7 +25,7 @@ public final class GitDiffTool extends AbstractGiteaTool {
         try {
             GitDiffArguments input = parse(toolInput, GitDiffArguments.class);
             GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.diff(gitToolContext.sessionId(), gitToolContext.userId(), input.path()));
+            return JSON_HELPER.toJson(changeSetService.diff(gitToolContext.sessionId(), gitToolContext.userId(), input.path()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

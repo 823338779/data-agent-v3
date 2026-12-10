@@ -33,7 +33,7 @@ import reactor.core.publisher.Flux;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * 每次提问创建一个 Agent，跨请求的会话历史由 Saver 保存。
+ * 每次提问创建一个 Agent，跨请求的会话历史由 ConversationStore 保存。
  */
 public class ChatService {
 
@@ -58,19 +58,19 @@ public class ChatService {
     }
 
     public ChatConfigResponse configuration() {
-        ChatProperties.ModelEndpoint chat = this.properties.chatEndpoint();
-        List<String> missing = new ArrayList<>();
+        ChatProperties.ModelEndpoint chatEndpoint = this.properties.chatEndpoint();
+        List<String> missingEnvironmentVariables = new ArrayList<>();
         if (!workflows.configured()) {
-            if (!StringUtils.hasText(chat.apiKey())) {
-                missing.add("openrouter".equals(this.properties.getProvider()) ? "OPENROUTER_API_KEY" : "APP_CHAT_APIKEY");
+            if (!StringUtils.hasText(chatEndpoint.apiKey())) {
+                missingEnvironmentVariables.add("openrouter".equals(this.properties.getProvider()) ? "OPENROUTER_API_KEY" : "APP_CHAT_APIKEY");
             }
-            if (!StringUtils.hasText(chat.model())) {
-                missing.add("APP_CHAT_MODEL");
+            if (!StringUtils.hasText(chatEndpoint.model())) {
+                missingEnvironmentVariables.add("APP_CHAT_MODEL");
             }
         }
         return new ChatConfigResponse(workflows.configured(),
-                StringUtils.hasText(chat.model()) ? chat.model() : null,
-                chat.baseUrl(), this.properties.getMaxIterations(), List.copyOf(missing),
+                StringUtils.hasText(chatEndpoint.model()) ? chatEndpoint.model() : null,
+                chatEndpoint.baseUrl(), this.properties.getMaxIterations(), List.copyOf(missingEnvironmentVariables),
                 tools.stream().map(ToolCallback::getToolDefinition)
                         .map(tool -> new ChatToolDescriptor(tool.name(), tool.description())).toList());
     }
@@ -86,10 +86,10 @@ public class ChatService {
         accountService.lock(userId);
         AccountToolContext account = accountService.toolContext(userId);
         String sessionId = request.getSessionId();
-        Map<String, Object> turn = GitToolContext.forTurn(account, sessionId);
+        Map<String, Object> toolContextValues = GitToolContext.forTurn(account, sessionId);
         // 工作流入口统一受理普通聊天、澄清回复和已暂停工作流的回复。
-        return workflows.stream(identity, sessionId, request.getMessage(), request.getFeedback(),
-                turn, ChatService::afterAdmissionCommit);
+        return workflows.stream(identity, sessionId, request.getMessage(), request.getQuestionReply(),
+                toolContextValues, ChatService::afterAdmissionCommit);
     }
 
     private static void afterAdmissionCommit(Runnable start) {

@@ -27,7 +27,7 @@ public record WorkflowSnapshot(String workflowName, int definitionVersion, Strin
         return new WorkflowSnapshot(workflowName, definitionVersion, nodeId, nodeVisitId, businessData, activeReactState, pendingQuestion, claimed);
     }
 
-    /** 节点内 ReAct 的工作消息；暂停时 pendingBatch 记录末尾工具批次的断点。 */
+    /** 节点内 ReAct 的工作消息；暂停时 pendingToolBatch 记录末尾工具批次的断点。 */
     public record WorkflowReactState(String nodeVisitId, String agentName, List<Message> messages, int modelIterationCount,
             PendingToolBatch pendingToolBatch) {
         public WorkflowReactState {

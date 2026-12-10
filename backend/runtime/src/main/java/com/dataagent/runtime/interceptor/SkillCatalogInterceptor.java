@@ -16,11 +16,11 @@ import reactor.core.publisher.Flux;
 /** 每次模型请求都从注册表获取技能目录，仅增强该请求的系统指令。 */
 @Component
 public final class SkillCatalogInterceptor implements ModelInterceptor {
-    private static final JsonHelper JSON = new JsonHelper();
-    private final FileSystemSkillRegistry registry;
+    private static final JsonHelper JSON_HELPER = new JsonHelper();
+    private final FileSystemSkillRegistry skillRegistry;
 
-    public SkillCatalogInterceptor(FileSystemSkillRegistry registry) {
-        this.registry = registry;
+    public SkillCatalogInterceptor(FileSystemSkillRegistry skillRegistry) {
+        this.skillRegistry = skillRegistry;
     }
 
     @Override
@@ -28,11 +28,11 @@ public final class SkillCatalogInterceptor implements ModelInterceptor {
 
     @Override
     public Flux<ChatResponse> interceptModel(ModelRequest request, ModelCallHandler next) {
-        List<ToolCallback> callbacks = request.getOptions() == null ? null : request.getOptions().getToolCallbacks();
-        if (callbacks == null || callbacks.stream().noneMatch(tool -> "read_skill".equals(tool.getToolDefinition().name()))) {
+        List<ToolCallback> toolCallbacks = request.getOptions() == null ? null : request.getOptions().getToolCallbacks();
+        if (toolCallbacks == null || toolCallbacks.stream().noneMatch(tool -> "read_skill".equals(tool.getToolDefinition().name()))) {
             return next.call(request);
         }
-        List<Map<String, String>> skillCatalog = registry.listSkills().stream().map(skill -> Map.of(
+        List<Map<String, String>> skillCatalog = skillRegistry.listSkills().stream().map(skill -> Map.of(
                 "name", skill.name(), "description", skill.description(), "skillPath", skill.skillPath().toString())).toList();
         if (skillCatalog.isEmpty()) {
             return next.call(request);
@@ -43,7 +43,7 @@ public final class SkillCatalogInterceptor implements ModelInterceptor {
                 不相关的任务直接处理，不要加载全部技能。技能名称不是工具名。
                 技能正文被历史摘要省略或需要再次确认时，可以重新调用 read_skill。
                 技能只能配合当前已有的工具使用；不能访问的附属文件或不能执行的脚本应说明限制，不要编造执行结果。
-                """ + JSON.toJson(skillCatalog);
+                """ + JSON_HELPER.toJson(skillCatalog);
         SystemMessage systemMessage = request.getSystemMessage();
         SystemMessage enhancedSystemMessage = systemMessage == null ? new SystemMessage(instructions)
                 : systemMessage.mutate().text(systemMessage.getText() + "\n\n" + instructions).build();

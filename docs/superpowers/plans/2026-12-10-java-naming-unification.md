@@ -8,7 +8,7 @@
 
 **Tech Stack:** Maven Wrapper、Java（POM 的 java.version=17，当前执行环境 JDK 21）、Spring Boot 4.2.0、Spring AI 2.1.0、Lombok、Reactor、Jackson 2/3、Fastjson2 2.0.66、MyBatis-Plus 3.5.18、PostgreSQL、JUnit 5。版本来自当前 POM，本计划不升级版本。
 
-**Spec:** [Java 全项目命名审查与统一调整建议](../specs/2026-12-10-java-naming-review-design.md)。执行者必须同时阅读该文档；T01—T26、V01—V57 是目标名称的唯一清单。用户已要求进入计划阶段；本计划尚待审阅和选择执行方式。
+**Spec:** [Java 全项目命名审查与统一调整建议](../specs/2026-12-10-java-naming-review-design.md)。执行者必须同时阅读该文档；T01—T26、V01—V57 是目标名称的唯一清单。用户已选择本会话顺序执行；七个任务已实施，详见文末执行记录。
 
 ## Global Constraints
 
@@ -141,10 +141,10 @@
 - Produces: AccountException(int httpStatus, String code, String message)，int httpStatus()，String code()；GitRepository.GitRepositoryException 和 AccountService.RepositoryConfigurationBlockedException 保留嵌套位置、原继承关系和构造参数类型。
 - 本任务不提前改参数 feedback、state 等名称；Task 2/7 按所属对象处理。表级服务的方法签名不改。
 
-- [ ] **Step 1: 在可编译基线上运行现有测试。** 执行 .\mvnw.cmd -q test，确认 3 个现有测试类实际执行且 failures/errors=0；基线仍失败则记录并停止代码实施。
-- [ ] **Step 2: 按 T01—T06、T08 执行定义及全部消费者的符号重命名。** V21 的 status/httpStatus、V29/V30 依赖字段随本批完成；业务 tool.GitChangeSetService 保留。原显式 Bean 名 gitChangeSetPersistenceService 保留，其余默认 Bean 名随新类型生成，不保留别名壳。
-- [ ] **Step 3: 验证编译及回归。** 执行 .\mvnw.cmd -q test；预期全 reactor 成功且原三个测试类通过。这里不为类名/字段名写反射式镜像测试；真实 Bean 装配由 Task 5 的集成测试验证。
-- [ ] **Step 4: 提交本批改名。** 检查 staged 文件后执行 git commit --only -m "refactor: clarify conversation and persistence names" -- <本任务完整文件路径>。
+- [x] **Step 1: 在可编译基线上运行现有测试。** 执行 .\mvnw.cmd -q test，确认 3 个现有测试类实际执行且 failures/errors=0；基线仍失败则记录并停止代码实施。
+- [x] **Step 2: 按 T01—T06、T08 执行定义及全部消费者的符号重命名。** V21 的 status/httpStatus、V29/V30 依赖字段随本批完成；业务 tool.GitChangeSetService 保留。原显式 Bean 名 gitChangeSetPersistenceService 保留，其余默认 Bean 名随新类型生成，不保留别名壳。
+- [x] **Step 3: 验证编译及回归。** 执行 .\mvnw.cmd -q test；预期全 reactor 成功且原三个测试类通过。这里不为类名/字段名写反射式镜像测试；真实 Bean 装配由 Task 5 的集成测试验证。
+- [x] **Step 4: 提交本批改名。** 检查 staged 文件后执行 git commit --only -m "refactor: clarify conversation and persistence names" -- <本任务完整文件路径>。
 
 ### Task 2: 恢复状态命名及旧快照契约
 
@@ -183,7 +183,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 
 **编解码决策：** model 不新增 Fastjson2 依赖。PendingQuestion/QuestionReply 的公开旧键用现有 Jackson @JsonProperty 固定。persistence 对这两个类型和 WorkflowUserAnswer 改为显式 JSONObject 编解码，避免依赖 Fastjson 自动识别 Jackson 注解。辅助方法在 CheckpointJsonCodec 中使用包级 static：encodeQuestion(PendingQuestion)、decodeQuestion(JSONObject)、encodeReply(QuestionReply)、decodeReply(JSONObject)、encodeAnswer(WorkflowUserAnswer)、decodeAnswer(JSONObject)；返回类型分别 JSONObject/对应 record。这些方法只处理非 null 对象，可选节点在现有调用点保留 null 分支，不新增 fallback。
 
-- [ ] **Step 1: 扩展旧格式契约测试。** 在现有测试中追加 fixedWireKeysSurviveRenaming 和 workflowAnswerUsesLegacyKeys；保留现有旧 metadata、缺失 allowedToolNames 和错误回执测试。输入使用 call-2、问题“选哪个分支？”、选项 main/dev、kind=review、actions=[commit,revise]，answer 的 action=revise、text=“改日期口径”、receivedAt=2026-12-10T01:00:00Z。改名前先用旧访问器确认语义基线，再将 Java 引用改为上面的目标名。
+- [x] **Step 1: 扩展旧格式契约测试。** 在现有测试中追加 fixedWireKeysSurviveRenaming 和 workflowAnswerUsesLegacyKeys；保留现有旧 metadata、缺失 allowedToolNames 和错误回执测试。输入使用 call-2、问题“选哪个分支？”、选项 main/dev、kind=review、actions=[commit,revise]，answer 的 action=revise、text=“改日期口径”、receivedAt=2026-12-10T01:00:00Z。改名前先用旧访问器确认语义基线，再将 Java 引用改为上面的目标名。
 
   固定断言（stored 来自 encodePendingBatch，questionJson 是 stored.question；answerJson 来自 encodeSnapshot 的 answer）：
   ```java
@@ -198,10 +198,10 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   assertEquals("revise", decoded.answer().questionReply().selectedAction());
   ```
   同时断言旧快照 null 范围仍为 null；前序 call-1 的 isError=true、文本“失败”、位置 0 不变；ask_user 仍在索引 1、git_read 在索引 2。不能只做新编码器到新解码器的自循环。
-- [ ] **Step 2: 运行定向测试观察目标符号的编译失败。** 使用通用定向命令；失败原因应为新访问器/类型尚未存在，不能接受基线旧错误充当红灯。
-- [ ] **Step 3: 实施 T10/T13、V01 的 PendingToolBatch 部分、V02—V07 的状态部分、V28/V49。** 显式 JSON 外层键保持 Spec 第 8 节值；更新 workflowQuestion 等所有自动序列化/反序列化调用点。WorkflowBinding 组件改名时更新 WorkflowInstanceStore；实体字段留到 Task 5。
-- [ ] **Step 4: 验证旧、新快照和全工程编译。** 运行 PendingToolBatchCodecTest 及 .\mvnw.cmd -q test-compile；目标测试全部通过，旧 fixture 不因改名而修改其 JSON 键。
-- [ ] **Step 5: 提交快照边界改名。** git commit --only -m "refactor: name recovery state while preserving stored JSON" -- <本任务完整文件路径>。
+- [x] **Step 2: 运行定向测试观察目标符号的编译失败。** 使用通用定向命令；失败原因应为新访问器/类型尚未存在，不能接受基线旧错误充当红灯。
+- [x] **Step 3: 实施 T10/T13、V01 的 PendingToolBatch 部分、V02—V07 的状态部分、V28/V49。** 显式 JSON 外层键保持 Spec 第 8 节值；更新 workflowQuestion 等所有自动序列化/反序列化调用点。WorkflowBinding 组件改名时更新 WorkflowInstanceStore；实体字段留到 Task 5。
+- [x] **Step 4: 验证旧、新快照和全工程编译。** 运行 PendingToolBatchCodecTest 及 .\mvnw.cmd -q test-compile；目标测试全部通过，旧 fixture 不因改名而修改其 JSON 键。
+- [x] **Step 5: 提交快照边界改名。** git commit --only -m "refactor: name recovery state while preserving stored JSON" -- <本任务完整文件路径>。
 
 ### Task 3: 运行时、扩展与工作流节点命名
 
@@ -224,7 +224,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 - Produces: ReactAgent.Builder.agentName(String)、chatModel(ChatModel)、nodeInstructionTemplate(String)、outputDataKey(String)、maxModelIterations(int)，均返回 Builder；对应 ReactAgent 访问器同步。AgentRunContext.withModelIteration(int)、withAssistantMessageSequence(int) 返回 AgentRunContext。
 - Produces: ConversationTranscript.ASSISTANT_MESSAGE_SEQUENCE 的值仍是 assistantMessageSequence。
 
-- [ ] **Step 1: 将现有扩展和批次测试切换到目标接口。** 保留原顺序断言；例如 Completed.completedReceipts 的 ID 顺序是 c1/c2，AwaitingUserInput.pendingQuestion.toolCallId=c2，暂停前仅 c1 落库，WorkflowHandoff 后 trailingToolExecuted=false，存储失败抛出同一 storageFailure。
+- [x] **Step 1: 将现有扩展和批次测试切换到目标接口。** 保留原顺序断言；例如 Completed.completedReceipts 的 ID 顺序是 c1/c2，AwaitingUserInput.pendingQuestion.toolCallId=c2，暂停前仅 c1 落库，WorkflowHandoff 后 trailingToolExecuted=false，存储失败抛出同一 storageFailure。
   ```java
   assertEquals(List.of("c1", "c2"), completed.completedReceipts().stream().map(ToolResultPart::id).toList());
   assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(0).completionStatus());
@@ -233,10 +233,10 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   assertSame(storageFailure, thrown);
   ```
   每个断言保留在原所属场景，不拼成一个不存在上下文的测试；V57 的测试变量改名也在本步完成。
-- [ ] **Step 2: 执行 runtime 定向测试。** .\mvnw.cmd -q -pl backend/runtime -am test "-Dtest=ToolBatchExecutorTest,ExtensionLayerTest" "-Dsurefire.failIfNoSpecifiedTests=false"；此时预期仅因目标名字不存在而编译失败。
-- [ ] **Step 3: 按 T07、T14—T20、V08—V16、V32—V35 的 runtime 部分、V42—V45、V56/V57 实施。** 改定义与全部消费者；保留 afterHooks 顺序、控制工具绕过拦截器、回执提交时机、publicIteration 累计方式和暂停实现。
-- [ ] **Step 4: 验证 runtime 测试和全工程测试编译。** 两个测试类通过，再运行 .\mvnw.cmd -q test-compile；不得因删掉原断言或把状态一律改成成功而通过。
-- [ ] **Step 5: 提交运行时命名。** git commit --only -m "refactor: clarify runtime and workflow naming" -- <本任务完整文件路径>。
+- [x] **Step 2: 执行 runtime 定向测试。** .\mvnw.cmd -q -pl backend/runtime -am test "-Dtest=ToolBatchExecutorTest,ExtensionLayerTest" "-Dsurefire.failIfNoSpecifiedTests=false"；此时预期仅因目标名字不存在而编译失败。
+- [x] **Step 3: 按 T07、T14—T20、V08—V16、V32—V35 的 runtime 部分、V42—V45、V56/V57 实施。** 改定义与全部消费者；保留 afterHooks 顺序、控制工具绕过拦截器、回执提交时机、publicIteration 累计方式和暂停实现。
+- [x] **Step 4: 验证 runtime 测试和全工程测试编译。** 两个测试类通过，再运行 .\mvnw.cmd -q test-compile；不得因删掉原断言或把状态一律改成成功而通过。
+- [x] **Step 5: 提交运行时命名。** git commit --only -m "refactor: clarify runtime and workflow naming" -- <本任务完整文件路径>。
 
 ### Task 4: Git 类型、草稿与计量单位命名
 
@@ -257,7 +257,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 - Produces: GitText.MAX_RESPONSE_BYTES=16384、MAX_TEXT_CHARS=16384、MATCH_CONTEXT_CHARS=120；UTF-8 页与字符缓冲分别使用正确常量。
 - 所有 Git 输入 record 按 T25 改 XxxArguments，组件 path/branch/query 等保留；私有辅助类型按 T21—T23，不拆文件。
 
-- [ ] **Step 1: 写字符和草稿契约测试并先在旧名基线上通过。** GitTextContractTest 增加 chinesePrefixUsesUtf16Units、surrogatePairIsNotCutByScanner、crlfCountsAsOneLine；GitChangeSetNamingContractTest 增加 diffKeepsLegacyKeysAndCharacterLimit、readRejectsLineExceedingUtf8Limit。测试使用内存实现 GitChangeSetRepository，仅返回固定草稿，禁止调用 Gitea。
+- [x] **Step 1: 写字符和草稿契约测试并先在旧名基线上通过。** GitTextContractTest 增加 chinesePrefixUsesUtf16Units、surrogatePairIsNotCutByScanner、crlfCountsAsOneLine；GitChangeSetNamingContractTest 增加 diffKeepsLegacyKeysAndCharacterLimit、readRejectsLineExceedingUtf8Limit。测试使用内存实现 GitChangeSetRepository，仅返回固定草稿，禁止调用 Gitea。
   ```java
   assertEquals(16384, scanned.text().length()); // "中".repeat(16385) 扫描所得唯一行
   assertTrue(scanned.prefixTruncated());
@@ -270,10 +270,10 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   assertEquals("main", diffResult.get("branch"));
   ```
   上面是改名后的断言；初次基线用原访问器。另通过 RepositorySnapshot.read 的本地草稿覆盖读取 "中".repeat(6000)，保持单行超过 UTF-8 16KiB 时抛 LINE_TOO_LONG；测试夹具提供本地 HTTP 返回空树，禁止访问真实远端。
-- [ ] **Step 2: 运行测试记录基线，再把测试引用切换到目标类型。** .\mvnw.cmd -q -pl backend/tool -am test "-Dtest=GitTextContractTest,GitChangeSetNamingContractTest" "-Dsurefire.failIfNoSpecifiedTests=false"；目标类型尚未改名前预期符号错误。
-- [ ] **Step 3: 按 T09 的 Git 部分、T21—T23、T25 的 Git 部分、V27 的领域模型部分、V31、V34—V41 的 Git 部分、V53 实施。** 常量拆分只改名字和用途引用，不更改数值及算法；describe/result 返回的 repository/branch/committedSha 等 JSON 键不变。持久层实体原 getter 在 Task 5 前保持，适配代码只换领域侧。
-- [ ] **Step 4: 验证新旧边界。** 运行上述 tool 测试和全工程 test-compile；测试必须断言字符与字节不同，不能全部换成 ASCII 让单位错误失去覆盖。
-- [ ] **Step 5: 提交 Git 命名。** git commit --only -m "refactor: name Git state and size units explicitly" -- <本任务完整文件路径>。
+- [x] **Step 2: 运行测试记录基线，再把测试引用切换到目标类型。** .\mvnw.cmd -q -pl backend/tool -am test "-Dtest=GitTextContractTest,GitChangeSetNamingContractTest" "-Dsurefire.failIfNoSpecifiedTests=false"；目标类型尚未改名前预期符号错误。
+- [x] **Step 3: 按 T09 的 Git 部分、T21—T23、T25 的 Git 部分、V27 的领域模型部分、V31、V34—V41 的 Git 部分、V53 实施。** 常量拆分只改名字和用途引用，不更改数值及算法；describe/result 返回的 repository/branch/committedSha 等 JSON 键不变。持久层实体原 getter 在 Task 5 前保持，适配代码只换领域侧。
+- [x] **Step 4: 验证新旧边界。** 运行上述 tool 测试和全工程 test-compile；测试必须断言字符与字节不同，不能全部换成 ASCII 让单位错误失去覆盖。
+- [x] **Step 5: 提交 Git 命名。** git commit --only -m "refactor: name Git state and size units explicitly" -- <本任务完整文件路径>。
 
 ### Task 5: 实体字段映射、逻辑删除与记忆键
 
@@ -294,7 +294,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 
 **隔离数据库测试决策：** 使用执行环境提供的专用 PostgreSQL 测试库；每次创建 naming_test_ 加随机 UUID 的 schema，仅迁移、写入和清理这个 schema。使用现有 JDBC/Flyway/SpringApplication，不新增 H2、Testcontainers 或生产兼容代码。测试配置设置 web-application-type=none、独立 spring.config.location、datasource schema 与 flyway.schemas/default-schema，并显式给测试所需的 app.chat.max-iterations=100、max-tokens-before-summary=4000、messages-to-keep=20、Gitea URL=http://127.0.0.1:1/api/v1、metric-platform URL=http://127.0.0.1:1；模型密钥和 token-encryption-key 留空。Flyway 的 bootstrapAdminPasswordHash 用测试内 BCryptPasswordEncoder 生成测试密码哈希，不读取实际凭据。最后关闭上下文，再删除本次创建的 schema。
 
-- [ ] **Step 1: 写集成行为刻画测试。** 新增 oldColumnsAndSoftDeleteRemainUsable、memoryKeyEncodingIsStable、renamedServicesWireWithoutDuplicateBeans 三个测试方法。旧名时先通过，随后只改 Java setter/getter，不改 SQL 断言。
+- [x] **Step 1: 写集成行为刻画测试。** 新增 oldColumnsAndSoftDeleteRemainUsable、memoryKeyEncodingIsStable、renamedServicesWireWithoutDuplicateBeans 三个测试方法。旧名时先通过，随后只改 Java setter/getter，不改 SQL 断言。
   - 建两个测试用户；创建会话、Run、checkpoint、workflow_instance、草稿及文件，再通过 Mapper/Service 查询原值。新增 JSON 字段保存非空对象；assertEquals("plan", 读回快照节点)，assertEquals(3, 读回原助手消息序号)，两个账号同名 memoryKey 的值不串。
   - 通过 MyBatis 删除 user_account、user_repository_config 及至少一个继承 BaseEntity 的 chat_session；JDBC 查旧表断言 is_deleted=true、deleted_at 非空，而 Mapper 查询不再返回该行。每个对象使用独立测试用户避免级联删除干扰。
   - MemoryStore.put 对 namespace=[users,local-user,memories]、key=preferences 写两次；旧列 id_hash 对应的行数仍为 1，value_json 是第二个值。
@@ -306,10 +306,10 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   assertEquals(1, context.getBeansOfType(MemoryStore.class).size());
   ```
   同时验证 tool.GitChangeSetService 与 GitChangeSetPersistenceService 都可注入，显式 gitChangeSetPersistenceService Bean 存在。
-- [ ] **Step 2: 显式运行数据库测试。** .\mvnw.cmd -q -pl backend/app -am test "-Dtest=PersistenceNamingIntegrationTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dnaming.db.tests=true"；基线预期 3 个测试执行并通过，非 3 个跳过。没有测试库时，该任务验收保持未完成。
-- [ ] **Step 3: 实施 V22—V27 实体部分、V49 持久层局部变量、V55 及对应 V35。** 先添加明确旧列映射，保留原策略，再改 Java 字段和全部手写 SQL 的属性占位符。不改 Flyway SQL 文件，不重新计算已存记忆键。
-- [ ] **Step 4: 再运行集成测试及 PendingToolBatchCodecTest。** 必须和改名前使用相同 SQL/JSON 预期；验证非空 JSONB、逻辑删除触发器、upsert、账号隔离和 Bean 装配。
-- [ ] **Step 5: 提交实体映射改名。** git commit --only -m "refactor: clarify entity names without changing database columns" -- <本任务完整文件路径>。
+- [x] **Step 2: 显式运行数据库测试。** .\mvnw.cmd -q -pl backend/app -am test "-Dtest=PersistenceNamingIntegrationTest" "-Dsurefire.failIfNoSpecifiedTests=false" "-Dnaming.db.tests=true"；基线预期 3 个测试执行并通过，非 3 个跳过。没有测试库时，该任务验收保持未完成。
+- [x] **Step 3: 实施 V22—V27 实体部分、V49 持久层局部变量、V55 及对应 V35。** 先添加明确旧列映射，保留原策略，再改 Java 字段和全部手写 SQL 的属性占位符。不改 Flyway SQL 文件，不重新计算已存记忆键。
+- [x] **Step 4: 再运行集成测试及 PendingToolBatchCodecTest。** 必须和改名前使用相同 SQL/JSON 预期；验证非空 JSONB、逻辑删除触发器、upsert、账号隔离和 Bean 装配。
+- [x] **Step 5: 提交实体映射改名。** git commit --only -m "refactor: clarify entity names without changing database columns" -- <本任务完整文件路径>。
 
 ### Task 6: 其他工具的参数与业务词汇
 
@@ -327,7 +327,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 - Produces: StartWorkflowTool.parseSelection(String argumentsJson): StartWorkflowArguments；解析使用旧 workflow/request 键。不把校验后内部 record 自动暴露为新 schema。
 - Produces: FileSystemSkillRegistry 的资源声明 Stream<Path> skillDirectories，文件读取与排序行为保持。
 
-- [ ] **Step 1: 写工具定义契约测试。** ToolSchemaContractTest 使用实际 ToolDefinition，解析 inputSchema；不要按新 record 名重新生成“期望 schema”。为下面工具断言注册名、properties.keySet 和改名前的 required 集合完全相同：
+- [x] **Step 1: 写工具定义契约测试。** ToolSchemaContractTest 使用实际 ToolDefinition，解析 inputSchema；不要按新 record 名重新生成“期望 schema”。为下面工具断言注册名、properties.keySet 和改名前的 required 集合完全相同：
 
   | 工具 | 必须保留的属性 |
   |---|---|
@@ -349,10 +349,10 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   assertEquals("startWorkFlow", startWorkflowTool.getToolDefinition().name());
   ```
   使用临时技能目录和只用于定义检查的内存依赖，不访问 Gitea/模型/指标平台。MemoryToolConfiguration 为包级类，测试通过 AnnotationConfigApplicationContext 按包扫描取得其 FunctionToolCallback Bean，无需提高生产可见性。
-- [ ] **Step 2: 在改名前运行 schema 测试。** .\mvnw.cmd -q -pl backend/tool -am test "-Dtest=ToolSchemaContractTest" "-Dsurefire.failIfNoSpecifiedTests=false"；StartWorkflowArguments 的新访问器断言可在改名阶段切换，其余外部契约测试应先为绿。
-- [ ] **Step 3: 按 T09 的非 Git 部分、T24、T25 的 ReadSkill 部分、T26、V50—V52 及对应 V35 实施。** 指标查询仅改内部 buildId/platformTokenProvider/dimensionOptionIdsByPath 等变量，哈希输入数组、排序、SQL 请求字段和请求路径保持。FileSystemSkillRegistry 的 var 仅替换为明确的 Stream<Path>。
-- [ ] **Step 4: 验证工具与 runtime。** 运行 ToolSchemaContractTest、ToolBatchExecutorTest、ExtensionLayerTest；query_metrics/query_sql 使用现有静态 schema 文件，确认文件无改动；执行全工程 test-compile。
-- [ ] **Step 5: 提交工具命名。** git commit --only -m "refactor: unify tool argument and dependency names" -- <本任务完整文件路径>。
+- [x] **Step 2: 在改名前运行 schema 测试。** .\mvnw.cmd -q -pl backend/tool -am test "-Dtest=ToolSchemaContractTest" "-Dsurefire.failIfNoSpecifiedTests=false"；StartWorkflowArguments 的新访问器断言可在改名阶段切换，其余外部契约测试应先为绿。
+- [x] **Step 3: 按 T09 的非 Git 部分、T24、T25 的 ReadSkill 部分、T26、V50—V52 及对应 V35 实施。** 指标查询仅改内部 buildId/platformTokenProvider/dimensionOptionIdsByPath 等变量，哈希输入数组、排序、SQL 请求字段和请求路径保持。FileSystemSkillRegistry 的 var 仅替换为明确的 Stream<Path>。
+- [x] **Step 4: 验证工具与 runtime。** 运行 ToolSchemaContractTest、ToolBatchExecutorTest、ExtensionLayerTest；query_metrics/query_sql 使用现有静态 schema 文件，确认文件无改动；执行全工程 test-compile。
+- [x] **Step 5: 提交工具命名。** git commit --only -m "refactor: unify tool argument and dependency names" -- <本任务完整文件路径>。
 
 ### Task 7: API、账号视图、配置与最终核对
 
@@ -373,7 +373,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 - Produces: AgentEvent.getEventType；AgentToolCall.getResultText/isToolExecutionFailed；ChatRequest.getQuestionReply；ChatConfigResponse.isModelConfigured/getModelName/getModelBaseUrl/getMaxModelIterations/getAvailableTools；ConversationSnapshot.getConversationSummary。对应旧 JSON 键固定。
 - **暂缓字段（不生成别名）：** ChatProperties.provider/model/maxIterations/providers、ChatProperties.ModelEndpoint.model、SummaryModelProperties.provider/model/maxTokens 均保留原 Java 绑定属性名；只将 Protocol 类型名改为 ModelApiProtocol，并改内部参数/局部变量。ModelEndpoint 是 providers Map 的绑定值，其 model 构造参数也不能直接改。这落实 V18/V19 的暂缓要求，不算遗漏。
 
-- [ ] **Step 1: 编写公开 JSON、视图与配置刻画测试。** ChatApiNamingContractTest 定义 toolAndEventKeepLegacyKeys、configurationKeepsLegacyKeys、chatRequestReadsLegacyFeedback、accountRequestsAndResponsesKeepLegacyKeys；ChatConfigurationBindingTest 定义 nestedProviderAndSummaryKeepOriginalBindingKeys。API 测试用实际 Jackson 3 JsonMapper，并对 SecurityConfiguration 使用的 Jackson 2 ObjectMapper 单独验证账号响应；不以“只有一套 mapper 通过”替代全部出口。
+- [x] **Step 1: 编写公开 JSON、视图与配置刻画测试。** ChatApiNamingContractTest 定义 toolAndEventKeepLegacyKeys、configurationKeepsLegacyKeys、chatRequestReadsLegacyFeedback、accountRequestsAndResponsesKeepLegacyKeys；ChatConfigurationBindingTest 定义 nestedProviderAndSummaryKeepOriginalBindingKeys。API 测试用实际 Jackson 3 JsonMapper，并对 SecurityConfiguration 使用的 Jackson 2 ObjectMapper 单独验证账号响应；不以“只有一套 mapper 通过”替代全部出口。
   ```java
   assertEquals(Set.of("id", "name", "arguments", "result", "error", "durationMs"), toolJson.keySet());
   assertEquals("失败", toolJson.get("result"));
@@ -402,101 +402,101 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
   app.chat.summary.max-tokens=4096
   ```
   断言 chatEndpoint().model()=chat-override、providers.openrouter.model=provider-default、summaryEndpoint().model()=summary-model、getMaxIterations()=37、getSummary().getMaxTokens()=4096、protocol=CHAT_COMPLETIONS。使用原绑定属性访问器，不能让测试依赖暂缓的新字段。
-- [ ] **Step 2: 运行旧契约基线，再切换测试中的目标 Java 名。** .\mvnw.cmd -q -pl backend/app -am test "-Dtest=ChatApiNamingContractTest,ConversationViewMapperTest,ChatConfigurationBindingTest" "-Dsurefire.failIfNoSpecifiedTests=false"；目标访问器切换后、代码修改前预期符号编译失败。
-- [ ] **Step 3: 实施 T11/T12、V06 的 ChatRequest 部分、V17—V21 的剩余项、V32—V35 的应用层部分、V46—V48、V54。** 字段与 record 组件用 @JsonProperty 固定旧名；对 Lombok 生成访问器验证无重复键。依赖字段按实际类型命名；业务 Map 中 feedback/result/approval/reviewAction 不改。
-- [ ] **Step 4: 验证 API、配置、全量测试及数据库集成。** 运行上述定向测试、.\mvnw.cmd -q test、Task 5 显式数据库测试。确认新测试非 0 个执行；本轮不需要真实模型、Gitea 或指标平台。
-- [ ] **Step 5: 核对所有清单与改名残留。** 逐项核对下方 83 个 ID；rg 搜索旧类型名只允许出现在历史文档、旧协议字面量或明确暂缓项；rg -n '\bvar\b' backend -g '*.java' 应无变量声明命中。检查 git diff：前端、Flyway、工具 schema、生产 POM 版本和业务字符串未改；tests 的必要 POM 依赖除外。
-- [ ] **Step 6: 更新当前使用说明并提交最后一批。** git diff --check 后执行 git commit --only -m "refactor: clarify API names and preserve wire contracts" -- <本任务完整文件路径>。交付报告逐项列出已完成、因前置工作替代、按设计暂缓三类结果，不能把暂缓字段宣称已改。
+- [x] **Step 2: 运行旧契约基线，再切换测试中的目标 Java 名。** .\mvnw.cmd -q -pl backend/app -am test "-Dtest=ChatApiNamingContractTest,ConversationViewMapperTest,ChatConfigurationBindingTest" "-Dsurefire.failIfNoSpecifiedTests=false"；目标访问器切换后、代码修改前预期符号编译失败。
+- [x] **Step 3: 实施 T11/T12、V06 的 ChatRequest 部分、V17—V21 的剩余项、V32—V35 的应用层部分、V46—V48、V54。** 字段与 record 组件用 @JsonProperty 固定旧名；对 Lombok 生成访问器验证无重复键。依赖字段按实际类型命名；业务 Map 中 feedback/result/approval/reviewAction 不改。
+- [x] **Step 4: 验证 API、配置、全量测试及数据库集成。** 运行上述定向测试、.\mvnw.cmd -q test、Task 5 显式数据库测试。确认新测试非 0 个执行；本轮不需要真实模型、Gitea 或指标平台。
+- [x] **Step 5: 核对所有清单与改名残留。** 逐项核对下方 83 个 ID；rg 搜索旧类型名只允许出现在历史文档、旧协议字面量或明确暂缓项；rg -n '\bvar\b' backend -g '*.java' 应无变量声明命中。检查 git diff：前端、Flyway、工具 schema、生产 POM 版本和业务字符串未改；tests 的必要 POM 依赖除外。
+- [x] **Step 6: 更新当前使用说明并提交最后一批。** git diff --check 后执行 git commit --only -m "refactor: clarify API names and preserve wire contracts" -- <本任务完整文件路径>。交付报告逐项列出已完成、因前置工作替代、按设计暂缓三类结果，不能把暂缓字段宣称已改。
 
 ## Spec 覆盖表
 
 每项在下表有且只有一行；多任务项按对象边界分配，不能重复执行同一字段改名。全部目标名称以 Spec 为准，本文接口用于消除任务之间的歧义。
 
-| Spec ID | 负责的 Task 与边界 |
-|---|---|
-| T01 | 1 |
-| T02 | 1 |
-| T03 | 1 |
-| T04 | 1 |
-| T05 | 1 |
-| T06 | 1 |
-| T07 | 3（若保留） |
-| T08 | 1 |
-| T09 | 4（Git）/6（其余） |
-| T10 | 2 |
-| T11 | 7 |
-| T12 | 7 |
-| T13 | 2 |
-| T14 | 3（Outcome 若保留） |
-| T15 | 3 |
-| T16 | 3 |
-| T17 | 3 |
-| T18 | 3（仍存在的职责） |
-| T19 | 3（若保留） |
-| T20 | 3 |
-| T21 | 4 |
-| T22 | 4 |
-| T23 | 4 |
-| T24 | 6 |
-| T25 | 4（Git）/6（ReadSkill） |
-| T26 | 6 |
-| V01 | 2（PendingToolBatch）/3（Outcome） |
-| V02 | 2 |
-| V03 | 2 |
-| V04 | 2 |
-| V05 | 2（Binding）/3（Graph） |
-| V06 | 2（状态参数）/7（ChatRequest） |
-| V07 | 2 |
-| V08 | 3 |
-| V09 | 3 |
-| V10 | 3 |
-| V11 | 3 |
-| V12 | 3 |
-| V13 | 3 |
-| V14 | 3 |
-| V15 | 3 |
-| V16 | 3 |
-| V17 | 7 |
-| V18 | 7（绑定字段暂缓） |
-| V19 | 7（maxTokens 等绑定字段暂缓） |
-| V20 | 7 |
-| V21 | 1（httpStatus）/7（TokenCipher） |
-| V22 | 5 |
-| V23 | 5 |
-| V24 | 5 |
-| V25 | 5 |
-| V26 | 5 |
-| V27 | 4（领域模型）/5（实体） |
-| V28 | 2 |
-| V29 | 1 |
-| V30 | 1 |
-| V31 | 4 |
-| V32 | 3/7（按所在文件） |
-| V33 | 3/7（按所在文件） |
-| V34 | 3/4/7（按对象类型） |
-| V35 | 2/3/4/5/6/7（按文件与对象类型） |
-| V36 | 4 |
-| V37 | 4 |
-| V38 | 4 |
-| V39 | 4 |
-| V40 | 4 |
-| V41 | 4 |
-| V42 | 3 |
-| V43 | 3 |
-| V44 | 3 |
-| V45 | 3 |
-| V46 | 7 |
-| V47 | 7 |
-| V48 | 7 |
-| V49 | 2（Codec）/5（其他存储） |
-| V50 | 6 |
-| V51 | 6 |
-| V52 | 6 |
-| V53 | 4 |
-| V54 | 7 |
-| V55 | 5 |
-| V56 | 3 |
-| V57 | 2（快照测试）/3（runtime 测试） |
+| Spec ID | 负责的 Task 与边界 | 执行结果 |
+|---|---|---|
+| T01 | 1 | 已完成 |
+| T02 | 1 | 已完成 |
+| T03 | 1 | 已完成 |
+| T04 | 1 | 已完成 |
+| T05 | 1 | 已完成 |
+| T06 | 1 | 已完成 |
+| T07 | 3（若保留） | 已完成 |
+| T08 | 1 | 已完成 |
+| T09 | 4（Git）/6（其余） | 已完成 |
+| T10 | 2 | 已完成 |
+| T11 | 7 | 已完成 |
+| T12 | 7 | 已完成 |
+| T13 | 2 | 已完成 |
+| T14 | 3（Outcome 若保留） | 已完成 |
+| T15 | 3 | 已完成 |
+| T16 | 3 | 已完成 |
+| T17 | 3 | 已完成 |
+| T18 | 3（仍存在的职责） | 已完成 |
+| T19 | 3（若保留） | 已完成 |
+| T20 | 3 | 已完成 |
+| T21 | 4 | 已完成 |
+| T22 | 4 | 已完成 |
+| T23 | 4 | 已完成 |
+| T24 | 6 | 已完成 |
+| T25 | 4（Git）/6（ReadSkill） | 已完成 |
+| T26 | 6 | 已完成 |
+| V01 | 2（PendingToolBatch）/3（Outcome） | 已完成 |
+| V02 | 2 | 已完成 |
+| V03 | 2 | 已完成 |
+| V04 | 2 | 已完成 |
+| V05 | 2（Binding）/3（Graph） | 已完成 |
+| V06 | 2（状态参数）/7（ChatRequest） | 已完成 |
+| V07 | 2 | 已完成 |
+| V08 | 3 | 已完成 |
+| V09 | 3 | 已完成 |
+| V10 | 3 | 已完成 |
+| V11 | 3 | 已完成 |
+| V12 | 3 | 已完成 |
+| V13 | 3 | 已完成 |
+| V14 | 3 | 已完成 |
+| V15 | 3 | 已完成 |
+| V16 | 3 | 已完成 |
+| V17 | 7 | 已完成 |
+| V18 | 7（绑定字段暂缓） | 内部变量/类型已完成；绑定字段按设计暂缓 |
+| V19 | 7（maxTokens 等绑定字段暂缓） | 内部变量/类型已完成；绑定字段按设计暂缓 |
+| V20 | 7 | 已完成 |
+| V21 | 1（httpStatus）/7（TokenCipher） | 已完成 |
+| V22 | 5 | 已完成 |
+| V23 | 5 | 已完成 |
+| V24 | 5 | 已完成 |
+| V25 | 5 | 已完成 |
+| V26 | 5 | 已完成 |
+| V27 | 4（领域模型）/5（实体） | 已完成 |
+| V28 | 2 | 已完成 |
+| V29 | 1 | 已完成 |
+| V30 | 1 | 已完成 |
+| V31 | 4 | 已完成 |
+| V32 | 3/7（按所在文件） | 已完成 |
+| V33 | 3/7（按所在文件） | 已完成 |
+| V34 | 3/4/7（按对象类型） | 已完成 |
+| V35 | 2/3/4/5/6/7（按文件与对象类型） | 已完成 |
+| V36 | 4 | 已完成 |
+| V37 | 4 | 已完成 |
+| V38 | 4 | 已完成 |
+| V39 | 4 | 已完成 |
+| V40 | 4 | 已完成 |
+| V41 | 4 | 已完成 |
+| V42 | 3 | 已完成 |
+| V43 | 3 | 已完成 |
+| V44 | 3 | 已完成 |
+| V45 | 3 | 已完成 |
+| V46 | 7 | 已完成 |
+| V47 | 7 | 已完成 |
+| V48 | 7 | 已完成 |
+| V49 | 2（Codec）/5（其他存储） | 已完成 |
+| V50 | 6 | 已完成 |
+| V51 | 6 | 已完成 |
+| V52 | 6 | 已完成 |
+| V53 | 4 | 已完成 |
+| V54 | 7 | 已完成 |
+| V55 | 5 | 已完成 |
+| V56 | 3 | 已完成 |
+| V57 | 2（快照测试）/3（runtime 测试） | 已完成 |
 
 ## 计划自查与交接
 
@@ -505,9 +505,17 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 - [x] 快照使用明确旧键编解码，model 不新增 Fastjson2 依赖；账号出口覆盖 Jackson 2，聊天出口覆盖 Jackson 3。
 - [x] 五项 Review Focus 均有所属测试；纯局部变量复用原测试，不做反射验证名字的镜像测试。
 - [x] 定向 Maven 命令处理上游无指定测试类，并要求目标报告非空；数据库验收不可由跳过代替。
-- [x] 已记录当前编译失败，未把它当成重命名的红灯；未执行代码修复或重命名。
-- [x] 本文只包含计划，Task 1—7 的复选框均未完成；只有实际执行后才可勾选。
+- [x] 原有五处编译不一致已用独立前置提交修复，未记作命名测试红灯。
+- [x] Task 1—7 已顺序实施并验证，复选框和 83 项覆盖表已回填。
 
-建议选择 **本会话顺序执行（Native）**：七个任务共享大量跨模块类型与访问器，连续上下文有利于保持一致；完成后再做一次独立整体验证。也可以选择 **逐任务子代理执行**，每个任务由新的实现者和审查者处理，审查更频繁但成本更高。
+## 执行记录（2026-12-10）
 
-本轮交付计划后等待用户审阅并选择执行方式。无论选择哪种方式，实施前都必须先取得通过编译和现有测试的基线。
+执行方式：本会话顺序执行（Native）。工作分支：`codex/java-naming-unification`。原工作区及已有运行时简化文档保持原状。
+
+- 已完成：T01—T26、V01—V17、V20—V57，以及 V18/V19 的内部变量、协议类型与响应属性。
+- 已被前置工作替代：无；T07、T14、T19 的原有结构仍存在，因此保留结构并落实改名。
+- 按设计暂缓：ChatProperties.provider/model/maxIterations/providers、ModelEndpoint.model、SummaryModelProperties.provider/model/maxTokens。旧配置绑定测试通过；未添加可写别名。
+- 验证：全量 `clean test`、显式 PostgreSQL 17 集成测试；工具注册/schema、公开 JSON、快照旧键与配置绑定均有契约测试。未调用真实模型、Gitea 或指标平台。
+- 前置修复：`ee84412`，仅对齐原有五处编译不一致。七个命名任务与该提交分离。
+
+独立整体审查结果及最终测试计数记录在 [实施结果](2026-12-10-java-naming-unification-results.md)。

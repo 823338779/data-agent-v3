@@ -19,7 +19,7 @@ class MemoryToolConfiguration {
     record MemoryResponse(String message, Map<String, Object> value) {}
 
     private static UUID userId(ToolContext context) {
-        if (context != null && context.getContext().get(AccountToolContext.KEY) instanceof AccountToolContext account) {
+        if (context != null && context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext account) {
             return account.userId();
         }
         throw new IllegalArgumentException("请从已登录账号的聊天会话调用记忆工具。");

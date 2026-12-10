@@ -16,7 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthenticationController {
-    public record Registration(@NotNull String username, @NotNull String password) {
+    public record RegistrationRequest(@NotNull String username, @NotNull String password) {
         @Override public String toString() { return "Registration[username=" + username + ", password=[REDACTED]]"; }
     }
     public record CsrfResponse(String token, String headerName) { }
@@ -29,12 +29,12 @@ public class AuthenticationController {
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public AccountService.Identity register(@Valid @RequestBody Registration request) {
+    public AccountService.AccountProfileResponse register(@Valid @RequestBody RegistrationRequest request) {
         return accountService.register(request.username(), request.password());
     }
 
     @GetMapping("/me")
-    public AccountService.Identity me(@AuthenticationPrincipal AccountPrincipal principal) {
-        return new AccountService.Identity(principal.userId(), principal.getUsername());
+    public AccountService.AccountProfileResponse me(@AuthenticationPrincipal AccountPrincipal principal) {
+        return new AccountService.AccountProfileResponse(principal.userId(), principal.getUsername());
     }
 }

@@ -11,7 +11,7 @@ import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.mapper.ChatSessionMapper;
 import org.springframework.stereotype.Service;
 
-/** 会话表操作，跨表事务由 PostgresSaver 统一控制。 */
+/** 会话表操作，跨表事务由 PostgresConversationStore 统一控制。 */
 @Service
 public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper, ChatSessionEntity> {
     /** 每次受理或结束提问时由数据库更新最近活动时间。 */

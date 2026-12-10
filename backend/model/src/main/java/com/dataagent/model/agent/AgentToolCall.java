@@ -20,9 +20,11 @@ public class AgentToolCall {
     @JsonProperty("arguments")
     private String argumentsJson;
     /** 可展示的工具返回值，开始事件中为空。 */
-    private String result;
+    @JsonProperty("result")
+    private String resultText;
     /** 已返回的结果是否表示工具执行失败。 */
-    private boolean error;
+    @JsonProperty("error")
+    private boolean toolExecutionFailed;
     /** 从开始处理工具请求到取得结果的耗时，单位为毫秒。 */
     private Long durationMs;
 }

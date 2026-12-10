@@ -1,5 +1,7 @@
 package com.dataagent.app.account;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
 
@@ -36,10 +38,10 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AccountService {
-    public record Identity(UUID userId, String username) { }
-    public record RepositoryConfiguration(String repository, boolean tokenConfigured, boolean platformTokenConfigured, long configVersion,
+    public record AccountProfileResponse(UUID userId, String username) { }
+    public record RepositoryConfigurationResponse(@JsonProperty("repository") String repositoryName, @JsonProperty("tokenConfigured") boolean giteaTokenConfigured, boolean platformTokenConfigured, long configVersion,
                                            Instant updatedAt) { }
-    public record Blocker(String sessionId, String title, String repository, String status) { }
+    public record RepositoryConfigurationBlocker(String sessionId, String title, @JsonProperty("repository") String repositoryName, String status) { }
 
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final UserRepositoryConfigPersistenceService repositoryConfigPersistenceService;
@@ -48,24 +50,24 @@ public class AccountService {
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
     private final PasswordEncoder passwords;
     private final TokenCipher cipher;
-    private final GiteaClient gitea;
+    private final GiteaClient giteaClient;
 
     @Transactional
-    public Identity register(String username, String password) {
-        String normalized = normalizeUsername(username);
-        if (!normalized.matches("[a-z0-9_.-]{3,64}")) {
+    public AccountProfileResponse register(String username, String password) {
+        String normalizedUsername = normalizeUsername(username);
+        if (!normalizedUsername.matches("[a-z0-9_.-]{3,64}")) {
             throw invalid("用户名须为 3–64 位字母、数字、下划线、点或短横线。");
         }
-        int bytes = password == null ? 0 : password.getBytes(StandardCharsets.UTF_8).length;
-        if (bytes < 4 || bytes > 72) throw invalid("密码须为 4–72 个 UTF-8 字节。");
+        int passwordByteLength = password == null ? 0 : password.getBytes(StandardCharsets.UTF_8).length;
+        if (passwordByteLength < 4 || passwordByteLength > 72) throw invalid("密码须为 4–72 个 UTF-8 字节。");
         UUID userId = UUID.randomUUID();
         try {
-            userAccountPersistenceService.create(userId, normalized, passwords.encode(password));
+            userAccountPersistenceService.create(userId, normalizedUsername, passwords.encode(password));
         } catch (DuplicateKeyException exception) {
             throw new AccountException(409, "USERNAME_TAKEN", "用户名已被使用。");
         }
         repositoryConfigPersistenceService.create(userId);
-        return new Identity(userId, normalized);
+        return new AccountProfileResponse(userId, normalizedUsername);
     }
 
     public static String normalizeUsername(String username) {
@@ -78,98 +80,98 @@ public class AccountService {
         if (!userAccountPersistenceService.lock(userId)) throw notFound();
     }
 
-    public RepositoryConfiguration configuration(UUID userId) {
+    public RepositoryConfigurationResponse configuration(UUID userId) {
         UserRepositoryConfigEntity stored = storedConfiguration(userId);
-        return new RepositoryConfiguration(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
+        return new RepositoryConfigurationResponse(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
                 stored.getPlatformTokenCiphertext() != null, stored.getConfigVersion(), stored.getUpdatedAt());
     }
 
     /** 仅在执行指标查询时解密当前账号的平台令牌。 */
     public String platformToken(UUID userId) {
-        String ciphertext = storedConfiguration(userId).getPlatformTokenCiphertext();
-        if (ciphertext == null) {
+        String platformTokenCiphertext = storedConfiguration(userId).getPlatformTokenCiphertext();
+        if (platformTokenCiphertext == null) {
             throw new AccountException(400, "PLATFORM_TOKEN_REQUIRED", "请先在账号设置中保存指标平台登录令牌。");
         }
-        return cipher.decrypt(userId, ciphertext);
+        return cipher.decrypt(userId, platformTokenCiphertext);
     }
 
     @Transactional
-    public RepositoryConfiguration savePlatformToken(UUID userId, String token, long expectedVersion) {
-        if (token == null || !token.matches("[!-~]+")) throw invalid("平台令牌须为非空的可见 ASCII 字符。");
+    public RepositoryConfigurationResponse savePlatformToken(UUID userId, String platformToken, long expectedConfigVersion) {
+        if (platformToken == null || !platformToken.matches("[!-~]+")) throw invalid("平台令牌须为非空的可见 ASCII 字符。");
         lock(userId);
-        checkVersion(storedConfiguration(userId), expectedVersion);
-        repositoryConfigPersistenceService.updatePlatformToken(userId, cipher.encrypt(userId, token));
+        checkVersion(storedConfiguration(userId), expectedConfigVersion);
+        repositoryConfigPersistenceService.updatePlatformToken(userId, cipher.encrypt(userId, platformToken));
         return configuration(userId);
     }
 
     public AccountToolContext toolContext(UUID userId) {
         UserRepositoryConfigEntity stored = storedConfiguration(userId);
-        String token = null;
-        String error = null;
+        String giteaToken = null;
+        String credentialErrorMessage = null;
         if (stored.getGiteaTokenCiphertext() != null) {
             try {
-                token = cipher.decrypt(userId, stored.getGiteaTokenCiphertext());
+                giteaToken = cipher.decrypt(userId, stored.getGiteaTokenCiphertext());
             } catch (AccountException failure) {
-                error = failure.getMessage();
+                credentialErrorMessage = failure.getMessage();
             }
         }
-        return new AccountToolContext(userId, stored.getMetricStoreRepository(), token, stored.getConfigVersion(), error);
+        return new AccountToolContext(userId, stored.getMetricStoreRepository(), giteaToken, stored.getConfigVersion(), credentialErrorMessage);
     }
 
     @Transactional
-    public RepositoryConfiguration saveConfiguration(UUID userId, String repository, String token,
-                                                     long expectedVersion) {
-        if (repository == null || repository.isBlank()) throw invalid("请提供仓库地址。");
-        String normalized;
+    public RepositoryConfigurationResponse saveConfiguration(UUID userId, String repositoryInput, String giteaToken,
+                                                     long expectedConfigVersion) {
+        if (repositoryInput == null || repositoryInput.isBlank()) throw invalid("请提供仓库地址。");
+        String normalizedRepositoryName;
         try {
-            normalized = gitea.repositoryName(repository);
+            normalizedRepositoryName = giteaClient.repositoryName(repositoryInput);
         } catch (GitRepository.GitRepositoryException failure) {
             throw invalid("仓库地址须为 owner/repo 或当前 Gitea 实例的仓库 URL。");
         }
-        if (token != null && !GiteaClient.validToken(token)) {
+        if (giteaToken != null && !GiteaClient.validToken(giteaToken)) {
             throw invalid("token 格式无效，只能包含非空的可见 ASCII 字符；保留现有 token 请省略该字段。");
         }
         lock(userId);
         UserRepositoryConfigEntity current = storedConfiguration(userId);
-        checkVersion(current, expectedVersion);
-        List<Blocker> blockers = blockers(userId);
+        checkVersion(current, expectedConfigVersion);
+        List<RepositoryConfigurationBlocker> blockers = blockers(userId);
         if (blockers.stream().anyMatch(item -> "RUNNING".equals(item.status()))) {
             throw new RepositoryConfigurationBlockedException("ACCOUNT_HAS_ACTIVE_RUN", "请等待当前账号的运行结束。", blockers);
         }
-        boolean changingRepository = !Objects.equals(current.getMetricStoreRepository(), normalized);
+        boolean changingRepository = !Objects.equals(current.getMetricStoreRepository(), normalizedRepositoryName);
         if (changingRepository && !blockers.isEmpty()) {
             throw new RepositoryConfigurationBlockedException("PENDING_GIT_CHANGES", "更换仓库前请先处理草稿或确认提交结果。", blockers);
         }
-        if (token == null && (changingRepository || current.getGiteaTokenCiphertext() == null)) {
+        if (giteaToken == null && (changingRepository || current.getGiteaTokenCiphertext() == null)) {
             throw invalid("首次配置或更换仓库时必须提供 token。");
         }
-        String ciphertext = token == null ? current.getGiteaTokenCiphertext() : cipher.encrypt(userId, token);
-        repositoryConfigPersistenceService.updateConfiguration(userId, normalized, ciphertext, expectedVersion);
+        String giteaTokenCiphertext = giteaToken == null ? current.getGiteaTokenCiphertext() : cipher.encrypt(userId, giteaToken);
+        repositoryConfigPersistenceService.updateConfiguration(userId, normalizedRepositoryName, giteaTokenCiphertext, expectedConfigVersion);
         return configuration(userId);
     }
 
-    public List<Blocker> blockers(UUID userId) {
+    public List<RepositoryConfigurationBlocker> blockers(UUID userId) {
         List<ChatRunEntity> activeRuns = chatRunPersistenceService.activeForUser(userId);
         List<GitChangeSetEntity> pendingChanges = gitChangeSetPersistenceService.pendingForUser(userId);
         Set<String> sessionIds = new HashSet<>();
         activeRuns.forEach(run -> sessionIds.add(run.getSessionId()));
         pendingChanges.forEach(change -> sessionIds.add(change.getSessionId()));
         if (sessionIds.isEmpty()) return List.of();
-        Map<String, String> titles = chatSessionPersistenceService.titlesBySessionIds(userId, sessionIds);
-        List<Blocker> result = new ArrayList<>();
+        Map<String, String> titlesBySessionId = chatSessionPersistenceService.titlesBySessionIds(userId, sessionIds);
+        List<RepositoryConfigurationBlocker> result = new ArrayList<>();
         for (ChatRunEntity run : activeRuns) {
-            String title = titles.get(run.getSessionId());
+            String title = titlesBySessionId.get(run.getSessionId());
             if (title != null) {
-                result.add(new Blocker(run.getSessionId(), title, null, run.getRunStatus()));
+                result.add(new RepositoryConfigurationBlocker(run.getSessionId(), title, null, run.getRunStatus()));
             }
         }
         for (GitChangeSetEntity change : pendingChanges) {
-            String title = titles.get(change.getSessionId());
+            String title = titlesBySessionId.get(change.getSessionId());
             if (title != null) {
-                result.add(new Blocker(change.getSessionId(), title, change.getRepositoryName(), change.getStatus()));
+                result.add(new RepositoryConfigurationBlocker(change.getSessionId(), title, change.getRepositoryName(), change.getStatus()));
             }
         }
-        result.sort(Comparator.comparing(Blocker::sessionId).thenComparing(Blocker::status));
+        result.sort(Comparator.comparing(RepositoryConfigurationBlocker::sessionId).thenComparing(RepositoryConfigurationBlocker::status));
         return List.copyOf(result);
     }
 
@@ -195,8 +197,8 @@ public class AccountService {
         return configuration;
     }
 
-    private static void checkVersion(UserRepositoryConfigEntity current, long expectedVersion) {
-        if (expectedVersion != current.getConfigVersion()) {
+    private static void checkVersion(UserRepositoryConfigEntity current, long expectedConfigVersion) {
+        if (expectedConfigVersion != current.getConfigVersion()) {
             throw new AccountException(409, "CONFIG_VERSION_CONFLICT", "配置已更新，请刷新后重新提交。");
         }
     }
@@ -205,13 +207,13 @@ public class AccountService {
     private static AccountException notFound() { return new AccountException(404, "NOT_FOUND", "未找到请求的资源。"); }
 
     static final class RepositoryConfigurationBlockedException extends AccountException {
-        private final List<Blocker> blockers;
+        private final List<RepositoryConfigurationBlocker> blockers;
 
-        RepositoryConfigurationBlockedException(String code, String message, List<Blocker> blockers) {
+        RepositoryConfigurationBlockedException(String code, String message, List<RepositoryConfigurationBlocker> blockers) {
             super(409, code, message);
             this.blockers = List.copyOf(blockers);
         }
 
-        List<Blocker> blockers() { return blockers; }
+        List<RepositoryConfigurationBlocker> blockers() { return blockers; }
     }
 }

@@ -18,7 +18,7 @@ public final class GitRepository {
     private final AccountToolContext account;
 
     public GitRepository(GiteaClient giteaClient, AccountToolContext account, Supplier<GitChangeSet> changeSetSupplier) {
-        this.giteaClient = giteaClient.forToken(account.token() == null ? "" : account.token());
+        this.giteaClient = giteaClient.forToken(account.giteaToken() == null ? "" : account.giteaToken());
         this.account = account;
         this.changeSetSupplier = changeSetSupplier;
     }
@@ -26,14 +26,14 @@ public final class GitRepository {
     UUID userId() { return account.userId(); }
 
     GiteaClient client() {
-        if (account.repository() == null || account.repository().isBlank()) {
+        if (account.repositoryName() == null || account.repositoryName().isBlank()) {
             throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 metric_store 仓库和 Gitea token。");
         }
-        if (account.credentialError() != null) throw new GitRepositoryException("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialError());
-        if (account.token() == null || account.token().isBlank()) {
+        if (account.credentialErrorMessage() != null) throw new GitRepositoryException("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialErrorMessage());
+        if (account.giteaToken() == null || account.giteaToken().isBlank()) {
             throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea token。");
         }
-        if (!GiteaClient.validToken(account.token())) {
+        if (!GiteaClient.validToken(account.giteaToken())) {
             throw new GitRepositoryException("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
         }
         return giteaClient;
@@ -41,14 +41,14 @@ public final class GitRepository {
 
     void requireRepository(String repositoryName) {
         client();
-        if (!account.repository().equals(giteaClient.repositoryName(repositoryName))) {
+        if (!account.repositoryName().equals(giteaClient.repositoryName(repositoryName))) {
             throw new GitRepositoryException("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
         }
     }
 
-    Map<String, Object> branches(int page) { return client().branches(account.repository(), page); }
+    Map<String, Object> branches(int page) { return client().branches(account.repositoryName(), page); }
 
-    RepositorySnapshot snapshot(String branchName) { return snapshot(account.repository(), branchName); }
+    RepositorySnapshot snapshot(String branchName) { return snapshot(account.repositoryName(), branchName); }
 
     record RepositoryBranch(String repositoryName, String branchName) { }
 

@@ -137,18 +137,18 @@ public final class GiteaClient {
         }
     }
 
-    InputStream file(String repositoryName, String commit, String path, long deadlineNanos) {
+    InputStream file(String repositoryName, String commitSha, String path, long deadlineNanos) {
         String encodedBranchName = URLEncoder.encode(path, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
-        return new ByteArrayInputStream(request(repositoryName, "/raw/" + encodedBranchName + "?ref=" + commit,
+        return new ByteArrayInputStream(request(repositoryName, "/raw/" + encodedBranchName + "?ref=" + commitSha,
                 "application/octet-stream", MAX_BLOB_RESPONSE_BYTES, deadlineNanos).body());
     }
 
     record GitCommitResult(String commitSha, String commitUrl) {}
 
     /** 单次请求提交所有文件；发生通信异常时不重试写入。 */
-    GitCommitResult commit(GitChangeSet changes) {
+    GitCommitResult commit(GitChangeSet changeSet) {
         List<Map<String, Object>> files = new ArrayList<>();
-        changes.getFileChangesByPath().forEach((path, change) -> {
+        changeSet.getFileChangesByPath().forEach((path, change) -> {
             Map<String, Object> file = new LinkedHashMap<>();
             file.put("path", path);
             file.put("operation", change.operation());
@@ -159,8 +159,8 @@ public final class GiteaClient {
             files.add(file);
         });
         try {
-            byte[] body = jsonMapper.writeValueAsBytes(Map.of("branch", changes.getBranchName(), "message", changes.getCommitMessage(), "files", files));
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + changes.getRepositoryName() + "/contents"))
+            byte[] body = jsonMapper.writeValueAsBytes(Map.of("branch", changeSet.getBranchName(), "message", changeSet.getCommitMessage(), "files", files));
+            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + changeSet.getRepositoryName() + "/contents"))
                     .timeout(TIMEOUT).header("Accept", JSON_MEDIA_TYPE).header("Content-Type", JSON_MEDIA_TYPE)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             if (!token.isEmpty()) request.header("Authorization", "token " + token);
@@ -191,23 +191,23 @@ public final class GiteaClient {
     }
 
     /** 核对提交标记、父版本文件 SHA 和提交后的内容；查不到时保持 SUBMITTING。 */
-    GitCommitResult findCommit(GitChangeSet changes) {
-        String headCommitSha = head(new GitRepository.RepositoryBranch(changes.getRepositoryName(), changes.getBranchName()));
+    GitCommitResult findCommit(GitChangeSet changeSet) {
+        String headCommitSha = head(new GitRepository.RepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()));
         long deadlineNanos = deadline();
         for (int page = 1; ; page++) {
-            HttpResponse<byte[]> response = request(changes.getRepositoryName(), "/commits?sha=" + headCommitSha + "&limit=30&page=" + page,
+            HttpResponse<byte[]> response = request(changeSet.getRepositoryName(), "/commits?sha=" + headCommitSha + "&limit=30&page=" + page,
                     JSON_MEDIA_TYPE, MAX_TREE_RESPONSE_BYTES, deadlineNanos);
             JsonNode commits = parseJson(response.body());
             for (JsonNode item : commits) {
-                if (!changes.getCommitMessage().equals(item.path("commit").path("message").asText().stripTrailing())) continue;
+                if (!changeSet.getCommitMessage().equals(item.path("commit").path("message").asText().stripTrailing())) continue;
                 if (item.path("parents").size() != 1) continue;
-                String commit = objectId(item.path("sha"));
+                String commitSha = objectId(item.path("sha"));
                 String parentCommitSha = objectId(item.path("parents").get(0).path("sha"));
-                GitRepository.RepositoryBranch target = new GitRepository.RepositoryBranch(changes.getRepositoryName(), changes.getBranchName());
+                GitRepository.RepositoryBranch target = new GitRepository.RepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName());
                 GitRepository.RepositorySnapshot parentSnapshot = new GitRepository.RepositorySnapshot(this, target, parentCommitSha);
-                GitRepository.RepositorySnapshot commitSnapshot = new GitRepository.RepositorySnapshot(this, target, commit);
+                GitRepository.RepositorySnapshot commitSnapshot = new GitRepository.RepositorySnapshot(this, target, commitSha);
                 boolean matches = true;
-                for (Map.Entry<String, FileChange> entry : changes.getFileChangesByPath().entrySet()) {
+                for (Map.Entry<String, FileChange> entry : changeSet.getFileChangesByPath().entrySet()) {
                     GitTreeEntry original = parentSnapshot.findFile(entry.getKey());
                     if (!java.util.Objects.equals(original == null ? null : original.objectSha(), entry.getValue().originalBlobSha())
                             || !java.util.Objects.equals(commitSnapshot.content(entry.getKey()), entry.getValue().currentContent())) {
@@ -215,7 +215,7 @@ public final class GiteaClient {
                         break;
                     }
                 }
-                if (matches) return new GitCommitResult(commit, item.path("html_url").asText());
+                if (matches) return new GitCommitResult(commitSha, item.path("html_url").asText());
             }
             if (response.headers().allValues("Link").stream().noneMatch(link -> link.contains("rel=\"next\""))) break;
         }

@@ -13,16 +13,21 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class ChatConfigResponse {
     /** 服务端是否已配置可用的模型对象。 */
-    private boolean configured;
+    @JsonProperty("configured")
+    private boolean modelConfigured;
     /** 配置的模型名称，未指定时为空。 */
-    private String model;
+    @JsonProperty("model")
+    private String modelName;
     /** 模型服务的请求根地址。 */
-    private String baseUrl;
+    @JsonProperty("baseUrl")
+    private String modelBaseUrl;
     /** 一次提问允许调用模型的最大轮数。 */
-    private int maxIterations;
+    @JsonProperty("maxIterations")
+    private int maxModelIterations;
     /** 发送提问前还需补充的环境变量名。 */
     @JsonProperty("missing")
     private List<String> missingEnvironmentVariables;
     /** 聊天界面可展示的内置工具清单。 */
-    private List<ChatToolDescriptor> tools;
+    @JsonProperty("tools")
+    private List<ChatToolDescriptor> availableTools;
 }

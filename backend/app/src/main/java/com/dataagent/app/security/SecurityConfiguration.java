@@ -23,7 +23,7 @@ import java.util.Map;
 @EnableWebSecurity
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 public class SecurityConfiguration {
-    private final ObjectMapper json = new ObjectMapper();
+    private final ObjectMapper jsonMapper = new ObjectMapper();
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http, UserDetailsService users,
@@ -49,7 +49,7 @@ public class SecurityConfiguration {
                 .formLogin(login -> login.loginProcessingUrl("/api/auth/login")
                         .successHandler((request, response, authentication) -> {
                             AccountPrincipal principal = (AccountPrincipal) authentication.getPrincipal();
-                            write(response, 200, new AccountService.Identity(principal.userId(), principal.getUsername()));
+                            write(response, 200, new AccountService.AccountProfileResponse(principal.userId(), principal.getUsername()));
                         })
                         .failureHandler((request, response, failure) ->
                                 error(response, 401, "INVALID_CREDENTIALS", "用户名或密码错误。")))
@@ -68,6 +68,6 @@ public class SecurityConfiguration {
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
         response.setHeader("Cache-Control", "no-store");
-        json.writeValue(response.getWriter(), body);
+        jsonMapper.writeValue(response.getWriter(), body);
     }
 }

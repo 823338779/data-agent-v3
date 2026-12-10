@@ -5,6 +5,6 @@ import java.util.UUID;
 
 public interface GitChangeSetRepository {
     Optional<GitChangeSet> find(UUID userId, String sessionId);
-    void save(UUID userId, GitChangeSet changes);
+    void save(UUID userId, GitChangeSet changeSet);
     void delete(UUID userId, String sessionId);
 }

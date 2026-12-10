@@ -33,7 +33,7 @@ public final class WorkflowGraph {
     }
 
     public void addEdge(String from, String to) {
-        nextNodeResolversById.put(from, ctx -> to);
+        nextNodeResolversById.put(from, nodeContext -> to);
     }
 
     public void addConditionEdge(String from, Function<WorkflowNodeContext, String> nextNode) {
@@ -44,12 +44,12 @@ public final class WorkflowGraph {
         return WorkflowSnapshot.start(workflowName, definitionVersion, next(START, null), data);
     }
 
-    void visit(String id, WorkflowNodeContext ctx) {
-        nodeActionsById.get(id).accept(ctx);
+    void visit(String id, WorkflowNodeContext nodeContext) {
+        nodeActionsById.get(id).accept(nodeContext);
     }
 
-    String next(String id, WorkflowNodeContext ctx) {
-        String next = nextNodeResolversById.get(id).apply(ctx);
+    String next(String id, WorkflowNodeContext nodeContext) {
+        String next = nextNodeResolversById.get(id).apply(nodeContext);
         if (!END.equals(next) && !nodeActionsById.containsKey(next)) throw new IllegalStateException("节点没有可用的出边：" + id);
         return next;
     }

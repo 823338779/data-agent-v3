@@ -46,65 +46,65 @@ public class ChatConfiguration {
 
     @Bean
     QueryMetricsTool queryMetricsTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
-            AccountService accounts) throws IOException {
-        return new QueryMetricsTool(platformUrl, accounts::platformToken);
+            AccountService accountService) throws IOException {
+        return new QueryMetricsTool(platformUrl, accountService::platformToken);
     }
 
     @Bean
     QuerySqlTool querySqlTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
-            AccountService accounts, GiteaClient gitea) throws IOException {
-        return new QuerySqlTool(platformUrl, accounts::platformToken, gitea);
+            AccountService accountService, GiteaClient giteaClient) throws IOException {
+        return new QuerySqlTool(platformUrl, accountService::platformToken, giteaClient);
     }
 
     @Bean
     WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresConversationStore conversationStore,
             List<AbstractWorkflowDefinition> definitions, List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
             List<Interceptor> interceptors,
-            @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
-            @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
+            @Value("${app.chat.max-tokens-before-summary}") int summaryTriggerTokenCount,
+            @Value("${app.chat.messages-to-keep}") int recentMessagesToKeep) {
         ChatModel supplied = models.getIfAvailable();
-        ChatProperties.ModelEndpoint chat = properties.chatEndpoint();
-        ChatModel model = supplied == null && chat.configured() ? createModel(properties.getProvider(), chat, null) : supplied;
+        ChatProperties.ModelEndpoint chatEndpoint = properties.chatEndpoint();
+        ChatModel chatModel = supplied == null && chatEndpoint.configured() ? createModel(properties.getProvider(), chatEndpoint, null) : supplied;
         ArrayList<Hook> configuredHooks = new ArrayList<>(hooks);
-        if (model != null) {
+        if (chatModel != null) {
             SummaryModelProperties summary = properties.getSummary();
             ChatProperties.ModelEndpoint endpoint = properties.summaryEndpoint();
-            ChatModel summaryModel = model;
+            ChatModel summaryModel = chatModel;
             if (summary.explicitlyConfigured() || endpoint.configured()) {
                 summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
             }
-            configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
+            configuredHooks.add(0, new SummarizationHook(summaryModel, summaryTriggerTokenCount, recentMessagesToKeep));
         }
-        Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().agentName("runtime-assistant")
-                .chatModel(model).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
+        Supplier<ReactAgent.Builder> agentBuilderFactory = chatModel == null ? null : () -> new ReactAgent.Builder().agentName("runtime-assistant")
+                .chatModel(chatModel).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
                 .interceptors(interceptors)
                 .maxModelIterations(properties.getMaxIterations())
                 .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。");
-        return new WorkflowChatRuntime(conversationStore, definitions, agents, tools);
+        return new WorkflowChatRuntime(conversationStore, definitions, agentBuilderFactory, tools);
     }
 
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, PostgresConversationStore conversationStore, WorkflowChatRuntime workflows,
-            List<ToolCallback> tools, AccountService accounts) {
+            List<ToolCallback> tools, AccountService accountService) {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         conversationStore.interruptActive();
-        return new ChatService(properties, conversationStore, tools, accounts, workflows);
+        return new ChatService(properties, conversationStore, tools, accountService, workflows);
     }
 
-    private static ChatModel createModel(String provider, ChatProperties.ModelEndpoint endpoint, Integer maxTokens) {
-        Assert.hasText(endpoint.apiKey(), provider + " 缺少 api-key");
-        Assert.hasText(endpoint.model(), provider + " 缺少模型名");
-        Assert.hasText(endpoint.baseUrl(), provider + " 缺少 base-url");
-        Assert.notNull(endpoint.protocol(), provider + " 缺少 protocol");
+    private static ChatModel createModel(String providerName, ChatProperties.ModelEndpoint endpoint, Integer maxOutputTokens) {
+        Assert.hasText(endpoint.apiKey(), providerName + " 缺少 api-key");
+        Assert.hasText(endpoint.model(), providerName + " 缺少模型名");
+        Assert.hasText(endpoint.baseUrl(), providerName + " 缺少 base-url");
+        Assert.notNull(endpoint.protocol(), providerName + " 缺少 protocol");
         return switch (endpoint.protocol()) {
             case RESPONSES -> OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
                     .baseUrl(endpoint.baseUrl()).apiKey(endpoint.apiKey()).model(endpoint.model())
-                    .maxOutputTokens(maxTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
+                    .maxOutputTokens(maxOutputTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
             case CHAT_COMPLETIONS -> OpenAiChatModel.builder().options(OpenAiChatOptions.builder()
                     .baseUrl(endpoint.baseUrl()).apiKey(endpoint.apiKey()).model(endpoint.model())
-                    .maxTokens(maxTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
+                    .maxTokens(maxOutputTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
         };
     }
 }

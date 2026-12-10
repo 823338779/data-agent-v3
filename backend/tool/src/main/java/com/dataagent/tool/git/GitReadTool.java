@@ -30,7 +30,7 @@ public final class GitReadTool extends AbstractGiteaTool {
         try {
             GitReadArguments input = parse(toolInput, GitReadArguments.class);
             snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
-            return JSON.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
+            return JSON_HELPER.toJson(snapshot.read(input.path(), Objects.requireNonNullElse(input.startLine(), 1), input.endLine()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, snapshot);
         }

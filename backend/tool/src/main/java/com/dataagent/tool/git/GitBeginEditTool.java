@@ -26,7 +26,7 @@ public final class GitBeginEditTool extends AbstractGiteaTool {
         try {
             GitBeginEditArguments input = parse(toolInput, GitBeginEditArguments.class);
             GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON.toJson(changeSetService.begin(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.branch()));
+            return JSON_HELPER.toJson(changeSetService.begin(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.branch()));
         } catch (GitRepository.GitRepositoryException failure) {
             throw error(failure, null);
         }

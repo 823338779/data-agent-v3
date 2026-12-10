@@ -51,7 +51,7 @@ public class ChatController {
     public ResponseEntity<Flux<ServerSentEvent<AgentEvent>>> stream(@AuthenticationPrincipal AccountPrincipal account, @Valid @RequestBody ChatRequest request) {
         // HTTP 层从登录主体取身份，只负责把运行事件封装成 SSE。
         Flux<ServerSentEvent<AgentEvent>> events = this.chatService.stream(new AccountIdentity(account.userId()), request)
-                .map(event -> ServerSentEvent.builder(event).event(event.getType().name()).build());
+                .map(event -> ServerSentEvent.builder(event).event(event.getEventType().name()).build());
         return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM)
                 .cacheControl(CacheControl.noStore()).header("X-Accel-Buffering", "no").body(events);
     }

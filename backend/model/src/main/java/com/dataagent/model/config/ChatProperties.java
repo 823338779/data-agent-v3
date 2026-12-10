@@ -28,8 +28,8 @@ public class ChatProperties {
     @NestedConfigurationProperty
     private final SummaryModelProperties summary = new SummaryModelProperties();
     private final Map<String, ModelEndpoint> providers = new HashMap<>(Map.of(
-            "openai", new ModelEndpoint(Protocol.RESPONSES, null, null, null),
-            "openrouter", new ModelEndpoint(Protocol.CHAT_COMPLETIONS, null, null, null)));
+            "openai", new ModelEndpoint(ModelApiProtocol.RESPONSES, null, null, null),
+            "openrouter", new ModelEndpoint(ModelApiProtocol.CHAT_COMPLETIONS, null, null, null)));
 
     public ChatProperties(String baseUrl, String apiKey, String model, int maxIterations) {
         this.baseUrl = baseUrl;
@@ -38,9 +38,9 @@ public class ChatProperties {
         this.maxIterations = maxIterations;
     }
 
-    public enum Protocol { RESPONSES, CHAT_COMPLETIONS }
+    public enum ModelApiProtocol { RESPONSES, CHAT_COMPLETIONS }
 
-    public record ModelEndpoint(Protocol protocol, String baseUrl, String apiKey, String model) {
+    public record ModelEndpoint(ModelApiProtocol protocol, String baseUrl, String apiKey, String model) {
         public boolean configured() {
             return StringUtils.hasText(apiKey) && StringUtils.hasText(model);
         }
@@ -59,12 +59,12 @@ public class ChatProperties {
         return resolve(summary.providerName(), summary.getBaseUrl(), summary.getApiKey(), summary.getModel());
     }
 
-    private ModelEndpoint resolve(String name, String url, String key, String modelName) {
-        ModelEndpoint defaults = providers.get(name);
-        Assert.notNull(defaults, () -> "未配置 LLM provider：" + name + "。请检查 app.chat.providers");
-        return new ModelEndpoint(defaults.protocol(), StringUtils.hasText(url) ? url : defaults.baseUrl(),
-                StringUtils.hasText(key) ? key : defaults.apiKey(),
-                StringUtils.hasText(modelName) ? modelName : defaults.model());
+    private ModelEndpoint resolve(String providerName, String modelBaseUrl, String apiKeyOverride, String modelName) {
+        ModelEndpoint providerEndpoint = providers.get(providerName);
+        Assert.notNull(providerEndpoint, () -> "未配置 LLM provider：" + providerName + "。请检查 app.chat.providers");
+        return new ModelEndpoint(providerEndpoint.protocol(), StringUtils.hasText(modelBaseUrl) ? modelBaseUrl : providerEndpoint.baseUrl(),
+                StringUtils.hasText(apiKeyOverride) ? apiKeyOverride : providerEndpoint.apiKey(),
+                StringUtils.hasText(modelName) ? modelName : providerEndpoint.model());
     }
 
     public boolean configured() {
