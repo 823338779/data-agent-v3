@@ -10,5 +10,5 @@ public interface ModelHook extends Hook {
     default void beforeModel(AgentState state, ToolCallingChatOptions options, AgentRunContext context) {}
 
     /** 每轮模型回复写入工作状态后执行。 */
-    default void afterModel(AgentState state, ToolCallingChatOptions options, AgentRunContext context) {}
+    default void afterModel(AgentState state, AgentRunContext context) {}
 }

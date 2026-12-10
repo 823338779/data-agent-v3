@@ -274,7 +274,7 @@ final class ReactLoop {
             state.appendMessage(reply);
             ToolCallingChatOptions effectiveOptions = executedRequest.get().getOptions();
             AgentRunContext completedContext = baseContext.withIteration(modelIteration);
-            runHooks(agent.afterHooks, ModelHook.class, hook -> hook.afterModel(state, effectiveOptions, completedContext));
+            runHooks(agent.afterHooks, ModelHook.class, hook -> hook.afterModel(state, completedContext));
             // Hook 可以替换助手消息；以最终消息和实际采用的模型请求重新校验整批。
             reply = latestAssistant(state);
             agent.agentToolCallingManager.validateToolCalls(reply);
