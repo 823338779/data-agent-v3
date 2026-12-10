@@ -492,7 +492,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 | V50 | 6 | 已完成 |
 | V51 | 6 | 已完成 |
 | V52 | 6 | 已完成 |
-| V53 | 4 | 已完成 |
+| V53 | 4 | 主项完成；GiteaClient.file 的 encodedBranchName 留作审查轻微项 |
 | V54 | 7 | 已完成 |
 | V55 | 5 | 已完成 |
 | V56 | 3 | 已完成 |
@@ -512,7 +512,7 @@ record WorkflowBinding(String workflowInstanceId, long instanceVersion, Workflow
 
 执行方式：本会话顺序执行（Native）。工作分支：`codex/java-naming-unification`。原工作区及已有运行时简化文档保持原状。
 
-- 已完成：T01—T26、V01—V17、V20—V57，以及 V18/V19 的内部变量、协议类型与响应属性。
+- 已完成：T01—T26、V01—V17、V20—V57 的主项（V53 有一项轻微命名待办），以及 V18/V19 的内部变量、协议类型与响应属性。
 - 已被前置工作替代：无；T07、T14、T19 的原有结构仍存在，因此保留结构并落实改名。
 - 按设计暂缓：ChatProperties.provider/model/maxIterations/providers、ModelEndpoint.model、SummaryModelProperties.provider/model/maxTokens。旧配置绑定测试通过；未添加可写别名。
 - 验证：全量 `clean test`、显式 PostgreSQL 17 集成测试；工具注册/schema、公开 JSON、快照旧键与配置绑定均有契约测试。未调用真实模型、Gitea 或指标平台。
