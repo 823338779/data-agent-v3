@@ -62,8 +62,12 @@
 
 ## 工作区与集成状态
 
-代码保存在 `C:\Users\82333\.codex\worktrees\java-naming-unification\agent`，尚未合并或推送。
+已按用户指示将 `codex/java-naming-unification` 快进合并回本地 `runtime-impl`（`c6d2149` → `6ec5a32`），代码位于 `E:\IdeaProjects\agent-root\agent`。未推送远端。
 
 原工作区的运行时简化文档保持原暂存/未跟踪状态；未将其纳入本轮提交。
 
 临时资源：测试用 PostgreSQL 容器已停止。本轮执行草稿目录的递归清理命令被自动审批以 blocked by policy 拒绝，故保留 .superpowers/sdd/2026-12-10-java-naming-unification/（Git 忽略目录）；未改用其他方式删除。
+
+合并后验证：在主工作区执行 `mvnw.cmd -q test -Dnaming.db.tests=true`，当前源码对应的 11 份新测试报告合计 37 个测试全部通过，0 失败、0 错误、0 跳过。旧报告不计入本轮统计。`clean test` 的 clean 阶段因旧应用 JAR 被运行进程占用而失败，未停止该应用。临时测试容器已停止。
+
+原未跟踪的命名计划已原样备份至 `.git/codex-backups/java-naming-merge-6f075240c8624364bf1593d26e0940f6/2026-12-10-java-naming-unification.original.md`；其他运行时简化文档的暂存/未跟踪状态保持不变。原命名分支与工作树暂留，未绕过前次目录清理拒绝。
