@@ -20,6 +20,7 @@ import com.dataagent.runtime.persistence.Saver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
@@ -92,7 +93,22 @@ public class PostgresSaver implements Saver {
             PendingQuestion pending = target.pending();
             if (!pending.accepts(feedback, question.getText())) throw new StaleQuestionReplyException();
             // 节点内工具提问要校验原批次；节点自己发起的审阅不要求模型工具消息。
-            if (target.activeReact() != null) verifyToolBatch(pending, target.activeReact().messages());
+            if (target.activeReact() != null) {
+                verifyToolBatch(pending, target.activeReact().messages());
+                // 升级前的节点调用没有公开历史；领取时补齐原批次并校正公开消息序号。
+                List<Message> messages = new ArrayList<>(target.activeReact().messages());
+                AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
+                String originRun = (String) batch.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
+                AssistantMessage stored = historyMessages.workflowQuestion(userId, sessionId, originRun, pending, batch);
+                Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
+                metadata.put(ConversationTranscript.TOOL_ORIGIN_SEQUENCE, stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE));
+                messages.set(messages.size() - 1, AssistantMessage.builder().parts(batch.getParts()).properties(metadata).build());
+                WorkflowSnapshot.ReactFrame frame = new WorkflowSnapshot.ReactFrame(target.activeReact().visitId(),
+                        target.activeReact().agentName(), messages, target.activeReact().iterations());
+                target = new WorkflowSnapshot(target.workflowName(), target.definitionVersion(), target.node(), target.visitId(),
+                        target.data(), frame, target.pending(), target.answer());
+                waiting = new WorkflowBinding(waiting.instanceId(), waiting.version(), target);
+            }
         }
         String runId = UUID.randomUUID().toString();
         runs.create(userId, runId, sessionId);
@@ -151,6 +167,7 @@ public class PostgresSaver implements Saver {
     @Transactional
     public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
         lockActiveRunAndGetSessionId(identity.userId(), runId);
+        appendWorkflowAnswer(identity, runId, current);
         return workflowStore.advance(identity, runId, current, next);
     }
 
@@ -163,14 +180,38 @@ public class PostgresSaver implements Saver {
         }
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
-        // 工作流保存实际执行现场，公开聊天只保存这一轮给用户看的回复。
+        appendWorkflowAnswer(identity, runId, current);
+        // 问题调用、回答回执与工作流状态在同一事务提交。
         workflowStore.finish(identity, runId, current, next);
-        appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
+        if (publicAnswer.hasToolCalls() || !publicAnswer.getText().isEmpty()) {
+            appendAssistantMessage(userId, sessionId, runId, sequence, modelIteration, publicAnswer, false);
+        }
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
         CheckpointState transcript = new CheckpointState(new CheckpointState.SystemState(publicState.system().messages(), null),
                 publicState.businessData());
         checkpoints.put(userId, sessionId, runId, transcript);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
+    }
+
+    private void appendWorkflowAnswer(AccountIdentity identity, String runId, WorkflowBinding current) {
+        WorkflowSnapshot snapshot = current.snapshot();
+        if (snapshot.answer() == null || snapshot.activeReact() != null) return;
+        UUID userId = identity.userId();
+        String sessionId = lockActiveRunAndGetSessionId(userId, runId);
+        Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
+        AssistantMessage question = historyMessages.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pending());
+        int assistantSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
+        ToolResultPart receipt = ToolBatchProgress.result(question.getToolCalls().get(0), snapshot.answer().text())
+                .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
+        appendToolResult(identity, runId, 1, 1, assistantSequence, receipt, 0);
+    }
+
+    /** 节点已接受回答后执行失败，用户回答仍作为原提问的回执保存。 */
+    @Transactional
+    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+            ConversationRunStatus status, String note, int sequence, int iteration) {
+        appendWorkflowAnswer(identity, runId, current);
+        finishIncomplete(identity, runId, status, note, sequence, iteration, null);
     }
 
     @Override

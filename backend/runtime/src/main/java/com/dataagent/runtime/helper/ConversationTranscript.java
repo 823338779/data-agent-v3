@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import com.dataagent.model.chat.PendingQuestion;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -17,6 +19,7 @@ import org.springframework.ai.content.Media;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
     public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
@@ -32,6 +35,14 @@ public final class ConversationTranscript {
     public static final String TOOL_DURATION_MS = "toolDurationMs";
 
     private ConversationTranscript() {}
+
+    /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
+    public static AssistantMessage workflowQuestion(PendingQuestion question) {
+        String arguments = JSON.writeValueAsString(
+                Map.of("question", question.question(), "options", question.options()));
+        return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
+                question.toolCallId(), "function", "ask_user", arguments))).build();
+    }
 
     /** 从已保存的公开正文和工具请求恢复助手消息，运行位置随消息元数据返回。 */
     public static AssistantMessage restoreAssistant(int sequence, int iteration, String text,

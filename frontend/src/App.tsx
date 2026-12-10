@@ -40,8 +40,9 @@ function pretty(value: string): string {
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
   const name = tool.name === 'calculate' ? '计算' : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间' : tool.name;
-  const stateLabel = { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
-  return <details className={`tool-call tool-${state}`}>
+  const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
+    : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
+  return <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
     <summary>
       <Icon name="tool" />
       <span className="tool-name">{name}</span>
@@ -302,6 +303,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       await readAgentStream(response, sessionId, agentEvent => {
         if (activeRequestsBySession.current.get(sessionId) !== run) return;
         const completed = agentEvent.type === 'COMPLETED' && agentEvent.status === 'COMPLETED';
+        // 回答回执属于之前一轮的提问卡片，重新读取历史以更新原卡片。
+        if (completed && feedback) reloadHistory = true;
         if (feedback && !completed && (agentEvent.type === 'ERROR' || agentEvent.type === 'COMPLETED')) {
           // 工作流受理时已消费答复；普通聊天失败后可能仍在等待同一个问题。
           reloadHistory = true;

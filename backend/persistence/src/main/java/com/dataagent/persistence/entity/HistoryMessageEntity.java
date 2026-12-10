@@ -24,7 +24,6 @@ public class HistoryMessageEntity extends BaseEntity {
     private LocalDateTime timestamp;
     private String eventType;
     private String messageType;
-    private String messageContent;
     private String payload;
     private String metadata;
 }

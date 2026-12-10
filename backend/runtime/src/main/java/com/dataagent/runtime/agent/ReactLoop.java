@@ -35,6 +35,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import org.springframework.ai.chat.messages.*;
@@ -63,19 +64,25 @@ final class ReactLoop {
     private final List<ToolCallback> tools;
     private final RunnableConfig config;
     private int modelIteration;
-    private int nextMessageSequence = 1;
+    private final AtomicInteger nextMessageSequence;
+    private final AtomicInteger publicIteration;
     private final StringBuffer pendingAssistantText = new StringBuffer();
 
     ReactLoop(ReactAgent agent, AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            Consumer<AgentEvent> events, boolean nodeExecution, List<ToolCallback> tools) {
+            Consumer<AgentEvent> events, boolean nodeExecution, List<ToolCallback> tools,
+            AtomicInteger nextMessageSequence, AtomicInteger publicIteration) {
         this.agent = agent;
         this.identity = identity;
         this.sessionId = sessionId;
         this.runId = runId;
         this.toolContext = toolContext;
+        this.nextMessageSequence = nextMessageSequence;
+        this.publicIteration = publicIteration;
         // 工作流负责向外发布自己的正文和终态，节点只透出工具进度。
         this.events = !nodeExecution ? events : event -> {
-            if (event.getType() == AgentEventTypeEnum.TOOL_STARTED || event.getType() == AgentEventTypeEnum.TOOL_COMPLETED) {
+            if (event.getType() == AgentEventTypeEnum.TOOL_STARTED || event.getType() == AgentEventTypeEnum.TOOL_COMPLETED
+                    || event.getType() == AgentEventTypeEnum.TOOL_SKIPPED) {
+                event.setModelIteration(publicIteration.get());
                 events.accept(event);
             }
         };
@@ -107,12 +114,12 @@ final class ReactLoop {
                 WorkflowStartRequested signal = outcome.workflow();
                 ReactAgent.WorkflowStarter workflow = workflows.get(signal.selection().workflow());
                 Assert.state(workflow != null, "请选择当前运行已注册的工作流");
-                workflow.start(signal.selection().request(), events, nextMessageSequence, modelIteration, state.checkpoint(),
+                workflow.start(signal.selection().request(), events, nextMessageSequence.get(), modelIteration, state.checkpoint(),
                         outcome.assistantSequence(), outcome.unwritten());
             } else {
                 AssistantMessage reply = outcome.reply();
                 // 先落库答复及快照，再发布终态；未提交的待答问题不能出现在前端。
-                agent.saver.finishCompleted(identity, runId, nextMessageSequence, modelIteration, state.checkpoint(), reply);
+                agent.saver.finishCompleted(identity, runId, nextMessageSequence.get(), modelIteration, state.checkpoint(), reply);
                 AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, modelIteration, reply.getText(), null, null);
                 events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, modelIteration, reply.getText(), null,
                         AgentTerminalStatus.COMPLETED, state.pendingQuestion()));
@@ -164,7 +171,7 @@ final class ReactLoop {
         String originRun = (String) saved.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
         Object originSequence = saved.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_SEQUENCE);
         BatchLocation location = originRun == null ? null : new BatchLocation(originRun, ((Number) originSequence).intValue());
-        if (!nodeExecution && location != null) appendTool(location.sequence(), located(prefix.get(prefix.size() - 1), location), 0);
+        if (location != null) appendTool(location.sequence(), located(prefix.get(prefix.size() - 1), location), 0);
         AssistantMessage batch = AssistantMessage.builder().parts(saved.getParts()).properties(original).build();
         List<Message> messages = new ArrayList<>(history.subList(0, history.size() - 1));
         messages.add(batch);
@@ -370,6 +377,7 @@ final class ReactLoop {
 
     private ChatResponse callModel(Prompt prompt, Map<String, Object> context, AtomicReference<ModelRequest> executedRequest) {
         context.put(ToolCallRequestContext.MODEL_ITERATION, ++modelIteration);
+        if (nodeExecution) publicIteration.incrementAndGet();
         ModelRequest request = ModelRequest.fromPrompt(prompt, context);
         executedRequest.set(request);
         Map<String, ModelRequest> subscribed = new ConcurrentHashMap<>();
@@ -508,20 +516,21 @@ final class ReactLoop {
     }
 
     private int appendAssistant(AssistantMessage message) {
-        int assistantMessageSequence = nextMessageSequence;
-        if (!nodeExecution) agent.saver.appendAssistant(identity, runId, nextMessageSequence, modelIteration, message);
-        nextMessageSequence++;
+        int assistantMessageSequence = nextMessageSequence.get();
+        agent.saver.appendAssistant(identity, runId, assistantMessageSequence,
+                nodeExecution ? publicIteration.get() : modelIteration, message);
+        nextMessageSequence.incrementAndGet();
         pendingAssistantText.setLength(0);
         return assistantMessageSequence;
     }
 
     private void appendTool(int assistantMessageSequence, ToolResultPart receipt, long durationMs) {
-        if (nodeExecution) return;
         // 执行线程被中断时仍保留已经返回的工具回执。
         boolean interrupted = Thread.interrupted();
         try {
-            agent.saver.appendToolResult(identity, runId, nextMessageSequence, modelIteration, assistantMessageSequence, receipt, durationMs);
-            nextMessageSequence++;
+            agent.saver.appendToolResult(identity, runId, nextMessageSequence.get(),
+                    nodeExecution ? publicIteration.get() : modelIteration, assistantMessageSequence, receipt, durationMs);
+            nextMessageSequence.incrementAndGet();
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
@@ -532,7 +541,7 @@ final class ReactLoop {
         try {
             AssistantMessage partialMessage = pendingAssistantText.isEmpty()
                     ? null : new AssistantMessage(pendingAssistantText.toString());
-            agent.saver.finishIncomplete(identity, runId, status, note, nextMessageSequence, modelIteration, partialMessage);
+            agent.saver.finishIncomplete(identity, runId, status, note, nextMessageSequence.get(), modelIteration, partialMessage);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }

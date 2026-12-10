@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import lombok.Setter;
 import lombok.experimental.Accessors;
@@ -149,7 +150,8 @@ public final class ReactAgent {
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
-                        events::tryEmitNext, false, tools);
+                        events::tryEmitNext, false, tools, new AtomicInteger(1),
+                        new AtomicInteger(0));
                 // 每次受理创建独立的 ReAct 循环，轮次、会话和运行标识不跨 Run 共享。
                 loop.chat(input, feedback, start, receivedAt, workflows);
             } finally {
@@ -180,11 +182,18 @@ public final class ReactAgent {
 
     public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+        return nodeRunner(identity, sessionId, runId, toolContext, events,
+                new AtomicInteger(1), new AtomicInteger(0));
+    }
+
+    public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
+            Map<String, Object> toolContext, Consumer<AgentEvent> events,
+            AtomicInteger sequence, AtomicInteger iteration) {
         // 工作流节点只拿到本次调用的工具子集；不修改顶层 Agent 的声明列表。
         List<ToolCallback> nodeTools = tools.stream()
                 .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name())).toList();
         return (frame, pending, answer, input) -> {
-            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true, nodeTools);
+            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true, nodeTools, sequence, iteration);
             return loop.run(frame, pending, answer, input);
         };
     }

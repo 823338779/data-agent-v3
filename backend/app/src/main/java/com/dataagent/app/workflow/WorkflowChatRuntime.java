@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.dataagent.app.PostgresSaver;
 import com.dataagent.tool.chat.AskUserTool;
@@ -114,7 +115,9 @@ public final class WorkflowChatRuntime {
                 List<Message> history = new ArrayList<>(previous.system().messages());
                 history.add(new UserMessage(message));
                 CheckpointState resumed = new CheckpointState(new CheckpointState.SystemState(history, null), previous.businessData());
-                drive(identity, sessionId, turn, start.getRunId(), resumed, start.getWorkflow(), events, 1, 1);
+                // 图节点直接提问时预留回执位置；ReAct 节点通过共享序号保存回执。
+                int sequence = start.getWorkflow().snapshot().activeReact() == null ? 2 : 1;
+                drive(identity, sessionId, turn, start.getRunId(), resumed, start.getWorkflow(), events, sequence, 1);
             } finally {
                 sink.tryEmitComplete();
             }
@@ -125,23 +128,42 @@ public final class WorkflowChatRuntime {
     private void drive(AccountIdentity identity, String sessionId, Map<String, Object> turn,
             String runId, CheckpointState transcript, WorkflowBinding current,
             Consumer<AgentEvent> events, int sequence, int iteration) {
+        AtomicInteger nextSequence = new AtomicInteger(sequence);
+        AtomicInteger publicIteration = new AtomicInteger(iteration);
         try {
-            Function<ReactAgent, NodeContext.ReactRunner> runners = agent -> agent.nodeRunner(identity, sessionId, runId, turn, events);
+            Function<ReactAgent, NodeContext.ReactRunner> runners = agent -> agent.nodeRunner(identity, sessionId, runId,
+                    turn, events, nextSequence, publicIteration);
             while (true) {
                 // 一次推进只执行当前快照指向的节点或恢复它，不从图的起点重放。
                 WorkflowSnapshot next = driver.step(current.snapshot(), turn, runners);
                 if (next.pending() != null || WorkflowGraph.END.equals(next.node())) {
                     PendingQuestion question = next.pending();
-                    String text = question == null ? (String) next.data().get("result") : question.question();
-                    AssistantMessage answer = new AssistantMessage(text);
+                    String text = question == null ? (String) next.data().get("result") : null;
+                    boolean directQuestion = question != null && next.activeReact() == null;
+                    AssistantMessage answer;
+                    if (question == null) {
+                        answer = new AssistantMessage(text);
+                    } else if (directQuestion) {
+                        answer = ConversationTranscript.workflowQuestion(question);
+                    } else {
+                        // ReAct 节点已经保存原工具批次，等待点只提交工作流状态。
+                        answer = new AssistantMessage("");
+                    }
                     List<Message> history = new ArrayList<>(transcript.system().messages());
-                    history.add(answer);
+                    // 模型聊天上下文保留问题正文，公开历史单独保存工具调用。
+                    history.add(question == null ? answer : new AssistantMessage(question.question()));
                     CheckpointState visible = new CheckpointState(new CheckpointState.SystemState(history, null),
                             transcript.businessData());
                     // 一次提交公开回复、聊天快照和工作流等待/结束状态，再通知前端。
-                    saver.finishWorkflow(identity, runId, current, next, visible, sequence, iteration, answer);
-                    AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, iteration, text, null, null);
-                    events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, iteration, text, null,
+                    saver.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), publicIteration.get(), answer);
+                    if (question == null) {
+                        AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, publicIteration.get(), text, null, null);
+                    } else if (directQuestion) {
+                        AssistantMessage.ToolCall call = answer.getToolCalls().get(0);
+                        AgentRunHelper.publish(events, AgentEventTypeEnum.TOOL_STARTED, sessionId, publicIteration.get(), null,
+                                new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
+                    }
+                    events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, publicIteration.get(), text, null,
                             AgentTerminalStatus.COMPLETED, question));
                     return;
                 }
@@ -154,15 +176,15 @@ public final class WorkflowChatRuntime {
             AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration,
                     failure.getMessage(), null, AgentTerminalStatus.FAILED);
         } catch (ReactIterationLimitException limit) {
-            saver.finishIncomplete(identity, runId, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
-                    sequence, limit.iterations(), null);
-            AgentRunHelper.publish(events, AgentEventTypeEnum.COMPLETED, sessionId, limit.iterations(), null, null,
+            saver.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
+                    nextSequence.get(), publicIteration.get());
+            AgentRunHelper.publish(events, AgentEventTypeEnum.COMPLETED, sessionId, publicIteration.get(), null, null,
                     AgentTerminalStatus.ITERATION_LIMIT);
         } catch (RuntimeException failure) {
             AgentRunHelper.logFailure(failure);
             String note = "工作流执行中断，已保存的草稿可以继续核对。";
-            saver.finishIncomplete(identity, runId, ConversationRunStatus.FAILED, note, sequence, iteration, null);
-            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration, note, null, AgentTerminalStatus.FAILED);
+            saver.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.FAILED, note, nextSequence.get(), publicIteration.get());
+            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, publicIteration.get(), note, null, AgentTerminalStatus.FAILED);
         }
     }
 }

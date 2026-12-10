@@ -53,10 +53,15 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
       if (event.status === 'ITERATION_LIMIT') return finishResponse(message, 'limit', '已达到最大执行轮次，未生成最终回答。可以简化问题后重试。');
       if (event.status === 'CANCELLED') return finishResponse(message, 'stopped', '已停止，已保留收到的内容。');
       if (event.status === 'FAILED') return finishResponse(message, 'failed', event.text ?? '请求失败，请重试。');
-      return finishResponse({
+      const finished = finishResponse({
         ...message,
         parts: event.text === null ? message.parts : setRoundText(message.parts, event.iteration, event.text),
       }, 'completed', null);
+      return {
+        ...finished,
+        parts: finished.parts.map(part => part.kind === 'tool' && part.tool.id === event.pendingQuestion?.toolCallId
+          ? { ...part, state: 'pending' } : part),
+      };
   }
 }
 

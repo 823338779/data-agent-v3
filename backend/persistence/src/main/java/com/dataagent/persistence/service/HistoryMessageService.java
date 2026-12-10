@@ -12,6 +12,11 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.persistence.entity.HistoryMessageEntity;
 import com.dataagent.persistence.mapper.HistoryMessageMapper;
 import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.runtime.helper.ToolBatchProgress;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.SessionEvent;
@@ -31,7 +36,6 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
         row.setTimestamp(LocalDateTime.ofInstant(event.getTimestamp(), ZoneOffset.UTC));
         row.setEventType(event.getType().name());
         row.setMessageType(event.getMessageType().name());
-        row.setMessageContent(message.getText());
         row.setPayload(CheckpointJson.write(CheckpointJson.encodeMessageBody(message)));
         row.setMetadata(CheckpointJson.write(Map.of(RUN_ID, runId)));
         save(row);
@@ -50,5 +54,35 @@ public class HistoryMessageService extends ServiceImpl<HistoryMessageMapper, His
             }
         }
         return messages;
+    }
+
+    /** 旧版本把工作流问题存成纯文本，回复前在原位置补齐调用，保留原消息序号。 */
+    public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question) {
+        return workflowQuestion(userId, sessionId, runId, question, ConversationTranscript.workflowQuestion(question));
+    }
+
+    public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question,
+            AssistantMessage batch) {
+        HistoryMessageEntity row = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId)
+                .eq(HistoryMessageEntity::getSessionId, sessionId).apply("run_id = {0}", runId)
+                .eq(HistoryMessageEntity::getMessageType, MessageType.ASSISTANT.name())
+                .orderByDesc(HistoryMessageEntity::getSeq).last("LIMIT 1").one();
+        AssistantMessage message = (AssistantMessage) CheckpointJson.decodeMessage(MessageType.ASSISTANT,
+                CheckpointJson.readObject(row.getPayload()));
+        if (!message.hasToolCalls()) {
+            message = AssistantMessage.builder().content(batch.getText()).toolCalls(batch.getToolCalls())
+                    .properties(message.getMetadata()).build();
+            lambdaUpdate().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getId, row.getId())
+                    .set(HistoryMessageEntity::getPayload, CheckpointJson.write(CheckpointJson.encodeMessageBody(message))).update();
+            int sequence = ((Number) message.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
+            int iteration = ((Number) message.getMetadata().get(ConversationTranscript.MODEL_ITERATION)).intValue();
+            int receiptSequence = sequence + 1;
+            for (ToolResultPart receipt : ToolBatchProgress.read(batch).receipts()) {
+                append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
+                        receiptSequence++, iteration, sequence, receipt, 0));
+            }
+        }
+        question.verifyAgainst(message);
+        return message;
     }
 }
