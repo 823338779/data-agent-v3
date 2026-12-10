@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
@@ -23,30 +24,30 @@ public final class FileSystemSkillRegistry {
     private static final Pattern FRONT_MATTER = Pattern.compile(
             "\\A\\uFEFF?---[\\t ]*\\R(.*?)^---[\\t ]*(?:\\R|\\z)", Pattern.DOTALL | Pattern.MULTILINE);
 
-    private final Map<String, SkillMetadata> skills;
+    private final Map<String, SkillMetadata> skillsByName;
 
-    public FileSystemSkillRegistry(@Value("${app.chat.skills.directory:./skills}") Path directory) throws IOException {
-        Map<String, SkillMetadata> discovered = new TreeMap<>();
-        Path root = directory.toAbsolutePath().normalize();
-        if (Files.exists(root)) {
-            try (var folders = Files.list(root)) {
-                for (Path file : folders.filter(Files::isDirectory).map(folder -> folder.resolve("SKILL.md"))
+    public FileSystemSkillRegistry(@Value("${app.chat.skills.directory:./skills}") Path skillDirectory) throws IOException {
+        Map<String, SkillMetadata> discoveredSkillsByName = new TreeMap<>();
+        Path skillRootDirectory = skillDirectory.toAbsolutePath().normalize();
+        if (Files.exists(skillRootDirectory)) {
+            try (Stream<Path> skillDirectories = Files.list(skillRootDirectory)) {
+                for (Path skillFile : skillDirectories.filter(Files::isDirectory).map(folder -> folder.resolve("SKILL.md"))
                         .filter(Files::isRegularFile).sorted().toList()) {
-                    SkillMetadata skill = metadata(file);
-                    SkillMetadata previous = discovered.putIfAbsent(skill.name(), skill);
+                    SkillMetadata skill = metadata(skillFile);
+                    SkillMetadata previous = discoveredSkillsByName.putIfAbsent(skill.name(), skill);
                     if (previous != null) {
                         throw new IllegalArgumentException("技能名称重复：" + skill.name() + "，"
-                                + previous.skillPath() + "，" + file);
+                                + previous.skillPath() + "，" + skillFile);
                     }
                 }
             }
         }
-        skills = Collections.unmodifiableMap(discovered);
+        skillsByName = Collections.unmodifiableMap(discoveredSkillsByName);
     }
 
     /** 返回稳定排序的技能目录，供模型选择适用技能。 */
     public List<SkillMetadata> listSkills() {
-        return List.copyOf(skills.values());
+        return List.copyOf(skillsByName.values());
     }
 
     /** 只读取已注册技能；模型输入不会用于拼接文件路径。 */
@@ -54,7 +55,7 @@ public final class FileSystemSkillRegistry {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("请提供技能名称 skill_name");
         }
-        SkillMetadata skill = skills.get(name);
+        SkillMetadata skill = skillsByName.get(name);
         if (skill == null) {
             throw new IllegalArgumentException("未找到技能：" + name);
         }
@@ -62,41 +63,41 @@ public final class FileSystemSkillRegistry {
         return text.substring(frontMatter(text, skill.skillPath()).end());
     }
 
-    private static SkillMetadata metadata(Path file) throws IOException {
-        String header = frontMatter(readText(file), file).group(1);
+    private static SkillMetadata metadata(Path skillFile) throws IOException {
+        String header = frontMatter(readText(skillFile), skillFile).group(1);
         LoaderOptions options = new LoaderOptions();
         options.setAllowDuplicateKeys(false);
         Object loaded;
         try {
             loaded = new Yaml(new SafeConstructor(options)).load(header);
         } catch (YAMLException failure) {
-            throw new IllegalArgumentException("技能 YAML 格式错误：" + file, failure);
+            throw new IllegalArgumentException("技能 YAML 格式错误：" + skillFile, failure);
         }
         if (!(loaded instanceof Map<?, ?> fields)) {
-            throw new IllegalArgumentException("技能 YAML 必须包含 name 和 description：" + file);
+            throw new IllegalArgumentException("技能 YAML 必须包含 name 和 description：" + skillFile);
         }
-        return new SkillMetadata(requiredText(fields, "name", file), requiredText(fields, "description", file), file);
+        return new SkillMetadata(requiredText(fields, "name", skillFile), requiredText(fields, "description", skillFile), skillFile);
     }
 
-    private static String requiredText(Map<?, ?> fields, String key, Path file) {
+    private static String requiredText(Map<?, ?> fields, String key, Path skillFile) {
         if (!(fields.get(key) instanceof String text) || text.isBlank()) {
-            throw new IllegalArgumentException("技能 " + key + " 必须是非空字符串：" + file);
+            throw new IllegalArgumentException("技能 " + key + " 必须是非空字符串：" + skillFile);
         }
         return text.strip();
     }
 
-    private static String readText(Path file) throws IOException {
+    private static String readText(Path skillFile) throws IOException {
         try {
-            return Files.readString(file);
+            return Files.readString(skillFile);
         } catch (IOException failure) {
-            throw new IOException("无法读取 UTF-8 技能文件：" + file, failure);
+            throw new IOException("无法读取 UTF-8 技能文件：" + skillFile, failure);
         }
     }
 
-    private static Matcher frontMatter(String text, Path file) {
+    private static Matcher frontMatter(String text, Path skillFile) {
         Matcher matcher = FRONT_MATTER.matcher(text);
         if (!matcher.find()) {
-            throw new IllegalArgumentException("技能必须以 --- 包围的 YAML 元数据开头：" + file);
+            throw new IllegalArgumentException("技能必须以 --- 包围的 YAML 元数据开头：" + skillFile);
         }
         return matcher;
     }

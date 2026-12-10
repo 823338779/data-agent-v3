@@ -13,7 +13,7 @@ import tools.jackson.databind.json.JsonMapper;
 /** 聊天中的提问工具，工具结果由用户回复提供。 */
 public final class AskUserTool implements ToolCallback {
     public static final String NAME = "ask_user";
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private final ToolDefinition definition;
 
     public AskUserTool() {
@@ -37,25 +37,25 @@ public final class AskUserTool implements ToolCallback {
     }
 
     @Override
-    public String call(String arguments) {
+    public String call(String argumentsJson) {
         throw new UnsupportedOperationException("ask_user 由 ToolBatchExecutor 直接处理");
     }
 
     /** 解析并校验提问参数，供 ToolBatchExecutor 构造待答问题。 */
-    public PendingQuestion parseQuestion(String toolCallId, String arguments) {
-        JsonNode args;
+    public PendingQuestion parseQuestion(String toolCallId, String argumentsJson) {
+        JsonNode arguments;
         try {
-            args = JSON.readTree(arguments);
+            arguments = JSON_MAPPER.readTree(argumentsJson);
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("提问参数格式无效", failure);
         }
-        JsonNode question = args.path("question");
+        JsonNode question = arguments.path("question");
         if (!question.isString() || question.asString().isBlank()) {
             throw new IllegalArgumentException("提问不能为空");
         }
         List<String> options = new ArrayList<>();
-        if (args.has("options")) {
-            JsonNode choices = args.get("options");
+        if (arguments.has("options")) {
+            JsonNode choices = arguments.get("options");
             if (!choices.isArray()) {
                 throw new IllegalArgumentException("选项必须是字符串数组");
             }

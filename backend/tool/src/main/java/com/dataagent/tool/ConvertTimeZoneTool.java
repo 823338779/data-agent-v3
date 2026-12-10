@@ -15,7 +15,7 @@ import java.time.format.DateTimeFormatter;
 /** 将带偏移的时间换算到目标时区。 */
 @Component
 public final class ConvertTimeZoneTool implements ToolCallback {
-    private static final JsonHelper JSON = new JsonHelper();
+    private static final JsonHelper JSON_HELPER = new JsonHelper();
 
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "convert_time_zone";
@@ -26,11 +26,11 @@ public final class ConvertTimeZoneTool implements ToolCallback {
             """;
 
     /** dateTime 为带偏移的原时间，targetZone 为目标 IANA 时区名称。 */
-    private record TimeZoneQuery(String dateTime, String targetZone) { }
+    private record ConvertTimeZoneArguments(String dateTime, String targetZone) { }
 
     /** 提供给模型的名称、描述和 JSON 入参结构。 */
     private static final ToolDefinition DEFINITION = ToolDefinition.builder()
-            .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(TimeZoneQuery.class))
+            .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(ConvertTimeZoneArguments.class))
             .build();
 
     @Override
@@ -41,8 +41,8 @@ public final class ConvertTimeZoneTool implements ToolCallback {
     @Override
     public String call(String toolInput) {
         // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
-        TimeZoneQuery query = JSON.fromJson(toolInput, TimeZoneQuery.class);
-        return JSON.toJson(execute(query));
+        ConvertTimeZoneArguments query = JSON_HELPER.fromJson(toolInput, ConvertTimeZoneArguments.class);
+        return JSON_HELPER.toJson(execute(query));
     }
 
     @Override
@@ -51,7 +51,7 @@ public final class ConvertTimeZoneTool implements ToolCallback {
         return call(toolInput);
     }
 
-    private static String execute(TimeZoneQuery query) {
+    private static String execute(ConvertTimeZoneArguments query) {
         // 保持同一时间点，按目标时区的夏令时与偏移规则计算当地时间。
         if (query.dateTime() == null || query.targetZone() == null) {
             return "请提供带偏移的日期时间和目标时区。";

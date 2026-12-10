@@ -17,14 +17,14 @@ import org.springframework.stereotype.Component;
 @Component
 @AllArgsConstructor
 public final class ReadSkillTool implements ToolCallback {
-    private static final JsonHelper JSON = new JsonHelper();
+    private static final JsonHelper JSON_HELPER = new JsonHelper();
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("read_skill")
             .description("按技能目录中的名称读取 SKILL.md 完整正文。任务符合技能描述时先调用本工具，再按正文执行。")
-            .inputSchema(JsonSchemaGenerator.generateForType(Input.class)).build();
+            .inputSchema(JsonSchemaGenerator.generateForType(ReadSkillArguments.class)).build();
 
-    private final FileSystemSkillRegistry registry;
+    private final FileSystemSkillRegistry skillRegistry;
 
-    private record Input(@JsonProperty("skill_name")
+    private record ReadSkillArguments(@JsonProperty("skill_name")
                          @ToolParam(description = "技能目录中的准确名称，不是文件路径或工具名称") String skillName) { }
 
     @Override
@@ -34,9 +34,9 @@ public final class ReadSkillTool implements ToolCallback {
 
     @Override
     public String call(String toolInput) {
-        Input input = JSON.fromJson(toolInput, Input.class);
+        ReadSkillArguments input = JSON_HELPER.fromJson(toolInput, ReadSkillArguments.class);
         try {
-            return registry.readSkill(input.skillName());
+            return skillRegistry.readSkill(input.skillName());
         } catch (IOException failure) {
             throw new UncheckedIOException("读取技能失败：" + input.skillName(), failure);
         }

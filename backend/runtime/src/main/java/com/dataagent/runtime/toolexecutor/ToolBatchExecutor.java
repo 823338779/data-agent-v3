@@ -74,8 +74,8 @@ public final class ToolBatchExecutor {
             }
             if (tool instanceof StartWorkflowTool startWorkflowTool) {
                 try {
-                    StartWorkflowTool.WorkflowSelection selection = startWorkflowTool.parseSelection(call.arguments());
-                    return new ToolBatchOutcome.WorkflowHandoff(call, selection.workflow(), selection.request(), receipts);
+                    StartWorkflowTool.StartWorkflowArguments selection = startWorkflowTool.parseSelection(call.arguments());
+                    return new ToolBatchOutcome.WorkflowHandoff(call, selection.workflowName(), selection.confirmedRequest(), receipts);
                 } catch (RuntimeException parseFailure) {
                     ToolResultPart errorReceipt = errorResult(call.id(), call.name(), parseFailure);
                     receipts.add(commitReceipt(invocation, errorReceipt, startedAtNanos, parseFailure, lifecycle, invocations, index));

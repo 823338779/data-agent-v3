@@ -13,24 +13,24 @@ import tools.jackson.databind.json.JsonMapper;
 /** 在当前聊天 Run 中启动一个已注册的工作流。 */
 public final class StartWorkflowTool implements ToolCallback {
     public static final String NAME = "startWorkFlow";
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private final Set<String> workflowNames;
     private final ToolDefinition definition;
 
-    public StartWorkflowTool(Map<String, String> descriptions) {
-        Map<String, String> workflows = new TreeMap<>(descriptions);
-        this.workflowNames = Set.copyOf(workflows.keySet());
+    public StartWorkflowTool(Map<String, String> workflowDescriptionsByName) {
+        Map<String, String> sortedWorkflowDescriptionsByName = new TreeMap<>(workflowDescriptionsByName);
+        this.workflowNames = Set.copyOf(sortedWorkflowDescriptionsByName.keySet());
         StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，选择后调用此工具。没有匹配项时继续普通对话。");
-        workflows.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
-        String schema = """
+        sortedWorkflowDescriptionsByName.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
+        String inputSchemaJson = """
                 {"type":"object","properties":{
                   "workflow":{"type":"string","enum":%s},
                   "request":{"type":"string","description":"用户的原始需求和对话中已确认的上下文"}
                 },"required":["workflow","request"],"additionalProperties":false}
-                """.formatted(JSON.writeValueAsString(workflows.keySet()));
+                """.formatted(JSON_MAPPER.writeValueAsString(sortedWorkflowDescriptionsByName.keySet()));
         this.definition = ToolDefinition.builder().name(NAME)
                 .description(usage.toString())
-                .inputSchema(schema).build();
+                .inputSchema(inputSchemaJson).build();
     }
 
     @Override
@@ -39,15 +39,15 @@ public final class StartWorkflowTool implements ToolCallback {
     }
 
     @Override
-    public String call(String arguments) {
+    public String call(String argumentsJson) {
         throw new UnsupportedOperationException("startWorkFlow 由 ToolBatchExecutor 直接处理");
     }
 
     /** 验证声明的工作流目录，运行时负责绑定当前 Run 并移交控制。 */
-    public WorkflowSelection parseSelection(String arguments) {
+    public StartWorkflowArguments parseSelection(String argumentsJson) {
         JsonNode input;
         try {
-            input = JSON.readTree(arguments);
+            input = JSON_MAPPER.readTree(argumentsJson);
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("工作流参数格式无效", failure);
         }
@@ -59,8 +59,8 @@ public final class StartWorkflowTool implements ToolCallback {
         if (!request.isString() || request.asString().isBlank()) {
             throw new IllegalArgumentException("工作流请求不能为空");
         }
-        return new WorkflowSelection(workflow.asString(), request.asString());
+        return new StartWorkflowArguments(workflow.asString(), request.asString());
     }
 
-    public record WorkflowSelection(String workflow, String request) {}
+    public record StartWorkflowArguments(String workflowName, String confirmedRequest) {}
 }

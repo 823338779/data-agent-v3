@@ -12,21 +12,21 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /** 通过绑定仓库在目标环境发布的数据集执行只读 SQL。 */
-public final class QuerySqlTool extends DeployedQueryTool {
-    private static final Set<String> FIELDS = Set.of("environmentId", "expectedBuildId", "sql", "limit");
+public final class QuerySqlTool extends AbstractDeployedQueryTool {
+    private static final Set<String> ALLOWED_ARGUMENT_NAMES = Set.of("environmentId", "expectedBuildId", "sql", "limit");
     private final GiteaClient gitea;
 
-    public QuerySqlTool(String platformUrl, Function<UUID, String> tokenForUser, GiteaClient gitea) throws IOException {
+    public QuerySqlTool(String platformUrl, Function<UUID, String> platformTokenProvider, GiteaClient gitea) throws IOException {
         super("query_sql", "查询数据集明细或执行自定义取数。先核对绑定 Git 仓库的 dbt 模型，按其物理关系和输出列"
                 + "生成一条只读 StarRocks SELECT，可含 CTE、JOIN。已定义指标的结构化取数和解释使用 query_metrics。",
-                "query-sql.schema.json", platformUrl, tokenForUser);
+                "query-sql.schema.json", platformUrl, platformTokenProvider);
         this.gitea = gitea;
     }
 
     @Override
-    String query(ObjectNode arguments, String token, AccountToolContext account) {
+    String query(ObjectNode arguments, String platformToken, AccountToolContext account) {
         for (String field : arguments.propertyNames()) {
-            if (!FIELDS.contains(field)) throw error("SQL 查询不支持参数 " + field + "。");
+            if (!ALLOWED_ARGUMENT_NAMES.contains(field)) throw error("SQL 查询不支持参数 " + field + "。");
         }
         JsonNode sql = arguments.path("sql");
         if (!sql.isString() || sql.asString().isBlank()
@@ -39,11 +39,11 @@ public final class QuerySqlTool extends DeployedQueryTool {
             throw error("limit 须为 1 到 10000 的整数。");
         }
         if (account.repository() == null || account.repository().isBlank()) throw error("请先在账号设置中绑定模型仓库。");
-        JsonNode asset = deployedAsset(arguments, token, "DATASET",
+        JsonNode asset = deployedAsset(arguments, platformToken, "DATASET",
                 target -> matchesRepository(target.path("repository").asString(), account.repository()));
-        ObjectNode body = JSON.createObjectNode().put("sql", sql.asString())
+        ObjectNode body = JSON_MAPPER.createObjectNode().put("sql", sql.asString())
                 .put("limit", limit.isMissingNode() ? 1000 : limit.intValue());
-        return JSON.writeValueAsString(submit(asset, "/sql-queries", body, token));
+        return JSON_MAPPER.writeValueAsString(submit(asset, "/sql-queries", body, platformToken));
     }
 
     private boolean matchesRepository(String repository, String configuredRepository) {

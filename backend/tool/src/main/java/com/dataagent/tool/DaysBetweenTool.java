@@ -14,7 +14,7 @@ import java.time.temporal.ChronoUnit;
 /** 按日历计算两个日期相隔的天数。 */
 @Component
 public final class DaysBetweenTool implements ToolCallback {
-    private static final JsonHelper JSON = new JsonHelper();
+    private static final JsonHelper JSON_HELPER = new JsonHelper();
 
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "days_between";
@@ -25,11 +25,11 @@ public final class DaysBetweenTool implements ToolCallback {
             """;
 
     /** startDate 与 endDate 是用于计算日期差的起止日期。 */
-    private record DateRange(String startDate, String endDate) { }
+    private record DaysBetweenArguments(String startDate, String endDate) { }
 
     /** 提供给模型的名称、描述和 JSON 入参结构。 */
     private static final ToolDefinition DEFINITION = ToolDefinition.builder()
-            .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(DateRange.class))
+            .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(DaysBetweenArguments.class))
             .build();
 
     @Override
@@ -40,8 +40,8 @@ public final class DaysBetweenTool implements ToolCallback {
     @Override
     public String call(String toolInput) {
         // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
-        DateRange range = JSON.fromJson(toolInput, DateRange.class);
-        return JSON.toJson(execute(range));
+        DaysBetweenArguments range = JSON_HELPER.fromJson(toolInput, DaysBetweenArguments.class);
+        return JSON_HELPER.toJson(execute(range));
     }
 
     @Override
@@ -50,7 +50,7 @@ public final class DaysBetweenTool implements ToolCallback {
         return call(toolInput);
     }
 
-    private static String execute(DateRange range) {
+    private static String execute(DaysBetweenArguments range) {
         // 按日历日期计算有符号天数，覆盖闰日且避免时区对结果产生影响。
         if (range.startDate() == null || range.endDate() == null) {
             return "请提供开始日期和结束日期。";

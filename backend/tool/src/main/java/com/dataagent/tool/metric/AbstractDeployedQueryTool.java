@@ -28,21 +28,21 @@ import java.util.function.Predicate;
 /**
  * 用当前账号选择已部署的构建并提交查询，返回前再次核对部署指针。
  */
-abstract class DeployedQueryTool implements ToolCallback {
+abstract class AbstractDeployedQueryTool implements ToolCallback {
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
-    static final JsonMapper JSON = JsonMapper.builder()
+    static final JsonMapper JSON_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
     private final ToolDefinition definition;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final String platformUrl;
-    private final Function<UUID, String> tokenForUser;
+    private final Function<UUID, String> platformTokenProvider;
 
-    DeployedQueryTool(String name, String description, String schema, String platformUrl,
-            Function<UUID, String> tokenForUser) throws IOException {
+    AbstractDeployedQueryTool(String name, String description, String schemaResourceName, String platformUrl,
+            Function<UUID, String> platformTokenProvider) throws IOException {
         this.platformUrl = platformUrl;
-        this.tokenForUser = tokenForUser;
+        this.platformTokenProvider = platformTokenProvider;
         definition = ToolDefinition.builder().name(name).description(description)
-                .inputSchema(JSON.readTree(new ClassPathResource("metric-platform/" + schema)
+                .inputSchema(JSON_MAPPER.readTree(new ClassPathResource("metric-platform/" + schemaResourceName)
                         .getContentAsString(StandardCharsets.UTF_8)).toString()).build();
     }
 
@@ -63,23 +63,23 @@ abstract class DeployedQueryTool implements ToolCallback {
         }
         ObjectNode arguments;
         try {
-            arguments = JSON.readValue(toolInput, ObjectNode.class);
+            arguments = JSON_MAPPER.readValue(toolInput, ObjectNode.class);
             if (arguments == null) throw error("查询参数须为 JSON 对象。");
         } catch (JacksonException invalid) {
             throw error("查询参数须为 JSON 对象。");
         }
-        String token;
+        String platformToken;
         try {
-            token = tokenForUser.apply(account.userId());
+            platformToken = platformTokenProvider.apply(account.userId());
         } catch (AccountException failure) {
             throw error(failure.code() + " " + failure.getMessage());
         }
-        return query(arguments, token, account);
+        return query(arguments, platformToken, account);
     }
 
     private String send(HttpRequest request) {
         try {
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             return switch (response.statusCode()) {
                 case 200 -> response.body();
                 case 401 -> throw error("指标平台拒绝了令牌，请在账号设置中更换。");
@@ -95,51 +95,51 @@ abstract class DeployedQueryTool implements ToolCallback {
         }
     }
 
-    abstract String query(ObjectNode arguments, String token, AccountToolContext account);
+    abstract String query(ObjectNode arguments, String platformToken, AccountToolContext account);
 
-    JsonNode deployedAsset(ObjectNode arguments, String token, String kind, Predicate<JsonNode> matchesTarget) {
+    JsonNode deployedAsset(ObjectNode arguments, String platformToken, String kind, Predicate<JsonNode> matchesTarget) {
         JsonNode environment = arguments.remove("environmentId");
         JsonNode expected = arguments.remove("expectedBuildId");
         if (environment == null || !environment.isString()) throw error("请提供目标环境 UUID。");
         String environmentId = environment.asString();
-        JsonNode assets = JSON.readTree(send(request("/api/v1/assets", token).GET().build()));
-        String build = null;
+        JsonNode assets = JSON_MAPPER.readTree(send(request("/api/v1/assets", platformToken).GET().build()));
+        String buildId = null;
         JsonNode deployedAsset = null;
         for (JsonNode asset : assets) {
             if (!environmentId.equals(asset.at("/target/environmentId").asString())
                     || !kind.equals(asset.path("kind").asString())
                     || !matchesTarget.test(asset.path("target"))) continue;
-            String candidate = asset.path("buildId").asString();
-            if (build != null && !build.equals(candidate)) throw error("该环境包含多个匹配构建，请核对部署目标。");
-            build = candidate;
+            String candidateBuildId = asset.path("buildId").asString();
+            if (buildId != null && !buildId.equals(candidateBuildId)) throw error("该环境包含多个匹配构建，请核对部署目标。");
+            buildId = candidateBuildId;
             deployedAsset = asset;
         }
-        if (expected != null && !expected.asString().equals(build)) throw error("DEPLOYMENT_CHANGED：环境的构建已切换。");
+        if (expected != null && !expected.asString().equals(buildId)) throw error("DEPLOYMENT_CHANGED：环境的构建已切换。");
         if (deployedAsset == null) throw error("该环境没有匹配的已发布资产。");
         return deployedAsset;
     }
 
-    ObjectNode submit(JsonNode deployedAsset, String endpoint, ObjectNode arguments, String token) {
-        String build = deployedAsset.path("buildId").asString();
-        String body = JSON.writeValueAsString(arguments);
-        HttpRequest post = request("/api/dbt/builds/" + UUID.fromString(build) + endpoint, token)
+    ObjectNode submit(JsonNode deployedAsset, String endpoint, ObjectNode arguments, String platformToken) {
+        String buildId = deployedAsset.path("buildId").asString();
+        String body = JSON_MAPPER.writeValueAsString(arguments);
+        HttpRequest post = request("/api/dbt/builds/" + UUID.fromString(buildId) + endpoint, platformToken)
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build();
-        ObjectNode result = (ObjectNode) JSON.readTree(send(post));
-        if (!build.equals(result.path("buildId").asString())) throw error("平台回执的构建与查询目标不一致。");
+        ObjectNode result = (ObjectNode) JSON_MAPPER.readTree(send(post));
+        if (!buildId.equals(result.path("buildId").asString())) throw error("平台回执的构建与查询目标不一致。");
         JsonNode target = deployedAsset.path("target");
-        String deployment = "/api/dbt/deployments/current?environmentId=" + UUID.fromString(target.path("environmentId").asString())
+        String deploymentPath = "/api/dbt/deployments/current?environmentId=" + UUID.fromString(target.path("environmentId").asString())
                 + "&repository=" + URLEncoder.encode(target.path("repository").asString(), StandardCharsets.UTF_8)
                 + "&branchName=" + URLEncoder.encode(target.path("branchName").asString(), StandardCharsets.UTF_8);
-        JsonNode current = JSON.readTree(send(request(deployment, token).GET().build()));
-        if (!build.equals(current.path("activeBuildId").asString())) {
+        JsonNode current = JSON_MAPPER.readTree(send(request(deploymentPath, platformToken).GET().build()));
+        if (!buildId.equals(current.path("activeBuildId").asString())) {
             throw error("DEPLOYMENT_CHANGED：查询期间生效构建已切换，请重新查询。");
         }
         return result;
     }
 
-    private HttpRequest.Builder request(String path, String token) {
+    private HttpRequest.Builder request(String path, String platformToken) {
         return HttpRequest.newBuilder(URI.create(platformUrl).resolve(path)).timeout(TIMEOUT)
-                .header("Authorization", "Bearer " + token).header("Accept", "application/json");
+                .header("Authorization", "Bearer " + platformToken).header("Accept", "application/json");
     }
 
     ToolExecutionException error(String message) {

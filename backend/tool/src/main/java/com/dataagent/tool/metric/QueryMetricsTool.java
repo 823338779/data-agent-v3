@@ -18,62 +18,62 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /** 用当前用户的平台身份查询已部署的 dbt 指标。 */
-public final class QueryMetricsTool extends DeployedQueryTool {
-    public QueryMetricsTool(String platformUrl, Function<UUID, String> tokenForUser) throws IOException {
+public final class QueryMetricsTool extends AbstractDeployedQueryTool {
+    public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) throws IOException {
         super("query_metrics", "通过指标平台查询目标环境已部署的 dbt 语义指标。使用 dbt 指标的查询名，"
                 + "分组和筛选传入从 Git 仓库 YAML 模型推导的 MetricFlow 维度路径，工具按生效构建转换。"
                 + "同一分析续查时把结果的 scope.buildId 传入 expectedBuildId。",
-                "query-metrics.schema.json", platformUrl, tokenForUser);
+                "query-metrics.schema.json", platformUrl, platformTokenProvider);
     }
 
     @Override
-    String query(ObjectNode arguments, String token, AccountToolContext account) {
-        JsonNode deployedAsset = deployedAsset(arguments, token, "METRIC", target -> true);
-        String build = deployedAsset.path("buildId").asString();
+    String query(ObjectNode arguments, String platformToken, AccountToolContext account) {
+        JsonNode deployedAsset = deployedAsset(arguments, platformToken, "METRIC", target -> true);
+        String buildId = deployedAsset.path("buildId").asString();
         if (!arguments.has("mode")) arguments.put("mode", "QUERY");
         if (!arguments.has("limit")) arguments.put("limit", 1000);
         if (!Set.of("QUERY", "EXPLAIN").contains(arguments.path("mode").asString())) {
             throw error("指标查询模式须为 QUERY 或 EXPLAIN。");
         }
-        resolveDimensionPaths(arguments, build);
-        ObjectNode result = submit(deployedAsset, "/queries", arguments, token);
+        resolveDimensionPaths(arguments, buildId);
+        ObjectNode result = submit(deployedAsset, "/queries", arguments, platformToken);
         String environmentId = deployedAsset.at("/target/environmentId").asString();
         result.putObject("scope").put("environmentId", environmentId).put("environmentName", deployedAsset.path("environmentName").asString())
-                .put("buildId", build).set("businessTimezone", result.path("businessTimezone"));
-        return JSON.writeValueAsString(result);
+                .put("buildId", buildId).set("businessTimezone", result.path("businessTimezone"));
+        return JSON_MAPPER.writeValueAsString(result);
     }
 
-    private void resolveDimensionPaths(ObjectNode query, String build) {
+    private void resolveDimensionPaths(ObjectNode query, String buildId) {
         Set<String> metrics = new TreeSet<>();
         for (JsonNode metric : query.path("metrics")) metrics.add(metric.asString());
-        Map<String, String> groupIds = new HashMap<>();
+        Map<String, String> dimensionOptionIdsByPath = new HashMap<>();
         for (JsonNode group : query.path("groupBy")) {
             if (group.has("bindings")) {
                 for (Map.Entry<String, JsonNode> binding : group.path("bindings").properties()) {
-                    resolveDimension(binding.getValue(), build, List.of(binding.getKey()));
+                    resolveDimension(binding.getValue(), buildId, List.of(binding.getKey()));
                 }
             } else if (group.has("dimension")) {
                 String path = group.get("dimension").asString();
-                groupIds.put(path, resolveDimension(group, build, metrics));
+                dimensionOptionIdsByPath.put(path, resolveDimension(group, buildId, metrics));
             }
         }
-        for (JsonNode filter : query.path("filters")) resolveDimension(filter, build, metrics);
+        for (JsonNode filter : query.path("filters")) resolveDimension(filter, buildId, metrics);
         for (JsonNode sort : query.path("orderBy")) {
-            String id = groupIds.get(sort.path("fieldId").asString());
-            if (id != null) ((ObjectNode) sort).put("fieldId", id);
+            String dimensionOptionId = dimensionOptionIdsByPath.get(sort.path("fieldId").asString());
+            if (dimensionOptionId != null) ((ObjectNode) sort).put("fieldId", dimensionOptionId);
         }
     }
 
-    private String resolveDimension(JsonNode selection, String build, Collection<String> metrics) {
+    private String resolveDimension(JsonNode selection, String buildId, Collection<String> metrics) {
         if (!selection.has("dimension")) return null;
         ObjectNode item = (ObjectNode) selection;
         String path = item.remove("dimension").asString();
         // 与 MetricFlow resolve_dimensions 一致：紧凑 JSON [构建, 排序去重的指标名, 原生维度路径]。
-        byte[] identity = JSON.writeValueAsBytes(List.of(build, metrics, path));
+        byte[] dimensionIdentityBytes = JSON_MAPPER.writeValueAsBytes(List.of(buildId, metrics, path));
         try {
-            String id = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(identity));
-            item.put("optionId", id);
-            return id;
+            String dimensionOptionId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dimensionIdentityBytes));
+            item.put("optionId", dimensionOptionId);
+            return dimensionOptionId;
         } catch (NoSuchAlgorithmException failure) {
             throw new IllegalStateException(failure);
         }
