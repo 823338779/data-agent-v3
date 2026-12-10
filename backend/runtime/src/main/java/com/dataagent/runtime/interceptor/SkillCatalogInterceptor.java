@@ -15,11 +15,11 @@ import reactor.core.publisher.Flux;
 
 /** 每次模型请求都从注册表获取技能目录，仅增强该请求的系统指令。 */
 @Component
-public final class SkillsInterceptor implements ModelInterceptor {
+public final class SkillCatalogInterceptor implements ModelInterceptor {
     private static final JsonHelper JSON = new JsonHelper();
     private final FileSystemSkillRegistry registry;
 
-    public SkillsInterceptor(FileSystemSkillRegistry registry) {
+    public SkillCatalogInterceptor(FileSystemSkillRegistry registry) {
         this.registry = registry;
     }
 
@@ -32,9 +32,9 @@ public final class SkillsInterceptor implements ModelInterceptor {
         if (callbacks == null || callbacks.stream().noneMatch(tool -> "read_skill".equals(tool.getToolDefinition().name()))) {
             return next.call(request);
         }
-        List<Map<String, String>> skills = registry.listSkills().stream().map(skill -> Map.of(
+        List<Map<String, String>> skillCatalog = registry.listSkills().stream().map(skill -> Map.of(
                 "name", skill.name(), "description", skill.description(), "skillPath", skill.skillPath().toString())).toList();
-        if (skills.isEmpty()) {
+        if (skillCatalog.isEmpty()) {
             return next.call(request);
         }
         String instructions = """
@@ -43,10 +43,10 @@ public final class SkillsInterceptor implements ModelInterceptor {
                 不相关的任务直接处理，不要加载全部技能。技能名称不是工具名。
                 技能正文被历史摘要省略或需要再次确认时，可以重新调用 read_skill。
                 技能只能配合当前已有的工具使用；不能访问的附属文件或不能执行的脚本应说明限制，不要编造执行结果。
-                """ + JSON.toJson(skills);
-        SystemMessage system = request.getSystemMessage();
-        SystemMessage enhanced = system == null ? new SystemMessage(instructions)
-                : system.mutate().text(system.getText() + "\n\n" + instructions).build();
-        return next.call(ModelRequest.builder(request).systemMessage(enhanced).build());
+                """ + JSON.toJson(skillCatalog);
+        SystemMessage systemMessage = request.getSystemMessage();
+        SystemMessage enhancedSystemMessage = systemMessage == null ? new SystemMessage(instructions)
+                : systemMessage.mutate().text(systemMessage.getText() + "\n\n" + instructions).build();
+        return next.call(ModelRequest.builder(request).systemMessage(enhancedSystemMessage).build());
     }
 }

@@ -19,7 +19,7 @@ import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.app.workflow.WorkflowChatRuntime;
-import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
+import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.PostgresConversationStore;
 
@@ -58,7 +58,7 @@ public class ChatConfiguration {
 
     @Bean
     WorkflowChatRuntime workflowChatRuntime(ChatProperties properties, ObjectProvider<ChatModel> models, PostgresConversationStore conversationStore,
-            List<AbstractWorkflowGraph> definitions, List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
+            List<AbstractWorkflowDefinition> definitions, List<ToolCallback> tools, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
             List<Interceptor> interceptors,
             @Value("${app.chat.max-tokens-before-summary}") int maxTokensBeforeSummary,
             @Value("${app.chat.messages-to-keep}") int messagesToKeep) {
@@ -75,10 +75,10 @@ public class ChatConfiguration {
             }
             configuredHooks.add(0, new SummarizationHook(summaryModel, maxTokensBeforeSummary, messagesToKeep));
         }
-        Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().name("runtime-assistant")
-                .model(model).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
+        Supplier<ReactAgent.Builder> agents = model == null ? null : () -> new ReactAgent.Builder().agentName("runtime-assistant")
+                .chatModel(model).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
                 .interceptors(interceptors)
-                .maxIterations(properties.getMaxIterations())
+                .maxModelIterations(properties.getMaxIterations())
                 .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。");
         return new WorkflowChatRuntime(conversationStore, definitions, agents, tools);

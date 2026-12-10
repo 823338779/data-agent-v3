@@ -20,14 +20,14 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /** 按摘要模型所见的历史文本估算 token，并标记可再次压缩的摘要消息。 */
-public final class SummarizationHelper {
+public final class ConversationSummarySupport {
     private static final Encoding TOKENIZER = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.CL100K_BASE);
     private static final String SUMMARY_MARKER = "contextSummary";
     private static final String STRUCTURED_FACTS = "structuredFacts";
     private static final String SUMMARY_PREFIX = "历史摘要\n";
     private static final String LEGACY_SUMMARY = "历史摘要原文";
 
-    private SummarizationHelper() {}
+    private ConversationSummarySupport() {}
 
     public static SystemMessage summaryMessage(String summary) {
         return SystemMessage.builder().text(SUMMARY_PREFIX + summary)
@@ -39,9 +39,9 @@ public final class SummarizationHelper {
                 .metadata(Map.of(SUMMARY_MARKER, true, STRUCTURED_FACTS, true)).build();
     }
 
-    public static void restoreSummaryFacts(Message summary, ObjectNode facts, JsonMapper json) {
+    public static void restoreSummaryFacts(Message summary, ObjectNode facts, JsonMapper jsonMapper) {
         if (Boolean.TRUE.equals(summary.getMetadata().get(STRUCTURED_FACTS))) {
-            facts.setAll((ObjectNode) json.readTree(summary.getText().substring(SUMMARY_PREFIX.length())));
+            facts.setAll((ObjectNode) jsonMapper.readTree(summary.getText().substring(SUMMARY_PREFIX.length())));
         } else {
             facts.put(LEGACY_SUMMARY, summary.getText());
         }
@@ -74,14 +74,14 @@ public final class SummarizationHelper {
 
     /** 估算消息正文、工具参数、回执以及本轮声明的工具占用的输入 token 数。 */
     public static int estimateTokens(Prompt prompt) {
-        int tokens = prompt.getInstructions().stream().mapToInt(SummarizationHelper::messageTokens).sum();
+        int estimatedTokenCount = prompt.getInstructions().stream().mapToInt(ConversationSummarySupport::messageTokens).sum();
         if (prompt.getOptions() instanceof ToolCallingChatOptions options && options.getToolCallbacks() != null) {
             for (ToolCallback callback : options.getToolCallbacks()) {
                 ToolDefinition tool = callback.getToolDefinition();
-                tokens += TOKENIZER.countTokensOrdinary(tool.name() + "\n" + tool.description() + "\n" + tool.inputSchema());
+                estimatedTokenCount += TOKENIZER.countTokensOrdinary(tool.name() + "\n" + tool.description() + "\n" + tool.inputSchema());
             }
         }
-        return tokens;
+        return estimatedTokenCount;
     }
 
     public static int messageTokens(Message message) {

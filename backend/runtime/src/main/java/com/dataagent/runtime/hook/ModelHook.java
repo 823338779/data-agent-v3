@@ -7,8 +7,8 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 /** 每轮模型调用前后同步读写工作状态。 */
 public interface ModelHook extends Hook {
     /** 每轮调用模型前执行。 */
-    default void beforeModel(AgentState state, ToolCallingChatOptions options, AgentRunContext context) {}
+    default void beforeModel(AgentState state, ToolCallingChatOptions options, AgentRunContext runContext) {}
 
     /** 每轮模型回复写入工作状态后执行。 */
-    default void afterModel(AgentState state, AgentRunContext context) {}
+    default void afterModel(AgentState state, AgentRunContext runContext) {}
 }

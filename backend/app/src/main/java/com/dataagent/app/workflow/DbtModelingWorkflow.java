@@ -27,8 +27,8 @@ import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
-import com.dataagent.runtime.workflow.NodeContext;
+import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
+import com.dataagent.runtime.workflow.WorkflowNodeContext;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -36,7 +36,7 @@ import org.springframework.stereotype.Component;
 
 /** 一个账号会话内的 dbt 开发图。工具上下文来自当前 Run，只有业务结果进入快照。 */
 @Component
-public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
+public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     public static final String NAME = "dbt-modeling";
     public static final int VERSION = 1;
     private final GitChangeSetRepository changes;
@@ -69,7 +69,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
 
     @Override
     protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agents) {
-        Consumer<NodeContext> specAnalyst = agents.get().name("spec-analyst").instruction("""
+        Consumer<WorkflowNodeContext> specAnalyst = agents.get().agentName("spec-analyst").nodeInstructionTemplate("""
                     分析用户想要的 dbt 模型，保留已确认要求。需求足以规划时直接给出需求说明。
                     不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
 
@@ -77,16 +77,16 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
                     已分析需求：{spec}
                     用户变更：{feedback}
                     """)
-                .outputKey("spec").tools(new AskUserTool()).build().asNode();
-        ReactAgent planner = agents.get().name("planner").instruction("""
+                .outputDataKey("spec").tools(new AskUserTool()).build().asNode();
+        ReactAgent planner = agents.get().agentName("planner").nodeInstructionTemplate("""
                     制定 dbt 模型开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径。
                     需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
                     计划写明目标分支、来源、粒度、日期及金额口径、文件与测试。
 
                     需求说明：{spec}
                     """)
-                .outputKey("plan").tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
-        Consumer<NodeContext> developer = agents.get().name("developer").instruction("""
+                .outputDataKey("plan").tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
+        Consumer<WorkflowNodeContext> developer = agents.get().agentName("developer").nodeInstructionTemplate("""
                     依据计划开发 dbt 模型。阅读 dbt-model-development 技能及仓库已有模式。
                     使用 git_begin_edit 和 git_edit 在同一修改集中维护 SQL、YAML 和数据测试。
                     保留无关改动；按用户返工意见修订。用 git_diff 核实实际文件并报告文件路径、
@@ -96,14 +96,14 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
                     已有草稿：{draftSummary}
                     修改意见：{feedback}
                     """)
-                .outputKey("draftSummary").tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build().asNode();
+                .outputDataKey("draftSummary").tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build().asNode();
         graph.addNode("spec", state -> {
             specAnalyst.accept(state);
-            state.data().remove("feedback");
+            state.businessData().remove("feedback");
         });
         graph.addNode("plan", planner.asNode());
         graph.addNode("draft", state -> {
-            Map<String, Object> data = state.data();
+            Map<String, Object> data = state.businessData();
             developer.accept(state);
             data.remove("feedback");
             data.remove("reviewAction");
@@ -114,7 +114,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         graph.addEdge("spec", "plan");
         graph.addEdge("plan", "draft");
         graph.addEdge("draft", "review");
-        graph.addConditionEdge("review", ctx -> switch ((String) ctx.data().get("reviewAction")) {
+        graph.addConditionEdge("review", ctx -> switch ((String) ctx.businessData().get("reviewAction")) {
             case "commit" -> "commit";
             case "revise" -> "draft";
             case "changeSpec" -> "spec";
@@ -124,11 +124,11 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
         graph.addEdge("commit", WorkflowGraph.END);
     }
 
-    private void review(NodeContext ctx) {
+    private void review(WorkflowNodeContext ctx) {
         Map<String, Object> turn = ctx.toolContext();
-        Map<String, Object> data = ctx.data();
+        Map<String, Object> data = ctx.businessData();
         PendingQuestion question;
-        if (ctx.pending() == null) {
+        if (ctx.pendingQuestion() == null) {
             Map<String, Object> captured = reviewDiff(turn);
             boolean hasChanges = !((List<?>) captured.get("diffs")).isEmpty();
             question = question(reviewText(data, captured), "review", hasChanges
@@ -136,7 +136,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
                     : List.of("keepDraft", "revise", "changeSpec"));
         } else {
             // 恢复直接消费已审阅的那份问题，不重新取 diff 替换之前的展示内容。
-            question = ctx.pending();
+            question = ctx.pendingQuestion();
         }
         WorkflowUserAnswer reply = ctx.askHuman(question);
         String action = reply.questionReply().selectedAction();
@@ -156,14 +156,14 @@ public final class DbtModelingWorkflow extends AbstractWorkflowGraph {
     }
 
     @SuppressWarnings("unchecked")
-    private void commit(NodeContext ctx) {
+    private void commit(WorkflowNodeContext ctx) {
         Map<String, Object> turn = ctx.toolContext();
-        Map<String, Object> data = ctx.data();
+        Map<String, Object> data = ctx.businessData();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String id = (String) approved.get("changeSetId");
         Map<String, Object> result;
-        if (ctx.pending() != null) {
-            ctx.askHuman(ctx.pending());
+        if (ctx.pendingQuestion() != null) {
+            ctx.askHuman(ctx.pendingQuestion());
             // 提交节点在这里等待的是原提交结果，回复后只查被批准的原修改集。
             result = lookupCommit(turn, id);
         } else if (id.isEmpty()) {

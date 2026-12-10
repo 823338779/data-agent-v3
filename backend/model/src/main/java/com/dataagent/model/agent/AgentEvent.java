@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AgentEvent {
     /** 事件类型，与 SSE 的 event 名称一致。 */
-    private AgentEventTypeEnum type;
+    private AgentEventType type;
     /** 接收此次更新的会话 ID。 */
     private String sessionId;
     /** 模型调用轮次，从 1 开始；运行开始事件为 0。 */

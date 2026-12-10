@@ -11,7 +11,7 @@ import com.dataagent.runtime.interceptor.*;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
-import com.dataagent.runtime.workflow.NodeContext;
+import com.dataagent.runtime.workflow.WorkflowNodeContext;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -42,19 +42,19 @@ import reactor.core.scheduler.Schedulers;
 public final class ReactAgent {
 
     /** 构建器未指定限制时，单次提问允许的模型调用次数。 */
-    private static final int DEFAULT_MAX_ITERATIONS = 100;
+    private static final int DEFAULT_MAX_MODEL_ITERATIONS = 100;
 
     /** 工具上下文使用的默认 Agent 名称。 */
-    private static final String DEFAULT_NAME = "react_agent";
+    private static final String DEFAULT_AGENT_NAME = "react_agent";
 
     /** 没有显式配置时随每次模型请求发送的系统指令。 */
     private static final String DEFAULT_SYSTEM_PROMPT = "你是一个能够使用工具完成任务的助手。根据工具结果回答，信息不足时说明限制。";
 
     /** 工作流节点和工具上下文使用的 Agent 名称。 */
-    final String name;
+    final String agentName;
 
     /** 负责本轮推理和流式输出的模型客户端。 */
-    final ChatModel model;
+    final ChatModel chatModel;
 
     /** before 正序执行，after 逆序执行；同优先级保持声明顺序。 */
     final List<Hook> hooks;
@@ -67,8 +67,8 @@ public final class ReactAgent {
 
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     final String systemPrompt;
-    private final String instruction;
-    private final String outputKey;
+    private final String nodeInstructionTemplate;
+    private final String outputDataKey;
 
     /** 无状态的工具批次执行器。 */
     final ToolBatchExecutor toolBatchExecutor;
@@ -78,26 +78,26 @@ public final class ReactAgent {
     final ToolExecutionExceptionProcessor toolExecutionExceptionProcessor;
 
     /** 一次用户提问允许的最大模型调用次数。 */
-    final int maxIterations;
+    final int maxModelIterations;
 
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
     final ConversationStore conversationStore;
 
     /** 标记本实例是否已受理聊天请求；受理后不重置，仅限制聊天入口复用，节点执行不检查。 */
-    private boolean admitted;
+    private boolean chatRequestAdmitted;
 
     private ReactAgent(Builder builder) {
-        Assert.hasText(builder.name, "Agent 名称不能为空");
-        Assert.notNull(builder.model, "必须提供 ChatModel");
-        requireDeclaredProviderTools(builder.model.getOptions());
-        if (builder.model.getOptions() instanceof ToolCallingChatOptions options) {
+        Assert.hasText(builder.agentName, "Agent 名称不能为空");
+        Assert.notNull(builder.chatModel, "必须提供 ChatModel");
+        requireDeclaredProviderTools(builder.chatModel.getOptions());
+        if (builder.chatModel.getOptions() instanceof ToolCallingChatOptions options) {
             // Spring AI 会在请求清单为空时回退到模型默认工具，声明必须只有一个来源。
             Assert.isTrue(options.getToolCallbacks() == null || options.getToolCallbacks().isEmpty(),
                     "工具必须通过 ReactAgent.Builder.tools 声明，不能配置在模型默认选项中");
         }
         Assert.notNull(builder.conversationStore, "必须提供对话存储");
         this.conversationStore = builder.conversationStore;
-        this.name = builder.name;
+        this.agentName = builder.agentName;
         this.tools = List.copyOf(builder.tools);
         for (ToolCallback tool : tools) {
             String toolName = tool.getToolDefinition().name();
@@ -108,7 +108,7 @@ public final class ReactAgent {
         Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
         this.toolCallListeners = List.copyOf(builder.toolCallListeners);
         this.toolExecutionExceptionProcessor = builder.toolExecutionExceptionProcessor;
-        this.model = builder.model;
+        this.chatModel = builder.chatModel;
         this.hooks = builder.hooks.stream().sorted(Comparator.comparingInt(Hook::getOrder)).toList();
         this.afterHooks = new ArrayList<>(hooks);
         Collections.reverse(afterHooks);
@@ -121,9 +121,9 @@ public final class ReactAgent {
                 .map(ToolInterceptor.class::cast)
                 .toList();
         this.systemPrompt = builder.systemPrompt;
-        this.instruction = builder.instruction;
-        this.outputKey = builder.outputKey;
-        this.maxIterations = builder.maxIterations;
+        this.nodeInstructionTemplate = builder.nodeInstructionTemplate;
+        this.outputDataKey = builder.outputDataKey;
+        this.maxModelIterations = builder.maxModelIterations;
         Assert.notNull(builder.toolBatchExecutor, "必须提供工具批次执行器");
         this.toolBatchExecutor = builder.toolBatchExecutor;
     }
@@ -132,57 +132,57 @@ public final class ReactAgent {
             Map<String, Object> toolContext, QuestionReply questionReply, RunStartContext start,
             Consumer<Runnable> afterAdmission, Map<String, WorkflowStarter> workflows) {
         validateAdmission(input, sessionId);
-        admitted = true;
+        chatRequestAdmitted = true;
         Instant receivedAt = Instant.now();
         // 事件流是输出通道，Run 由受理后的任务驱动，不由浏览器的订阅生命周期驱动。
-        Sinks.Many<AgentEvent> events = Sinks.many().unicast().onBackpressureBuffer();
+        Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             try {
                 ReactLoop loop = new ReactLoop(this, identity, sessionId, start.getRunId(), toolContext,
-                        events::tryEmitNext, false, tools, new AtomicInteger(1),
+                        eventSink::tryEmitNext, false, tools, new AtomicInteger(1),
                         new AtomicInteger(0));
                 // 每次受理创建独立的 ReAct 循环，轮次、会话和运行标识不跨 Run 共享。
                 loop.chat(input, questionReply, start, receivedAt, workflows);
             } finally {
-                events.tryEmitComplete();
+                eventSink.tryEmitComplete();
             }
         }));
-        return events.asFlux();
+        return eventSink.asFlux();
     }
 
     private void validateAdmission(String input, String sessionId) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(sessionId, "会话标识不能为空");
-        Assert.state(!admitted, "每个 ReactAgent 只能受理一次提问");
+        Assert.state(!chatRequestAdmitted, "每个 ReactAgent 只能受理一次提问");
     }
 
-    public String name() { return name; }
+    public String agentName() { return agentName; }
 
-    public String instruction() { return instruction; }
+    public String nodeInstructionTemplate() { return nodeInstructionTemplate; }
 
-    public String outputKey() { return outputKey; }
+    public String outputDataKey() { return outputDataKey; }
 
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
-    public Consumer<NodeContext> asNode() {
-        Assert.hasText(instruction, "工作流 Agent 必须配置 instruction");
-        Assert.hasText(outputKey, "工作流 Agent 必须配置 outputKey");
+    public Consumer<WorkflowNodeContext> asNode() {
+        Assert.hasText(nodeInstructionTemplate, "工作流 Agent 必须配置 instruction");
+        Assert.hasText(outputDataKey, "工作流 Agent 必须配置 outputKey");
         return state -> state.runReact(this);
     }
 
-    public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
-            Map<String, Object> toolContext, Consumer<AgentEvent> events) {
-        return nodeRunner(identity, sessionId, runId, toolContext, events,
+    public WorkflowNodeContext.ReactNodeRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
+            Map<String, Object> toolContext, Consumer<AgentEvent> eventConsumer) {
+        return nodeRunner(identity, sessionId, runId, toolContext, eventConsumer,
                 new AtomicInteger(1), new AtomicInteger(0));
     }
 
-    public NodeContext.ReactRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
-            Map<String, Object> toolContext, Consumer<AgentEvent> events,
-            AtomicInteger sequence, AtomicInteger iteration) {
+    public WorkflowNodeContext.ReactNodeRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
+            Map<String, Object> toolContext, Consumer<AgentEvent> eventConsumer,
+            AtomicInteger nextMessageSequence, AtomicInteger runModelIteration) {
         // 工作流节点只拿到本次调用的工具子集；不修改顶层 Agent 的声明列表。
         List<ToolCallback> nodeTools = tools.stream()
                 .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name())).toList();
         return (frame, pending, answer, input) -> {
-            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, events, true, nodeTools, sequence, iteration);
+            ReactLoop loop = new ReactLoop(this, identity, sessionId, runId, toolContext, eventConsumer, true, nodeTools, nextMessageSequence, runModelIteration);
             return loop.run(frame, answer, input);
         };
     }
@@ -206,8 +206,8 @@ public final class ReactAgent {
 
     @FunctionalInterface
     public interface WorkflowStarter {
-        void start(String confirmedRequest, Consumer<AgentEvent> events, int nextSequence, int iteration, CheckpointState admittedState,
-                int assistantSequence, List<org.springframework.ai.chat.messages.part.ToolResultPart> receipts);
+        void start(String confirmedRequest, Consumer<AgentEvent> eventConsumer, int nextSequence, int runModelIteration, CheckpointState admittedState,
+                int assistantMessageSequence, List<org.springframework.ai.chat.messages.part.ToolResultPart> receipts);
     }
 
     /**
@@ -218,10 +218,10 @@ public final class ReactAgent {
     public static final class Builder {
 
         /** 写入此构建器创建的 Agent 的工具上下文名称。 */
-        private String name = DEFAULT_NAME;
+        private String agentName = DEFAULT_AGENT_NAME;
 
         /** 供新建 Agent 共用的模型客户端。 */
-        private ChatModel model;
+        private ChatModel chatModel;
 
         /** AgentHook 和 ModelHook 统一注册。 */
         private List<Hook> hooks = List.of();
@@ -236,10 +236,10 @@ public final class ReactAgent {
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
 
         /** 工作流节点的用户消息模板，可通过 {key} 引用业务字段。 */
-        private String instruction;
+        private String nodeInstructionTemplate;
 
         /** 工作流节点完成后保存回答的业务字段。 */
-        private String outputKey;
+        private String outputDataKey;
 
         private List<ToolCallback> tools = List.of();
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
@@ -250,7 +250,7 @@ public final class ReactAgent {
         private ToolBatchExecutor toolBatchExecutor = new ToolBatchExecutor();
 
         /** 新建 Agent 在单次提问中允许的模型调用次数。 */
-        private int maxIterations = DEFAULT_MAX_ITERATIONS;
+        private int maxModelIterations = DEFAULT_MAX_MODEL_ITERATIONS;
 
         public Builder() {}
 
@@ -285,9 +285,9 @@ public final class ReactAgent {
             return this;
         }
 
-        public Builder maxIterations(int maxIterations) {
-            Assert.isTrue(maxIterations > 0, "最大迭代次数必须大于 0");
-            this.maxIterations = maxIterations;
+        public Builder maxModelIterations(int maxModelIterations) {
+            Assert.isTrue(maxModelIterations > 0, "最大迭代次数必须大于 0");
+            this.maxModelIterations = maxModelIterations;
             return this;
         }
 

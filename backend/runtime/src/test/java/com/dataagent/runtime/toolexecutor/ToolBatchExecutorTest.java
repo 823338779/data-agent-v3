@@ -17,7 +17,7 @@ import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.runtime.agent.AgentState;
 import com.dataagent.runtime.interceptor.ToolCallHandler;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.runtime.toolexecutor.ToolCallOutcome.Status;
+import com.dataagent.runtime.toolexecutor.ToolCallOutcome.CompletionStatus;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import org.junit.jupiter.api.Test;
@@ -38,13 +38,13 @@ class ToolBatchExecutorTest {
 
     @Test
     void executesRegularToolsInOrderWithInterceptorsAndCommitsReceipts() {
-        List<String> events = new ArrayList<>();
-        ToolCallback firstTool = stubTool("first", (input, ctx) -> {
-            events.add("call:first:" + input + ":" + ctx.getContext().get(AgentRunContext.RUN_ID));
+        List<String> lifecycleEvents = new ArrayList<>();
+        ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> {
+            lifecycleEvents.add("call:first:" + argumentsJson + ":" + ctx.getContext().get(AgentRunContext.RUN_ID));
             return "res1";
         });
-        ToolCallback secondTool = stubTool("second", (input, ctx) -> {
-            events.add("call:second:" + input);
+        ToolCallback secondTool = stubTool("second", (argumentsJson, ctx) -> {
+            lifecycleEvents.add("call:second:" + argumentsJson);
             return "res2";
         });
         ToolInterceptor interceptor = new ToolInterceptor() {
@@ -53,49 +53,49 @@ class ToolBatchExecutorTest {
 
             @Override
             public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                events.add("intercept:" + invocation.call().name());
+                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
                 return next.call(invocation);
             }
         };
         List<ToolResultPart> savedReceipts = new ArrayList<>();
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
-                List.of(recordingListener(events, outcomes)),
+                List.of(recordingListener(lifecycleEvents, outcomes)),
                 exceptionProcessor,
                 (receipt, durationMs) -> {
-                    events.add("save:" + receipt.id());
+                    lifecycleEvents.add("save:" + receipt.id());
                     savedReceipts.add(receipt);
                 });
 
         List<AssistantMessage.ToolCall> calls = List.of(
                 new AssistantMessage.ToolCall("c1", "function", "first", "{\"a\":1}"),
                 new AssistantMessage.ToolCall("c2", "function", "second", "{}"));
-        Map<String, ToolCallback> tools = toolMap(firstTool, secondTool);
+        Map<String, ToolCallback> toolsByName = toolMap(firstTool, secondTool);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 2, Map.of("tenant", "t1"));
         AgentState state = new AgentState(List.of());
 
-        ToolBatchOutcome outcome = executor.executeBatch(calls, tools, List.of(interceptor), context, state, lifecycle);
+        ToolBatchOutcome outcome = executor.executeBatch(calls, toolsByName, List.of(interceptor), context, state, lifecycle);
 
         ToolBatchOutcome.Completed completed = assertInstanceOf(ToolBatchOutcome.Completed.class, outcome);
-        assertEquals(2, completed.receipts().size());
-        assertEquals("c1", completed.receipts().get(0).id());
-        assertFalse(completed.receipts().get(0).isError());
-        assertEquals("c2", completed.receipts().get(1).id());
-        assertEquals(savedReceipts, completed.receipts());
+        assertEquals(2, completed.completedReceipts().size());
+        assertEquals("c1", completed.completedReceipts().get(0).id());
+        assertFalse(completed.completedReceipts().get(0).isError());
+        assertEquals("c2", completed.completedReceipts().get(1).id());
+        assertEquals(savedReceipts, completed.completedReceipts());
         assertEquals(2, outcomes.size());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(0).status());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(1).status());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(0).completionStatus());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(1).completionStatus());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "call:first:{\"a\":1}:r1", "save:c1", "after:c1:RECEIPT_COMMITTED",
-                "before:c2", "intercept:second", "call:second:{}", "save:c2", "after:c2:RECEIPT_COMMITTED"), events);
+                "before:c2", "intercept:second", "call:second:{}", "save:c2", "after:c2:RECEIPT_COMMITTED"), lifecycleEvents);
     }
 
     @Test
     void pausesMidBatchOnAskUserPreservingPrefixFiringBeforeAndSkippingInterceptors() {
-        List<String> events = new ArrayList<>();
+        List<String> lifecycleEvents = new ArrayList<>();
         AtomicBoolean secondToolExecuted = new AtomicBoolean(false);
-        ToolCallback firstTool = stubTool("first", (input, ctx) -> "ok1");
-        ToolCallback secondTool = stubTool("second", (input, ctx) -> {
+        ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> "ok1");
+        ToolCallback secondTool = stubTool("second", (argumentsJson, ctx) -> {
             secondToolExecuted.set(true);
             return "ok2";
         });
@@ -106,14 +106,14 @@ class ToolBatchExecutorTest {
 
             @Override
             public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                events.add("intercept:" + invocation.call().name());
+                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
                 return next.call(invocation);
             }
         };
         List<ToolResultPart> savedReceipts = new ArrayList<>();
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
-                List.of(recordingListener(events, outcomes)),
+                List.of(recordingListener(lifecycleEvents, outcomes)),
                 exceptionProcessor,
                 (receipt, durationMs) -> savedReceipts.add(receipt));
 
@@ -122,32 +122,32 @@ class ToolBatchExecutorTest {
                 new AssistantMessage.ToolCall("c2", "function", AskUserTool.NAME,
                         "{\"question\":\"选择哪个环境？\",\"options\":[\"dev\",\"prod\"]}"),
                 new AssistantMessage.ToolCall("c3", "function", "second", "{}"));
-        Map<String, ToolCallback> tools = toolMap(firstTool, askUserTool, secondTool);
+        Map<String, ToolCallback> toolsByName = toolMap(firstTool, askUserTool, secondTool);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 2, Map.of());
 
         ToolBatchOutcome outcome = executor.executeBatch(
-                calls, tools, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
+                calls, toolsByName, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
 
-        ToolBatchOutcome.NeedUserInput paused = assertInstanceOf(ToolBatchOutcome.NeedUserInput.class, outcome);
+        ToolBatchOutcome.AwaitingUserInput paused = assertInstanceOf(ToolBatchOutcome.AwaitingUserInput.class, outcome);
         assertEquals("c2", paused.call().id());
-        assertEquals("c2", paused.question().toolCallId());
-        assertEquals("选择哪个环境？", paused.question().questionText());
-        assertEquals(List.of("dev", "prod"), paused.question().answerOptions());
+        assertEquals("c2", paused.pendingQuestion().toolCallId());
+        assertEquals("选择哪个环境？", paused.pendingQuestion().questionText());
+        assertEquals(List.of("dev", "prod"), paused.pendingQuestion().answerOptions());
         assertEquals(1, paused.completedReceipts().size());
         assertEquals("c1", paused.completedReceipts().get(0).id());
         assertEquals(1, savedReceipts.size());
         assertFalse(secondToolExecuted.get());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "after:c1:RECEIPT_COMMITTED",
-                "before:c2"), events);
+                "before:c2"), lifecycleEvents);
     }
 
     @Test
     void handsOffOnStartWorkflowPreservingPrefixAndSkippingInterceptors() {
-        List<String> events = new ArrayList<>();
+        List<String> lifecycleEvents = new ArrayList<>();
         AtomicBoolean trailingToolExecuted = new AtomicBoolean(false);
-        ToolCallback firstTool = stubTool("first", (input, ctx) -> "ok1");
-        ToolCallback trailingTool = stubTool("trailing", (input, ctx) -> {
+        ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> "ok1");
+        ToolCallback trailingTool = stubTool("trailing", (argumentsJson, ctx) -> {
             trailingToolExecuted.set(true);
             return "ok2";
         });
@@ -158,13 +158,13 @@ class ToolBatchExecutorTest {
 
             @Override
             public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                events.add("intercept:" + invocation.call().name());
+                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
                 return next.call(invocation);
             }
         };
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
-                List.of(recordingListener(events, outcomes)),
+                List.of(recordingListener(lifecycleEvents, outcomes)),
                 exceptionProcessor,
                 (receipt, durationMs) -> {});
 
@@ -173,13 +173,13 @@ class ToolBatchExecutorTest {
                 new AssistantMessage.ToolCall("c2", "function", StartWorkflowTool.NAME,
                         "{\"workflow\":\"dbt\",\"request\":\"构建订单汇总表\"}"),
                 new AssistantMessage.ToolCall("c3", "function", "trailing", "{}"));
-        Map<String, ToolCallback> tools = toolMap(firstTool, startWorkflowTool, trailingTool);
+        Map<String, ToolCallback> toolsByName = toolMap(firstTool, startWorkflowTool, trailingTool);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 2, Map.of());
 
         ToolBatchOutcome outcome = executor.executeBatch(
-                calls, tools, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
+                calls, toolsByName, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
 
-        ToolBatchOutcome.StartWorkflow handoff = assertInstanceOf(ToolBatchOutcome.StartWorkflow.class, outcome);
+        ToolBatchOutcome.WorkflowHandoff handoff = assertInstanceOf(ToolBatchOutcome.WorkflowHandoff.class, outcome);
         assertEquals("c2", handoff.call().id());
         assertEquals("dbt", handoff.workflowName());
         assertEquals("构建订单汇总表", handoff.confirmedRequest());
@@ -188,19 +188,19 @@ class ToolBatchExecutorTest {
         assertFalse(trailingToolExecuted.get());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "after:c1:RECEIPT_COMMITTED",
-                "before:c2"), events);
+                "before:c2"), lifecycleEvents);
     }
 
     @Test
     void convertsInvalidControlToolArgumentsIntoErrorReceiptsAndContinuesBatch() {
-        List<String> events = new ArrayList<>();
+        List<String> lifecycleEvents = new ArrayList<>();
         AskUserTool askUserTool = new AskUserTool();
         StartWorkflowTool startWorkflowTool = new StartWorkflowTool(Map.of("dbt", "生成 dbt 模型"));
-        ToolCallback regularTool = stubTool("regular", (input, ctx) -> "done");
+        ToolCallback regularTool = stubTool("regular", (argumentsJson, ctx) -> "done");
         List<ToolResultPart> savedReceipts = new ArrayList<>();
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
-                List.of(recordingListener(events, outcomes)),
+                List.of(recordingListener(lifecycleEvents, outcomes)),
                 exceptionProcessor,
                 (receipt, durationMs) -> savedReceipts.add(receipt));
 
@@ -209,46 +209,46 @@ class ToolBatchExecutorTest {
                 new AssistantMessage.ToolCall("c2", "function", StartWorkflowTool.NAME, "{\"workflow\":\"unknown\",\"request\":\"x\"}"),
                 new AssistantMessage.ToolCall("c3", "function", AskUserTool.NAME, "{invalid-json"),
                 new AssistantMessage.ToolCall("c4", "function", "regular", "{}"));
-        Map<String, ToolCallback> tools = toolMap(askUserTool, startWorkflowTool, regularTool);
+        Map<String, ToolCallback> toolsByName = toolMap(askUserTool, startWorkflowTool, regularTool);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 2, Map.of());
 
         ToolBatchOutcome outcome = executor.executeBatch(
-                calls, tools, List.of(), context, new AgentState(List.of()), lifecycle);
+                calls, toolsByName, List.of(), context, new AgentState(List.of()), lifecycle);
 
         ToolBatchOutcome.Completed completed = assertInstanceOf(ToolBatchOutcome.Completed.class, outcome);
-        assertEquals(4, completed.receipts().size());
-        assertTrue(completed.receipts().get(0).isError());
-        assertTrue(completed.receipts().get(1).isError());
-        assertTrue(completed.receipts().get(2).isError());
-        assertFalse(completed.receipts().get(3).isError());
+        assertEquals(4, completed.completedReceipts().size());
+        assertTrue(completed.completedReceipts().get(0).isError());
+        assertTrue(completed.completedReceipts().get(1).isError());
+        assertTrue(completed.completedReceipts().get(2).isError());
+        assertFalse(completed.completedReceipts().get(3).isError());
         assertEquals(4, savedReceipts.size());
         assertEquals(4, outcomes.size());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(0).status());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(0).completionStatus());
         assertNotNull(outcomes.get(0).failure());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(1).status());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(1).completionStatus());
         assertNotNull(outcomes.get(1).failure());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(2).status());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(2).completionStatus());
         assertNotNull(outcomes.get(2).failure());
-        assertEquals(Status.RECEIPT_COMMITTED, outcomes.get(3).status());
+        assertEquals(CompletionStatus.RECEIPT_COMMITTED, outcomes.get(3).completionStatus());
     }
 
     @Test
     void skipsRemainingCallsAndRethrowsWhenReceiptStorageFails() {
-        List<String> events = new ArrayList<>();
+        List<String> lifecycleEvents = new ArrayList<>();
         AtomicBoolean laterToolExecuted = new AtomicBoolean(false);
-        ToolCallback firstTool = stubTool("first", (input, ctx) -> "ok1");
-        ToolCallback secondTool = stubTool("second", (input, ctx) -> {
+        ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> "ok1");
+        ToolCallback secondTool = stubTool("second", (argumentsJson, ctx) -> {
             laterToolExecuted.set(true);
             return "ok2";
         });
-        ToolCallback thirdTool = stubTool("third", (input, ctx) -> {
+        ToolCallback thirdTool = stubTool("third", (argumentsJson, ctx) -> {
             laterToolExecuted.set(true);
             return "ok3";
         });
         RuntimeException storageFailure = new IllegalStateException("db down");
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
-                List.of(recordingListener(events, outcomes)),
+                List.of(recordingListener(lifecycleEvents, outcomes)),
                 exceptionProcessor,
                 (receipt, durationMs) -> {
                     throw storageFailure;
@@ -258,28 +258,28 @@ class ToolBatchExecutorTest {
                 new AssistantMessage.ToolCall("c1", "function", "first", "{}"),
                 new AssistantMessage.ToolCall("c2", "function", "second", "{}"),
                 new AssistantMessage.ToolCall("c3", "function", "third", "{}"));
-        Map<String, ToolCallback> tools = toolMap(firstTool, secondTool, thirdTool);
+        Map<String, ToolCallback> toolsByName = toolMap(firstTool, secondTool, thirdTool);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 2, Map.of());
 
         RuntimeException thrown = assertThrows(RuntimeException.class,
-                () -> executor.executeBatch(calls, tools, List.of(), context, new AgentState(List.of()), lifecycle));
+                () -> executor.executeBatch(calls, toolsByName, List.of(), context, new AgentState(List.of()), lifecycle));
 
         assertEquals(storageFailure, thrown);
         assertFalse(laterToolExecuted.get());
         assertEquals(3, outcomes.size());
-        assertEquals(Status.RECEIPT_WRITE_FAILED, outcomes.get(0).status());
+        assertEquals(CompletionStatus.RECEIPT_WRITE_FAILED, outcomes.get(0).completionStatus());
         assertEquals(storageFailure, outcomes.get(0).failure());
-        assertEquals("c2", outcomes.get(1).invocation().call().id());
-        assertEquals(Status.SKIPPED_BEFORE_EXECUTION, outcomes.get(1).status());
+        assertEquals("c2", outcomes.get(1).invocation().toolCall().id());
+        assertEquals(CompletionStatus.SKIPPED_BEFORE_EXECUTION, outcomes.get(1).completionStatus());
         assertEquals(storageFailure, outcomes.get(1).failure());
-        assertEquals("c3", outcomes.get(2).invocation().call().id());
-        assertEquals(Status.SKIPPED_BEFORE_EXECUTION, outcomes.get(2).status());
+        assertEquals("c3", outcomes.get(2).invocation().toolCall().id());
+        assertEquals(CompletionStatus.SKIPPED_BEFORE_EXECUTION, outcomes.get(2).completionStatus());
         assertEquals(storageFailure, outcomes.get(2).failure());
     }
 
     @FunctionalInterface
     private interface ToolHandler {
-        String handle(String input, ToolContext context);
+        String handle(String argumentsJson, ToolContext context);
     }
 
     private static ToolCallback stubTool(String name, ToolHandler handler) {
@@ -310,17 +310,17 @@ class ToolBatchExecutorTest {
         return map;
     }
 
-    private static ToolCallLifecycleListener recordingListener(List<String> events, List<ToolCallOutcome> outcomes) {
+    private static ToolCallLifecycleListener recordingListener(List<String> lifecycleEvents, List<ToolCallOutcome> outcomes) {
         return new ToolCallLifecycleListener() {
             @Override
             public void beforeToolCall(ToolInvocation invocation) {
-                events.add("before:" + invocation.call().id());
+                lifecycleEvents.add("before:" + invocation.toolCall().id());
             }
 
             @Override
             public void afterToolCall(ToolCallOutcome outcome) {
                 outcomes.add(outcome);
-                events.add("after:" + outcome.invocation().call().id() + ":" + outcome.status());
+                lifecycleEvents.add("after:" + outcome.invocation().toolCall().id() + ":" + outcome.completionStatus());
             }
         };
     }

@@ -6,8 +6,8 @@ import com.dataagent.runtime.agent.AgentState;
 /** 一次 Agent 运行的入口和出口；每次正常运行各执行一次。 */
 public interface AgentHook extends Hook {
     /** 开始本次 Agent 运行时调用。 */
-    default void beforeAgent(AgentState state, AgentRunContext context) {}
+    default void beforeAgent(AgentState state, AgentRunContext runContext) {}
 
     /** 本次 Agent 正常完成时调用。 */
-    default void afterAgent(AgentState state, AgentRunContext context) {}
+    default void afterAgent(AgentState state, AgentRunContext runContext) {}
 }

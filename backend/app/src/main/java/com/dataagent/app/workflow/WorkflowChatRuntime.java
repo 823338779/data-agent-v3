@@ -16,7 +16,7 @@ import org.springframework.ai.tool.ToolCallback;
 import java.util.Comparator;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.model.agent.AgentEventTypeEnum;
+import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
@@ -28,12 +28,12 @@ import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.ReactIterationLimitException;
 import com.dataagent.runtime.agent.ToolScopeChangedException;
-import com.dataagent.runtime.helper.AgentRunHelper;
+import com.dataagent.runtime.helper.AgentRunSupport;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.agent.AgentToolCall;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import com.dataagent.runtime.workflow.AbstractWorkflowGraph;
-import com.dataagent.runtime.workflow.NodeContext;
+import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
+import com.dataagent.runtime.workflow.WorkflowNodeContext;
 import com.dataagent.runtime.workflow.WorkflowDriver;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -51,7 +51,7 @@ public final class WorkflowChatRuntime {
     private final WorkflowDriver driver;
     private final List<ToolCallback> chatTools;
 
-    public WorkflowChatRuntime(PostgresConversationStore conversationStore, List<AbstractWorkflowGraph> definitions, Supplier<ReactAgent.Builder> agents, List<ToolCallback> tools) {
+    public WorkflowChatRuntime(PostgresConversationStore conversationStore, List<AbstractWorkflowDefinition> definitions, Supplier<ReactAgent.Builder> agents, List<ToolCallback> tools) {
         this.conversationStore = conversationStore;
         this.agents = agents;
         this.graphs = agents == null ? List.of() : definitions.stream().map(definition -> definition.build(agents)).toList();
@@ -61,7 +61,7 @@ public final class WorkflowChatRuntime {
         callbacks.add(new AskUserTool());
         if (!graphs.isEmpty()) {
             Map<String, String> descriptions = new LinkedHashMap<>();
-            graphs.forEach(graph -> descriptions.put(graph.name(), graph.description()));
+            graphs.forEach(graph -> descriptions.put(graph.workflowName(), graph.description()));
             callbacks.add(new StartWorkflowTool(descriptions));
         }
         this.chatTools = List.copyOf(callbacks);
@@ -91,16 +91,16 @@ public final class WorkflowChatRuntime {
                     for (ToolResultPart receipt : receipts) {
                         AssistantMessage.ToolCall call = batch.getToolCalls().stream()
                                 .filter(candidate -> candidate.id().equals(receipt.id())).findFirst().orElseThrow();
-                        AgentEventTypeEnum event = receipt.attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)
-                                ? AgentEventTypeEnum.TOOL_SKIPPED : AgentEventTypeEnum.TOOL_COMPLETED;
-                        AgentRunHelper.publish(events, event, sessionId, iteration, null,
+                        AgentEventType event = receipt.attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)
+                                ? AgentEventType.TOOL_SKIPPED : AgentEventType.TOOL_COMPLETED;
+                        AgentRunSupport.publish(events, event, sessionId, iteration, null,
                                 new AgentToolCall(call.id(), call.name(), call.arguments(),
                                         receipt.toToolResponse().responseData(), false, null), null);
                     }
                     drive(identity, sessionId, turn, start.getRunId(), admittedState, binding,
                             events, sequence + receipts.size(), iteration);
                 };
-                workflows.put(graph.name(), starter);
+                workflows.put(graph.workflowName(), starter);
             }
             return agents.get().tools(chatTools).build().streamAdmitted(identity, message, sessionId, turn, questionReply, start, afterAdmission, workflows);
         }
@@ -109,7 +109,7 @@ public final class WorkflowChatRuntime {
         afterAdmission.accept(() -> Schedulers.boundedElastic().schedule(() -> {
             Consumer<AgentEvent> events = sink::tryEmitNext;
             try {
-                AgentRunHelper.publish(events, AgentEventTypeEnum.STARTED, sessionId, 0, null, null, null);
+                AgentRunSupport.publish(events, AgentEventType.STARTED, sessionId, 0, null, null, null);
                 // 这里拼接的是公开聊天记录，节点恢复仍从已领取实例的快照取数据。
                 CheckpointState previous = start.getCheckpointState();
                 List<Message> history = new ArrayList<>(previous.executionState().messages());
@@ -129,10 +129,10 @@ public final class WorkflowChatRuntime {
             String runId, CheckpointState transcript, WorkflowBinding current,
             Consumer<AgentEvent> events, int sequence, int iteration) {
         AtomicInteger nextSequence = new AtomicInteger(sequence);
-        AtomicInteger publicIteration = new AtomicInteger(iteration);
+        AtomicInteger runModelIteration = new AtomicInteger(iteration);
         try {
-            Function<ReactAgent, NodeContext.ReactRunner> runners = agent -> agent.nodeRunner(identity, sessionId, runId,
-                    turn, events, nextSequence, publicIteration);
+            Function<ReactAgent, WorkflowNodeContext.ReactNodeRunner> runners = agent -> agent.nodeRunner(identity, sessionId, runId,
+                    turn, events, nextSequence, runModelIteration);
             while (true) {
                 // 一次推进只执行当前快照指向的节点或恢复它，不从图的起点重放。
                 WorkflowSnapshot next = driver.step(current.snapshot(), turn, runners);
@@ -155,15 +155,15 @@ public final class WorkflowChatRuntime {
                     CheckpointState visible = new CheckpointState(new CheckpointState.AgentExecutionState(history, null),
                             transcript.businessData());
                     // 一次提交公开回复、聊天快照和工作流等待/结束状态，再通知前端。
-                    conversationStore.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), publicIteration.get(), answer);
+                    conversationStore.finishWorkflow(identity, runId, current, next, visible, nextSequence.get(), runModelIteration.get(), answer);
                     if (question == null) {
-                        AgentRunHelper.publish(events, AgentEventTypeEnum.MODEL_COMPLETED, sessionId, publicIteration.get(), text, null, null);
+                        AgentRunSupport.publish(events, AgentEventType.MODEL_COMPLETED, sessionId, runModelIteration.get(), text, null, null);
                     } else if (directQuestion) {
                         AssistantMessage.ToolCall call = answer.getToolCalls().get(0);
-                        AgentRunHelper.publish(events, AgentEventTypeEnum.TOOL_STARTED, sessionId, publicIteration.get(), null,
+                        AgentRunSupport.publish(events, AgentEventType.TOOL_STARTED, sessionId, runModelIteration.get(), null,
                                 new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null), null);
                     }
-                    events.accept(new AgentEvent(AgentEventTypeEnum.COMPLETED, sessionId, publicIteration.get(), text, null,
+                    events.accept(new AgentEvent(AgentEventType.COMPLETED, sessionId, runModelIteration.get(), text, null,
                             AgentTerminalStatus.COMPLETED, question));
                     return;
                 }
@@ -173,18 +173,18 @@ public final class WorkflowChatRuntime {
         } catch (ToolScopeChangedException failure) {
             // 恢复工具范围不满足时归还待答，不能用新配置贸然执行剩余工具。
             conversationStore.rejectWorkflowResume(identity, runId, current, failure.getMessage());
-            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, iteration,
+            AgentRunSupport.publish(events, AgentEventType.ERROR, sessionId, iteration,
                     failure.getMessage(), null, AgentTerminalStatus.FAILED);
         } catch (ReactIterationLimitException limit) {
             conversationStore.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage(),
-                    nextSequence.get(), publicIteration.get());
-            AgentRunHelper.publish(events, AgentEventTypeEnum.COMPLETED, sessionId, publicIteration.get(), null, null,
+                    nextSequence.get(), runModelIteration.get());
+            AgentRunSupport.publish(events, AgentEventType.COMPLETED, sessionId, runModelIteration.get(), null, null,
                     AgentTerminalStatus.ITERATION_LIMIT);
         } catch (RuntimeException failure) {
-            AgentRunHelper.logFailure(failure);
+            AgentRunSupport.logFailure(failure);
             String note = "工作流执行中断，已保存的草稿可以继续核对。";
-            conversationStore.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.FAILED, note, nextSequence.get(), publicIteration.get());
-            AgentRunHelper.publish(events, AgentEventTypeEnum.ERROR, sessionId, publicIteration.get(), note, null, AgentTerminalStatus.FAILED);
+            conversationStore.finishWorkflowIncomplete(identity, runId, current, ConversationRunStatus.FAILED, note, nextSequence.get(), runModelIteration.get());
+            AgentRunSupport.publish(events, AgentEventType.ERROR, sessionId, runModelIteration.get(), note, null, AgentTerminalStatus.FAILED);
         }
     }
 }

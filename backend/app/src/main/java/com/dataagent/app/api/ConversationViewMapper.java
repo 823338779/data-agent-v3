@@ -106,7 +106,7 @@ final class ConversationViewMapper {
                 org.springframework.ai.chat.messages.part.ToolResultPart part = receipt.getResults().get(0);
                 // 跨 Run 回执按发起调用的 Run 配对；普通回执使用它实际写入的 Run。
                 String origin = part.attributes().getOrDefault(ConversationTranscript.TOOL_ORIGIN_RUN, run.getRunId());
-                int sequence = ((Number) receipt.getMetadata().get(ConversationTranscript.ASSISTANT_SEQUENCE)).intValue();
+                int sequence = ((Number) receipt.getMetadata().get(ConversationTranscript.ASSISTANT_MESSAGE_SEQUENCE)).intValue();
                 index.computeIfAbsent(origin, ignored -> new HashMap<>()).computeIfAbsent(sequence, ignored -> new HashMap<>())
                         .put(part.id(), receipt);
             }

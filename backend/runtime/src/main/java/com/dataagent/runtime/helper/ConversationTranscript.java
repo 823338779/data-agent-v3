@@ -19,7 +19,7 @@ import org.springframework.ai.content.Media;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
     /** 旧版助手消息中的工具来源序号，保留用于历史断点兼容。 */
@@ -31,7 +31,7 @@ public final class ConversationTranscript {
     /** 取消或失败时保存的可见正文，只供界面展示。 */
     public static final String PARTIAL_CONTENT = "partialContent";
     /** 工具请求所在的助手消息序号，用来区分跨轮复用的调用 ID。 */
-    public static final String ASSISTANT_SEQUENCE = "assistantMessageSequence";
+    public static final String ASSISTANT_MESSAGE_SEQUENCE = "assistantMessageSequence";
     /** 这条工具回执对应的执行耗时，单位为毫秒。 */
     public static final String TOOL_DURATION_MS = "toolDurationMs";
 
@@ -44,26 +44,26 @@ public final class ConversationTranscript {
 
     /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
     public static AssistantMessage workflowQuestion(PendingQuestion question) {
-        String arguments = JSON.writeValueAsString(
+        String arguments = JSON_MAPPER.writeValueAsString(
                 Map.of("question", question.questionText(), "options", question.answerOptions()));
         return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
                 question.toolCallId(), "function", "ask_user", arguments))).build();
     }
 
     /** 从已保存的公开正文和工具请求恢复助手消息，运行位置随消息元数据返回。 */
-    public static AssistantMessage restoreAssistant(int sequence, int iteration, String text,
+    public static AssistantMessage restoreAssistant(int messageSequence, int modelIteration, String text,
             List<AssistantMessage.ToolCall> calls, boolean partial) {
         return AssistantMessage.builder().content(text).toolCalls(calls)
-                .properties(Map.of(MESSAGE_SEQUENCE, sequence, MODEL_ITERATION, iteration, PARTIAL_CONTENT, partial))
+                .properties(Map.of(MESSAGE_SEQUENCE, messageSequence, MODEL_ITERATION, modelIteration, PARTIAL_CONTENT, partial))
                 .build();
     }
 
     /** 恢复一次已提交的工具执行，保留其错误标志、关联的助手消息和耗时。 */
-    public static ToolResponseMessage restoreToolReceipt(int sequence, int iteration, int assistantSequence,
+    public static ToolResponseMessage restoreToolReceipt(int messageSequence, int modelIteration, int assistantMessageSequence,
             ToolResultPart result, long durationMs) {
         return ToolResponseMessage.builder().result(result).metadata(Map.of(
-                MESSAGE_SEQUENCE, sequence, MODEL_ITERATION, iteration,
-                ASSISTANT_SEQUENCE, assistantSequence, TOOL_DURATION_MS, durationMs)).build();
+                MESSAGE_SEQUENCE, messageSequence, MODEL_ITERATION, modelIteration,
+                ASSISTANT_MESSAGE_SEQUENCE, assistantMessageSequence, TOOL_DURATION_MS, durationMs)).build();
     }
 
     /** 复制本轮工作消息，保留工具回执的元数据。 */

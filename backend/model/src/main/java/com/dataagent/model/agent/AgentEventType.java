@@ -3,7 +3,7 @@ package com.dataagent.model.agent;
 /**
  * Agent 对外发布的流式执行事件。
  */
-public enum AgentEventTypeEnum {
+public enum AgentEventType {
     /** 已受理提问，尚未发起第一次模型调用。 */
     STARTED,
     /** 开始本次迭代的模型请求。 */

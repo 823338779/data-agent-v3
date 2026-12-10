@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.helper.SummarizationHelper;
+import com.dataagent.runtime.helper.ConversationSummarySupport;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -16,14 +16,14 @@ public class ModelRequest {
     private final SystemMessage systemMessage;
     private final List<Message> messages;
     private final ToolCallingChatOptions options;
-    private final AgentRunContext context;
+    private final AgentRunContext runContext;
 
     public ModelRequest(SystemMessage systemMessage, List<Message> messages, ToolCallingChatOptions options,
-                        AgentRunContext context) {
+                        AgentRunContext runContext) {
         this.systemMessage = systemMessage;
         this.messages = new ArrayList<>(messages);
         this.options = options;
-        this.context = context;
+        this.runContext = runContext;
     }
 
     public static Builder builder() {
@@ -32,22 +32,22 @@ public class ModelRequest {
 
     public static Builder builder(ModelRequest request) {
         return new Builder().systemMessage(request.systemMessage).messages(request.messages)
-                .options(request.options).context(request.context);
+                .options(request.options).runContext(request.runContext);
     }
 
     /** 只提取第一条系统规则；摘要和其余消息仍属于会话历史。 */
-    public static ModelRequest fromPrompt(Prompt prompt, AgentRunContext context) {
+    public static ModelRequest fromPrompt(Prompt prompt, AgentRunContext runContext) {
         SystemMessage system = null;
         List<Message> messages = new ArrayList<>();
         for (Message message : prompt.getInstructions()) {
             if (system == null && message instanceof SystemMessage candidate
-                    && !SummarizationHelper.isSummary(message)) {
+                    && !ConversationSummarySupport.isSummary(message)) {
                 system = candidate;
             } else {
                 messages.add(message);
             }
         }
-        return new ModelRequest(system, messages, toolOptions(prompt.getOptions()), context);
+        return new ModelRequest(system, messages, toolOptions(prompt.getOptions()), runContext);
     }
 
     public Prompt toPrompt() {
@@ -85,15 +85,15 @@ public class ModelRequest {
         return options;
     }
 
-    public AgentRunContext getContext() {
-        return context;
+    public AgentRunContext getRunContext() {
+        return runContext;
     }
 
     public static class Builder {
         private SystemMessage systemMessage;
         private List<Message> messages = List.of();
         private ToolCallingChatOptions options;
-        private AgentRunContext context;
+        private AgentRunContext runContext;
 
         public Builder systemMessage(SystemMessage systemMessage) {
             this.systemMessage = systemMessage;
@@ -110,13 +110,13 @@ public class ModelRequest {
             return this;
         }
 
-        public Builder context(AgentRunContext context) {
-            this.context = context;
+        public Builder runContext(AgentRunContext runContext) {
+            this.runContext = runContext;
             return this;
         }
 
         public ModelRequest build() {
-            return new ModelRequest(systemMessage, messages, options, context);
+            return new ModelRequest(systemMessage, messages, options, runContext);
         }
     }
 }

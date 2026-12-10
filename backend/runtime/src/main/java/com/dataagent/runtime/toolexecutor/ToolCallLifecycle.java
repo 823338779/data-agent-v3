@@ -7,7 +7,7 @@ import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 
 /** 调用方为当前工具批次提供的通知、异常处理和回执提交。 */
 public record ToolCallLifecycle(List<ToolCallLifecycleListener> listeners,
-        ToolExecutionExceptionProcessor exceptionProcessor, ObjLongConsumer<ToolResultPart> saveReceipt) {
+        ToolExecutionExceptionProcessor exceptionProcessor, ObjLongConsumer<ToolResultPart> receiptWriter) {
     public ToolCallLifecycle {
         listeners = List.copyOf(listeners);
     }

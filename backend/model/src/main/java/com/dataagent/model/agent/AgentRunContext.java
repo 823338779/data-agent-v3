@@ -13,7 +13,7 @@ public record AgentRunContext(
         String agentName,
         int modelIteration,
         int assistantMessageSequence,
-        Map<String, Object> toolContext) {
+        Map<String, Object> toolContextValues) {
 
     public static final String SESSION_ID = "sessionId";
     public static final String RUN_ID = "runId";
@@ -22,20 +22,20 @@ public record AgentRunContext(
     public static final String ASSISTANT_MESSAGE_SEQUENCE = "assistantMessageSequence";
 
     public AgentRunContext {
-        toolContext = Collections.unmodifiableMap(new LinkedHashMap<>(toolContext));
+        toolContextValues = Collections.unmodifiableMap(new LinkedHashMap<>(toolContextValues));
     }
 
-    public AgentRunContext withIteration(int iteration) {
-        return new AgentRunContext(sessionId, runId, agentName, iteration, assistantMessageSequence, toolContext);
+    public AgentRunContext withModelIteration(int modelIteration) {
+        return new AgentRunContext(sessionId, runId, agentName, modelIteration, assistantMessageSequence, toolContextValues);
     }
 
-    public AgentRunContext withAssistantSequence(int sequence) {
-        return new AgentRunContext(sessionId, runId, agentName, modelIteration, sequence, toolContext);
+    public AgentRunContext withAssistantMessageSequence(int assistantMessageSequence) {
+        return new AgentRunContext(sessionId, runId, agentName, modelIteration, assistantMessageSequence, toolContextValues);
     }
 
     /** 构造传给 Spring AI ToolCallback 的 ToolContext，合并业务上下文与运行标识。 */
     public ToolContext toSpringToolContext() {
-        Map<String, Object> values = new LinkedHashMap<>(toolContext);
+        Map<String, Object> values = new LinkedHashMap<>(toolContextValues);
         values.put(SESSION_ID, sessionId);
         values.put(RUN_ID, runId);
         values.put(AGENT_NAME, agentName);

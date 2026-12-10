@@ -10,16 +10,16 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 原批次已确认的文本回执；位置由前序回执数量决定。 */
-public record ToolBatchProgress(List<ToolResultPart> receipts) {
+public record LegacyToolBatchMetadata(List<ToolResultPart> receipts) {
     private static final String PREFIX = "runtime.completedToolPrefix";
     public static final String ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
 
-    public ToolBatchProgress {
+    public LegacyToolBatchMetadata {
         receipts = List.copyOf(receipts);
     }
 
     // 用 JSON 可往返的字段重建前序结果，不从公开聊天历史猜测节点内部执行状态。
-    public static ToolBatchProgress read(AssistantMessage batch) {
+    public static LegacyToolBatchMetadata read(AssistantMessage batch) {
         List<ToolResultPart> receipts = new ArrayList<>();
         if (batch.getMetadata().get(PREFIX) instanceof List<?> prefix) {
             for (Object item : prefix) {
@@ -28,7 +28,7 @@ public record ToolBatchProgress(List<ToolResultPart> receipts) {
                         List.of(TextPart.of((String) entry.get("text"))), Boolean.TRUE.equals(entry.get("error")), null, Map.of()));
             }
         }
-        return new ToolBatchProgress(receipts);
+        return new LegacyToolBatchMetadata(receipts);
     }
 
     public void write(Map<String, Object> metadata) {

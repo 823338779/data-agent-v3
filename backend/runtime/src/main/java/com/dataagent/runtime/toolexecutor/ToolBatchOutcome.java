@@ -10,29 +10,29 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 public sealed interface ToolBatchOutcome {
 
     /** 批次内全部工具均已执行并提交回执。 */
-    record Completed(List<ToolResultPart> receipts) implements ToolBatchOutcome {
+    record Completed(List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
         public Completed {
-            receipts = List.copyOf(receipts);
+            completedReceipts = List.copyOf(completedReceipts);
         }
     }
 
     /** 遇到 ask_user 工具，暂停批次等待用户输入，保留此前已提交的回执。 */
-    record NeedUserInput(
+    record AwaitingUserInput(
             AssistantMessage.ToolCall call,
-            PendingQuestion question,
+            PendingQuestion pendingQuestion,
             List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
-        public NeedUserInput {
+        public AwaitingUserInput {
             completedReceipts = List.copyOf(completedReceipts);
         }
     }
 
     /** 遇到 startWorkFlow 工具，移交当前 Run 给指定工作流，保留此前已提交的回执。 */
-    record StartWorkflow(
+    record WorkflowHandoff(
             AssistantMessage.ToolCall call,
             String workflowName,
             String confirmedRequest,
             List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
-        public StartWorkflow {
+        public WorkflowHandoff {
             completedReceipts = List.copyOf(completedReceipts);
         }
     }
