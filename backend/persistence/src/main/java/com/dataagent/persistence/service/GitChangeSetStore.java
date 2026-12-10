@@ -1,16 +1,16 @@
 package com.dataagent.persistence.service;
 
-import java.util.Optional;
-import java.util.UUID;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.git.GitChangeSet.FileChange;
+import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.persistence.entity.GitChangeSetEntity;
 import com.dataagent.persistence.entity.GitFileChangeEntity;
-import com.dataagent.persistence.mapper.GitChangeSetMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -20,13 +20,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class GitChangeSetStore implements GitChangeSetRepository {
-    private final GitChangeSetMapper mapper;
+    private final GitChangeSetService changeSets;
     private final GitFileChangeService files;
     private final ChatSessionService sessions;
 
+    @Override
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<GitChangeSet> find(UUID userId, String sessionId) {
-        GitChangeSetEntity entity = mapper.find(userId, sessionId);
+        GitChangeSetEntity entity = changeSets.find(userId, sessionId);
         if (entity == null) return Optional.empty();
         GitChangeSet changes = new GitChangeSet();
         changes.setSessionId(entity.getSessionId());
@@ -43,6 +44,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         return Optional.of(changes);
     }
 
+    @Override
     @Transactional
     public void save(UUID userId, GitChangeSet changes) {
         // 同一会话的保存排队执行，包括第一次创建草稿。
@@ -58,7 +60,7 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         entity.setCommitMessage(changes.getCommitMessage());
         entity.setCommittedSha(changes.getCommittedSha());
         entity.setCommitUrl(changes.getCommitUrl());
-        mapper.saveChangeSet(entity);
+        changeSets.saveChangeSet(entity);
         List<GitFileChangeEntity> entries = new ArrayList<>();
         changes.getFiles().forEach((path, change) -> {
             GitFileChangeEntity file = new GitFileChangeEntity();
@@ -74,7 +76,8 @@ public class GitChangeSetStore implements GitChangeSetRepository {
         files.replace(userId, changes.getSessionId(), entries);
     }
 
+    @Override
     public void delete(UUID userId, String sessionId) {
-        mapper.deleteForSession(userId, sessionId);
+        changeSets.deleteForSession(userId, sessionId);
     }
 }

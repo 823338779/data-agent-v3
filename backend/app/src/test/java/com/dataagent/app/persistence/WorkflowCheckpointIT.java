@@ -11,6 +11,9 @@ import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowSnapshot.ReactFrame;
+import com.dataagent.persistence.entity.WorkflowInstanceEntity;
+import com.dataagent.persistence.service.UserAccountService;
+import com.dataagent.persistence.service.WorkflowStore;
 import com.dataagent.runtime.persistence.ActiveConversationRunException;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -21,7 +24,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
 import java.util.Map;
@@ -55,15 +57,14 @@ class WorkflowCheckpointIT {
         }
         try (ConfigurableApplicationContext app = database.startApp()) {
             PostgresSaver saver = app.getBean(PostgresSaver.class);
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            WorkflowStore workflows = app.getBean(WorkflowStore.class);
             assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isEqualTo(QUESTION);
             assertThat(saver.snapshot(USER, session).orElseThrow().getRuns().get(0).getMessages())
                     .extracting(Message::getText).containsExactly(REQUEST.getText(), QUESTION.question());
             assertThatThrownBy(() -> saver.begin(USER, "wrong-session", REQUEST, REPLY))
                     .isInstanceOf(StaleQuestionReplyException.class);
             UUID another = UUID.randomUUID();
-            jdbc.update("INSERT INTO user_account(user_id,username,password_hash) VALUES (?, 'other', ?)",
-                    another, PostgresTestDatabase.TEST_HASH);
+            app.getBean(UserAccountService.class).create(another, "other", PostgresTestDatabase.TEST_HASH);
             assertThatThrownBy(() -> saver.begin(new AccountIdentity(another), session, REQUEST, REPLY))
                     .isInstanceOf(AccountFailure.class);
             assertThatThrownBy(() -> saver.begin(new AccountIdentity(another), "other-session", REQUEST, REPLY))
@@ -105,8 +106,7 @@ class WorkflowCheckpointIT {
             saver.finishWorkflow(USER, next.getRunId(), claimed, end, publicState(), 1, 1, new AssistantMessage("完成"));
             assertThat(saver.snapshot(USER, session).orElseThrow().getRuns().get(1).getRunStatus())
                     .isEqualTo(ConversationRunStatus.COMPLETED);
-            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
-                    claimed.instanceId())).isEqualTo("COMPLETED");
+            assertThat(workflows.getById(claimed.instanceId()).getStatus()).isEqualTo("COMPLETED");
             assertThatThrownBy(() -> saver.begin(USER, session, REQUEST, REPLY)).isInstanceOf(StaleQuestionReplyException.class);
             assertThat(saver.begin(USER, session, REQUEST, null).getWorkflow()).isNull();
         }
@@ -116,7 +116,8 @@ class WorkflowCheckpointIT {
     void rejectedResumeRestoresTheQuestionAndDraftAtomically() {
         try (ConfigurableApplicationContext app = database.startApp()) {
             PostgresSaver saver = app.getBean(PostgresSaver.class);
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            WorkflowStore workflows = app.getBean(WorkflowStore.class);
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
             String session = "scope-changed";
             String run = saver.begin(USER, session, REQUEST, null).getRunId();
             WorkflowBinding original = saver.startWorkflow(USER, session, run, initial());
@@ -124,20 +125,18 @@ class WorkflowCheckpointIT {
             saver.finishWorkflow(USER, run, original, pending, publicState(), 1, 1, new AssistantMessage(QUESTION.question()));
             RunStartContext resumed = saver.begin(USER, session, new UserMessage("退款日"), REPLY);
 
-            jdbc.execute("ALTER TABLE chat_run ADD CONSTRAINT reject_scope_failure CHECK (status <> 'FAILED')");
+            sql.execute("ALTER TABLE chat_run ADD CONSTRAINT reject_scope_failure CHECK (status <> 'FAILED')");
             assertThatThrownBy(() -> saver.rejectWorkflowResume(USER, resumed.getRunId(), resumed.getWorkflow(), "新建会话"))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isNull();
-            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
-                    original.instanceId())).isEqualTo("RUNNING");
-            jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_scope_failure");
+            assertThat(workflows.getById(original.instanceId()).getStatus()).isEqualTo("RUNNING");
+            sql.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_scope_failure");
 
             saver.rejectWorkflowResume(USER, resumed.getRunId(), resumed.getWorkflow(), "工具已撤下，请新建会话");
             assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isEqualTo(QUESTION);
             assertThat(saver.snapshot(USER, session).orElseThrow().getRuns().get(1).getRunStatus())
                     .isEqualTo(ConversationRunStatus.FAILED);
-            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
-                    original.instanceId())).isEqualTo("WAITING");
+            assertThat(workflows.getById(original.instanceId()).getStatus()).isEqualTo("WAITING");
             RunStartContext retry = saver.begin(USER, session, new UserMessage("重新回答"), REPLY);
             assertThat(retry.getWorkflow().snapshot().withAnswer(null)).isEqualTo(pending);
             assertThat(retry.getWorkflow().snapshot().answer().text()).isEqualTo("重新回答");
@@ -148,18 +147,17 @@ class WorkflowCheckpointIT {
     void marksFailedWorkflowAndRunTogether() {
         try (ConfigurableApplicationContext app = database.startApp()) {
             PostgresSaver saver = app.getBean(PostgresSaver.class);
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            WorkflowStore workflows = app.getBean(WorkflowStore.class);
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
             String run = saver.begin(USER, "failed", REQUEST, null).getRunId();
             WorkflowBinding binding = saver.startWorkflow(USER, "failed", run, initial());
-            jdbc.execute("ALTER TABLE chat_run ADD CONSTRAINT reject_test_failure CHECK (status <> 'FAILED')");
+            sql.execute("ALTER TABLE chat_run ADD CONSTRAINT reject_test_failure CHECK (status <> 'FAILED')");
             assertThatThrownBy(() -> saver.finishIncomplete(USER, run, ConversationRunStatus.FAILED, "失败", 1, 1, null))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
-                    binding.instanceId())).isEqualTo("RUNNING");
-            jdbc.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_test_failure");
+            assertThat(workflows.getById(binding.instanceId()).getStatus()).isEqualTo("RUNNING");
+            sql.execute("ALTER TABLE chat_run DROP CONSTRAINT reject_test_failure");
             saver.finishIncomplete(USER, run, ConversationRunStatus.FAILED, "失败", 1, 1, null);
-            assertThat(jdbc.queryForObject("SELECT status FROM workflow_instance WHERE instance_id=?", String.class,
-                    binding.instanceId())).isEqualTo("FAILED");
+            assertThat(workflows.getById(binding.instanceId()).getStatus()).isEqualTo("FAILED");
             assertThat(saver.snapshot(USER, "failed").orElseThrow().getRuns().get(0).getRunStatus())
                     .isEqualTo(ConversationRunStatus.FAILED);
         }
@@ -177,31 +175,33 @@ class WorkflowCheckpointIT {
             assertThat(saver.snapshot(USER, "executing").orElseThrow().getRuns().get(0).getRunStatus())
                     .isEqualTo(ConversationRunStatus.INTERRUPTED);
             assertThat(saver.snapshot(USER, "executing").orElseThrow().getPendingQuestion()).isNull();
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject(
-                    "SELECT status FROM workflow_instance WHERE session_id='executing'", String.class)).isEqualTo("INTERRUPTED");
+            WorkflowInstanceEntity interrupted = app.getBean(WorkflowStore.class).lambdaQuery()
+                    .eq(WorkflowInstanceEntity::getSessionId, "executing")
+                    .one();
+            assertThat(interrupted.getStatus()).isEqualTo("INTERRUPTED");
         }
     }
 
     @Test
     void rollsBackPublicQuestionAndWorkflowTogetherAndClearsWaitingSessions() {
         try (ConfigurableApplicationContext app = database.startApp()) {
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
             PostgresSaver saver = app.getBean(PostgresSaver.class);
             String session = "atomic";
             String run = saver.begin(USER, session, REQUEST, null).getRunId();
             WorkflowBinding original = saver.startWorkflow(USER, session, run, initial());
-            jdbc.execute("ALTER TABLE chat_checkpoint ADD CONSTRAINT reject_workflow_test CHECK (session_id <> 'atomic')");
+            sql.execute("ALTER TABLE chat_checkpoint ADD CONSTRAINT reject_workflow_test CHECK (session_id <> 'atomic')");
             assertThatThrownBy(() -> saver.finishWorkflow(USER, run, original, waiting(original.snapshot()),
                     publicState(), 1, 1, new AssistantMessage(QUESTION.question())))
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(saver.snapshot(USER, session).orElseThrow().getPendingQuestion()).isNull();
             assertThat(saver.snapshot(USER, session).orElseThrow().getRuns().get(0).getMessages()).hasSize(1);
-            jdbc.execute("ALTER TABLE chat_checkpoint DROP CONSTRAINT reject_workflow_test");
+            sql.execute("ALTER TABLE chat_checkpoint DROP CONSTRAINT reject_workflow_test");
             saver.finishWorkflow(USER, run, original, waiting(original.snapshot()), publicState(), 1, 1,
                     new AssistantMessage(QUESTION.question()));
             saver.clear(USER, session);
             assertThat(saver.begin(USER, session, REQUEST, null).getWorkflow()).isNull();
-            assertThat(jdbc.queryForObject("SELECT is_deleted FROM workflow_instance", Boolean.class)).isTrue();
+            assertThat(sql.selectBoolean("SELECT is_deleted FROM workflow_instance")).isTrue();
         }
     }
 

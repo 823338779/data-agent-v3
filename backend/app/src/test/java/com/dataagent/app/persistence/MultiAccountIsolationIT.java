@@ -15,15 +15,21 @@ import java.util.UUID;
 
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSet.FileChange;
+import com.dataagent.persistence.entity.ChatRunEntity;
+import com.dataagent.persistence.entity.GitFileChangeEntity;
+import com.dataagent.persistence.entity.HistoryMessageEntity;
+import com.dataagent.persistence.service.ChatRunService;
 import com.dataagent.persistence.service.GitChangeSetStore;
+import com.dataagent.persistence.service.GitFileChangeService;
+import com.dataagent.persistence.service.HistoryMessageService;
 import com.dataagent.persistence.service.MemoryStoreService;
+import com.dataagent.persistence.service.UserAccountService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -37,8 +43,7 @@ class MultiAccountIsolationIT {
         try (ConfigurableApplicationContext app = database.startApp()) {
             UUID alice = PostgresTestDatabase.ADMIN;
             UUID bob = UUID.randomUUID();
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
-            jdbc.update("INSERT INTO user_account(user_id,username,password_hash) VALUES (?,'bob','test')", bob);
+            app.getBean(UserAccountService.class).create(bob, "bob", "test");
             Saver saver = app.getBean(PostgresSaver.class);
             AccountIdentity a = new AccountIdentity(alice);
             AccountIdentity b = new AccountIdentity(bob);
@@ -86,16 +91,27 @@ class MultiAccountIsolationIT {
             assertThat(memory.find(alice, namespace, "prefs").orElseThrow().getValue()).isEqualTo(Map.of("name", "A2"));
             assertThat(memory.find(bob, namespace, "prefs").orElseThrow().getValue()).isEqualTo(Map.of("name", "B"));
 
-            assertThatThrownBy(() -> jdbc.update("INSERT INTO chat_run(user_id,run_id,session_id,status) VALUES (?,'wrong','a-session','COMPLETED')", bob))
+            ChatRunEntity illegalRun = new ChatRunEntity();
+            illegalRun.setUserId(bob);
+            illegalRun.setRunId("wrong");
+            illegalRun.setSessionId("a-session");
+            illegalRun.setRunStatus("COMPLETED");
+            assertThatThrownBy(() -> app.getBean(ChatRunService.class).save(illegalRun))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThatThrownBy(() -> jdbc.update("INSERT INTO git_file_change(user_id,session_id,file_sequence,path) VALUES (?,'a-session',99,'wrong')", bob))
+            GitFileChangeEntity illegalFile = new GitFileChangeEntity();
+            illegalFile.setUserId(bob);
+            illegalFile.setSessionId("a-session");
+            illegalFile.setFileSequence(99);
+            illegalFile.setPath("wrong");
+            assertThatThrownBy(() -> app.getBean(GitFileChangeService.class).save(illegalFile))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThatThrownBy(() -> jdbc.update("""
-                    INSERT INTO chat_message(user_id,id,session_id,"timestamp",message_type,payload,metadata)
-                    VALUES (?,'wrong','b-session',CURRENT_TIMESTAMP,'USER','{}',?)
-                    """, bob, "{\"runId\":\"" + run + "\"}"))
+            assertThatThrownBy(() -> app.getBean(HistoryMessageService.class).append(bob, "b-session", run, new UserMessage("wrong")))
                     .isInstanceOf(DataIntegrityViolationException.class);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message WHERE user_id=? AND session_id='a-session'", Integer.class, alice)).isEqualTo(2);
+            long messageCount = app.getBean(HistoryMessageService.class).lambdaQuery()
+                    .eq(HistoryMessageEntity::getUserId, alice)
+                    .eq(HistoryMessageEntity::getSessionId, "a-session")
+                    .count();
+            assertThat(messageCount).isEqualTo(2L);
         }
     }
 

@@ -1,7 +1,7 @@
 package com.dataagent.persistence.service;
 
-import java.util.UUID;
 import java.util.List;
+import java.util.UUID;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
     /** 结束运行时由数据库写入的时间。 */
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
+    private static final String FOR_UPDATE = "FOR UPDATE";
 
     public boolean hasActive(UUID userId, String sessionId) {
         return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId)
@@ -30,7 +31,44 @@ public class ChatRunService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
     }
 
     public String lockActive(UUID userId, String runId) {
-        return getBaseMapper().lockActive(userId, runId);
+        // 与终态更新使用同一行锁，已经结束的 Run 不再接收追加消息。
+        ChatRunEntity active = lambdaQuery()
+                .select(ChatRunEntity::getSessionId)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getRunId, runId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .last(FOR_UPDATE)
+                .one();
+        return active == null ? null : active.getSessionId();
+    }
+
+    public boolean bindWorkflowInstance(UUID userId, String sessionId, String runId, String instanceId) {
+        return lambdaUpdate().eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getSessionId, sessionId)
+                .eq(ChatRunEntity::getRunId, runId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .isNull(ChatRunEntity::getWorkflowInstanceId)
+                .set(ChatRunEntity::getWorkflowInstanceId, instanceId)
+                .update();
+    }
+
+    public List<String> completedRunIds(UUID userId, String sessionId) {
+        return lambdaQuery()
+                .select(ChatRunEntity::getRunId)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getSessionId, sessionId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.COMPLETED.name())
+                .list()
+                .stream()
+                .map(ChatRunEntity::getRunId)
+                .toList();
+    }
+
+    public List<ChatRunEntity> activeForUser(UUID userId) {
+        return lambdaQuery()
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .list();
     }
 
     public boolean finish(UUID userId, String runId, ConversationRunStatus status, String note) {

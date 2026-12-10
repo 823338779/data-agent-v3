@@ -33,7 +33,9 @@ import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatRunService;
 import com.dataagent.persistence.service.ChatSessionService;
+import com.dataagent.persistence.service.GitChangeSetService;
 import com.dataagent.persistence.service.HistoryMessageService;
+import com.dataagent.persistence.service.UserAccountService;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -41,7 +43,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -58,7 +59,8 @@ public class PostgresSaver implements Saver {
     private final HistoryMessageService historyMessages;
     private final CheckpointSaver checkpoints;
     private final WorkflowStore workflowStore;
-    private final JdbcTemplate jdbc;
+    private final UserAccountService accounts;
+    private final GitChangeSetService changeSets;
 
     @Override
     @Transactional
@@ -265,9 +267,7 @@ public class PostgresSaver implements Saver {
         lockAccount(userId);
         if (!sessions.lock(userId, sessionId)) throw new AccountFailure(404, "NOT_FOUND", "会话不存在");
         if (runs.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
-        if (Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM git_change_set WHERE user_id=? AND session_id=? AND status='SUBMITTING' AND NOT is_deleted)",
-                Boolean.class, userId, sessionId))) {
+        if (changeSets.hasSubmitting(userId, sessionId)) {
             throw new AccountFailure(409, "COMMIT_PENDING", "提交结果尚未确认");
         }
         sessions.delete(userId, sessionId);
@@ -302,7 +302,7 @@ public class PostgresSaver implements Saver {
     }
 
     private void lockAccount(UUID userId) {
-        jdbc.queryForObject("SELECT user_id FROM user_account WHERE user_id=? AND NOT is_deleted FOR UPDATE", UUID.class, userId);
+        if (!accounts.lock(userId)) throw new AccountFailure(404, "NOT_FOUND", "未找到请求的资源。");
     }
 
     private static ConversationSummary summary(ChatSessionEntity row) {

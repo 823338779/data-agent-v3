@@ -4,6 +4,8 @@ import com.dataagent.app.RuntimeImplApplication;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.api.ChatRequest;
+import com.dataagent.persistence.entity.ChatCheckpointEntity;
+import com.dataagent.persistence.service.ChatCheckpointService;
 import org.springframework.ai.chat.messages.Message;
 import com.dataagent.app.persistence.PostgresTestDatabase;
 import java.io.InputStream;
@@ -131,8 +133,10 @@ class ChatInterruptionIT {
             switch (args[0]) {
                 case "wait" -> {
                     JsonNode pending = app.question(session, app.send(session, "请问我一个问题", null));
-                    String stored = app.context.getBean(org.springframework.jdbc.core.JdbcTemplate.class).queryForObject(
-                            "select pending_question::text from chat_checkpoint where session_id=?", String.class, session);
+                    String stored = app.context.getBean(ChatCheckpointService.class).lambdaQuery()
+                            .eq(ChatCheckpointEntity::getSessionId, session)
+                            .one()
+                            .getPendingQuestion();
                     assertThat(JSON.readTree(stored)).isEqualTo(pending);
                     Files.writeString(browserCache, pending.toString());
                 }

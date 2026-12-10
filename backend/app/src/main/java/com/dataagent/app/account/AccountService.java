@@ -3,14 +3,14 @@ package com.dataagent.app.account;
 import com.dataagent.model.account.AccountFailure;
 import com.dataagent.model.account.AccountToolContext;
 
+import com.dataagent.persistence.entity.ChatRunEntity;
 import com.dataagent.persistence.entity.GitChangeSetEntity;
-import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
-import com.dataagent.persistence.mapper.GitChangeSetMapper;
-import com.dataagent.persistence.mapper.UserAccountMapper;
-import com.dataagent.persistence.mapper.UserRepositoryConfigMapper;
 import com.dataagent.persistence.service.ChatRunService;
 import com.dataagent.persistence.service.ChatSessionService;
+import com.dataagent.persistence.service.GitChangeSetService;
+import com.dataagent.persistence.service.UserAccountService;
+import com.dataagent.persistence.service.UserRepositoryConfigService;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.git.GitRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,9 +22,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /** 账号配置变更与运行入场共用用户行锁，凭据仅供本轮工具读取。 */
@@ -36,11 +41,11 @@ public class AccountService {
                                            Instant updatedAt) { }
     public record Blocker(String sessionId, String title, String repository, String status) { }
 
-    private final UserAccountMapper accounts;
-    private final UserRepositoryConfigMapper configurations;
+    private final UserAccountService accounts;
+    private final UserRepositoryConfigService configurations;
     private final ChatSessionService sessions;
     private final ChatRunService runs;
-    private final GitChangeSetMapper changeSets;
+    private final GitChangeSetService changeSets;
     private final PasswordEncoder passwords;
     private final TokenCipher cipher;
     private final GiteaClient gitea;
@@ -55,13 +60,11 @@ public class AccountService {
         if (bytes < 4 || bytes > 72) throw invalid("密码须为 4–72 个 UTF-8 字节。");
         UUID userId = UUID.randomUUID();
         try {
-            accounts.insert(new UserAccountEntity(userId, normalized, passwords.encode(password)));
+            accounts.create(userId, normalized, passwords.encode(password));
         } catch (DuplicateKeyException exception) {
             throw new AccountFailure(409, "USERNAME_TAKEN", "用户名已被使用。");
         }
-        UserRepositoryConfigEntity configuration = new UserRepositoryConfigEntity();
-        configuration.setUserId(userId);
-        configurations.insert(configuration);
+        configurations.create(userId);
         return new Identity(userId, normalized);
     }
 
@@ -72,7 +75,7 @@ public class AccountService {
     /** 调用方必须先开启短事务，再锁账号、读取配置并登记运行。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void lock(UUID userId) {
-        if (accounts.lock(userId) == null) throw notFound();
+        if (!accounts.lock(userId)) throw notFound();
     }
 
     public RepositoryConfiguration configuration(UUID userId) {
@@ -146,8 +149,28 @@ public class AccountService {
     }
 
     public List<Blocker> blockers(UUID userId) {
-        return configurations.blockers(userId).stream()
-                .map(row -> new Blocker(row.sessionId(), row.title(), row.repository(), row.status())).toList();
+        List<ChatRunEntity> activeRuns = runs.activeForUser(userId);
+        List<GitChangeSetEntity> pendingChanges = changeSets.pendingForUser(userId);
+        Set<String> sessionIds = new HashSet<>();
+        activeRuns.forEach(run -> sessionIds.add(run.getSessionId()));
+        pendingChanges.forEach(change -> sessionIds.add(change.getSessionId()));
+        if (sessionIds.isEmpty()) return List.of();
+        Map<String, String> titles = sessions.titlesBySessionIds(userId, sessionIds);
+        List<Blocker> result = new ArrayList<>();
+        for (ChatRunEntity run : activeRuns) {
+            String title = titles.get(run.getSessionId());
+            if (title != null) {
+                result.add(new Blocker(run.getSessionId(), title, null, run.getRunStatus()));
+            }
+        }
+        for (GitChangeSetEntity change : pendingChanges) {
+            String title = titles.get(change.getSessionId());
+            if (title != null) {
+                result.add(new Blocker(change.getSessionId(), title, change.getRepository(), change.getStatus()));
+            }
+        }
+        result.sort(Comparator.comparing(Blocker::sessionId).thenComparing(Blocker::status));
+        return List.copyOf(result);
     }
 
     @Transactional
@@ -167,7 +190,7 @@ public class AccountService {
     }
 
     private UserRepositoryConfigEntity storedConfiguration(UUID userId) {
-        UserRepositoryConfigEntity configuration = configurations.selectById(userId);
+        UserRepositoryConfigEntity configuration = configurations.getById(userId);
         if (configuration == null) throw notFound();
         return configuration;
     }

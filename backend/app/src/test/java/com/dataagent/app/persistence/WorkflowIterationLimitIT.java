@@ -11,6 +11,8 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.persistence.entity.WorkflowInstanceEntity;
+import com.dataagent.persistence.service.WorkflowStore;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import java.util.List;
@@ -24,7 +26,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import reactor.core.publisher.Flux;
 
 import static org.assertj.core.api.Assertions.*;
@@ -60,8 +61,10 @@ class WorkflowIterationLimitIT {
             assertThat(runs.get(2).getRunStatus()).isEqualTo(ConversationRunStatus.ITERATION_LIMIT);
             assertThat(runs.get(2).getStatusNote()).contains("轮次");
             assertThat(saver.snapshot(user, session).orElseThrow().getPendingQuestion()).isNull();
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject(
-                    "SELECT status FROM workflow_instance WHERE session_id=?", String.class, session)).isEqualTo("ITERATION_LIMIT");
+            WorkflowInstanceEntity workflow = app.getBean(WorkflowStore.class).lambdaQuery()
+                    .eq(WorkflowInstanceEntity::getSessionId, session)
+                    .one();
+            assertThat(workflow.getStatus()).isEqualTo("ITERATION_LIMIT");
             assertThatThrownBy(() -> chat.stream(user, session, "重复答复", reply(second), Map.of(), Runnable::run))
                     .isInstanceOf(StaleQuestionReplyException.class);
             assertThat(chat.stream(user, session, "新问题", null, Map.of(), Runnable::run).blockLast().getText())

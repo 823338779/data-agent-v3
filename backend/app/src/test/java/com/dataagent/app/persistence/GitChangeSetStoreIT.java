@@ -4,16 +4,20 @@ import static com.dataagent.app.persistence.PostgresTestDatabase.ADMIN;
 
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSet.FileChange;
-import com.dataagent.persistence.service.GitChangeSetStore;
+import com.dataagent.persistence.entity.GitFileChangeEntity;
 import com.dataagent.persistence.service.ChatSessionService;
+import com.dataagent.persistence.service.GitChangeSetService;
+import com.dataagent.persistence.service.GitChangeSetStore;
+import com.dataagent.persistence.service.GitFileChangeService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.dao.DataIntegrityViolationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,17 +29,17 @@ class GitChangeSetStoreIT {
 
     @Test
     void concurrentFirstSavesKeepOneCompleteDraft() throws Exception {
-        try (var app = database.startApp()) {
+        try (ConfigurableApplicationContext app = database.startApp()) {
             app.getBean(ChatSessionService.class).createIfAbsent(ADMIN, "editing", "并发创建草稿");
             GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
-            var start = new CyclicBarrier(2);
-            var writers = Executors.newFixedThreadPool(2);
+            CyclicBarrier start = new CyclicBarrier(2);
+            ExecutorService writers = Executors.newFixedThreadPool(2);
             try {
-                var first = writers.submit(() -> {
+                Future<GitChangeSet> first = writers.submit(() -> {
                     start.await(10, TimeUnit.SECONDS);
                     return saveDraft(store, "first");
                 });
-                var second = writers.submit(() -> {
+                Future<GitChangeSet> second = writers.submit(() -> {
                     start.await(10, TimeUnit.SECONDS);
                     return saveDraft(store, "second");
                 });
@@ -78,11 +82,14 @@ class GitChangeSetStoreIT {
         try (ConfigurableApplicationContext app = database.startApp()) {
             app.getBean(ChatSessionService.class).createIfAbsent(ADMIN, "editing", "修改代码");
             app.getBean(GitChangeSetStore.class).save(ADMIN, draft);
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
-            assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_name = 'git_change_set'", String.class))
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
+            assertThat(sql.selectTableColumns("git_change_set"))
                     .contains("change_set_id", "repository", "branch", "base_commit_sha", "status", "commit_message", "committed_sha", "commit_url")
                     .doesNotContain("state_data");
-            assertThat(jdbc.queryForObject("SELECT original_content FROM git_file_change WHERE path = '中文.txt'", String.class)).isEqualTo("原文\r\n");
+            GitFileChangeEntity savedFile = app.getBean(GitFileChangeService.class).lambdaQuery()
+                    .eq(GitFileChangeEntity::getPath, "中文.txt")
+                    .one();
+            assertThat(savedFile.getOriginalContent()).isEqualTo("原文\r\n");
         }
         try (ConfigurableApplicationContext app = database.startApp()) {
             GitChangeSetStore store = app.getBean(GitChangeSetStore.class);
@@ -96,10 +103,10 @@ class GitChangeSetStoreIT {
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             draft.getFiles().remove("empty.txt");
             store.save(ADMIN, draft);
-            JdbcTemplate jdbc = app.getBean(JdbcTemplate.class);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM git_file_change WHERE NOT is_deleted", Integer.class)).isEqualTo(2);
-            assertThat(jdbc.queryForObject("SELECT is_deleted AND deleted_at IS NOT NULL FROM git_file_change WHERE path='empty.txt'",
-                    Boolean.class)).isTrue();
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
+            assertThat(app.getBean(GitFileChangeService.class).count()).isEqualTo(2L);
+            assertThat(sql.selectBoolean("SELECT is_deleted AND deleted_at IS NOT NULL FROM git_file_change WHERE path='empty.txt'"))
+                    .isTrue();
             draft.setStatus(GitChangeSet.Status.SUBMITTING);
             draft.setCommitMessage("update\n\nAgent-Change-Set: " + draft.getId());
             store.save(ADMIN, draft);
@@ -112,7 +119,7 @@ class GitChangeSetStoreIT {
             draft.setCommitUrl("https://git.example/commit/" + draft.getCommittedSha());
             store.save(ADMIN, draft);
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_change_set", Integer.class)).isOne();
+            assertThat(app.getBean(GitChangeSetService.class).count()).isOne();
             draft.setStatus(GitChangeSet.Status.DRAFT);
             draft.setCommitMessage(null);
             draft.setCommittedSha(null);
@@ -131,7 +138,7 @@ class GitChangeSetStoreIT {
             assertThat(store.find(ADMIN, "editing").orElseThrow()).isEqualTo(draft);
             app.getBean(ChatSessionService.class).delete(ADMIN, "editing");
             assertThat(store.find(ADMIN, "editing")).isEmpty();
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM git_file_change WHERE NOT is_deleted", Integer.class)).isZero();
+            assertThat(app.getBean(GitFileChangeService.class).count()).isZero();
         }
     }
 }

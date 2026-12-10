@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.ConfigurableApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -24,14 +23,14 @@ class MemoryStoreIT {
 
     private static final ToolContext CONTEXT = new ToolContext(Map.of(AccountToolContext.KEY,
             new AccountToolContext(ADMIN, null, null, 0, null)));
+
     @Test
     void readsAndReplacesMemoryThroughTheToolsAcrossRestarts() {
-        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
         String query = """
                 {"namespace":["users","a/b"],"key":"prefs"}""";
         try (ConfigurableApplicationContext app = database.startApp()) {
             app.getBean(MemoryStoreService.class).put(ADMIN, List.of("users", "a/b"), "prefs", Map.of("old", "旧偏好"));
-            jdbc.update("UPDATE agent_memory SET created_at = TIMESTAMP '2025-01-01'");
+            app.getBean(TestSqlMapper.class).execute("UPDATE agent_memory SET created_at = TIMESTAMP '2025-01-01'");
             ToolCallback get = app.getBean("getMemory", ToolCallback.class);
             assertThat(get.call(query, CONTEXT)).contains("找到", "旧偏好");
             assertThat(get.call("""
@@ -44,7 +43,7 @@ class MemoryStoreIT {
             assertThat(app.getBean("getMemory", ToolCallback.class).call(query, CONTEXT)).contains("简洁", "nested").doesNotContain("old");
             assertThat(app.getBean(MemoryStoreService.class).find(ADMIN, List.of("users", "a/b"), "prefs").orElseThrow().getValue())
                     .isEqualTo(Map.of("rules", List.of("简洁"), "nested", Map.of("on", true)));
-            assertThat(jdbc.queryForObject("SELECT created_at = TIMESTAMP '2025-01-01' FROM agent_memory", Boolean.class)).isTrue();
+            assertThat(app.getBean(TestSqlMapper.class).selectBoolean("SELECT created_at = TIMESTAMP '2025-01-01' FROM agent_memory")).isTrue();
         }
     }
 
@@ -52,6 +51,7 @@ class MemoryStoreIT {
     void concurrentSavesAtOneKeyLeaveOneCompleteValue() {
         try (ConfigurableApplicationContext app = database.startApp()) {
             MemoryStoreService store = app.getBean(MemoryStoreService.class);
+            TestSqlMapper sql = app.getBean(TestSqlMapper.class);
             List<String> root = List.of();
             List<CompletableFuture<Void>> writes = IntStream.range(0, 8)
                     .mapToObj(i -> CompletableFuture.runAsync(() ->
@@ -59,11 +59,10 @@ class MemoryStoreIT {
             writes.forEach(CompletableFuture::join);
             Map<String, Object> value = store.find(ADMIN, root, "并发").orElseThrow().getValue();
             assertThat(value.get("items")).isEqualTo(List.of(value.get("writer")));
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT count(*) FROM agent_memory", Integer.class)).isOne();
+            assertThat(store.count()).isOne();
             store.put(ADMIN, root, "并发", null);
             assertThat(store.find(ADMIN, root, "并发").orElseThrow().getValue()).isNull();
-            assertThat(app.getBean(JdbcTemplate.class).queryForObject("SELECT value_json FROM agent_memory", String.class))
-                    .isEqualTo("null");
+            assertThat(sql.selectString("SELECT value_json FROM agent_memory")).isEqualTo("null");
         }
     }
 }

@@ -15,7 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.dataagent.persistence.entity.GitChangeSetEntity;
 import com.dataagent.persistence.entity.GitFileChangeEntity;
-import com.dataagent.persistence.mapper.GitChangeSetMapper;
+import com.dataagent.persistence.service.GitChangeSetService;
 import com.dataagent.persistence.service.GitFileChangeService;
 import com.dataagent.persistence.service.ChatSessionService;
 import com.dataagent.persistence.service.GitChangeSetStore;
@@ -98,8 +98,8 @@ class GitEditingTest {
             }
         });
         server.start();
-        GitChangeSetMapper mapper = mock(GitChangeSetMapper.class);
-        when(mapper.find(any(), any())).thenAnswer(call -> rows.get(call.getArgument(1)));
+        GitChangeSetService changeSetService = mock(GitChangeSetService.class);
+        when(changeSetService.find(any(), any())).thenAnswer(call -> rows.get(call.getArgument(1)));
         doAnswer(call -> {
             GitChangeSetEntity value = call.getArgument(0);
             if (failCommittedSave && "COMMITTED".equals(value.getStatus())) {
@@ -108,12 +108,12 @@ class GitEditingTest {
             }
             rows.put(value.getSessionId(), value);
             return null;
-        }).when(mapper).saveChangeSet(any());
+        }).when(changeSetService).saveChangeSet(any());
         doAnswer(call -> {
             fileRows.remove(call.getArgument(1));
             rows.remove(call.getArgument(1));
             return null;
-        }).when(mapper).deleteForSession(any(), any());
+        }).when(changeSetService).deleteForSession(any(), any());
         GitFileChangeService fileChanges = mock(GitFileChangeService.class);
         when(fileChanges.find(any(), any())).thenAnswer(call -> fileRows.getOrDefault(call.getArgument(1), List.of()));
         doAnswer(call -> {
@@ -122,7 +122,7 @@ class GitEditingTest {
         }).when(fileChanges).replace(any(), any(), anyList());
         ChatSessionService sessions = mock(ChatSessionService.class);
         when(sessions.lock(eq(USER), anyString())).thenReturn(true);
-        store = new GitChangeSetStore(mapper, fileChanges, sessions);
+        store = new GitChangeSetStore(changeSetService, fileChanges, sessions);
         app = new AnnotationConfigApplicationContext();
         app.setEnvironment(new MockEnvironment().withProperty("app.chat.gitea.api-url",
                 "http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"));

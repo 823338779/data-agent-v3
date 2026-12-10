@@ -5,7 +5,6 @@ import java.util.Map;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
@@ -17,29 +16,33 @@ class DropSessionIndexIT {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void removesUnusedIndexForExistingAndFreshDatabases(boolean upgrading) {
-        try (var database = new PostgreSQLContainer("postgres:16-alpine")) {
+        try (PostgreSQLContainer database = new PostgreSQLContainer("postgres:16-alpine")) {
             database.start();
-            var source = new DriverManagerDataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword());
-            var jdbc = new JdbcTemplate(source);
-            if (upgrading) {
-                Flyway.configure().dataSource(source).target("13")
-                        .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
-                jdbc.update("INSERT INTO chat_session(user_id,session_id,title) VALUES (?, 'existing', '保留的会话')", ADMIN);
-                jdbc.update("INSERT INTO ai_session(user_id,id,created_at,metadata) VALUES (?, 'existing', CURRENT_TIMESTAMP, '{}')", ADMIN);
-                jdbc.update("INSERT INTO ai_session_index(user_id,session_id,attr_name,attr_value) VALUES (?, 'existing', 'principal', 'admin')", ADMIN);
-            }
+            DriverManagerDataSource source = new DriverManagerDataSource(database.getJdbcUrl(), database.getUsername(), database.getPassword());
+            try (TestMybatisClient client = new TestMybatisClient(source)) {
+                TestSqlMapper sql = client.sql();
+                if (upgrading) {
+                    Flyway.configure().dataSource(source).target("13")
+                            .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load().migrate();
+                    sql.insertLegacySession(ADMIN, "existing", "保留的会话");
+                    sql.insertVersion13AiSession(ADMIN, "existing");
+                    sql.insertVersion13AiSessionIndex(ADMIN, "existing");
+                }
 
-            var migration = Flyway.configure().dataSource(source).target("14")
-                    .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load();
-            migration.migrate();
-            migration.migrate();
+                Flyway migration = Flyway.configure().dataSource(source).target("14")
+                        .placeholders(Map.of("bootstrapAdminPasswordHash", TEST_HASH)).load();
+                migration.migrate();
+                migration.migrate();
 
-            assertThat(jdbc.queryForObject("SELECT to_regclass('public.ai_session_index') IS NULL", Boolean.class)).isTrue();
-            assertThat(jdbc.queryForObject("SELECT username FROM user_account WHERE user_id=?", String.class, ADMIN)).isEqualTo("admin");
-            if (upgrading) {
-                assertThat(jdbc.queryForObject("SELECT title FROM chat_session WHERE user_id=? AND session_id='existing'", String.class, ADMIN))
-                        .isEqualTo("保留的会话");
-                assertThat(jdbc.queryForObject("SELECT count(*) FROM ai_session WHERE user_id=? AND id='existing'", Integer.class, ADMIN)).isOne();
+                assertThat(sql.isRelationMissing("public.ai_session_index")).isTrue();
+                assertThat(sql.selectString("SELECT username FROM user_account WHERE user_id='" + ADMIN + "'"))
+                        .isEqualTo("admin");
+                if (upgrading) {
+                    assertThat(sql.selectString("SELECT title FROM chat_session WHERE user_id='" + ADMIN + "' AND session_id='existing'"))
+                            .isEqualTo("保留的会话");
+                    assertThat(sql.selectInteger("SELECT count(*) FROM ai_session WHERE user_id='" + ADMIN + "' AND id='existing'"))
+                            .isOne();
+                }
             }
         }
     }

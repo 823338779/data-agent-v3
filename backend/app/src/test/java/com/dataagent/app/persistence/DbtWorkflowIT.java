@@ -10,9 +10,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.atomic.AtomicInteger;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.dataagent.app.RuntimeImplApplication;
 import com.dataagent.app.account.AccountPrincipal;
 import com.dataagent.app.account.AccountService;
+import com.dataagent.persistence.entity.ChatRunEntity;
+import com.dataagent.persistence.service.ChatRunService;
+import com.dataagent.persistence.service.GitChangeSetService;
+import com.dataagent.persistence.service.HistoryMessageService;
+import com.dataagent.persistence.service.WorkflowStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
@@ -32,7 +38,6 @@ import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.web.context.WebApplicationContext;
@@ -126,7 +131,8 @@ class DbtWorkflowIT {
             return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
         });
         DriverManagerDataSource db = database.dataSource();
-        app = new SpringApplicationBuilder(RuntimeImplApplication.class).profiles("workflow-discovery-test").web(WebApplicationType.SERVLET)
+        app = new SpringApplicationBuilder(RuntimeImplApplication.class, PostgresTestDatabase.TestMappers.class)
+                .profiles("workflow-discovery-test").web(WebApplicationType.SERVLET)
                 .initializers(context -> context.getBeanFactory().registerSingleton("scriptedChatModel", model))
                 .run("--server.port=0", "--spring.datasource.url=" + db.getUrl(),
                         "--app.chat.summary.provider=", "--app.chat.providers.openrouter.api-key=",
@@ -241,14 +247,16 @@ class DbtWorkflowIT {
                     assertThat(response.responseData()).isEqualTo("退款发生日");
                 }));
         assertThat(review.get("question").asText()).contains("refunded_at", "refund.yml", "check.sql");
-        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
-        String draftId = jdbc.queryForObject("SELECT change_set_id FROM git_change_set", String.class);
-        Integer messages = jdbc.queryForObject("SELECT count(*) FROM chat_message", Integer.class);
-        Integer runs = jdbc.queryForObject("SELECT count(*) FROM chat_run", Integer.class);
+        GitChangeSetService changeSetService = app.getBean(GitChangeSetService.class);
+        HistoryMessageService historyMessageService = app.getBean(HistoryMessageService.class);
+        ChatRunService chatRunService = app.getBean(ChatRunService.class);
+        String draftId = changeSetService.getOne(Wrappers.emptyWrapper()).getChangeSetId();
+        long messages = historyMessageService.count();
+        long runs = chatRunService.count();
         http.perform(post("/api/chat/stream").with(user(USER)).with(csrf()).contentType("application/json")
                 .content(JSON.writeValueAsBytes(request("旧反馈", q, null)))).andExpect(status().isConflict());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_message", Integer.class)).isEqualTo(messages);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_run", Integer.class)).isEqualTo(runs);
+        assertThat(historyMessageService.count()).isEqualTo(messages);
+        assertThat(chatRunService.count()).isEqualTo(runs);
         tool("git_edit", Map.of("operation", "create", "path", "cross_day.sql", "newText",
                 "with expected as (select store_id, cast(refunded_at as date) as day, sum(amount) as refunds "
                 + "from {{ ref('refunds') }} group by 1, 2) "
@@ -263,7 +271,7 @@ class DbtWorkflowIT {
         answer("已按新口径修改同一份草稿");
         JsonNode replanned = send("改按下单日", revised, "changeSpec").get("pendingQuestion");
         assertThat(replanned.get("question").asText()).contains("order_date", "cross_day.sql");
-        assertThat(jdbc.queryForObject("SELECT change_set_id FROM git_change_set", String.class)).isEqualTo(draftId);
+        assertThat(changeSetService.getOne(Wrappers.emptyWrapper()).getChangeSetId()).isEqualTo(draftId);
         assertThat(send("保留草稿", replanned, "keepDraft").get("text").asText()).contains("已保留草稿");
         assertThat(writes).hasValue(0);
         assertThat(sourceReads).hasValue(1);
@@ -288,10 +296,9 @@ class DbtWorkflowIT {
                 .filteredOn(definition -> "startWorkFlow".equals(definition.name())).singleElement()
                 .satisfies(definition -> assertThat(definition.description())
                         .contains("dbt-modeling", "新建或修改 dbt 模型", "一次性指标查询"));
-        JdbcTemplate jdbc = new JdbcTemplate(database.dataSource());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM workflow_instance", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_run WHERE session_id=?", Integer.class, SESSION))
-                .isEqualTo(1);
+        assertThat(app.getBean(WorkflowStore.class).count()).isZero();
+        assertThat(app.getBean(ChatRunService.class).lambdaQuery()
+                .eq(ChatRunEntity::getSessionId, SESSION).count()).isOne();
     }
 
     @Test
@@ -314,8 +321,8 @@ class DbtWorkflowIT {
                   (1, DATE '2026-04-02', DATE '2026-04-02', 7),
                   (2, DATE '2026-04-01', DATE '2026-04-02', 4))
                 """;
-        assertThat(new JdbcTemplate(database.dataSource()).query(fixture + actual + " order by store_id",
-                (row, index) -> row.getInt("store_id") + "/" + row.getDate("day") + "/" + row.getInt("refunds")))
+        assertThat(app.getBean(TestSqlMapper.class).selectMaps(fixture + actual + " order by store_id")
+                .stream().map(row -> row.get("store_id") + "/" + row.get("day") + "/" + row.get("refunds")))
                 .containsExactly("1/2026-04-02/18", "2/2026-04-02/4");
     }
 }
