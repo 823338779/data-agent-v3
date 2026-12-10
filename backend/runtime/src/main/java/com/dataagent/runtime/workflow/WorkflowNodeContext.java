@@ -39,9 +39,9 @@ public final class WorkflowNodeContext {
     public Map<String, Object> toolContext() { return toolContext; }
     public PendingQuestion pendingQuestion() { return pendingQuestion; }
 
-    public WorkflowUserAnswer askHuman(PendingQuestion pendingQuestion) {
+    public WorkflowUserAnswer askHuman(PendingQuestion newQuestion) {
         // 恢复时用原问题，不重新生成问题 ID 或重新展示一份不同的审阅内容。
-        if (pendingQuestion == null) pendingQuestion = pendingQuestion;
+        if (pendingQuestion == null) pendingQuestion = newQuestion;
         requireReply();
         if (answer == null) throw new WorkflowPausedException();
         // 消费答复后立即清掉当前问题，后面的等待必须创建新的问题。

@@ -20,7 +20,6 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashMap;
 import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
@@ -29,6 +28,7 @@ import com.dataagent.model.account.AccountException;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.helper.LegacyToolBatchMetadata;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
 import com.dataagent.persistence.entity.ChatSessionEntity;
@@ -84,7 +84,7 @@ public class PostgresConversationStore implements ConversationStore {
                 throw new StaleQuestionReplyException();
             }
             if (pending != null) {
-                verifyToolBatch(pending, state.executionState().messages());
+                verifyToolBatch(state.executionState().pendingToolBatch(), state.executionState().messages());
                 // 领取后的失败不能让旧问题重新可用；完整回复成功时新 checkpoint 覆盖这份收尾状态。
                 checkpoints.put(userId, sessionId, checkpoint.orElseThrow().runId(), closeClaimedQuestion(state, pending, question.getText()));
             }
@@ -94,19 +94,17 @@ public class PostgresConversationStore implements ConversationStore {
             if (!pending.accepts(questionReply, question.getText())) throw new StaleQuestionReplyException();
             // 节点内工具提问要校验原批次；节点自己发起的审阅不要求模型工具消息。
             if (target.activeReactState() != null) {
-                verifyToolBatch(pending, target.activeReactState().messages());
+                verifyToolBatch(target.activeReactState().pendingToolBatch(), target.activeReactState().messages());
                 // 升级前的节点调用没有公开历史；领取时补齐原批次并校正公开消息序号。
-                List<Message> messages = new ArrayList<>(target.activeReactState().messages());
+                List<Message> messages = target.activeReactState().messages();
                 AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
-                String originRun = (String) batch.getMetadata().get(ConversationTranscript.TOOL_ORIGIN_RUN);
-                AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, originRun, pending, batch,
-                        target.activeReactState().pendingToolBatch().completedReceipts());
-                Map<String, Object> metadata = new LinkedHashMap<>(batch.getMetadata());
-                metadata.put(ConversationTranscript.TOOL_ORIGIN_SEQUENCE, stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE));
-                messages.set(messages.size() - 1, AssistantMessage.builder().parts(batch.getParts()).properties(metadata).build());
+                PendingToolBatch pendingToolBatch = target.activeReactState().pendingToolBatch();
+                AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, pendingToolBatch.originRunId(), pending, batch,
+                        pendingToolBatch.completedReceipts());
+                int originAssistantMessageSequence = ((Number) stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
                 WorkflowSnapshot.WorkflowReactState frame = new WorkflowSnapshot.WorkflowReactState(target.activeReactState().nodeVisitId(),
                         target.activeReactState().agentName(), messages, target.activeReactState().modelIterationCount(),
-                        target.activeReactState().pendingToolBatch());
+                        pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
                 target = new WorkflowSnapshot(target.workflowName(), target.definitionVersion(), target.nodeId(), target.nodeVisitId(),
                         target.businessData(), frame, target.pendingQuestion(), target.answer());
                 waiting = new WorkflowBinding(waiting.workflowInstanceId(), waiting.instanceVersion(), target);
@@ -123,16 +121,15 @@ public class PostgresConversationStore implements ConversationStore {
         return new RunStartContext(runId, state, checkpoint.isPresent(), claimed);
     }
 
-    private static void verifyToolBatch(PendingQuestion pending, List<Message> messages) {
+    private static void verifyToolBatch(PendingToolBatch pendingToolBatch, List<Message> messages) {
         AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
-        pending.verifyAgainst(batch);
-        LegacyToolBatchMetadata.read(batch).requireQuestion(batch, pending.toolCallId());
+        pendingToolBatch.verifyAgainst(batch);
     }
 
     private static CheckpointState closeClaimedQuestion(CheckpointState state, PendingQuestion pending, String answer) {
         List<Message> messages = new ArrayList<>(state.executionState().messages());
         AssistantMessage batch = (AssistantMessage) messages.remove(messages.size() - 1);
-        List<ToolResultPart> receipts = new ArrayList<>(LegacyToolBatchMetadata.read(batch).receipts());
+        List<ToolResultPart> receipts = new ArrayList<>(state.executionState().pendingToolBatch().completedReceipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         // 备用快照补齐模型协议：未确认的工具结果明确标未知，不能把它解释为回执成功。
         for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
