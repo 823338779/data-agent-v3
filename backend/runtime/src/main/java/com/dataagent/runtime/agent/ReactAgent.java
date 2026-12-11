@@ -3,7 +3,6 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.Interceptor;
@@ -13,6 +12,7 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.WorkflowNodeContext;
+import com.dataagent.runtime.workflow.WorkflowStarter;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -25,7 +25,6 @@ import java.util.function.Consumer;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.experimental.Accessors;
-import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -99,6 +98,9 @@ public final class ReactAgent {
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
     final ConversationStore conversationStore;
 
+    /** 顶层聊天命中 startWorkFlow 时的统一工作流启动器（节点 Agent 可为 null）。 */
+    final WorkflowStarter workflowStarter;
+
     /** 由 Builder 构造并严格校验工具来源、名称唯一性与必要依赖。 */
     private ReactAgent(Builder builder) {
         Assert.hasText(builder.agentName, "Agent 名称不能为空");
@@ -143,16 +145,16 @@ public final class ReactAgent {
         this.maxModelIterations = builder.maxModelIterations;
         Assert.notNull(builder.toolBatchExecutor, "必须提供工具批次执行器");
         this.toolBatchExecutor = builder.toolBatchExecutor;
+        this.workflowStarter = builder.workflowStarter;
     }
 
     /** 在当前线程同步驱动一次已受理的顶层聊天 Run，向 eventConsumer 持续推送事件。 */
     public void runChat(AccountIdentity identity, String input, String sessionId, Map<String, Object> toolContext,
-            QuestionReply questionReply, RunStartContext start, Consumer<AgentEvent> eventConsumer,
-            Map<String, WorkflowStarter> workflows) {
+            QuestionReply questionReply, RunStartContext start, Consumer<AgentEvent> eventConsumer) {
         Assert.hasText(input, "用户输入不能为空");
         Assert.hasText(sessionId, "会话标识不能为空");
         RunExecution execution = RunExecution.forChat(identity, sessionId, start.getRunId(), toolContext, eventConsumer);
-        new ReactLoop(this, execution, tools, toolsByName).chat(input, questionReply, start, Instant.now(), workflows);
+        new ReactLoop(this, execution, tools, toolsByName).chat(input, questionReply, start, Instant.now());
     }
 
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
@@ -193,14 +195,6 @@ public final class ReactAgent {
         }
     }
 
-    /** 顶层聊天将已受理 Run 交接给已注册工作流的启动入口。 */
-    @FunctionalInterface
-    public interface WorkflowStarter {
-        /** 携带已确认需求、事件通道、当前序号/轮次、聊天快照以及待提交的工具回执启动工作流。 */
-        void start(String confirmedRequest, Consumer<AgentEvent> eventConsumer, int nextSequence, int runModelIteration, CheckpointState admittedState,
-                int assistantMessageSequence, List<ToolResultPart> receipts);
-    }
-
     /** 配置 Agent 使用的模型、存储和工具。 */
     @Setter
     @Accessors(fluent = true)
@@ -210,6 +204,7 @@ public final class ReactAgent {
         private List<Hook> hooks = List.of();
         private List<Interceptor> interceptors = List.of();
         private ConversationStore conversationStore;
+        private WorkflowStarter workflowStarter;
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
         private String nodeInstructionTemplate;
         private String outputDataKey;
