@@ -1,11 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.app.account.AccountService;
-import com.dataagent.app.export.ExportExpirationCleaner;
-import com.dataagent.app.export.ExportJobOrchestrator;
 import com.dataagent.model.config.ExportStorageProperties;
-import com.dataagent.app.export.S3ExportObjectStore;
-import com.dataagent.sandbox.SandboxJobRunner;
 import com.dataagent.persistence.service.ExportJobPersistenceService;
 import com.dataagent.tool.export.DataExporter;
 import com.dataagent.tool.export.ExportExcelTool;
@@ -33,7 +29,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.UUID;
 
 /** Excel 异步导出业务装配，按 app.export.enabled=true 启用。 */
 @Configuration(proxyBeanMethods = false)
@@ -77,9 +72,8 @@ public class ExportConfiguration {
     }
 
     @Bean
-    ExportObjectStore exportObjectStore(S3Client exportS3Client, S3Presigner exportS3Presigner,
-            ExportStorageProperties properties) {
-        return new S3ExportObjectStore(exportS3Client, exportS3Presigner, properties);
+    Clock exportClock() {
+        return Clock.systemUTC();
     }
 
     @Bean
@@ -108,27 +102,5 @@ public class ExportConfiguration {
                 request.fileName(),
                 request.formatScript()).getId();
         return new ExportExcelTool(exportDeployedQueryClient, accountService::platformToken, giteaClient, creator);
-    }
-
-    @Bean
-    ExportJobOrchestrator exportJobOrchestrator(ExportJobPersistenceService persistenceService,
-            ExportObjectStore exportObjectStore, DataExporter dataExporter, SandboxJobRunner sandboxJobRunner,
-            AccountService accountService, ExportStorageProperties storageProperties) {
-        String instanceId = "agent-" + UUID.randomUUID().toString().substring(0, 8);
-        return new ExportJobOrchestrator(
-                persistenceService,
-                exportObjectStore,
-                dataExporter,
-                sandboxJobRunner,
-                accountService::platformToken,
-                Duration.ofDays(storageProperties.getRetentionDays()),
-                Clock.systemUTC(),
-                instanceId);
-    }
-
-    @Bean
-    ExportExpirationCleaner exportExpirationCleaner(ExportJobPersistenceService persistenceService,
-            ExportObjectStore exportObjectStore) {
-        return new ExportExpirationCleaner(persistenceService, exportObjectStore, Clock.systemUTC());
     }
 }

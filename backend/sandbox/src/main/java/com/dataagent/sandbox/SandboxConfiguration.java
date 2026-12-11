@@ -28,10 +28,4 @@ public class SandboxConfiguration {
         }
         return new KubernetesClientBuilder().build();
     }
-
-    @Bean
-    SandboxJobRunner sandboxJobRunner(KubernetesClient sandboxKubernetesClient, SandboxK8sProperties k8sProperties,
-            ExportStorageProperties storageProperties) {
-        return new KubernetesJobSandboxRunner(sandboxKubernetesClient, k8sProperties, storageProperties);
-    }
 }

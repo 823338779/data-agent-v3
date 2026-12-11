@@ -1,5 +1,7 @@
 package com.dataagent.app.export;
 
+import com.dataagent.app.account.AccountService;
+import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.sandbox.SandboxJobRunner;
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportJobStatus;
@@ -9,9 +11,12 @@ import com.dataagent.persistence.service.ExportJobPersistenceService;
 import com.dataagent.tool.export.DataExporter;
 import com.dataagent.tool.export.ExportObjectStore;
 import com.dataagent.tool.metric.DeployedQueryClient;
+import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 import java.nio.charset.StandardCharsets;
@@ -20,10 +25,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /** 多副本无状态异步导出编排器：通过 PostgreSQL 租约推进取数、K8s 沙箱排版与产物完整性校验。 */
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class ExportJobOrchestrator {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExportJobOrchestrator.class);
@@ -35,23 +42,10 @@ public class ExportJobOrchestrator {
     private final ExportObjectStore objectStore;
     private final DataExporter dataExporter;
     private final SandboxJobRunner sandboxJobRunner;
-    private final Function<UUID, String> platformTokenProvider;
-    private final Duration retentionDuration;
+    private final AccountService accountService;
+    private final ExportStorageProperties storageProperties;
     private final Clock clock;
-    private final String instanceId;
-
-    public ExportJobOrchestrator(ExportJobPersistenceService persistenceService, ExportObjectStore objectStore,
-            DataExporter dataExporter, SandboxJobRunner sandboxJobRunner, Function<UUID, String> platformTokenProvider,
-            Duration retentionDuration, Clock clock, String instanceId) {
-        this.persistenceService = persistenceService;
-        this.objectStore = objectStore;
-        this.dataExporter = dataExporter;
-        this.sandboxJobRunner = sandboxJobRunner;
-        this.platformTokenProvider = platformTokenProvider;
-        this.retentionDuration = retentionDuration;
-        this.clock = clock;
-        this.instanceId = instanceId;
-    }
+    private final String instanceId = "agent-" + UUID.randomUUID().toString().substring(0, 8);
 
     @Scheduled(fixedDelayString = "${app.export.poll-delay-ms:2000}")
     public void pollAndAdvance() {
@@ -80,7 +74,7 @@ public class ExportJobOrchestrator {
         String rawPrefix = "raw/" + job.getId() + "/";
         persistenceService.markExportingData(job.getId(), rawPrefix);
 
-        String platformToken = platformTokenProvider.apply(job.getUserId());
+        String platformToken = accountService.platformToken(job.getUserId());
         DataExporter.ExportDataResult exportResult = dataExporter.exportToStorage(new DataExporter.ExportDataRequest(
                 job.getId(),
                 job.getBuildId(),
@@ -131,7 +125,7 @@ public class ExportJobOrchestrator {
         }
         long fileSizeBytes = manifest.path("fileSizeBytes").asLong(0L);
         int partCount = manifest.path("partCount").asInt(1);
-        Instant expiresAt = clock.instant().plus(retentionDuration);
+        Instant expiresAt = clock.instant().plus(Duration.ofDays(storageProperties.getRetentionDays()));
         persistenceService.markSucceeded(
                 job.getId(),
                 artifactFileName,

@@ -2,7 +2,10 @@ package com.dataagent.app.export;
 
 import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.tool.export.ExportObjectStore;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.ContentDisposition;
+import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Delete;
@@ -28,17 +31,14 @@ import java.util.List;
 import java.util.Optional;
 
 /** 基于 AWS SDK v2 S3 客户端的对象存储实现，兼容线上 OSS/S3 与本地 MinIO。 */
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class S3ExportObjectStore implements ExportObjectStore {
 
     private final S3Client s3Client;
     private final S3Presigner s3Presigner;
     private final ExportStorageProperties properties;
-
-    public S3ExportObjectStore(S3Client s3Client, S3Presigner s3Presigner, ExportStorageProperties properties) {
-        this.s3Client = s3Client;
-        this.s3Presigner = s3Presigner;
-        this.properties = properties;
-    }
 
     @Override
     public void putBytes(String objectKey, byte[] content, String contentType) {

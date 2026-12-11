@@ -1,5 +1,7 @@
 package com.dataagent.app.export;
 
+import com.dataagent.app.account.AccountService;
+import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.sandbox.SandboxJobRunner;
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportJobStatus;
@@ -57,9 +59,11 @@ class ExportJobOrchestratorTest {
             }
         };
 
+        ExportStorageProperties properties = new ExportStorageProperties();
+        properties.setRetentionDays(3);
         ExportJobOrchestrator orchestrator = new ExportJobOrchestrator(
-                persistence, store, exporter, runner, userId -> "token",
-                Duration.ofDays(7), Clock.fixed(now, ZoneOffset.UTC), "pod-1");
+                persistence, store, exporter, runner, stubAccountService(),
+                properties, Clock.fixed(now, ZoneOffset.UTC));
 
         orchestrator.advanceJob(job);
         assertEquals(ExportJobStatus.FORMATTING.name(), job.getStatus());
@@ -69,7 +73,7 @@ class ExportJobOrchestratorTest {
         assertEquals("output/" + job.getId() + "/sales.xlsx", job.getOutputObjectKey());
         assertEquals(5000L, job.getRowCount());
         assertEquals(98765L, job.getFileSizeBytes());
-        assertEquals(now.plus(Duration.ofDays(7)), job.getExpiresAt());
+        assertEquals(now.plus(Duration.ofDays(3)), job.getExpiresAt());
     }
 
     @Test
@@ -84,8 +88,8 @@ class ExportJobOrchestratorTest {
         SandboxJobRunner runner = stubSucceededRunner();
 
         ExportJobOrchestrator orchestrator = new ExportJobOrchestrator(
-                persistence, store, req -> null, runner, userId -> "token",
-                Duration.ofDays(7), Clock.systemUTC(), "pod-1");
+                persistence, store, req -> null, runner, stubAccountService(),
+                new ExportStorageProperties(), Clock.systemUTC());
 
         orchestrator.advanceJob(job);
         assertEquals(ExportJobStatus.FAILED.name(), job.getStatus());
@@ -105,8 +109,8 @@ class ExportJobOrchestratorTest {
         SandboxJobRunner runner = stubSucceededRunner();
 
         ExportJobOrchestrator orchestrator = new ExportJobOrchestrator(
-                persistence, store, req -> null, runner, userId -> "token",
-                Duration.ofDays(7), Clock.systemUTC(), "pod-1");
+                persistence, store, req -> null, runner, stubAccountService(),
+                new ExportStorageProperties(), Clock.systemUTC());
 
         orchestrator.advanceJob(job);
         assertEquals(ExportJobStatus.FAILED.name(), job.getStatus());
@@ -125,8 +129,8 @@ class ExportJobOrchestratorTest {
                 "application/json");
 
         ExportJobOrchestrator orchestrator = new ExportJobOrchestrator(
-                persistence, store, req -> null, stubSucceededRunner(), userId -> "token",
-                Duration.ofDays(7), Clock.systemUTC(), "pod-1");
+                persistence, store, req -> null, stubSucceededRunner(), stubAccountService(),
+                new ExportStorageProperties(), Clock.systemUTC());
         orchestrator.advanceJob(job);
         assertEquals(ExportJobStatus.FAILED.name(), job.getStatus());
         assertTrue(store.objects.isEmpty(), "Failed job must clean up S3 prefixes");
@@ -156,6 +160,15 @@ class ExportJobOrchestratorTest {
 
         assertEquals(ExportJobStatus.EXPIRED.name(), job.getStatus());
         assertTrue(store.objects.isEmpty());
+    }
+
+    private static AccountService stubAccountService() {
+        return new AccountService(null, null, null, null, null, null, null, null) {
+            @Override
+            public String platformToken(UUID userId) {
+                return "token";
+            }
+        };
     }
 
     private static SandboxJobRunner stubSucceededRunner() {

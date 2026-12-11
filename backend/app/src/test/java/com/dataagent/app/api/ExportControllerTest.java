@@ -8,6 +8,12 @@ import com.dataagent.persistence.entity.ExportJobEntity;
 import com.dataagent.persistence.service.ExportJobPersistenceService;
 import com.dataagent.tool.export.ExportObjectStore;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +40,36 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExportControllerTest {
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void exportSwitchControlsControllerBeforeStorageBeansAreProcessed(boolean enabled) {
+        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
+                    Map.of("app.export.enabled", Boolean.toString(enabled))));
+            context.register(ExportController.class, ExportTestConfiguration.class);
+            context.refresh();
+            assertEquals(enabled ? 1 : 0, context.getBeansOfType(ExportController.class).size());
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ExportTestConfiguration {
+        @Bean
+        ExportObjectStore objectStore() {
+            return new InMemoryObjectStore();
+        }
+
+        @Bean
+        ExportJobPersistenceService persistenceService() {
+            return new ExportJobPersistenceService(null);
+        }
+
+        @Bean
+        ExportStorageProperties storageProperties() {
+            return new ExportStorageProperties();
+        }
+    }
 
     @Test
     void getStatusReturnsOwnedJobAndReturns404ForOtherUser() {

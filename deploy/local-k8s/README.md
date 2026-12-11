@@ -1,6 +1,6 @@
 # 本地 K8s + MinIO 联调指南（方式 2）
 
-本目录用于在 macOS（OrbStack / Docker Desktop K8s / `kind`）上完整模拟生产 K8s `Job` 沙箱链路。
+本目录用于通过 Docker Desktop / OrbStack / `kind` 联调 K8s `Job` 沙箱链路。
 
 ## 1. 启动本地 MinIO（S3 兼容存储）
 
@@ -41,4 +41,35 @@ APP_SANDBOX_K8S_KUBECONFIG=$HOME/.kube/config \
 sh ./mvnw -pl backend/app spring-boot:run
 ```
 
-> 说明：若本机 Java 进程访问 MinIO 走 `http://127.0.0.1:9000` 而 K8s Pod 访问宿主机 MinIO 走 `http://host.docker.internal:9000`，可按本机网络环境保持两处可达一致（或直接把 MinIO 也部署到 K8s 内使用 Service DNS）。
+若本机 Java 进程和 Pod 使用不同的 MinIO 地址，分别设置：
+
+```properties
+app.export.storage.endpoint=http://127.0.0.1:9000
+app.sandbox.k8s.storage-endpoint=http://host.docker.internal:9000
+```
+
+未设置 `app.sandbox.k8s.storage-endpoint` 时，Pod 继续使用 `app.export.storage.endpoint`。
+
+## 当前 Windows 开发机
+
+本机使用 Docker Desktop 和名为 `agent-sandbox` 的 kind 集群。机器配置已写入被 Git 忽略的 `.env`；kubeconfig、启动脚本和测试产物位于 `output/local-sandbox/`。
+
+- 前端：`http://127.0.0.1:5173`
+- 后端：`http://127.0.0.1:8080`，健康检查 `/actuator/health`
+- MinIO API：`http://127.0.0.1:9000`；控制台：`http://127.0.0.1:9001`
+- MinIO 本地开发账号：`minioadmin` / `minioadmin`，端口仅绑定本机。
+- 沙箱镜像：`data-agent/excel-sandbox:local`
+- MinIO 镜像：`data-agent/minio:local`，从官方 `RELEASE.2025-10-15T17-29-55Z` 源码构建；Dockerfile 和源码归档保存在 `output/local-sandbox/minio-build/`，避免依赖本次无法拉取的预构建镜像。
+
+在项目根目录检查依赖、启动已停止的服务：
+
+```powershell
+kubectl --kubeconfig output/local-sandbox/kubeconfig get nodes
+docker compose -p agent-sandbox -f output/local-sandbox/compose.yaml up -d
+# 后端未运行时执行；修改 Java 代码后先运行 mvn clean package。
+./output/local-sandbox/start-backend.ps1
+# 前端未运行时执行。
+npm --prefix frontend run dev
+```
+
+后端和前端日志、进程号分别保存为 `output/local-sandbox/backend*.log` / `backend.pid`、`frontend*.log` / `frontend.pid`。`sandbox-smoke.xlsx` 是真实 K8s Job 生成的示例，`api-download.xlsx` 是经过后端鉴权下载的同一文件。测试使用专门的样例 CSV 和测试账号，不依赖指标平台的业务查询。

@@ -21,6 +21,9 @@ import io.fabric8.kubernetes.api.model.batch.v1.Job;
 import io.fabric8.kubernetes.api.model.batch.v1.JobBuilder;
 import io.fabric8.kubernetes.api.model.batch.v1.JobStatus;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -29,6 +32,9 @@ import java.util.Map;
 import java.util.UUID;
 
 /** 通过 Kubernetes batch/v1 Job 在 agent-sandbox 命名空间拉起隔离 Pod 执行 Python 流式排版。 */
+@Component
+@RequiredArgsConstructor
+@ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class KubernetesJobSandboxRunner implements SandboxJobRunner {
 
     private static final String WORK_VOLUME_NAME = "work";
@@ -37,13 +43,6 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
     private final KubernetesClient kubernetesClient;
     private final SandboxK8sProperties k8sProperties;
     private final ExportStorageProperties storageProperties;
-
-    public KubernetesJobSandboxRunner(KubernetesClient kubernetesClient, SandboxK8sProperties k8sProperties,
-            ExportStorageProperties storageProperties) {
-        this.kubernetesClient = kubernetesClient;
-        this.k8sProperties = k8sProperties;
-        this.storageProperties = storageProperties;
-    }
 
     @Override
     public String submitFormatJob(UUID jobId, String rawPrefix, String scriptObjectKey, String outputPrefix) {
@@ -182,7 +181,9 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
 
     private List<EnvVar> storageEnvVars(String rawPrefix, String scriptObjectKey, String outputPrefix) {
         List<EnvVar> env = new ArrayList<>();
-        env.add(new EnvVarBuilder().withName("S3_ENDPOINT").withValue(storageProperties.getEndpoint()).build());
+        String storageEndpoint = k8sProperties.getStorageEndpoint() == null
+                ? storageProperties.getEndpoint() : k8sProperties.getStorageEndpoint();
+        env.add(new EnvVarBuilder().withName("S3_ENDPOINT").withValue(storageEndpoint).build());
         env.add(new EnvVarBuilder().withName("S3_REGION").withValue(storageProperties.getRegion()).build());
         env.add(new EnvVarBuilder().withName("S3_BUCKET").withValue(storageProperties.getBucket()).build());
         env.add(new EnvVarBuilder().withName("S3_PATH_STYLE").withValue(Boolean.toString(storageProperties.isPathStyleAccess())).build());

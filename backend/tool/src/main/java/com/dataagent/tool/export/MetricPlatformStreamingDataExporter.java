@@ -3,6 +3,7 @@ package com.dataagent.tool.export;
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportSourceType;
 import com.dataagent.tool.metric.DeployedQueryClient;
+import lombok.RequiredArgsConstructor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -18,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /** 复用现有指标平台查询接口，以 FULL_QUERY 流式读取并写入 S3/MinIO CSV 分片。 */
+@RequiredArgsConstructor
 public class MetricPlatformStreamingDataExporter implements DataExporter {
 
     private static final int DEFAULT_KEYSET_BATCH_SIZE = 10000;
@@ -29,14 +31,6 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
     private final ExportObjectStore objectStore;
     private final long maxPartBytes;
     private final Duration readTimeout;
-
-    public MetricPlatformStreamingDataExporter(DeployedQueryClient queryClient, ExportObjectStore objectStore,
-            long maxPartBytes, Duration readTimeout) {
-        this.queryClient = queryClient;
-        this.objectStore = objectStore;
-        this.maxPartBytes = maxPartBytes;
-        this.readTimeout = readTimeout;
-    }
 
     @Override
     public ExportDataResult exportToStorage(ExportDataRequest request) throws IOException {

@@ -12,6 +12,11 @@ import io.fabric8.kubernetes.client.ConfigBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -20,6 +25,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -32,8 +38,9 @@ class KubernetesJobSandboxRunnerTest {
 
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
 
-    @Test
-    void submittedJobEnforcesSecurityIsolationAndMinimalConfig() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void submittedJobEnforcesSecurityIsolationAndMinimalConfig(boolean separateStorageEndpoint) throws Exception {
         AtomicReference<String> postedJobJson = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/apis/batch/v1/namespaces/agent-sandbox/jobs", exchange -> {
@@ -48,6 +55,11 @@ class KubernetesJobSandboxRunnerTest {
         server.start();
         try (KubernetesClient client = localClient(server.getAddress().getPort())) {
             SandboxK8sProperties k8sProperties = new SandboxK8sProperties();
+            if (separateStorageEndpoint) {
+                new Binder(new MapConfigurationPropertySource(Map.of(
+                        "app.sandbox.k8s.storage-endpoint", "http://host.docker.internal:9000")))
+                        .bind("app.sandbox.k8s", Bindable.ofInstance(k8sProperties));
+            }
             ExportStorageProperties storageProperties = new ExportStorageProperties();
             KubernetesJobSandboxRunner runner = new KubernetesJobSandboxRunner(client, k8sProperties, storageProperties);
 
@@ -74,6 +86,10 @@ class KubernetesJobSandboxRunnerTest {
             Container initContainer = podSpec.getInitContainers().get(0);
             assertEquals("storage-fetcher", initContainer.getName());
             assertTrue(usesStaticS3Secret(initContainer));
+            String expectedStorageEndpoint = separateStorageEndpoint
+                    ? "http://host.docker.internal:9000" : storageProperties.getEndpoint();
+            assertEquals(expectedStorageEndpoint, initContainer.getEnv().stream()
+                    .filter(variable -> "S3_ENDPOINT".equals(variable.getName())).findFirst().orElseThrow().getValue());
 
             Container mainContainer = podSpec.getContainers().stream()
                     .filter(c -> "python-formatter".equals(c.getName())).findFirst().orElseThrow();
@@ -90,6 +106,8 @@ class KubernetesJobSandboxRunnerTest {
             Container uploader = podSpec.getContainers().stream()
                     .filter(c -> "storage-uploader".equals(c.getName())).findFirst().orElseThrow();
             assertTrue(usesStaticS3Secret(uploader));
+            assertEquals(expectedStorageEndpoint, uploader.getEnv().stream()
+                    .filter(variable -> "S3_ENDPOINT".equals(variable.getName())).findFirst().orElseThrow().getValue());
             assertEquals(10002L, uploader.getSecurityContext().getRunAsUser());
             JsonNode postedTree = JSON_MAPPER.readTree(postedJobJson.get());
             assertEquals("agent-sandbox", postedTree.at("/metadata/namespace").asString());

@@ -14,6 +14,8 @@ import java.util.Map;
 public class SandboxK8sProperties {
     private String namespace = "agent-sandbox";
     private String kubeconfig;
+    /** Pod 访问对象存储的地址；未配置时使用导出存储地址。 */
+    private String storageEndpoint;
     private String image = "data-agent/excel-sandbox:latest";
     private String imagePullPolicy = "IfNotPresent";
     private String s3CredentialsSecretName = "sandbox-s3-credentials";

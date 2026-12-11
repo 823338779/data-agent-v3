@@ -8,7 +8,7 @@ import com.dataagent.persistence.entity.ExportJobEntity;
 import com.dataagent.persistence.service.ExportJobPersistenceService;
 import com.dataagent.tool.export.ExportObjectStore;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -34,7 +34,7 @@ import java.util.UUID;
 /** Excel 异步导出任务的状态轮询与鉴权流式下载接口。 */
 @RestController
 @RequestMapping("/api/exports")
-@ConditionalOnBean(ExportObjectStore.class)
+@ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class ExportController {
 
     private final ExportJobPersistenceService persistenceService;

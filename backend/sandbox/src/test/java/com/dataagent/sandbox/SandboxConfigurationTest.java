@@ -63,7 +63,7 @@ class SandboxConfigurationTest {
     private static AnnotationConfigApplicationContext context(Map<String, Object> properties) {
         AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
         context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", properties));
-        context.register(SandboxConfiguration.class);
+        context.scan("com.dataagent.sandbox");
         context.refresh();
         return context;
     }
