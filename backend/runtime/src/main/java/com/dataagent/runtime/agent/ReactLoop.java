@@ -131,10 +131,10 @@ final class ReactLoop {
             // 正序执行所有 AgentHook 的前置钩子。
             runHooks(agent.hooks, AgentHook.class, hook -> hook.beforeAgent(state, baseContext));
             // 先处理已领取的待答批次，只有没有新暂停或接管时才进入模型循环。
-            ReactLoopOutcome outcome = state.pendingToolBatch() == null ? null
-                    : resume(state, start.getCheckpointState().executionState().messages(), state.pendingToolBatch(), questionReply, input, receivedAt.toString());
+            ReactLoopOutcome outcome = state.getPendingToolBatch() == null ? null
+                    : resume(state, start.getCheckpointState().executionState().messages(), state.getPendingToolBatch(), questionReply, input, receivedAt.toString());
             // 若恢复阶段未直接产生终态/暂停/交接，则进入常规 ReAct 模型迭代循环。
-            if (outcome == null) outcome = iterate(state);
+            if (outcome == null) outcome = doReact(state);
             if (outcome == null) {
                 // 返回 null 代表耗尽最大迭代轮次，按迭代上限终态收尾。
                 finishAtIterationLimit();
@@ -182,14 +182,14 @@ final class ReactLoop {
         ReactLoopOutcome outcome = frame.pendingToolBatch() == null ? null
                 : resume(state, frame.messages(), frame.pendingToolBatch(), answer.questionReply(), answer.answerText(), answer.receivedAt());
         // 恢复后若未再次暂停，继续执行模型迭代循环。
-        if (outcome == null) outcome = iterate(state);
+        if (outcome == null) outcome = doReact(state);
         // 节点耗尽轮次预算时抛出异常，交由工作流驱动器统一写入 Run 终态。
         if (outcome == null) throw new ReactIterationLimitException(modelIteration);
         // 没有新的待答断点说明节点已完成，直接返回模型最终回答文本。
-        if (state.pendingToolBatch() == null) return new ReactNodeOutcome(outcome.assistantMessage().getText(), null, null);
+        if (state.getPendingToolBatch() == null) return new ReactNodeOutcome(outcome.assistantMessage().getText(), null, null);
         // 把节点消息、轮次和断点交给驱动器保存，不写成普通聊天的快照。
         return new ReactNodeOutcome(null, new WorkflowReactState(frame.nodeVisitId(), agent.agentName, state.messages(), modelIteration,
-                state.pendingToolBatch()), state.pendingQuestion());
+                state.getPendingToolBatch()), state.pendingQuestion());
     }
 
     /** 恢复因 ask_user 暂停的工具批次：校验回答匹配、补齐提问回执并继续执行同一批次的剩余工具。 */
@@ -308,7 +308,7 @@ final class ReactLoop {
     }
 
     /** 核心 ReAct 迭代循环：交替执行“模型推理 → 校验工具 → 执行工具批次”，直到生成最终回答、暂停、交接或触达轮次上限。 */
-    private ReactLoopOutcome iterate(AgentState state) {
+    private ReactLoopOutcome doReact(AgentState state) {
         while (modelIteration < agent.maxModelIterations) {
             // 预构下一轮次的上下文供 beforeModel 钩子使用（如历史摘要压缩）。
             AgentRunContext iterationContext = baseContext.withModelIteration(modelIteration + 1);

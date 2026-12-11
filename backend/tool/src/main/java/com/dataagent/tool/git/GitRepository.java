@@ -9,6 +9,8 @@ import java.util.function.Supplier;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSet.FileChange;
 import com.dataagent.model.account.AccountToolContext;
+import lombok.Getter;
+import lombok.experimental.Accessors;
 
 /** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
 public final class GitRepository {
@@ -77,9 +79,10 @@ public final class GitRepository {
     }
 
     public static final class GitRepositoryException extends RuntimeException {
+        @Getter
+        @Accessors(fluent = true)
         final String code;
         final List<String> missingFields;
-        public String code() { return code; }
         GitRepositoryException(String code, String message) {
             super(message);
             this.code = code;

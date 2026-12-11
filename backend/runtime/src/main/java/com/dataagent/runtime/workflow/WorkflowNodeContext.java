@@ -11,6 +11,8 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import lombok.Getter;
+import lombok.experimental.Accessors;
 
 /** 节点内只保留当前访问的工作副本；暂停会把控制交回驱动器。 */
 public final class WorkflowNodeContext {
@@ -19,14 +21,20 @@ public final class WorkflowNodeContext {
     /** 进入本次节点访问时的原始不可变快照。 */
     private final WorkflowSnapshot snapshot;
     /** 节点内可读写的业务数据副本，仅在节点完成或暂停时由驱动器落盘。 */
+    @Getter
+    @Accessors(fluent = true)
     private final Map<String, Object> businessData;
     /** 当前 Run 的瞬态工具上下文（如账号、环境），不持久化进快照。 */
+    @Getter
+    @Accessors(fluent = true)
     private final Map<String, Object> toolContext;
     /** 为图内 ReactAgent 节点创建子循环执行器的工厂。 */
     private final Function<ReactAgent, ReactNodeRunner> reactRunnerFactory;
     /** 当前节点内正在进行的 ReAct 子循环帧状态（暂停恢复时复用）。 */
     private WorkflowReactState activeReactState;
     /** 当前节点尚未被用户回答的待答问题。 */
+    @Getter
+    @Accessors(fluent = true)
     private PendingQuestion pendingQuestion;
     /** 本次恢复传入的用户答复，消费后立即清零。 */
     private WorkflowUserAnswer answer;
@@ -42,13 +50,6 @@ public final class WorkflowNodeContext {
         pendingQuestion = snapshot.pendingQuestion();
         answer = snapshot.answer();
     }
-
-    /** 返回当前节点访问可修改的业务数据 Map。 */
-    public Map<String, Object> businessData() { return businessData; }
-    /** 仅在当前 Run 内有效，不进入工作流快照。 */
-    public Map<String, Object> toolContext() { return toolContext; }
-    /** 返回当前待答问题（如有）。 */
-    public PendingQuestion pendingQuestion() { return pendingQuestion; }
 
     /** 在普通代码节点中向人工提问：无答复时抛暂停信号交回驱动器，有答复时校验并消费答复后返回。 */
     public WorkflowUserAnswer askHuman(PendingQuestion newQuestion) {

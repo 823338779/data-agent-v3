@@ -4,12 +4,17 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
 import java.util.Map;
 import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.experimental.Accessors;
 import org.springframework.ai.chat.model.ToolContext;
 
 /** 同一轮 Git 工具共享首次访问仓库时建立的分支快照。 */
 public final class GitToolContext {
     private static final String KEY = GitToolContext.class.getName();
     private final AccountToolContext account;
+    @Getter(AccessLevel.PACKAGE)
+    @Accessors(fluent = true)
     private final String sessionId;
     private GitRepository repository;
 
@@ -34,8 +39,6 @@ public final class GitToolContext {
     }
 
     UUID userId() { return account.userId(); }
-
-    String sessionId() { return sessionId; }
 
     synchronized GitRepository repository(GitRepositoryFactory factory) {
         if (repository == null) {

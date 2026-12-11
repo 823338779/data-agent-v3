@@ -6,6 +6,8 @@ import java.util.List;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
 import lombok.Data;
+import lombok.Setter;
+import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.prompt.ChatOptions;
@@ -97,6 +99,8 @@ public class ModelRequest {
     }
 
     /** ModelRequest 的流式构建器。 */
+    @Setter
+    @Accessors(fluent = true)
     public static class Builder {
         /** 待设置的系统提示词。 */
         private SystemMessage systemMessage;
@@ -106,30 +110,6 @@ public class ModelRequest {
         private ToolCallingChatOptions options;
         /** 待设置的运行上下文。 */
         private AgentRunContext runContext;
-
-        /** 设置系统提示词。 */
-        public Builder systemMessage(SystemMessage systemMessage) {
-            this.systemMessage = systemMessage;
-            return this;
-        }
-
-        /** 设置会话消息列表。 */
-        public Builder messages(List<Message> messages) {
-            this.messages = messages;
-            return this;
-        }
-
-        /** 设置工具与模型调用选项。 */
-        public Builder options(ToolCallingChatOptions options) {
-            this.options = options;
-            return this;
-        }
-
-        /** 设置运行上下文。 */
-        public Builder runContext(AgentRunContext runContext) {
-            this.runContext = runContext;
-            return this;
-        }
 
         /** 构建不可变的 ModelRequest 实例。 */
         public ModelRequest build() {

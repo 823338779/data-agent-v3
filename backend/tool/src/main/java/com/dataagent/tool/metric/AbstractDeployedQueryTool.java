@@ -2,6 +2,7 @@ package com.dataagent.tool.metric;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
+import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -25,7 +26,8 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
     static final int MAX_PREVIEW_LIMIT = 100000;
     static final JsonMapper JSON_MAPPER = DeployedQueryClient.JSON_MAPPER;
 
-    private final ToolDefinition definition;
+    @Getter
+    private final ToolDefinition toolDefinition;
     private final DeployedQueryClient queryClient;
     private final Function<UUID, String> platformTokenProvider;
 
@@ -33,14 +35,9 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
             Function<UUID, String> platformTokenProvider) throws IOException {
         this.queryClient = new DeployedQueryClient(platformUrl);
         this.platformTokenProvider = platformTokenProvider;
-        definition = ToolDefinition.builder().name(name).description(description)
+        toolDefinition = ToolDefinition.builder().name(name).description(description)
                 .inputSchema(JSON_MAPPER.readTree(new ClassPathResource("metric-platform/" + schemaResourceName)
                         .getContentAsString(StandardCharsets.UTF_8)).toString()).build();
-    }
-
-    @Override
-    public ToolDefinition getToolDefinition() {
-        return definition;
     }
 
     @Override
@@ -97,6 +94,6 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
     }
 
     ToolExecutionException error(String message) {
-        return new ToolExecutionException(definition, new IllegalArgumentException(message));
+        return new ToolExecutionException(toolDefinition, new IllegalArgumentException(message));
     }
 }
