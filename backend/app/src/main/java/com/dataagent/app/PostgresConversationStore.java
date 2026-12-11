@@ -26,7 +26,6 @@ import java.time.Instant;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.runtime.helper.ConversationTranscript;
-import com.dataagent.runtime.helper.LegacyToolBatchMetadata;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -128,15 +127,14 @@ public class PostgresConversationStore implements ConversationStore {
 
     private static CheckpointState closeClaimedQuestion(CheckpointState state, PendingQuestion pending, String answer) {
         List<Message> messages = new ArrayList<>(state.executionState().messages());
-        AssistantMessage batch = (AssistantMessage) messages.remove(messages.size() - 1);
+        AssistantMessage batch = (AssistantMessage) messages.get(messages.size() - 1);
         List<ToolResultPart> receipts = new ArrayList<>(state.executionState().pendingToolBatch().completedReceipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         // 备用快照补齐模型协议：未确认的工具结果明确标未知，不能把它解释为回执成功。
         for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            receipts.add(LegacyToolBatchMetadata.result(call, call.id().equals(pending.toolCallId())
+            receipts.add(ConversationTranscript.toolResult(call, call.id().equals(pending.toolCallId())
                     ? answer : "执行结果未确认，不自动重试"));
         }
-        messages.add(AssistantMessage.builder().parts(batch.getParts()).properties(LegacyToolBatchMetadata.modelMetadata(batch)).build());
         messages.add(ToolResponseMessage.builder().results(receipts).build());
         return new CheckpointState(new CheckpointState.AgentExecutionState(messages, null), state.businessData());
     }
@@ -200,7 +198,7 @@ public class PostgresConversationStore implements ConversationStore {
         Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
         AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pendingQuestion());
         int assistantMessageSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
-        ToolResultPart receipt = LegacyToolBatchMetadata.result(question.getToolCalls().get(0), snapshot.answer().answerText())
+        ToolResultPart receipt = ConversationTranscript.toolResult(question.getToolCalls().get(0), snapshot.answer().answerText())
                 .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
         appendToolResult(identity, runId, 1, 1, assistantMessageSequence, receipt, 0);
     }
