@@ -25,9 +25,11 @@ public final class FileSystemSkillRegistry {
             "\\A\\uFEFF?---[\\t ]*\\R(.*?)^---[\\t ]*(?:\\R|\\z)", Pattern.DOTALL | Pattern.MULTILINE);
 
     private final Map<String, SkillMetadata> skillsByName;
+    private final Map<String, Map<String, Path>> referencesBySkill;
 
     public FileSystemSkillRegistry(@Value("${app.chat.skills.directory:./skills}") Path skillDirectory) throws IOException {
         Map<String, SkillMetadata> discoveredSkillsByName = new TreeMap<>();
+        Map<String, Map<String, Path>> discoveredReferencesBySkill = new TreeMap<>();
         Path skillRootDirectory = skillDirectory.toAbsolutePath().normalize();
         if (Files.exists(skillRootDirectory)) {
             try (Stream<Path> skillDirectories = Files.list(skillRootDirectory)) {
@@ -39,10 +41,12 @@ public final class FileSystemSkillRegistry {
                         throw new IllegalArgumentException("技能名称重复：" + skill.name() + "，"
                                 + previous.skillPath() + "，" + skillFile);
                     }
+                    discoveredReferencesBySkill.put(skill.name(), scanReferences(skillFile.getParent().resolve("references")));
                 }
             }
         }
         skillsByName = Collections.unmodifiableMap(discoveredSkillsByName);
+        referencesBySkill = Collections.unmodifiableMap(discoveredReferencesBySkill);
     }
 
     /** 返回稳定排序的技能目录，供模型选择适用技能。 */
@@ -52,6 +56,11 @@ public final class FileSystemSkillRegistry {
 
     /** 只读取已注册技能；模型输入不会用于拼接文件路径。 */
     public String readSkill(String name) throws IOException {
+        return readSkill(name, null);
+    }
+
+    /** 按注册名称读取技能正文或白名单中的参考文档；模型输入仅作 Map 查找键。 */
+    public String readSkill(String name, String reference) throws IOException {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("请提供技能名称 skill_name");
         }
@@ -59,8 +68,34 @@ public final class FileSystemSkillRegistry {
         if (skill == null) {
             throw new IllegalArgumentException("未找到技能：" + name);
         }
-        String text = readText(skill.skillPath());
-        return text.substring(frontMatter(text, skill.skillPath()).end());
+        if (reference == null || reference.isBlank()) {
+            String text = readText(skill.skillPath());
+            return text.substring(frontMatter(text, skill.skillPath()).end());
+        }
+        String key = reference.strip();
+        Map<String, Path> available = referencesBySkill.get(name);
+        if (available.isEmpty()) {
+            throw new IllegalArgumentException("技能 " + name + " 没有可用参考文档");
+        }
+        Path referencePath = available.get(key);
+        if (referencePath == null) {
+            throw new IllegalArgumentException("技能 " + name + " 未找到参考文档：" + key
+                    + "，可用参考文档：" + String.join(", ", available.keySet()));
+        }
+        return readText(referencePath);
+    }
+
+    private static Map<String, Path> scanReferences(Path referencesDir) throws IOException {
+        if (!Files.isDirectory(referencesDir)) {
+            return Map.of();
+        }
+        Map<String, Path> references = new TreeMap<>();
+        try (Stream<Path> entries = Files.list(referencesDir)) {
+            for (Path entry : entries.filter(Files::isRegularFile).sorted().toList()) {
+                references.put(entry.getFileName().toString(), entry);
+            }
+        }
+        return Collections.unmodifiableMap(references);
     }
 
     private static SkillMetadata metadata(Path skillFile) throws IOException {

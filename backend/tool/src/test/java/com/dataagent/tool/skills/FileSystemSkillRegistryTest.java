@@ -1,0 +1,64 @@
+package com.dataagent.tool.skills;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+class FileSystemSkillRegistryTest {
+    @TempDir Path tempDir;
+
+    @Test
+    void readsSkillBodyWhenReferenceIsNullOrBlank() throws IOException {
+        writeSkill("demo-skill", "Demo body", "guide.md", "Guide text");
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);
+
+        assertEquals("Demo body", registry.readSkill("demo-skill").strip());
+        assertEquals("Demo body", registry.readSkill("demo-skill", null).strip());
+        assertEquals("Demo body", registry.readSkill("demo-skill", "   ").strip());
+    }
+
+    @Test
+    void readsRegisteredReferenceFileAndIgnoresSubdirectories() throws IOException {
+        Path skillDir = writeSkill("demo-skill", "Demo body", "intent-to-mql.md", "MQL rules");
+        Files.createDirectories(skillDir.resolve("references/nested"));
+        Files.writeString(skillDir.resolve("references/nested/ignored.md"), "ignored");
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);
+
+        assertEquals("MQL rules", registry.readSkill("demo-skill", "intent-to-mql.md"));
+        IllegalArgumentException nestedFailure = assertThrows(IllegalArgumentException.class,
+                () -> registry.readSkill("demo-skill", "nested/ignored.md"));
+        assertTrue(nestedFailure.getMessage().contains("intent-to-mql.md"));
+    }
+
+    @Test
+    void rejectsPathTraversalReferenceName() throws IOException {
+        writeSkill("demo-skill", "Demo body", "guide.md", "Guide text");
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);
+
+        assertThrows(IllegalArgumentException.class, () -> registry.readSkill("demo-skill", "../SKILL.md"));
+        assertThrows(IllegalArgumentException.class, () -> registry.readSkill("demo-skill", "/etc/passwd"));
+    }
+
+    @Test
+    void reportsClearErrorWhenSkillHasNoReferencesDirectory() throws IOException {
+        Path skillDir = tempDir.resolve("plain-skill");
+        Files.createDirectories(skillDir);
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: plain-skill\ndescription: Plain\n---\nBody\n");
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);
+
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> registry.readSkill("plain-skill", "guide.md"));
+        assertTrue(failure.getMessage().contains("没有可用参考文档"));
+    }
+
+    private Path writeSkill(String name, String body, String refName, String refBody) throws IOException {
+        Path skillDir = tempDir.resolve(name);
+        Files.createDirectories(skillDir.resolve("references"));
+        Files.writeString(skillDir.resolve("SKILL.md"), "---\nname: " + name + "\ndescription: Test\n---\n" + body + "\n");
+        Files.writeString(skillDir.resolve("references").resolve(refName), refBody);
+        return skillDir;
+    }
+}
