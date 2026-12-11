@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "environmentId": { "type": "string", "format": "uuid" },
+    "expectedBuildId": { "type": "string", "format": "uuid", "description": "来自前置预览查询的 buildId，防止部署漂移。" },
+    "sourceType": { "type": "string", "enum": ["SQL", "METRIC"], "description": "数据来源类型：SQL 明细查询或 METRIC 语义指标查询。" },
+    "sql": { "type": "string", "pattern": "\\S", "maxLength": 65536, "description": "sourceType=SQL 时必填，完整只读 StarRocks SELECT，不含业务二次计算留给 Python。" },
+    "metricQuery": { "type": "object", "description": "sourceType=METRIC 时必填，复用 query_metrics 的查询结构（无需传 limit）。" },
+    "fetchMode": { "type": "string", "enum": ["SINGLE", "KEYSET", "PARTITION"], "default": "SINGLE", "description": "默认 SINGLE 走 FULL_QUERY 全量流式直拉；平台单次受限时可选 KEYSET 或 PARTITION 兜底。" },
+    "cursorColumn": { "type": "string", "description": "fetchMode=KEYSET 时必填，唯一有序游标列名。" },
+    "batchSize": { "type": "integer", "minimum": 100, "maximum": 100000, "default": 10000 },
+    "sliceValues": { "type": "array", "items": { "type": "string" }, "description": "fetchMode=PARTITION 时必填，替换 SQL 中 :slice 的切片值列表。" },
+    "fileName": { "type": "string", "pattern": "^[^/\\\\]{1,200}$", "description": "业务文件名，例如 2026Q4_销售明细.xlsx。" },
+    "formatScript": { "type": "string", "pattern": "\\S", "maxLength": 65536, "description": "调用内置 agent_excel_sdk 的 Python 排版脚本，仅做视觉与格式排版，严禁二次计算。" }
+  },
+  "required": ["environmentId", "expectedBuildId", "sourceType", "fileName", "formatScript"],
+  "additionalProperties": false
+}
