@@ -33,8 +33,16 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool {
         String buildId = deployedAsset.path("buildId").asString();
         if (!arguments.has("mode")) arguments.put("mode", "QUERY");
         if (!arguments.has("limit")) arguments.put("limit", 1000);
-        if (!Set.of("QUERY", "EXPLAIN").contains(arguments.path("mode").asString())) {
-            throw error("指标查询模式须为 QUERY 或 EXPLAIN。");
+        if (!Set.of("QUERY", "EXPLAIN", "FULL_QUERY").contains(arguments.path("mode").asString())) {
+            throw error("指标查询模式须为 QUERY、EXPLAIN 或 FULL_QUERY。");
+        }
+        if ("FULL_QUERY".equals(arguments.path("mode").asString())) {
+            throw error("FULL_QUERY 全量结果不直接返回给对话上下文，请调用 export_excel 提交异步导出与沙箱排版任务。");
+        }
+        JsonNode limit = arguments.path("limit");
+        if (!limit.isMissingNode() && (!limit.isIntegralNumber() || !limit.canConvertToInt()
+                || limit.intValue() < 1 || limit.intValue() > MAX_PREVIEW_LIMIT)) {
+            throw error("limit 须为 1 到 " + MAX_PREVIEW_LIMIT + " 的整数。");
         }
         resolveDimensionPaths(arguments, buildId);
         ObjectNode result = submit(deployedAsset, "/queries", arguments, platformToken);

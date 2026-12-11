@@ -23,7 +23,8 @@
       "type": "string",
       "enum": [
         "QUERY",
-        "EXPLAIN"
+        "EXPLAIN",
+        "FULL_QUERY"
       ],
       "default": "QUERY"
     },
@@ -164,7 +165,7 @@
       "format": "date-time"
     },
     "limit": {
-      "maximum": 10000,
+      "maximum": 100000,
       "minimum": 1,
       "default": 1000,
       "type": "integer"
