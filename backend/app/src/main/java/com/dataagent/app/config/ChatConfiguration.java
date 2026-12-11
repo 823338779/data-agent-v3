@@ -35,6 +35,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.Assert;
 
 /**
@@ -89,10 +90,10 @@ public class ChatConfiguration {
     @Bean
     @DependsOnDatabaseInitialization
     ChatService chatService(ChatProperties properties, PostgresConversationStore conversationStore, WorkflowChatRuntime workflows,
-            List<ToolCallback> tools, AccountService accountService) {
+            List<ToolCallback> tools, AccountService accountService, TransactionTemplate transactionTemplate) {
         // 迁移后、对话服务对外可用前，收尾上一个单实例留下的活动运行。
         conversationStore.interruptActive();
-        return new ChatService(properties, conversationStore, tools, accountService, workflows);
+        return new ChatService(properties, conversationStore, tools, accountService, workflows, transactionTemplate);
     }
 
     private static ChatModel createModel(String providerName, ChatProperties.ModelEndpoint endpoint, Integer maxOutputTokens) {

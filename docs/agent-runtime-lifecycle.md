@@ -43,17 +43,17 @@ flowchart TD
 
 运行时把一次请求严格拆分为**同步短事务受理阶段**与**异步无长事务执行阶段**：
 
-1. **同步受理阶段（`@Transactional`）**：
-   - `ChatService.stream()` 先对账号行加锁（`accountService.lock(userId)`），读取该账号绑定的工具上下文（如 Git 仓库与平台凭证）。
+1. **同步受理阶段（`TransactionTemplate` 短事务）**：
+   - `ChatService.stream()` 在短事务内先对账号行加锁（`accountService.lock(userId)`），读取该账号绑定的工具上下文（如 Git 仓库与平台凭证）。
    - 调用 `PostgresConversationStore.begin()`：
      - 若会话不存在则按首条提问创建会话，并对会话行加写锁（`chatSessionPersistenceService.lock`）；
      - 检查该会话是否存在 `RUNNING` 状态的活动 Run；若有则立即抛出 `ActiveConversationRunException`（**同一会话严格串行，不同会话可并发**）；
      - 读取最近一次成功提交的快照（`checkpoints.getLatestCompleted`）以及是否存在等待中的工作流实例（`workflowStore.waiting`）；
      - 若处于待答恢复状态，在同一事务内校验 `questionReply` 并完成待答领取（Claim）；
      - 登记一条新的 `RUNNING` 状态 Run，写入用户提问消息（`sequence = 0`），更新会话活跃时间。
-2. **事务提交后再异步启动（`afterAdmissionCommit`）**：
-   - `ChatService` 通过 `TransactionSynchronizationManager.afterCommit` 确保受理事务真正提交后，才把 `ReactLoop` 或 `WorkflowChatRuntime.drive` 投递到 `Schedulers.boundedElastic()`。
-   - 这避免了异步线程在事务未提交时读不到新 Run 或触发锁等待。
+2. **事务提交后再异步启动**：
+   - 受理短事务提交并返回后，`ChatService.stream()` 直接调用 `WorkflowChatRuntime.stream()`，把 `ReactLoop` 或 `WorkflowChatRuntime.drive` 投递到 `Schedulers.boundedElastic()`。
+   - 受理与异步调度按顺序自然隔离，避免了异步线程在事务未提交时读不到新 Run 或触发锁等待。
 3. **事件流与 Run 生命周期解耦**：
    - `ReactAgent.streamAdmitted` 与 `WorkflowChatRuntime.stream` 使用 `Sinks.many().unicast().onBackpressureBuffer()` 作为向前端推送 `AgentEvent` 的输出通道。
    - **Run 由受理后的后台任务驱动，不由前端 SSE 订阅生命周期驱动**——浏览器断开不会把正在落库的工具调用或状态机强行腰斩，后端仍会走完状态提交。

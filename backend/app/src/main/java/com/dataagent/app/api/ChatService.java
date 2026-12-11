@@ -13,9 +13,9 @@ import java.util.UUID;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.workflow.WorkflowChatRuntime;
 import com.dataagent.model.account.AccountToolContext;
-import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.dataagent.model.persistence.RunStartContext;
+import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.dataagent.model.agent.AgentEvent;
 import org.springframework.ai.tool.ToolCallback;
@@ -47,14 +47,16 @@ public class ChatService {
     private final ConversationStore conversationStore;
     private final AccountService accountService;
     private final WorkflowChatRuntime workflows;
+    private final TransactionTemplate transactionTemplate;
 
     public ChatService(ChatProperties properties, ConversationStore conversationStore, List<ToolCallback> tools,
-            AccountService accountService, WorkflowChatRuntime workflows) {
+            AccountService accountService, WorkflowChatRuntime workflows, TransactionTemplate transactionTemplate) {
         this.properties = properties;
         this.conversationStore = conversationStore;
         this.tools = tools.stream().sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList();
         this.accountService = accountService;
         this.workflows = workflows;
+        this.transactionTemplate = transactionTemplate;
     }
 
     public ChatConfigResponse configuration() {
@@ -75,36 +77,29 @@ public class ChatService {
                         .map(tool -> new ChatToolDescriptor(tool.name(), tool.description())).toList());
     }
 
-    @Transactional
     public Flux<AgentEvent> stream(AccountIdentity identity, ChatRequest request) {
         if (!workflows.configured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。");
         }
-        UUID userId = identity.userId();
-        // 本次 Run 的工具上下文从已认证账号读取，不接受请求方指定的账号身份。
-        accountService.lock(userId);
-        AccountToolContext account = accountService.toolContext(userId);
         String sessionId = request.getSessionId();
-        Map<String, Object> toolContextValues = GitToolContext.forTurn(account, sessionId);
-        // 工作流入口统一受理普通聊天、澄清回复和已暂停工作流的回复。
-        return workflows.stream(identity, sessionId, request.getMessage(), request.getQuestionReply(),
-                toolContextValues, ChatService::afterAdmissionCommit);
+        String message = request.getMessage();
+        // 先在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
+        AdmittedRun admitted = transactionTemplate.execute(status -> {
+            UUID userId = identity.userId();
+            accountService.lock(userId);
+            AccountToolContext account = accountService.toolContext(userId);
+            Map<String, Object> toolContextValues = GitToolContext.forTurn(account, sessionId);
+            RunStartContext start = conversationStore.begin(identity, sessionId, new UserMessage(message),
+                    request.getQuestionReply());
+            return new AdmittedRun(toolContextValues, start);
+        });
+        // 受理事务已提交，启动普通聊天或已暂停工作流的异步事件流。
+        return workflows.stream(identity, sessionId, message, request.getQuestionReply(),
+                admitted.toolContextValues(), admitted.start());
     }
 
-    private static void afterAdmissionCommit(Runnable start) {
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            start.run();
-            return;
-        }
-        // 受理事务提交后才启动异步执行，避免模型或工具读到尚未提交的 Run。
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                start.run();
-            }
-        });
-    }
+    private record AdmittedRun(Map<String, Object> toolContextValues, RunStartContext start) {}
 
     public List<ConversationSummary> recent(AccountIdentity identity) {
         return this.conversationStore.recent(identity);

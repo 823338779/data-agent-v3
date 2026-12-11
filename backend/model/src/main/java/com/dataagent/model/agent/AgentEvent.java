@@ -30,4 +30,33 @@ public class AgentEvent {
     private AgentTerminalStatus terminalStatus;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private PendingQuestion pendingQuestion;
+
+    public static AgentEvent started(String sessionId) {
+        return new AgentEvent(AgentEventType.STARTED, sessionId, 0, null, null, null, null);
+    }
+
+    public static AgentEvent modelStarted(String sessionId, int modelIteration) {
+        return new AgentEvent(AgentEventType.MODEL_STARTED, sessionId, modelIteration, null, null, null, null);
+    }
+
+    public static AgentEvent textDelta(String sessionId, int modelIteration, String text) {
+        return new AgentEvent(AgentEventType.TEXT_DELTA, sessionId, modelIteration, text, null, null, null);
+    }
+
+    public static AgentEvent modelCompleted(String sessionId, int modelIteration, String text) {
+        return new AgentEvent(AgentEventType.MODEL_COMPLETED, sessionId, modelIteration, text, null, null, null);
+    }
+
+    public static AgentEvent tool(AgentEventType eventType, String sessionId, int modelIteration, AgentToolCall toolCall) {
+        return new AgentEvent(eventType, sessionId, modelIteration, null, toolCall, null, null);
+    }
+
+    public static AgentEvent completed(String sessionId, int modelIteration, String text,
+            AgentTerminalStatus terminalStatus, PendingQuestion pendingQuestion) {
+        return new AgentEvent(AgentEventType.COMPLETED, sessionId, modelIteration, text, null, terminalStatus, pendingQuestion);
+    }
+
+    public static AgentEvent error(String sessionId, int modelIteration, String message) {
+        return new AgentEvent(AgentEventType.ERROR, sessionId, modelIteration, message, null, AgentTerminalStatus.FAILED, null);
+    }
 }
