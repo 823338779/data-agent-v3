@@ -1,3 +1,5 @@
+import type { ExportJobView } from './types';
+
 export type Account = { userId: string; username: string };
 export type RepositoryConfig = { repository: string | null; tokenConfigured: boolean; platformTokenConfigured: boolean; configVersion: number; updatedAt: string };
 export type RepositoryBlocker = { sessionId: string; title: string; repository: string | null; status: 'RUNNING' | 'DRAFT' | 'SUBMITTING' };
@@ -98,4 +100,10 @@ export const saveRepository = (repository: string, token: string, expectedVersio
   method: 'PUT', signal, headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ repository, ...(token ? { token } : {}), expectedVersion }),
 });
+
+export const fetchExportJob = (jobId: string, signal?: AbortSignal) =>
+  apiJson<ExportJobView>(`/api/exports/${encodeURIComponent(jobId)}`, { signal });
+
+export const exportDownloadUrl = (jobId: string) =>
+  `/api/exports/${encodeURIComponent(jobId)}/download`;
 export const discardDraft = (sessionId: string, signal?: AbortSignal) => apiFetch(`/api/conversations/${encodeURIComponent(sessionId)}/git-draft`, { method: 'DELETE', signal });

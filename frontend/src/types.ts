@@ -104,3 +104,19 @@ export interface Conversation {
   messages: (UserMessage | AssistantMessage)[];
   pendingQuestion?: PendingQuestion | null;
 }
+
+export type ExportJobStatus = 'PENDING' | 'EXPORTING_DATA' | 'FORMATTING' | 'SUCCEEDED' | 'FAILED' | 'EXPIRED';
+
+export interface ExportJobView {
+  id: string;
+  status: ExportJobStatus;
+  fileName: string;
+  exportedRowCount: number | null;
+  rowCount: number | null;
+  fileSizeBytes: number | null;
+  partCount: number | null;
+  errorMessage: string | null;
+  createdAt: string | null;
+  expiresAt: string | null;
+  downloadable: boolean;
+}

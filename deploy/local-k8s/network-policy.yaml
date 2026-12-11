@@ -1,0 +1,28 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-egress-s3-only
+  namespace: agent-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app: data-agent-excel-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # 生产环境请替换为对象存储（OSS/S3/MinIO）实际 CIDR 与端口
+    - to:
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 9000
+        - protocol: TCP
+          port: 443

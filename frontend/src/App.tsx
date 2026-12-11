@@ -12,6 +12,7 @@ import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
 import ConversationTitle from './ConversationTitle';
+import { ExportTaskCard } from './ExportTaskCard';
 
 type Connection =
   | { state: 'checking' }
@@ -37,26 +38,44 @@ function pretty(value: string): string {
   try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
 }
 
+function parseExportReceipt(tool: Extract<MessagePart, { kind: 'tool' }>['tool']): { jobId: string; fileName?: string } | null {
+  if (tool.name !== 'export_excel' || tool.error || !tool.result) return null;
+  try {
+    const parsed = JSON.parse(tool.result);
+    if (parsed && typeof parsed.jobId === 'string' && parsed.jobId.length > 0) {
+      return { jobId: parsed.jobId, fileName: typeof parsed.fileName === 'string' ? parsed.fileName : undefined };
+    }
+  } catch { /* ignore non-JSON tool receipts */ }
+  return null;
+}
+
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
-  const name = tool.name === 'calculate' ? '计算' : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间' : tool.name;
+  const exportReceipt = parseExportReceipt(tool);
+  const name = tool.name === 'calculate' ? '计算'
+    : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
+    : tool.name === 'export_excel' ? '导出 Excel'
+    : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
-  return <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
-    <summary>
-      <Icon name="tool" />
-      <span className="tool-name">{name}</span>
-      <span className="tool-state">{state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : 'alert'} />}{stateLabel}</span>
-      {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
-      <Icon name="chevron" className="tool-chevron" />
-    </summary>
-    <div className="tool-details">
-      <span className="tool-method">{tool.name}</span>
-      <h3>调用参数</h3>
-      <pre>{pretty(tool.arguments)}</pre>
-      {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
-    </div>
-  </details>;
+  return <>
+    <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
+      <summary>
+        <Icon name="tool" />
+        <span className="tool-name">{name}</span>
+        <span className="tool-state">{state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : 'alert'} />}{stateLabel}</span>
+        {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
+        <Icon name="chevron" className="tool-chevron" />
+      </summary>
+      <div className="tool-details">
+        <span className="tool-method">{tool.name}</span>
+        <h3>调用参数</h3>
+        <pre>{pretty(tool.arguments)}</pre>
+        {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
+      </div>
+    </details>
+    {exportReceipt ? <ExportTaskCard jobId={exportReceipt.jobId} initialFileName={exportReceipt.fileName} /> : null}
+  </>;
 }
 
 const markdownPlugins = [remarkGfm];
