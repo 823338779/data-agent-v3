@@ -106,7 +106,7 @@ skills/dbt-mql-query/
      - 查已发布指标的数值、趋势、排名、对比、解释 SQL，或数据分析中由模型自主发起的假设验证查询，统一走本 Skill 的 MQL 主干。
      - 仅盘点资产/解释公式用 `dbt-asset-discovery`；需要做变化拆解与归因结论用 `dbt-metric-analysis`（并在取数阶段调用本 Skill）。
   2. **四步 MQL 主干流程**：
-     - **Step 1：分析 dbt 已有模型定义** — 用 `git_list` / `git_search` / `git_read` 核对目标分支的指标 YAML 与语义模型（需要推导复杂指标/跨模型维度路径时，读 `references/dbt-asset-derivation.md`）。
+     - **Step 1：分析 dbt 已有模型定义** — 用 `git_list` / `git_search` / `git_read` 核对目标分支的指标 YAML 与语义模型（需要推导复杂指标/跨模型维度路径时，按 `dbt-asset-derivation.md` 指引执行）。**若用户仅询问某指标可按哪些维度分组或筛选，完成本步推导即可直接作答，无需 `environmentId` 也不进入后续步骤。**
      - **Step 2：筛选本次所需资产** — 从仓库资产中挑出与当前问题或分析假设直接匹配的指标查询名、聚合日期、可到达维度路径和固定过滤条件；区分口径相近的候选指标（如下单日成交额 vs 退款日退款额）。
      - **Step 3：明确或生成查询意图** — 无论意图来自用户直给还是 LLM 自主分析，在组装参数前先落清 5 要素：
        - **行粒度**（结果的一行代表什么）；
@@ -114,13 +114,18 @@ skills/dbt-mql-query/
        - **时间范围与粒度**（起止时间、业务时区、是否按时间桶拆行）；
        - **过滤范围**（参与计算的限定条件）；
        - **排序与条数**（Top N、时间序、并列次排序）。
-     - **Step 4：组装并执行 MQL（`query_metrics`）** — 按 `references/intent-to-mql.md` 将 5 要素映射为合法的 `query_metrics` JSON 参数并执行（看典型写法时读 `references/mql-examples.md`）。
+       - **自主分析组织查询意图的 4 条硬规则**：
+         - 同期/环比/多期对比：保持相同 `environmentId`、`expectedBuildId`、指标、业务时区和过滤范围，仅切换时间窗；
+         - 下钻归因：先查总体再按单一候选维度拆行，确认无截断（`resultTruncated == false`）后再与总体对账；
+         - 非可加指标（去重人数、比率/客单价）：需要总体值时必须单独组织一次无 `groupBy` 查询，不能对分组结果直接求和或平均；
+         - 探索验证前先核对资产边界，缺少所需维度或指标时直接说明证据缺口，不编造维度路径。
+     - **Step 4：组装并执行 MQL（`query_metrics`）** — 读取 `intent-to-mql.md` 将 5 要素映射为合法的 `query_metrics` JSON 参数并执行（需要查看典型或组合查询写法时读 `mql-examples.md`）。
   3. **回执核对与硬性约束**：
      - `environmentId`（UUID）与 `metrics` 必填；不猜环境 UUID，不拿 Git 分支代替。
      - 续查沿用 `scope.buildId` 作为 `expectedBuildId`；遇到 `DEPLOYMENT_CHANGED` 核对新版本并重做对比查询。
      - 遇到 401 提示更新令牌；遇到 403 或维度未核实直接停止，**禁止擅自切到 `query_sql`**。
-     - 确认属于 MQL 无法表达的明细/自定义关联需求时，先读 `references/dataset-sql-fallback.md` 再调用 `query_sql`。
-  4. **参考文档索引表**：列出 4 份 `references/` 文件名与适用触发时机，引导模型按需调用 `read_skill(skill_name="dbt-mql-query", reference="...")`。
+     - 确认属于 MQL 无法表达的明细/自定义关联需求时，先读 `dataset-sql-fallback.md` 再调用 `query_sql`。
+  4. **参考文档索引表**：列出 4 份参考文档的纯文件名（不带 `references/` 前缀）与适用触发时机，引导模型按需调用 `read_skill(skill_name="dbt-mql-query", reference="<文件名>")`。
 
 #### 4 份 `references/` 参考文档职责
 1. **`references/dbt-asset-derivation.md`（dbt 资产解析与维度路径推导）**
@@ -128,13 +133,9 @@ skills/dbt-mql-query/
    - 新版 YAML（`models[].metrics`、`columns[].dimension`、`derived_semantics.dimensions`）与旧版 YAML（`metrics[].type_params.measure`、`semantic_models[]`）的定位与溯源方式。
    - 指标类型（简单、派生、比率、累计、转化）的基表追踪与固定过滤约束核对。
    - 本地维度路径（`<primary_entity>__<dimension>`）、跨模型实体跳接规则与基数防放大原则、时间维度路径（`metric_time__<native_grain>` 与业务日期）以及多指标共享/对齐判断。
-2. **`references/intent-to-mql.md`（查询意图 → MQL 参数协议映射规范）**
-   - 完整覆盖 `query_metrics` 参数协议的字段语义与校验约束：`environmentId`、`expectedBuildId`、`metrics`、`mode`（`QUERY` / `EXPLAIN`）、`startTime` / `endTime`（带偏移 ISO 8601）、`groupBy`（共享 `dimension` + `grain` / 跨指标 `name` + `bindings`）、`filters`（`=`, `!=`, `>`, `>=`, `<`, `<=`, `IN` 与值类型要求）、`orderBy`（`fieldId` 取值规则与次排序）、`limit`（1–10000）。
-   - 专门增加**“LLM 自主分析生成查询意图”规范**：
-     - 同期/环比/多期对比：保持相同 `environmentId`、`expectedBuildId`、指标、时区和过滤范围，仅切换时间窗；
-     - 下钻归因：先查总体再按单一候选维度拆行，确认无截断（`resultTruncated == false`）后与总体对账；
-     - 非可加指标（去重人数、比率/客单价）：需要总体值时必须单独发一次无 `groupBy` 查询，不能对分组结果直接求和或平均；
-     - 探索验证前先核对资产边界，若缺少所需维度或指标，直接说明证据缺口而非编造维度路径。
+2. **`references/intent-to-mql.md`（查询意图 → MQL 参数协议映射与回执解读规范）**
+   - 聚焦“已明确的 5 要素查询意图 → 合法 `query_metrics` JSON 参数”的字段语义、映射规则与校验约束：`environmentId`、`expectedBuildId`、`metrics`、`mode`（`QUERY` / `EXPLAIN`）、`startTime` / `endTime`（带偏移 ISO 8601）、`groupBy`（共享 `dimension` + `grain` / 跨指标 `name` + `bindings`）、`filters`（`=`, `!=`, `>`, `>=`, `<`, `<=`, `IN` 与值类型要求）、`orderBy`（`fieldId` 取值规则与次排序）、`limit`（1–10000）。
+   - 说明多期对比、下钻归因、非可加总体查询在参数层面的具体落法（如 `expectedBuildId` 透传、无 `groupBy` 总体请求、按 `resultTruncated` 判断拆解完整性）。
    - 回执解读规范（`columns`/`rows`、`normalizedTimeRange`、`scope.businessTimezone`、空结果 vs `null` vs `0`、`resultTruncated`）。
 3. **`references/mql-examples.md`（典型场景与自主分析 MQL 示例）**
    - 保留并优化原有 4 类经典示例（总量、趋势、排名 Top N、跨指标 `bindings` 对齐）。

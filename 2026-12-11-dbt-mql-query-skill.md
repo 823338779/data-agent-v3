@@ -8,7 +8,7 @@
 
 **Tech Stack:** Java (Spring Boot 4.2 / Spring AI), Maven (`backend/tool`, `backend/runtime`), JUnit 5, Markdown Skills (`./skills/`).
 
-**Spec:** `docs/superpowers/specs/2026-12-11-dbt-mql-query-skill-design.md`
+**Spec:** `2026-12-11-dbt-mql-query-skill-design.md`
 
 ## Global Constraints
 
@@ -60,7 +60,7 @@
 
 - [ ] **Step 1: 编写失败单测 `FileSystemSkillRegistryTest`**
 
-创建 `backend/tool/src/test/java/com/dataagent/tool/skills/FileSystemSkillRegistryTest.java`，覆盖以下 5 个测试方法（不使用 `var`）：
+创建 `backend/tool/src/test/java/com/dataagent/tool/skills/FileSystemSkillRegistryTest.java`，覆盖以下 4 个测试方法（不使用 `var`）：
 
 ```java
 package com.dataagent.tool.skills;
@@ -250,13 +250,17 @@ git commit -m "feat(skills): expose optional reference parameter on read_skill"
 - [ ] **Step 1: 创建 `skills/dbt-mql-query/SKILL.md` 与 4 份 `references/` 文档，删除 `skills/dbt-metric-query/SKILL.md`**
 
 按 Spec 第 5.2 节逐一编写：
-1. `skills/dbt-mql-query/SKILL.md`（~70–90 行）：
-   - Front matter：`name: dbt-mql-query`，清晰的 `description`（覆盖基于 dbt 语义模型资产筛选所需资产、明确或由模型自主生成查询意图、组装 MQL `query_metrics` 参数与执行，以及 `query_sql` 兜底边界）。
-   - 四步主干流程：Step 1 分析 dbt 已有模型定义 → Step 2 筛选本次所需资产 → Step 3 明确或生成查询意图（明确行粒度、指标集合、时间范围与粒度、过滤范围、排序与条数 5 要素，区分用户直给与 LLM 自主分析生成意图）→ Step 4 组装并执行 MQL（`query_metrics`）。
+1. `skills/dbt-mql-query/SKILL.md`（~80–100 行）：
+   - Front matter：`name: dbt-mql-query`，清晰的 `description`（覆盖基于 dbt 语义模型资产筛选所需资产、明确或由模型自主组织查询意图、按参考文档组装 MQL `query_metrics` 参数与执行，以及 `query_sql` 兜底边界）。
+   - 四步主干流程：
+     - Step 1 分析 dbt 已有模型定义（明确仅问可用维度时读 `dbt-asset-derivation.md` 推导后直接作答，无需 `environmentId` 也不进入 Step 4）；
+     - Step 2 筛选本次所需资产；
+     - Step 3 明确或生成查询意图（明确行粒度、指标集合、时间范围与粒度、过滤范围、排序与条数 5 要素，并纳入自主分析组织查询意图的 4 条硬规则：多期对比固定构建与口径、下钻归因先查总体再拆行且核对 `resultTruncated`、去重人数/比率总体单查不加总分组、缺维度不编造）；
+     - Step 4 组装并执行 MQL（`query_metrics`）。
    - 硬性边界（`environmentId`/`metrics` 必填、不猜 UUID、`expectedBuildId` 续查、`DEPLOYMENT_CHANGED` 重做、401/403 处置且 403 禁止切 `query_sql`）。
-   - 参考文档索引表（明确写出 `read_skill(skill_name="dbt-mql-query", reference="...")` 调用方式及 4 份文档的触发条件）。
+   - 参考文档索引表：正文与索引表统一直接写纯文件名（不带 `references/` 前缀），明确 `read_skill(skill_name="dbt-mql-query", reference="<文件名>")` 调用方式及 4 份文档的触发条件。
 2. `skills/dbt-mql-query/references/dbt-asset-derivation.md`：完整承接并结构化原 `SKILL.md` 的“从 Git YAML 推导维度”逻辑（新版/旧版 YAML、指标类型溯源、本地与跨模型实体路径、基数防放大、时间维度 `metric_time__<grain>` 与普通业务日期、多指标共享与对齐）。
-3. `skills/dbt-mql-query/references/intent-to-mql.md`：完整覆盖 `query_metrics` 全部字段与约束（对照 `query-metrics.schema.json`），增加**LLM 自主分析生成查询意图规范**（多期对比固定构建与口径、下钻归因先查总体再拆行且核对 `resultTruncated`、去重人数/比率总体单查不加总分组、缺维度不编造），以及回执解读规范。
+3. `skills/dbt-mql-query/references/intent-to-mql.md`：聚焦“已明确的 5 要素查询意图 → `query_metrics` JSON 参数”的字段映射、校验约束（对照 `query-metrics.schema.json`）、多期/下钻/总体查询的参数落法，以及回执解读规范。
 4. `skills/dbt-mql-query/references/mql-examples.md`：包含总量、趋势、排名 Top N、跨指标 `bindings` 对齐、`mode: "EXPLAIN"` SQL 解释、以及“两期对比 + 维度下钻归因”自主分析组合示例（全部严格符合 `query-metrics.schema.json`）。
 5. `skills/dbt-mql-query/references/dataset-sql-fallback.md`：完整承接原 `SKILL.md` 中“从仓库模型生成数据集查询”的 5 步规则，明确仅在 MQL 无法表达明细或自定义关联时使用。
 6. 删除 `skills/dbt-metric-query/SKILL.md`（及空目录 `skills/dbt-metric-query/`）。
