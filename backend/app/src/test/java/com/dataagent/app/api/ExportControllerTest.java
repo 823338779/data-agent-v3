@@ -1,7 +1,7 @@
 package com.dataagent.app.api;
 
 import com.dataagent.app.account.AccountPrincipal;
-import com.dataagent.app.export.ExportStorageProperties;
+import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.model.export.ExportJobStatus;
 import com.dataagent.model.export.ExportJobView;
 import com.dataagent.persistence.entity.ExportJobEntity;

@@ -1,5 +1,6 @@
 package com.dataagent.app.export;
 
+import com.dataagent.model.config.ExportStorageProperties;
 import org.junit.jupiter.api.Test;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;

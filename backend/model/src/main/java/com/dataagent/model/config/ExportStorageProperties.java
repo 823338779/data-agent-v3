@@ -1,4 +1,4 @@
-package com.dataagent.app.export;
+package com.dataagent.model.config;
 
 import lombok.Getter;
 import lombok.Setter;

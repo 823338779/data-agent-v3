@@ -1,5 +1,6 @@
-package com.dataagent.app.export;
+package com.dataagent.sandbox;
 
+import com.dataagent.model.config.ExportStorageProperties;
 import io.fabric8.kubernetes.api.model.CapabilitiesBuilder;
 import io.fabric8.kubernetes.api.model.Container;
 import io.fabric8.kubernetes.api.model.ContainerBuilder;

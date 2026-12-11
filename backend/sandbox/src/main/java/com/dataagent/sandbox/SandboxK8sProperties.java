@@ -1,4 +1,4 @@
-package com.dataagent.app.export;
+package com.dataagent.sandbox;
 
 import lombok.Getter;
 import lombok.Setter;

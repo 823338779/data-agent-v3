@@ -1,5 +1,6 @@
 package com.dataagent.app.export;
 
+import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.tool.export.ExportObjectStore;
 import org.springframework.http.ContentDisposition;
 import software.amazon.awssdk.core.sync.RequestBody;

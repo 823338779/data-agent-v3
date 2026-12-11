@@ -3,11 +3,9 @@ package com.dataagent.app.config;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.export.ExportExpirationCleaner;
 import com.dataagent.app.export.ExportJobOrchestrator;
-import com.dataagent.app.export.ExportStorageProperties;
-import com.dataagent.app.export.KubernetesJobSandboxRunner;
+import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.app.export.S3ExportObjectStore;
-import com.dataagent.app.export.SandboxJobRunner;
-import com.dataagent.app.export.SandboxK8sProperties;
+import com.dataagent.sandbox.SandboxJobRunner;
 import com.dataagent.persistence.service.ExportJobPersistenceService;
 import com.dataagent.tool.export.DataExporter;
 import com.dataagent.tool.export.ExportExcelTool;
@@ -16,9 +14,6 @@ import com.dataagent.tool.export.ExportObjectStore;
 import com.dataagent.tool.export.MetricPlatformStreamingDataExporter;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.DeployedQueryClient;
-import io.fabric8.kubernetes.client.Config;
-import io.fabric8.kubernetes.client.KubernetesClient;
-import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -36,16 +31,14 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
 
-/** Excel 异步导出与 K8s 沙箱编排装配，按 app.export.enabled=true 启用。 */
+/** Excel 异步导出业务装配，按 app.export.enabled=true 启用。 */
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
-@EnableConfigurationProperties({ExportStorageProperties.class, SandboxK8sProperties.class})
+@EnableConfigurationProperties(ExportStorageProperties.class)
 @ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class ExportConfiguration {
 
@@ -87,22 +80,6 @@ public class ExportConfiguration {
     ExportObjectStore exportObjectStore(S3Client exportS3Client, S3Presigner exportS3Presigner,
             ExportStorageProperties properties) {
         return new S3ExportObjectStore(exportS3Client, exportS3Presigner, properties);
-    }
-
-    @Bean(destroyMethod = "close")
-    KubernetesClient sandboxKubernetesClient(SandboxK8sProperties properties) throws IOException {
-        if (properties.getKubeconfig() != null && !properties.getKubeconfig().isBlank()) {
-            String kubeconfigContent = Files.readString(Path.of(properties.getKubeconfig()));
-            Config config = Config.fromKubeconfig(kubeconfigContent);
-            return new KubernetesClientBuilder().withConfig(config).build();
-        }
-        return new KubernetesClientBuilder().build();
-    }
-
-    @Bean
-    SandboxJobRunner sandboxJobRunner(KubernetesClient sandboxKubernetesClient, SandboxK8sProperties k8sProperties,
-            ExportStorageProperties storageProperties) {
-        return new KubernetesJobSandboxRunner(sandboxKubernetesClient, k8sProperties, storageProperties);
     }
 
     @Bean

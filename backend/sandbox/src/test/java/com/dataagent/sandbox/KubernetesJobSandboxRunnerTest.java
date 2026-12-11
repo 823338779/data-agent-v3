@@ -1,5 +1,6 @@
-package com.dataagent.app.export;
+package com.dataagent.sandbox;
 
+import com.dataagent.model.config.ExportStorageProperties;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import io.fabric8.kubernetes.api.model.Container;
