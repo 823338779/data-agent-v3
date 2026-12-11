@@ -54,7 +54,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
             GitBranchesTool branchesTool, GitListTool listTool, GitSearchTool searchTool, GitReadTool readTool,
             GitBeginEditTool beginEditTool, GitEditTool editTool, ReadSkillTool readSkillTool) {
         super(NAME, VERSION,
-                "当用户要在仓库中新建或修改 dbt 模型、模型 YAML 或数据测试时使用。支持拟定计划、开发草稿、审阅和提交。一次性指标查询留在普通对话中。");
+                "用户要求实际修改仓库时使用：dbt 物理模型（SQL、列声明、数据测试），或 MetricFlow 语义定义（数据集、实体、关系、维度、指标），也支持两者一起改。变更先写草稿，再经审阅确认后提交。无修改的方案讨论、资产查看和指标查询留在普通对话。");
         this.changeSetRepository = changeSetRepository;
         this.diffTool = diffTool;
         this.commitTool = commitTool;
@@ -70,7 +70,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     @Override
     protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agentBuilderFactory) {
         Consumer<WorkflowNodeContext> specAnalysisNode = agentBuilderFactory.get().agentName("spec-analyst").nodeInstructionTemplate("""
-                    分析用户想要的 dbt 模型，保留已确认要求。需求足以规划时直接给出需求说明。
+                    分析用户要改的对象，保留已确认要求，区分「仅物理模型」「仅语义定义」「两者都改」。需求足以规划时直接给出需求说明。
                     不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
 
                     原始需求：{request}
@@ -79,18 +79,19 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                     """)
                 .outputDataKey("spec").tools(new AskUserTool()).build().asNode();
         ReactAgent planningAgent = agentBuilderFactory.get().agentName("planner").nodeInstructionTemplate("""
-                    制定 dbt 模型开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径。
+                    制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
                     需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
-                    计划写明目标分支、来源、粒度、日期及金额口径、文件与测试。
+                    计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
 
                     需求说明：{spec}
                     """)
                 .outputDataKey("plan").tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
         Consumer<WorkflowNodeContext> draftDevelopmentNode = agentBuilderFactory.get().agentName("developer").nodeInstructionTemplate("""
-                    依据计划开发 dbt 模型。阅读 dbt-model-development 技能及仓库已有模式。
-                    使用 git_begin_edit 和 git_edit 在同一修改集中维护 SQL、YAML 和数据测试。
-                    保留无关改动；按用户返工意见修订。用 git_diff 核实实际文件并报告文件路径、
-                    粒度、口径及测试覆盖。明确说明测试实际运行情况。零改动时列出核对过的分支和文件。
+                    按计划的变更范围调用 read_skill：物理模型读 dbt-model-development；语义定义读 metricflow-metric-development。
+                    两层都改时按物理、语义的顺序，基于同一草稿的实际输出字段维护语义定义。仅改语义时不修改物理 SQL，且保留与需求无关的定义。
+                    用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。若旧草稿绑定另一分支，不继续编辑旧草稿；报告阻塞，不自行提交或丢弃。
+                    本节点不能执行 dbt 或查询草稿数据。区分已完成的源码核对、已编写的测试和待运行的验证；列出文件、口径和验收入口。
+                    完成后交给审阅节点，不自行提交。零改动时列出核对过的分支和文件。
 
                     开发计划：{plan}
                     已有草稿：{draftSummary}

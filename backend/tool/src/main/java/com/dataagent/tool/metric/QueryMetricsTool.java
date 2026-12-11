@@ -22,7 +22,8 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool {
     public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) throws IOException {
         super("query_metrics", "通过指标平台查询目标环境已部署的 dbt 语义指标。使用 dbt 指标的查询名，"
                 + "分组和筛选传入从 Git 仓库 YAML 模型推导的 MetricFlow 维度路径，工具按生效构建转换。"
-                + "同一分析续查时把结果的 scope.buildId 传入 expectedBuildId。",
+                + "QUERY 返回行列，EXPLAIN 返回 SQL，不是查询结果。续查时把 scope.buildId 传入 expectedBuildId。"
+                + "权限拒绝或维度尚未核实时，不改用 query_sql 代替。",
                 "query-metrics.schema.json", platformUrl, platformTokenProvider);
     }
 

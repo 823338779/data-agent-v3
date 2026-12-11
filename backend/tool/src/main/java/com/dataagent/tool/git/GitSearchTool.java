@@ -15,7 +15,7 @@ public final class GitSearchTool extends AbstractGiteaTool {
                          @ToolParam(required = false) String path, @ToolParam(required = false) Integer offset) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "在指定分支逐字搜索 query。target 默认为 content，按文件名搜索用 path。可用 path 限定目录，续页传 nextOffset。若返回 suggestedPath，可用 git_read 核对文件。", GitSearchArguments.class);
+            "在指定分支逐字搜索 query。target 默认为 content，按文件名搜索用 path。可用 path 限定目录，续页时把回执 data.nextOffset 填入 offset，沿用原搜索条件。若返回 data.suggestedPath，可用 git_read 核对文件。", GitSearchArguments.class);
 
     private final GitRepositoryFactory repositoryFactory;
 

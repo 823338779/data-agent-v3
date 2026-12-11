@@ -18,7 +18,7 @@ public final class QuerySqlTool extends AbstractDeployedQueryTool {
 
     public QuerySqlTool(String platformUrl, Function<UUID, String> platformTokenProvider, GiteaClient giteaClient) throws IOException {
         super("query_sql", "查询数据集明细或执行自定义取数。先核对绑定 Git 仓库的 dbt 模型，按其物理关系和输出列"
-                + "生成一条只读 StarRocks SELECT，可含 CTE、JOIN。已定义指标的结构化取数和解释使用 query_metrics。",
+                + "生成一条只读 StarRocks SELECT，可含 CTE、JOIN。只查已部署数据，不验证草稿。续查时把 buildId 传入 expectedBuildId。已定义指标的结构化取数和解释使用 query_metrics。",
                 "query-sql.schema.json", platformUrl, platformTokenProvider);
         this.giteaClient = giteaClient;
     }

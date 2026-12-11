@@ -11,7 +11,7 @@ public final class GitCommitTool extends AbstractGiteaTool {
     private record GitCommitArguments(String message) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "将当前修改集一次提交到绑定的已有分支，message 为提交说明。仅在用户要求提交时使用；SUBMITTING 时重复调用只查询结果，COMMITTED 时返回已有提交。", GitCommitArguments.class);
+            "将当前修改集一次提交到绑定的已有分支，message 为提交说明。会写远端，不会运行 dbt 或发布。普通对话仅在用户明确要求提交当前草稿时调用；dbt-modeling 由审阅确认后的节点提交。SUBMITTING 时只查询原结果，COMMITTED 时返回已有提交。", GitCommitArguments.class);
     private final GitRepositoryFactory repositoryFactory;
     private final GitChangeSetService changeSetService;
 

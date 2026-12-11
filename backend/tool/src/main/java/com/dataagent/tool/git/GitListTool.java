@@ -15,7 +15,7 @@ public final class GitListTool extends AbstractGiteaTool {
                          @ToolParam(required = false) Integer offset) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "列出指定分支上目录的直接子项。path 省略时从根目录开始，续页传 nextOffset。", GitListArguments.class);
+            "列出指定分支上目录的直接子项。path 省略时从根目录开始，续页时把回执 data.nextOffset 填入 offset，沿用原 branch 和 path。", GitListArguments.class);
 
     private final GitRepositoryFactory repositoryFactory;
 

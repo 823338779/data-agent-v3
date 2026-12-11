@@ -11,7 +11,7 @@ public final class GitBeginEditTool extends AbstractGiteaTool {
     private record GitBeginEditArguments(String branch) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
-            "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。", GitBeginEditArguments.class);
+            "开始或恢复当前会话的代码修改集，绑定当前账号仓库和已有 branch；所有编辑先保存草稿。若 ACTIVE_CHANGE_SET，先用 git_diff 核对已有草稿，不要继续编辑另一分支的草稿。", GitBeginEditArguments.class);
     private final GitRepositoryFactory repositoryFactory;
     private final GitChangeSetService changeSetService;
 
