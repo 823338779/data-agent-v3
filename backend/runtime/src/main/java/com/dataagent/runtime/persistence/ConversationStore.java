@@ -23,11 +23,14 @@ public interface ConversationStore {
     RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
             QuestionReply questionReply);
 
+    /** 直接为当前会话和 Run 绑定并持久化一个初始工作流快照。 */
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
 
+    /** 从聊天工具批次交接启动工作流，并在同一事务内提交启动回执及被跳过的剩余工具回执。 */
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts);
 
+    /** 在同一 Run 内推进工作流到下一个节点快照并返回更新后的绑定版本。 */
     WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next);
 
     /** 同时提交工作流等待或完成状态、用户可见的回复及 Run 终态。 */

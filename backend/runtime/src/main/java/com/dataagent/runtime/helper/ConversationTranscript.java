@@ -19,8 +19,11 @@ import org.springframework.ai.content.Media;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
+    /** 序列化工作流提问参数使用的共享 JSON 映射器。 */
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+    /** 标记某条工具回执实际未执行（如被工作流接管跳过）的属性键。 */
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
+    /** 跨 Run 恢复时标记工具回执对应原始 Run 的属性键。 */
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
     /** 旧版助手消息中的工具来源序号，保留用于历史断点兼容。 */
     public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
@@ -35,6 +38,7 @@ public final class ConversationTranscript {
     /** 这条工具回执对应的执行耗时，单位为毫秒。 */
     public static final String TOOL_DURATION_MS = "toolDurationMs";
 
+    /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
 
     /** 为指定调用生成一条成功的文本回执。 */
@@ -44,8 +48,10 @@ public final class ConversationTranscript {
 
     /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
     public static AssistantMessage workflowQuestion(PendingQuestion question) {
+        // 将问题文本与可选项序列化为 ask_user 工具的标准入参 JSON。
         String arguments = JSON_MAPPER.writeValueAsString(
                 Map.of("question", question.questionText(), "options", question.answerOptions()));
+        // 构造一条包含单个 ask_user 工具调用的助手消息，供聊天记录与恢复逻辑复用。
         return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
                 question.toolCallId(), "function", "ask_user", arguments))).build();
     }
@@ -70,6 +76,7 @@ public final class ConversationTranscript {
     public static List<Message> copyMessages(List<Message> messages) {
         List<Message> copies = new ArrayList<>(messages.size());
         for (Message message : messages) {
+            // 深拷贝每条消息的 metadata，避免快照与运行期共享同一 Map。
             Map<String, Object> metadata = copyValues(message.getMetadata());
             // Prompt.copy() 在 2.1.0 中会把工具结果降为纯文本，丢失 isError 等字段。
             copies.add(switch (message.getMessageType()) {
@@ -87,16 +94,19 @@ public final class ConversationTranscript {
     /** 文本等 part 不可变；媒体字节与工具结果内嵌的媒体需要独立副本。 */
     private static List<MessagePart> copyParts(List<MessagePart> parts) {
         return parts.stream().map(part -> {
+            // 媒体消息若承载字节数组，必须克隆数组防止外部修改底层字节。
             if (part instanceof MediaPart mediaPart && mediaPart.media().getData() instanceof byte[] bytes) {
                 Media media = mediaPart.media();
                 Media copy = Media.builder().mimeType(media.getMimeType()).id(media.getId()).name(media.getName())
                         .data(bytes.clone()).build();
                 return new MediaPart(copy, mediaPart.payload(), mediaPart.attributes());
             }
+            // 工具回执内部可能嵌套媒体分片，需要递归复制其 content 列表。
             if (part instanceof ToolResultPart result) {
                 return new ToolResultPart(result.id(), result.name(), copyParts(result.content()), result.isError(),
                         result.payload(), result.attributes());
             }
+            // 其余不可变分片（如 TextPart、ReasoningPart）直接复用。
             return part;
         }).toList();
     }
@@ -108,6 +118,7 @@ public final class ConversationTranscript {
         return copy;
     }
 
+    /** 递归深拷贝嵌套的 Map 与 List，标量对象直接返回。 */
     private static Object copyValue(Object value) {
         if (value instanceof Map<?, ?> map) {
             LinkedHashMap<String, Object> copy = new LinkedHashMap<>();

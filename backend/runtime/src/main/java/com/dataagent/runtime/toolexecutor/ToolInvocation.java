@@ -10,6 +10,7 @@ public record ToolInvocation(
         AgentRunContext runContext,
         AgentState agentState) {
 
+    /** 返回仅替换入参 JSON 的新调用上下文，保留原调用 ID、类型、工具名与运行状态。 */
     public ToolInvocation withArguments(String argumentsJson) {
         return new ToolInvocation(
                 new AssistantMessage.ToolCall(toolCall.id(), toolCall.type(), toolCall.name(), argumentsJson),

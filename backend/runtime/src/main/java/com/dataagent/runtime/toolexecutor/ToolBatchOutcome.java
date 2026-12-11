@@ -11,6 +11,7 @@ public sealed interface ToolBatchOutcome {
 
     /** 批次内全部工具均已执行并提交回执。 */
     record Completed(List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
+        /** 冻结已完成回执列表。 */
         public Completed {
             completedReceipts = List.copyOf(completedReceipts);
         }
@@ -21,6 +22,7 @@ public sealed interface ToolBatchOutcome {
             AssistantMessage.ToolCall call,
             PendingQuestion pendingQuestion,
             List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
+        /** 冻结暂停前已提交的前序回执列表。 */
         public AwaitingUserInput {
             completedReceipts = List.copyOf(completedReceipts);
         }
@@ -32,6 +34,7 @@ public sealed interface ToolBatchOutcome {
             String workflowName,
             String confirmedRequest,
             List<ToolResultPart> completedReceipts) implements ToolBatchOutcome {
+        /** 冻结交接前已提交的前序回执列表。 */
         public WorkflowHandoff {
             completedReceipts = List.copyOf(completedReceipts);
         }
