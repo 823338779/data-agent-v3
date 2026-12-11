@@ -72,14 +72,16 @@ final class CheckpointJsonCodec {
 
     static JSONObject encodeQuestion(PendingQuestion question) {
         return JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
-                "options", question.answerOptions(), "kind", question.questionKind(), "actions", question.allowedActions());
+                "options", question.answerOptions(), "kind", question.questionKind(),
+                "actions", question.allowedActions(), "allowFreeText", question.allowFreeText());
     }
 
     static PendingQuestion decodeQuestion(JSONObject question) {
         JSONArray actions = question.getJSONArray("actions");
+        boolean allowFreeText = question.get("allowFreeText") == null || question.getBooleanValue("allowFreeText");
         return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
                 question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
-                actions == null ? null : actions.toJavaList(String.class));
+                actions == null ? null : actions.toJavaList(String.class), allowFreeText);
     }
 
     static JSONObject encodeReply(QuestionReply reply) {

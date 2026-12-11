@@ -162,8 +162,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const canReply = ready && !selected.unloaded && !running;
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
   const hasActions = Boolean(pendingQuestion?.actions?.length);
+  const freeTextBlocked = pendingQuestion?.allowFreeText === false;
   const hasComment = draft.trim().length > 0 && draft.length <= 16000;
-  const canSend = canReply && hasComment && !hasActions;
+  const canSend = canReply && hasComment && !hasActions && !freeTextBlocked;
   const questionMessage = pendingQuestion?.options.length || hasActions
     ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
@@ -294,7 +295,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   async function send(event?: FormEvent, option?: string, action?: WorkflowAction) {
     event?.preventDefault();
-    if ((hasActions && !action) || (requiresComment(action) && !hasComment)) return;
+    if ((hasActions && !action) || (freeTextBlocked && option === undefined && !action) || (requiresComment(action) && !hasComment)) return;
     if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
     const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
@@ -445,7 +446,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : freeTextBlocked ? '请直接点击上方选项按钮回答' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
     {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
       setSettingsOpen(false);

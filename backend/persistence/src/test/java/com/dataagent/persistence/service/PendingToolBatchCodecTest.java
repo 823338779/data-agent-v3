@@ -30,8 +30,9 @@ class PendingToolBatchCodecTest {
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
         assertEquals(Set.of("question", "completedPrefix", "allowedToolNames", "originRunId",
                 "originAssistantSequence"), stored.keySet());
-        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions"),
+        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions", "allowFreeText"),
                 stored.getJSONObject("question").keySet());
+        assertTrue(stored.getJSONObject("question").getBooleanValue("allowFreeText"));
         assertEquals("run-1", stored.getString("originRunId"));
         assertEquals(3, stored.getIntValue("originAssistantSequence"));
         assertNull(stored.get("allowedToolNames"));

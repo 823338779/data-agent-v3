@@ -41,7 +41,7 @@ import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /** 已受理 Run 的一次 ReAct 执行，聊天与图内访问共用模型、Hook 和工具批次语义。 */
-final class ReactLoop {
+public final class ReactLoop {
     private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
 
     private final ReactAgent agent;
@@ -52,7 +52,7 @@ final class ReactLoop {
     private final StringBuffer pendingAssistantText = new StringBuffer();
     private int modelIteration;
 
-    ReactLoop(ReactAgent agent, RunExecution execution, List<ToolCallback> tools, Map<String, ToolCallback> toolsByName) {
+    public ReactLoop(ReactAgent agent, RunExecution execution, List<ToolCallback> tools, Map<String, ToolCallback> toolsByName) {
         this.agent = agent;
         this.execution = execution;
         this.tools = tools;
@@ -103,7 +103,7 @@ final class ReactLoop {
     }
 
     /** 工作流节点子执行入口：从节点帧恢复或初始化消息，返回节点产出或新的待答断点。 */
-    ReactNodeOutcome run(WorkflowReactState frame, WorkflowUserAnswer answer, String input) {
+    public ReactNodeOutcome run(WorkflowReactState frame, WorkflowUserAnswer answer, String input) {
         modelIteration = frame.modelIterationCount();
         AgentState state = new AgentState(frame.messages());
         if (frame.messages().isEmpty()) {

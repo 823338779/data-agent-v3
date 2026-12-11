@@ -5,7 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 import com.alibaba.fastjson2.JSON;
@@ -69,43 +68,49 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
 
     @Override
     protected void configure(WorkflowGraph graph, Supplier<ReactAgent.Builder> agentBuilderFactory) {
-        Consumer<WorkflowNodeContext> specAnalysisNode = agentBuilderFactory.get().agentName("spec-analyst").nodeInstructionTemplate("""
-                    分析用户要改的对象，保留已确认要求，区分「仅物理模型」「仅语义定义」「两者都改」。需求足以规划时直接给出需求说明。
-                    不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
+        ReactAgent specAnalystAgent = agentBuilderFactory.get()
+                .agentName("spec-analyst")
+                .instructionTemplate("""
+                        分析用户要改的对象，保留已确认要求，区分「仅物理模型」「仅语义定义」「两者都改」。需求足以规划时直接给出需求说明。
+                        不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
 
-                    原始需求：{request}
-                    已分析需求：{spec}
-                    用户变更：{feedback}
-                    """)
-                .outputDataKey("spec").tools(new AskUserTool()).build().asNode();
-        ReactAgent planningAgent = agentBuilderFactory.get().agentName("planner").nodeInstructionTemplate("""
-                    制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
-                    需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
-                    计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
+                        原始需求：{request}
+                        已分析需求：{spec}
+                        用户变更：{feedback}
+                        """)
+                .tools(new AskUserTool())
+                .build();
+        ReactAgent planningAgent = agentBuilderFactory.get()
+                .agentName("planner")
+                .instructionTemplate("""
+                        制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
+                        需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
+                        计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
 
-                    需求说明：{spec}
-                    """)
-                .outputDataKey("plan").tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool()).build();
-        Consumer<WorkflowNodeContext> draftDevelopmentNode = agentBuilderFactory.get().agentName("developer").nodeInstructionTemplate("""
-                    按计划的变更范围调用 read_skill：物理模型读 dbt-model-development；语义定义读 metricflow-metric-development。
-                    两层都改时按物理、语义的顺序，基于同一草稿的实际输出字段维护语义定义。仅改语义时不修改物理 SQL，且保留与需求无关的定义。
-                    用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。若旧草稿绑定另一分支，不继续编辑旧草稿；报告阻塞，不自行提交或丢弃。
-                    本节点不能执行 dbt 或查询草稿数据。区分已完成的源码核对、已编写的测试和待运行的验证；列出文件、口径和验收入口。
-                    完成后交给审阅节点，不自行提交。零改动时列出核对过的分支和文件。
+                        需求说明：{spec}
+                        """)
+                .tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool())
+                .build();
+        ReactAgent developerAgent = agentBuilderFactory.get()
+                .agentName("developer")
+                .instructionTemplate("""
+                        按计划的变更范围调用 read_skill：物理模型读 dbt-model-development；语义定义读 metricflow-metric-development。
+                        两层都改时按物理、语义的顺序，基于同一草稿的实际输出字段维护语义定义。仅改语义时不修改物理 SQL，且保留与需求无关的定义。
+                        用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。若旧草稿绑定另一分支，不继续编辑旧草稿；报告阻塞，不自行提交或丢弃。
+                        本节点不能执行 dbt 或查询草稿数据。区分已完成的源码核对、已编写的测试和待运行的验证；列出文件、口径和验收入口。
+                        完成后交给审阅节点，不自行提交。零改动时列出核对过的分支和文件。
 
-                    开发计划：{plan}
-                    已有草稿：{draftSummary}
-                    修改意见：{feedback}
-                    """)
-                .outputDataKey("draftSummary").tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool).build().asNode();
-        graph.addNode("spec", nodeContext -> {
-            specAnalysisNode.accept(nodeContext);
-            nodeContext.businessData().remove("feedback");
-        });
-        graph.addNode("plan", planningAgent.asNode());
-        graph.addNode("draft", nodeContext -> {
+                        开发计划：{plan}
+                        已有草稿：{draftSummary}
+                        修改意见：{feedback}
+                        """)
+                .tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool)
+                .build();
+
+        graph.addAgentNode("spec", specAnalystAgent, "spec", nodeContext -> nodeContext.businessData().remove("feedback"));
+        graph.addAgentNode("plan", planningAgent, "plan");
+        graph.addAgentNode("draft", developerAgent, "draftSummary", nodeContext -> {
             Map<String, Object> data = nodeContext.businessData();
-            draftDevelopmentNode.accept(nodeContext);
             data.remove("feedback");
             data.remove("reviewAction");
         });

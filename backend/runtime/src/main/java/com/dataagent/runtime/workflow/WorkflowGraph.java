@@ -1,6 +1,7 @@
 package com.dataagent.runtime.workflow;
 
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.agent.ReactAgent;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -28,8 +29,8 @@ public final class WorkflowGraph {
     @Getter
     @Accessors(fluent = true)
     private final String description;
-    /** 节点 ID 到节点执行逻辑的映射表。 */
-    private final Map<String, Consumer<WorkflowNodeContext>> nodeActionsById = new HashMap<>();
+    /** 节点 ID 到节点定义的映射表。 */
+    private final Map<String, WorkflowNode> nodesById = new HashMap<>();
     /** 节点 ID 到下一跳节点路由函数的映射表。 */
     private final Map<String, Function<WorkflowNodeContext, String>> nextNodeResolversById = new HashMap<>();
 
@@ -41,9 +42,20 @@ public final class WorkflowGraph {
         this.description = description;
     }
 
-    /** 注册一个可执行节点及其处理动作。 */
-    public void addNode(String id, Consumer<WorkflowNodeContext> node) {
-        nodeActionsById.put(id, node);
+    /** 注册一个普通代码节点。 */
+    public void addNode(String id, Consumer<WorkflowNodeContext> action) {
+        nodesById.put(id, new WorkflowNode.CodeNode(action));
+    }
+
+    /** 注册一个 ReAct Agent 节点。 */
+    public void addAgentNode(String id, ReactAgent agent, String outputDataKey) {
+        addAgentNode(id, agent, outputDataKey, nodeContext -> {});
+    }
+
+    /** 注册一个带完成后处理动作的 ReAct Agent 节点。 */
+    public void addAgentNode(String id, ReactAgent agent, String outputDataKey,
+            Consumer<WorkflowNodeContext> afterComplete) {
+        nodesById.put(id, new WorkflowNode.ReactAgentNode(agent, outputDataKey, afterComplete));
     }
 
     /** 注册一条无条件有向边，节点完成后固定跳转到目标节点。 */
@@ -61,15 +73,15 @@ public final class WorkflowGraph {
         return WorkflowSnapshot.start(workflowName, definitionVersion, next(START, null), data);
     }
 
-    /** 执行指定节点 ID 对应的业务动作。 */
-    void visit(String id, WorkflowNodeContext nodeContext) {
-        nodeActionsById.get(id).accept(nodeContext);
+    /** 获取指定节点 ID 对应的节点定义。 */
+    WorkflowNode node(String id) {
+        return nodesById.get(id);
     }
 
     /** 解析指定节点的下一跳目标，并校验其为 END 或已注册的合法节点。 */
     String next(String id, WorkflowNodeContext nodeContext) {
         String next = nextNodeResolversById.get(id).apply(nodeContext);
-        if (!END.equals(next) && !nodeActionsById.containsKey(next)) throw new IllegalStateException("节点没有可用的出边：" + id);
+        if (!END.equals(next) && !nodesById.containsKey(next)) throw new IllegalStateException("节点没有可用的出边：" + id);
         return next;
     }
 }

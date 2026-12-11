@@ -11,7 +11,6 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.ReactIterationLimitException;
 import com.dataagent.runtime.agent.ToolScopeChangedException;
 import com.dataagent.runtime.helper.AgentRunSupport;
@@ -23,7 +22,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -96,10 +94,10 @@ public final class WorkflowStarter {
         AtomicInteger nextMessageSequence = new AtomicInteger(messageSequence);
         AtomicInteger runModelIteration = new AtomicInteger(initialModelIteration);
         try {
-            Function<ReactAgent, WorkflowNodeContext.ReactNodeRunner> reactRunnerFactory = agent -> agent.nodeRunner(
+            WorkflowRunContext runContext = new WorkflowRunContext(
                     identity, sessionId, runId, toolContextValues, eventConsumer, nextMessageSequence, runModelIteration);
             while (true) {
-                WorkflowSnapshot nextWorkflowSnapshot = driver.step(currentWorkflowBinding.snapshot(), toolContextValues, reactRunnerFactory);
+                WorkflowSnapshot nextWorkflowSnapshot = driver.step(currentWorkflowBinding.snapshot(), runContext);
                 if (nextWorkflowSnapshot.pendingQuestion() != null || WorkflowGraph.END.equals(nextWorkflowSnapshot.nodeId())) {
                     PendingQuestion question = nextWorkflowSnapshot.pendingQuestion();
                     String text = question == null ? (String) nextWorkflowSnapshot.businessData().get("result") : null;

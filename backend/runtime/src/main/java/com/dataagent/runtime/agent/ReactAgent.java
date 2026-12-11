@@ -11,7 +11,6 @@ import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
-import com.dataagent.runtime.workflow.WorkflowNodeContext;
 import com.dataagent.runtime.workflow.WorkflowStarter;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -20,7 +19,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import lombok.Getter;
 import lombok.Setter;
@@ -74,16 +72,14 @@ public final class ReactAgent {
     /** 作为工作流节点执行时的用户消息模板，支持 {key} 占位符替换。 */
     @Getter
     @Accessors(fluent = true)
-    private final String nodeInstructionTemplate;
-    /** 工作流节点完成后将模型最终回答写入业务数据的键名。 */
-    @Getter
-    @Accessors(fluent = true)
-    private final String outputDataKey;
+    private final String instructionTemplate;
 
     /** 无状态的工具批次执行器。 */
     final ToolBatchExecutor toolBatchExecutor;
 
     /** 当前 Agent 声明的全部可用工具列表（不可变）。 */
+    @Getter
+    @Accessors(fluent = true)
     final List<ToolCallback> tools;
     /** 预建的“工具名 → 工具实现”查找表，供运行期快速校验与裁剪。 */
     final Map<String, ToolCallback> toolsByName;
@@ -140,8 +136,7 @@ public final class ReactAgent {
                 .map(ToolInterceptor.class::cast)
                 .toList();
         this.systemPrompt = builder.systemPrompt;
-        this.nodeInstructionTemplate = builder.nodeInstructionTemplate;
-        this.outputDataKey = builder.outputDataKey;
+        this.instructionTemplate = builder.instructionTemplate;
         this.maxModelIterations = builder.maxModelIterations;
         Assert.notNull(builder.toolBatchExecutor, "必须提供工具批次执行器");
         this.toolBatchExecutor = builder.toolBatchExecutor;
@@ -155,27 +150,6 @@ public final class ReactAgent {
         Assert.hasText(sessionId, "会话标识不能为空");
         RunExecution execution = RunExecution.forChat(identity, sessionId, start.getRunId(), toolContext, eventConsumer);
         new ReactLoop(this, execution, tools, toolsByName).chat(input, questionReply, start, Instant.now());
-    }
-
-    /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
-    public Consumer<WorkflowNodeContext> asNode() {
-        Assert.hasText(nodeInstructionTemplate, "工作流 Agent 必须配置 instruction");
-        Assert.hasText(outputDataKey, "工作流 Agent 必须配置 outputKey");
-        return state -> state.runReact(this);
-    }
-
-    /** 为工作流节点构造子循环执行器，自动剥离 startWorkFlow 工具防止嵌套启动工作流。 */
-    public WorkflowNodeContext.ReactNodeRunner nodeRunner(AccountIdentity identity, String sessionId, String runId,
-            Map<String, Object> toolContext, Consumer<AgentEvent> eventConsumer,
-            AtomicInteger nextMessageSequence, AtomicInteger runModelIteration) {
-        List<ToolCallback> nodeTools = tools.stream()
-                .filter(tool -> !com.dataagent.tool.workflow.StartWorkflowTool.NAME.equals(tool.getToolDefinition().name()))
-                .toList();
-        Map<String, ToolCallback> nodeToolsByName = new LinkedHashMap<>();
-        nodeTools.forEach(tool -> nodeToolsByName.put(tool.getToolDefinition().name(), tool));
-        RunExecution execution = RunExecution.forWorkflowNode(identity, sessionId, runId, toolContext, eventConsumer,
-                nextMessageSequence, runModelIteration);
-        return (frame, pending, answer, input) -> new ReactLoop(this, execution, nodeTools, nodeToolsByName).run(frame, answer, input);
     }
 
     /** 支持的供应商只能接收 Builder 声明的回调，不能另开服务端工具入口。 */
@@ -206,8 +180,7 @@ public final class ReactAgent {
         private ConversationStore conversationStore;
         private WorkflowStarter workflowStarter;
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
-        private String nodeInstructionTemplate;
-        private String outputDataKey;
+        private String instructionTemplate;
         private List<ToolCallback> tools = List.of();
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
         private ToolExecutionExceptionProcessor toolExecutionExceptionProcessor =

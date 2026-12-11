@@ -12,7 +12,7 @@ import lombok.experimental.Accessors;
 /** 单次已受理 Run 的共享执行上下文，收敛身份、事件通道与持久化序号/轮次状态。 */
 @Getter
 @Accessors(fluent = true)
-final class RunExecution {
+public final class RunExecution {
     private final AccountIdentity identity;
     private final String sessionId;
     private final String runId;
@@ -43,7 +43,7 @@ final class RunExecution {
     }
 
     /** 创建工作流节点内 ReAct 子循环的执行上下文：共享外层序号与轮次，只透出工具进度事件。 */
-    static RunExecution forWorkflowNode(AccountIdentity identity, String sessionId, String runId,
+    public static RunExecution forWorkflowNode(AccountIdentity identity, String sessionId, String runId,
             Map<String, Object> toolContext, Consumer<AgentEvent> parentConsumer,
             AtomicInteger nextMessageSequence, AtomicInteger runModelIteration) {
         Consumer<AgentEvent> toolOnlyConsumer = event -> {

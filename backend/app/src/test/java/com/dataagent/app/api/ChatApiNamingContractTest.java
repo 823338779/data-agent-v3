@@ -31,7 +31,8 @@ class ChatApiNamingContractTest {
         assertEquals("TOOL_COMPLETED", eventJson.get("type"));
         event.setPendingQuestion(new PendingQuestion("c2", "继续？", List.of("是")));
         Map<?, ?> questionJson = (Map<?, ?>) jsonMapper.convertValue(event, Map.class).get("pendingQuestion");
-        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions"), questionJson.keySet());
+        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions", "allowFreeText"), questionJson.keySet());
+        assertEquals(Boolean.TRUE, questionJson.get("allowFreeText"));
     }
 
     @Test void configurationKeepsLegacyKeys() {

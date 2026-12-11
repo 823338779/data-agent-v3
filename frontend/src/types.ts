@@ -20,6 +20,7 @@ export interface PendingQuestion {
   options: string[];
   kind?: 'review' | 'lookup' | null;
   actions?: WorkflowAction[];
+  allowFreeText?: boolean;
 }
 
 export type WorkflowAction = 'commit' | 'keepDraft' | 'revise' | 'changeSpec' | 'lookupCommit';
