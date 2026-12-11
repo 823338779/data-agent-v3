@@ -7,8 +7,10 @@ import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Delete;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
@@ -71,6 +73,20 @@ public class S3ExportObjectStore implements ExportObjectStore {
     public byte[] getBytes(String objectKey) throws IOException {
         try (InputStream stream = getStream(objectKey)) {
             return stream.readAllBytes();
+        }
+    }
+
+    @Override
+    public boolean objectExists(String objectKey) {
+        try {
+            HeadObjectRequest request = HeadObjectRequest.builder()
+                    .bucket(properties.getBucket())
+                    .key(objectKey)
+                    .build();
+            s3Client.headObject(request);
+            return true;
+        } catch (NoSuchKeyException missing) {
+            return false;
         }
     }
 

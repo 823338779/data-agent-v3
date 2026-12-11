@@ -122,3 +122,41 @@ def test_auto_splits_into_zip_above_max_rows_per_file(tmp_path: Path):
         names = sorted(archive.namelist())
         assert len(names) == 3
         assert all(name.endswith(".xlsx") for name in names)
+
+
+def test_preserves_18_digit_bigint_and_handles_nan_infinity(tmp_path: Path):
+    input_dir = tmp_path / "input"
+    output_dir = tmp_path / "output"
+    input_dir.mkdir()
+    output_dir.mkdir()
+
+    (input_dir / "part-0001.csv").write_text(
+        "snowflake_id,ratio\n"
+        "1234567890123456789,NaN\n"
+        "9876543210987654321,Infinity\n",
+        encoding="utf-8",
+    )
+    (input_dir / "schema.json").write_text(
+        json.dumps(
+            {
+                "columns": [
+                    {"name": "snowflake_id", "type": "BIGINT"},
+                    {"name": "ratio", "type": "DOUBLE"},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    pipeline = ExportPipeline(
+        input_dir=str(input_dir),
+        output_dir=str(output_dir),
+        output_name="ids.xlsx",
+    )
+    manifest = pipeline.run()
+    assert manifest["rowCount"] == 2
+    with zipfile.ZipFile(output_dir / "ids.xlsx", "r") as archive:
+        sheet_xml = archive.read("xl/worksheets/sheet1.xml").decode("utf-8")
+        assert "1234567890123456789" in sheet_xml
+        assert "9876543210987654321" in sheet_xml
+

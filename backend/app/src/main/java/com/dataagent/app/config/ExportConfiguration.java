@@ -24,7 +24,9 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -46,6 +48,14 @@ import java.util.UUID;
 @EnableConfigurationProperties({ExportStorageProperties.class, SandboxK8sProperties.class})
 @ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
 public class ExportConfiguration {
+
+    @Bean
+    TaskScheduler exportTaskScheduler() {
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(4);
+        scheduler.setThreadNamePrefix("export-orchestrator-");
+        return scheduler;
+    }
 
     @Bean(destroyMethod = "close")
     S3Client exportS3Client(ExportStorageProperties properties) {

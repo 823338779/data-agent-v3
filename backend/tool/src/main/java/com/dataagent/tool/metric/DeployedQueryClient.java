@@ -15,9 +15,17 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.Predicate;
 
@@ -154,6 +162,49 @@ public class DeployedQueryClient {
                 .header("Accept", "application/json");
     }
 
+    public static void resolveMetricDimensionPaths(ObjectNode query, String buildId) {
+        Set<String> metrics = new TreeSet<>();
+        for (JsonNode metric : query.path("metrics")) {
+            metrics.add(metric.asString());
+        }
+        Map<String, String> dimensionOptionIdsByPath = new HashMap<>();
+        for (JsonNode group : query.path("groupBy")) {
+            if (group.has("bindings")) {
+                for (Map.Entry<String, JsonNode> binding : group.path("bindings").properties()) {
+                    resolveMetricDimension(binding.getValue(), buildId, List.of(binding.getKey()));
+                }
+            } else if (group.has("dimension")) {
+                String path = group.get("dimension").asString();
+                dimensionOptionIdsByPath.put(path, resolveMetricDimension(group, buildId, metrics));
+            }
+        }
+        for (JsonNode filter : query.path("filters")) {
+            resolveMetricDimension(filter, buildId, metrics);
+        }
+        for (JsonNode sort : query.path("orderBy")) {
+            String dimensionOptionId = dimensionOptionIdsByPath.get(sort.path("fieldId").asString());
+            if (dimensionOptionId != null) {
+                ((ObjectNode) sort).put("fieldId", dimensionOptionId);
+            }
+        }
+    }
+
+    private static String resolveMetricDimension(JsonNode selection, String buildId, Collection<String> metrics) {
+        if (!selection.has("dimension")) {
+            return null;
+        }
+        ObjectNode item = (ObjectNode) selection;
+        String path = item.remove("dimension").asString();
+        byte[] dimensionIdentityBytes = JSON_MAPPER.writeValueAsBytes(List.of(buildId, metrics, path));
+        try {
+            String dimensionOptionId = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(dimensionIdentityBytes));
+            item.put("optionId", dimensionOptionId);
+            return dimensionOptionId;
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
     private static void parseStreamingResponse(InputStream stream, RowStreamConsumer consumer) throws IOException {
         List<ColumnMetadata> columns = new ArrayList<>();
         boolean columnsEmitted = false;
@@ -225,22 +276,28 @@ public class DeployedQueryClient {
                 }
                 consumer.onRow(values);
             } else if (rowToken == JsonToken.START_OBJECT) {
+                Map<String, String> byKey = new HashMap<>();
                 List<String> keys = new ArrayList<>();
-                List<String> values = new ArrayList<>();
                 while (parser.nextToken() != JsonToken.END_OBJECT) {
-                    keys.add(parser.currentName());
+                    String key = parser.currentName();
                     parser.nextToken();
-                    values.add(readScalarAsString(parser));
+                    keys.add(key);
+                    byKey.put(key, readScalarAsString(parser));
                 }
                 if (!emitted) {
                     List<ColumnMetadata> inferred = new ArrayList<>(keys.size());
                     for (String key : keys) {
                         inferred.add(new ColumnMetadata(key, "STRING"));
                     }
+                    columns.addAll(inferred);
                     consumer.onColumns(inferred);
                     emitted = true;
                 }
-                consumer.onRow(values);
+                List<String> alignedValues = new ArrayList<>(columns.size());
+                for (ColumnMetadata col : columns) {
+                    alignedValues.add(byKey.get(col.name()));
+                }
+                consumer.onRow(alignedValues);
             } else {
                 parser.skipChildren();
             }

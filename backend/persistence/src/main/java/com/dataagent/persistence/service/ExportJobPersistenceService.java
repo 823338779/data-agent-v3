@@ -79,6 +79,10 @@ public class ExportJobPersistenceService {
         mapper.updateFormatting(jobId, exportedRowCount, formatScriptKey, k8sJobName);
     }
 
+    public void releaseLeaseForNextPoll(UUID jobId, Duration delay) {
+        mapper.updateLease(jobId, null, clock.instant().plus(delay));
+    }
+
     public void markSucceeded(UUID jobId, String fileName, String outputObjectKey, long rowCount, long fileSizeBytes,
             int partCount, Instant expiresAt) {
         mapper.updateSucceeded(jobId, fileName, outputObjectKey, rowCount, fileSizeBytes, partCount, expiresAt);

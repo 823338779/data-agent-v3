@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ExportExcelToolTest {
 
@@ -81,6 +82,11 @@ class ExportExcelToolTest {
             assertEquals(ExportSourceType.SQL, captured.get().sourceType());
             assertEquals(ExportFetchMode.SINGLE, captured.get().fetchMode());
             assertEquals(buildId, captured.get().buildId());
+
+            String description = tool.getToolDefinition().description();
+            assertTrue(description.contains("ExportPipeline"));
+            assertTrue(description.contains("business_blue"));
+            assertTrue(description.contains("/work/input"));
         } finally {
             server.stop(0);
         }

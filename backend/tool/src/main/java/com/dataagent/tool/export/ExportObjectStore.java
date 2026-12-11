@@ -17,6 +17,10 @@ public interface ExportObjectStore {
 
     byte[] getBytes(String objectKey) throws IOException;
 
+    default boolean objectExists(String objectKey) {
+        return true;
+    }
+
     Optional<URI> presignDownload(String objectKey, String downloadFileName, Duration ttl);
 
     void deletePrefix(String prefix);

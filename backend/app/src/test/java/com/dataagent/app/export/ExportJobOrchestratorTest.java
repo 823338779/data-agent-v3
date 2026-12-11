@@ -42,6 +42,7 @@ class ExportJobOrchestratorTest {
         SandboxJobRunner runner = new SandboxJobRunner() {
             @Override
             public String submitFormatJob(UUID jobId, String rawPrefix, String scriptObjectKey, String outputPrefix) {
+                store.putBytes(outputPrefix + "sales.xlsx", new byte[]{1, 2, 3}, "application/octet-stream");
                 store.putBytes(outputPrefix + "manifest.json",
                         ("{\"artifactFileName\":\"sales.xlsx\",\"isZip\":false,\"partCount\":1,\"rowCount\":5000,\"fileSizeBytes\":98765}")
                                 .getBytes(StandardCharsets.UTF_8),
@@ -95,6 +96,7 @@ class ExportJobOrchestratorTest {
         FakePersistence persistence = new FakePersistence();
         ExportJobEntity job = persistence.seedFormatting(5000L);
         InMemoryObjectStore store = new InMemoryObjectStore();
+        store.putBytes("output/" + job.getId() + "/sales.xlsx", new byte[]{1, 2, 3}, "application/octet-stream");
         store.putBytes("output/" + job.getId() + "/manifest.json",
                 "{\"artifactFileName\":\"sales.xlsx\",\"isZip\":false,\"partCount\":1,\"rowCount\":4999,\"fileSizeBytes\":100}"
                         .getBytes(StandardCharsets.UTF_8),
@@ -108,6 +110,33 @@ class ExportJobOrchestratorTest {
         orchestrator.advanceJob(job);
         assertEquals(ExportJobStatus.FAILED.name(), job.getStatus());
         assertTrue(job.getErrorMessage().contains("行数"));
+    }
+
+    @Test
+    void rejectsNonExcelArtifactAndMissingS3ArtifactAndCleansUpOnFailure() {
+        FakePersistence persistence = new FakePersistence();
+        ExportJobEntity job = persistence.seedFormatting(10L);
+        InMemoryObjectStore store = new InMemoryObjectStore();
+        store.putBytes("raw/" + job.getId() + "/part-0001.csv", new byte[]{1}, "text/csv");
+        store.putBytes("output/" + job.getId() + "/manifest.json",
+                "{\"artifactFileName\":\"manifest.json\",\"isZip\":false,\"partCount\":1,\"rowCount\":10,\"fileSizeBytes\":100}"
+                        .getBytes(StandardCharsets.UTF_8),
+                "application/json");
+
+        ExportJobOrchestrator orchestrator = new ExportJobOrchestrator(
+                persistence, store, req -> null, stubSucceededRunner(), userId -> "token",
+                Duration.ofDays(7), Clock.systemUTC(), "pod-1");
+        orchestrator.advanceJob(job);
+        assertEquals(ExportJobStatus.FAILED.name(), job.getStatus());
+        assertTrue(store.objects.isEmpty(), "Failed job must clean up S3 prefixes");
+
+        ExportJobEntity missingArtifactJob = persistence.seedFormatting(10L);
+        store.putBytes("output/" + missingArtifactJob.getId() + "/manifest.json",
+                "{\"artifactFileName\":\"sales.xlsx\",\"isZip\":false,\"partCount\":1,\"rowCount\":10,\"fileSizeBytes\":100}"
+                        .getBytes(StandardCharsets.UTF_8),
+                "application/json");
+        orchestrator.advanceJob(missingArtifactJob);
+        assertEquals(ExportJobStatus.FAILED.name(), missingArtifactJob.getStatus());
     }
 
     @Test
@@ -256,6 +285,11 @@ class ExportJobOrchestratorTest {
         @Override
         public byte[] getBytes(String objectKey) {
             return objects.get(objectKey);
+        }
+
+        @Override
+        public boolean objectExists(String objectKey) {
+            return objects.containsKey(objectKey);
         }
 
         @Override

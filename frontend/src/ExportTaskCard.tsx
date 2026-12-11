@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { exportDownloadUrl, fetchExportJob } from './api';
+import { ApiError, exportDownloadUrl, fetchExportJob } from './api';
 import type { ExportJobStatus, ExportJobView } from './types';
 
 const STAGE_LABEL: Record<ExportJobStatus, string> = {
@@ -42,6 +42,10 @@ export function ExportTaskCard({ jobId, initialFileName }: { jobId: string; init
       } catch (err) {
         if (cancelled || controller.signal.aborted) return;
         setLoadError(err instanceof Error ? err.message : '无法获取导出任务状态');
+        const terminalHttp = err instanceof ApiError && (err.status === 401 || err.status === 404 || err.status === 410);
+        if (!terminalHttp) {
+          timer = setTimeout(poll, 5000);
+        }
       }
     }
 

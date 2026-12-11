@@ -68,6 +68,27 @@ public final class StreamingCsvPartWriter implements AutoCloseable {
         }
     }
 
+    public void abort() {
+        if (closed) {
+            return;
+        }
+        closed = true;
+        if (currentStream != null) {
+            try {
+                currentStream.close();
+            } catch (IOException ignored) {
+            }
+            currentStream = null;
+        }
+        if (currentTempFile != null) {
+            try {
+                Files.deleteIfExists(currentTempFile);
+            } catch (IOException ignored) {
+            }
+            currentTempFile = null;
+        }
+    }
+
     private void openNextPart() throws IOException {
         partIndex++;
         currentTempFile = Files.createTempFile("export-part-", ".csv");

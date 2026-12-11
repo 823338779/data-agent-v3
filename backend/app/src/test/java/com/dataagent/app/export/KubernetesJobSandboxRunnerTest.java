@@ -36,6 +36,10 @@ class KubernetesJobSandboxRunnerTest {
         AtomicReference<String> postedJobJson = new AtomicReference<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/apis/batch/v1/namespaces/agent-sandbox/jobs", exchange -> {
+            if ("GET".equals(exchange.getRequestMethod())) {
+                writeResponse(exchange, 404, "application/json", "{\"kind\":\"Status\",\"status\":\"Failure\",\"code\":404}");
+                return;
+            }
             String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             postedJobJson.set(body);
             writeResponse(exchange, 201, "application/json", body);
@@ -80,10 +84,12 @@ class KubernetesJobSandboxRunnerTest {
             assertTrue(hasMount(mainContainer, "/work/input", true));
             assertTrue(hasMount(mainContainer, "/work/script", true));
             assertTrue(hasMount(mainContainer, "/work/output", false));
+            assertTrue(hasMount(mainContainer, "/tmp", false), "MainContainer needs writable /tmp for xlsxwriter");
 
             Container uploader = podSpec.getContainers().stream()
                     .filter(c -> "storage-uploader".equals(c.getName())).findFirst().orElseThrow();
             assertTrue(usesStaticS3Secret(uploader));
+            assertEquals(10002L, uploader.getSecurityContext().getRunAsUser());
             JsonNode postedTree = JSON_MAPPER.readTree(postedJobJson.get());
             assertEquals("agent-sandbox", postedTree.at("/metadata/namespace").asString());
         } finally {

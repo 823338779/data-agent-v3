@@ -11,7 +11,7 @@
     "batchSize": { "type": "integer", "minimum": 100, "maximum": 100000, "default": 10000 },
     "sliceValues": { "type": "array", "items": { "type": "string" }, "description": "fetchMode=PARTITION 时必填，替换 SQL 中 :slice 的切片值列表。" },
     "fileName": { "type": "string", "pattern": "^[^/\\\\]{1,200}$", "description": "业务文件名，例如 2026Q4_销售明细.xlsx。" },
-    "formatScript": { "type": "string", "pattern": "\\S", "maxLength": 65536, "description": "调用内置 agent_excel_sdk 的 Python 排版脚本，仅做视觉与格式排版，严禁二次计算。" }
+    "formatScript": { "type": "string", "pattern": "\\S", "maxLength": 65536, "description": "调用内置 agent_excel_sdk（ExportPipeline/TitleBlock/ColumnStyle/ConditionalRule，输入 /work/input、输出 /work/output，主题 business_blue|minimal_slate|finance）的 Python 排版脚本，严禁二次计算。" }
   },
   "required": ["environmentId", "expectedBuildId", "sourceType", "fileName", "formatScript"],
   "additionalProperties": false

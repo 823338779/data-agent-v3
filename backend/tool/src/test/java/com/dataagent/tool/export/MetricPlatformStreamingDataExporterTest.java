@@ -126,6 +126,43 @@ class MetricPlatformStreamingDataExporterTest {
         }
     }
 
+    @Test
+    void metricSourceResolvesDimensionOptionIdsAndStripsPreviewFields() throws Exception {
+        UUID buildId = UUID.randomUUID();
+        List<String> receivedBodies = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/dbt/builds/" + buildId + "/queries", exchange -> {
+            receivedBodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            writeJson(exchange, 200, "{\"columns\":[{\"name\":\"channel\",\"type\":\"VARCHAR\"},{\"name\":\"gmv\",\"type\":\"DECIMAL\"}],"
+                    + "\"rows\":[{\"gmv\":100.5,\"channel\":\"online\"}]}");
+        });
+        server.start();
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            InMemoryObjectStore store = new InMemoryObjectStore();
+            MetricPlatformStreamingDataExporter exporter = new MetricPlatformStreamingDataExporter(
+                    new DeployedQueryClient(baseUrl), store, 1024 * 1024, Duration.ofSeconds(30));
+
+            String metricPayload = "{\"environmentId\":\"" + UUID.randomUUID() + "\",\"limit\":100,"
+                    + "\"metrics\":[\"gmv\"],\"groupBy\":[{\"dimension\":\"order__channel\"}]}";
+            DataExporter.ExportDataResult result = exporter.exportToStorage(new DataExporter.ExportDataRequest(
+                    UUID.randomUUID(), buildId, ExportSourceType.METRIC, ExportFetchMode.SINGLE,
+                    metricPayload, "raw/job-metric/", "token-1"));
+
+            assertEquals(1L, result.exportedRowCount());
+            JsonNode sent = JSON_MAPPER.readTree(receivedBodies.get(0));
+            assertFalse(sent.has("environmentId"));
+            assertFalse(sent.has("limit"));
+            assertFalse(sent.at("/groupBy/0").has("dimension"));
+            assertTrue(sent.at("/groupBy/0/optionId").isString());
+            // Verify START_OBJECT row was aligned to columns order (channel,gmv) despite reversed JSON keys
+            String csv = new String(store.getBytes(result.partKeys().get(0)), StandardCharsets.UTF_8);
+            assertEquals("channel,gmv\nonline,100.5\n", csv);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void writeJson(HttpExchange exchange, int status, String json) throws IOException {
         byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().add("Content-Type", "application/json");

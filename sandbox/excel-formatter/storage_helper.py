@@ -53,6 +53,8 @@ def upload() -> None:
     while not status_file.exists():
         time.sleep(poll_interval)
 
+    if status_file.is_symlink():
+        raise ValueError("Refusing to read symlink _STATUS file")
     status = status_file.read_text(encoding="utf-8").strip()
     if not status.startswith("OK"):
         return
@@ -62,10 +64,18 @@ def upload() -> None:
     if not output_prefix.endswith("/"):
         output_prefix += "/"
 
-    client = build_s3_client()
+    files_to_upload = []
     for path in sorted(output_dir.iterdir()):
-        if not path.is_file() or path.name.startswith("_STATUS"):
+        if path.name.startswith("_STATUS"):
             continue
+        if path.is_symlink():
+            raise ValueError(f"Refusing to upload symlink in output directory: {path.name}")
+        if not path.is_file():
+            continue
+        files_to_upload.append(path)
+
+    client = build_s3_client()
+    for path in files_to_upload:
         client.upload_file(str(path), bucket, output_prefix + path.name)
 
 

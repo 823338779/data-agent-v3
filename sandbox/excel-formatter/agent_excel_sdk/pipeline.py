@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import zipfile
 from dataclasses import dataclass, field
@@ -347,10 +348,19 @@ class ExportPipeline:
                     if raw_val == "":
                         worksheet.write_blank(current_row, col_idx, None, fmt)
                     elif numeric_flags[col_idx]:
-                        try:
-                            worksheet.write_number(current_row, col_idx, float(raw_val), fmt)
-                        except ValueError:
+                        stripped = raw_val.strip()
+                        digits_only = stripped.lstrip("+-")
+                        if digits_only.isdigit() and len(digits_only) > 15:
                             worksheet.write_string(current_row, col_idx, raw_val, fmt)
+                        else:
+                            try:
+                                num = float(stripped)
+                                if math.isfinite(num):
+                                    worksheet.write_number(current_row, col_idx, num, fmt)
+                                else:
+                                    worksheet.write_string(current_row, col_idx, raw_val, fmt)
+                            except ValueError:
+                                worksheet.write_string(current_row, col_idx, raw_val, fmt)
                     else:
                         worksheet.write_string(current_row, col_idx, raw_val, fmt)
                 current_row += 1

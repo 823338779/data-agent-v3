@@ -32,7 +32,8 @@ public interface ExportJobMapper extends BaseMapper<ExportJobEntity> {
     int updateExportingData(@Param("jobId") UUID jobId, @Param("rawPrefix") String rawPrefix);
 
     @Update("UPDATE export_jobs SET status = 'FORMATTING', exported_row_count = #{exportedRowCount}, "
-            + "format_script_key = #{formatScriptKey}, k8s_job_name = #{k8sJobName} WHERE id = #{jobId}")
+            + "format_script_key = #{formatScriptKey}, k8s_job_name = #{k8sJobName}, "
+            + "lease_owner = NULL, lease_until = NULL WHERE id = #{jobId}")
     int updateFormatting(@Param("jobId") UUID jobId, @Param("exportedRowCount") long exportedRowCount,
             @Param("formatScriptKey") String formatScriptKey, @Param("k8sJobName") String k8sJobName);
 

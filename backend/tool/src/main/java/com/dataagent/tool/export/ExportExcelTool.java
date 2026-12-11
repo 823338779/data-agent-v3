@@ -44,7 +44,12 @@ public final class ExportExcelTool implements ToolCallback {
                 .name("export_excel")
                 .description("提交大规模（百万～千万行）异步 Excel 导出与 K8s 沙箱排版任务，立即返回 jobId 供前端展示进度与下载。"
                         + "调用前须先用 query_sql(mode=PREVIEW) 或 query_metrics(mode=QUERY) 小样本核对 SQL 与口径。"
-                        + "所有计算留在 SQL 完成，formatScript 只能调用内置 agent_excel_sdk 做排版美化，严禁二次计算。")
+                        + "所有计算留在 SQL 完成，formatScript 仅调用内置 agent_excel_sdk 做排版美化，严禁二次计算。\n"
+                        + "沙箱路径：输入 /work/input（只读），输出 /work/output（可写）。\n"
+                        + "SDK 用法：from agent_excel_sdk import ExportPipeline, TitleBlock, ColumnStyle, ConditionalRule, SummarySheetSpec, ChartSpec\n"
+                        + "主题可选：business_blue | minimal_slate | finance。\n"
+                        + "最小示例：p = ExportPipeline('/work/input', '/work/output', 'report.xlsx', theme='business_blue'); "
+                        + "p.configure(title_block=TitleBlock('标题'), columns={'id': ColumnStyle(title='编号', num_format='@')}); p.run()")
                 .inputSchema(DeployedQueryClient.JSON_MAPPER.readTree(
                         new ClassPathResource("metric-platform/export-excel.schema.json")
                                 .getContentAsString(StandardCharsets.UTF_8)).toString())
@@ -126,6 +131,9 @@ public final class ExportExcelTool implements ToolCallback {
 
     private ObjectNode buildQueryPayload(ObjectNode arguments, ExportSourceType sourceType, ExportFetchMode fetchMode) {
         if (sourceType == ExportSourceType.METRIC) {
+            if (fetchMode != ExportFetchMode.SINGLE) {
+                throw error("sourceType=METRIC 仅支持 fetchMode=SINGLE。");
+            }
             JsonNode metricQuery = arguments.path("metricQuery");
             if (!metricQuery.isObject()) {
                 throw error("sourceType=METRIC 时必须提供 metricQuery 对象。");

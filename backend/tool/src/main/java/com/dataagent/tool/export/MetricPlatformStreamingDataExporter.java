@@ -12,13 +12,18 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 /** 复用现有指标平台查询接口，以 FULL_QUERY 流式读取并写入 S3/MinIO CSV 分片。 */
 public class MetricPlatformStreamingDataExporter implements DataExporter {
 
     private static final int DEFAULT_KEYSET_BATCH_SIZE = 10000;
+    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("^[a-zA-Z_][a-zA-Z0-9_]*$");
+    private static final Set<String> NUMERIC_TYPES = Set.of(
+            "TINYINT", "SMALLINT", "INT", "INTEGER", "BIGINT", "LARGEINT", "FLOAT", "DOUBLE", "DECIMAL", "NUMERIC");
 
     private final DeployedQueryClient queryClient;
     private final ExportObjectStore objectStore;
@@ -40,11 +45,15 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
         AtomicReference<List<DeployedQueryClient.ColumnMetadata>> schemaColumns = new AtomicReference<>();
         AtomicReference<StreamingCsvPartWriter> csvWriterRef = new AtomicReference<>();
 
+        boolean succeeded = false;
         try {
             if (request.sourceType() == ExportSourceType.METRIC) {
                 ObjectNode metricBody = queryPayload.deepCopy();
+                metricBody.remove("environmentId");
+                metricBody.remove("expectedBuildId");
                 metricBody.remove("limit");
                 metricBody.put("mode", "QUERY");
+                DeployedQueryClient.resolveMetricDimensionPaths(metricBody, request.buildId().toString());
                 streamIntoWriter(request, "/queries", metricBody, schemaColumns, csvWriterRef);
             } else {
                 executeSqlExport(request, queryPayload, schemaColumns, csvWriterRef);
@@ -72,11 +81,16 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
             byte[] schemaBytes = buildSchemaJson(schemaColumns.get() == null ? List.of() : schemaColumns.get())
                     .getBytes(StandardCharsets.UTF_8);
             objectStore.putBytes(schemaKey, schemaBytes, "application/json; charset=utf-8");
+            succeeded = true;
             return new ExportDataResult(exportedRows, partKeys, schemaKey);
         } finally {
             StreamingCsvPartWriter writer = csvWriterRef.get();
             if (writer != null) {
-                writer.close();
+                if (succeeded) {
+                    writer.close();
+                } else {
+                    writer.abort();
+                }
             }
         }
     }
@@ -100,10 +114,14 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
             return;
         }
         String cursorColumn = queryPayload.path("cursorColumn").asString();
+        if (!SAFE_IDENTIFIER.matcher(cursorColumn).matches()) {
+            throw new IllegalArgumentException("KEYSET 游标列名不合法：" + cursorColumn);
+        }
         int batchSize = queryPayload.path("batchSize").asInt(DEFAULT_KEYSET_BATCH_SIZE);
         String lastCursorValue = null;
+        boolean cursorIsNumeric = false;
         while (true) {
-            String pageSql = buildKeysetSql(baseSql, cursorColumn, lastCursorValue, batchSize);
+            String pageSql = buildKeysetSql(baseSql, cursorColumn, lastCursorValue, cursorIsNumeric, batchSize);
             ObjectNode body = DeployedQueryClient.JSON_MAPPER.createObjectNode()
                     .put("sql", pageSql)
                     .put("limit", batchSize);
@@ -113,6 +131,7 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
             if (pageRowCount.get() < batchSize || pageLastCursor.get() == null) {
                 break;
             }
+            cursorIsNumeric = isColumnNumeric(schemaColumns.get(), cursorColumn);
             lastCursorValue = pageLastCursor.get();
         }
     }
@@ -148,6 +167,9 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
                                     break;
                                 }
                             }
+                            if (cursorIndexRef.get() < 0) {
+                                throw new IllegalArgumentException("KEYSET 游标列在查询结果中不存在：" + cursorColumn);
+                            }
                         }
                     }
 
@@ -165,7 +187,8 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
                 });
     }
 
-    private static String buildKeysetSql(String baseSql, String cursorColumn, String lastCursorValue, int batchSize) {
+    private static String buildKeysetSql(String baseSql, String cursorColumn, String lastCursorValue,
+            boolean cursorIsNumeric, int batchSize) {
         String cleanBase = baseSql.trim();
         if (cleanBase.endsWith(";")) {
             cleanBase = cleanBase.substring(0, cleanBase.length() - 1);
@@ -173,24 +196,23 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
         StringBuilder builder = new StringBuilder();
         builder.append("SELECT * FROM (").append(cleanBase).append(") AS _export_src");
         if (lastCursorValue != null) {
-            String literal = isNumeric(lastCursorValue) ? lastCursorValue : "'" + lastCursorValue.replace("'", "''") + "'";
+            String literal = cursorIsNumeric ? lastCursorValue : "'" + lastCursorValue.replace("'", "''") + "'";
             builder.append(" WHERE ").append(cursorColumn).append(" > ").append(literal);
         }
         builder.append(" ORDER BY ").append(cursorColumn).append(" ASC LIMIT ").append(batchSize);
         return builder.toString();
     }
 
-    private static boolean isNumeric(String text) {
-        if (text == null || text.isEmpty()) {
+    private static boolean isColumnNumeric(List<DeployedQueryClient.ColumnMetadata> columns, String cursorColumn) {
+        if (columns == null) {
             return false;
         }
-        for (int index = 0; index < text.length(); index++) {
-            char ch = text.charAt(index);
-            if (!Character.isDigit(ch) && !(index == 0 && ch == '-')) {
-                return false;
+        for (DeployedQueryClient.ColumnMetadata col : columns) {
+            if (cursorColumn.equalsIgnoreCase(col.name())) {
+                return NUMERIC_TYPES.contains(col.type().toUpperCase());
             }
         }
-        return true;
+        return false;
     }
 
     private static String buildSchemaJson(List<DeployedQueryClient.ColumnMetadata> columns) {

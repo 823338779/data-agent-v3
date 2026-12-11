@@ -82,6 +82,14 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
                         new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/script").withSubPath("script").build())
                 .build();
 
+        SecurityContext uploaderContext = new SecurityContextBuilder()
+                .withRunAsNonRoot(true)
+                .withRunAsUser(10002L)
+                .withReadOnlyRootFilesystem(true)
+                .withAllowPrivilegeEscalation(false)
+                .withCapabilities(new CapabilitiesBuilder().withDrop("ALL").build())
+                .build();
+
         Container mainFormatter = new ContainerBuilder()
                 .withName(MAIN_CONTAINER_NAME)
                 .withImage(k8sProperties.getImage())
@@ -92,7 +100,8 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
                 .withVolumeMounts(
                         new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/input").withSubPath("input").withReadOnly(true).build(),
                         new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/script").withSubPath("script").withReadOnly(true).build(),
-                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/output").withSubPath("output").withReadOnly(false).build())
+                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/output").withSubPath("output").withReadOnly(false).build(),
+                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/tmp").withSubPath("tmp").withReadOnly(false).build())
                 .build();
 
         Container uploader = new ContainerBuilder()
@@ -100,13 +109,14 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
                 .withImage(k8sProperties.getImage())
                 .withImagePullPolicy(k8sProperties.getImagePullPolicy())
                 .withCommand("python3", "/opt/agent-sandbox/storage_helper.py", "upload")
-                .withSecurityContext(hardenedContext)
+                .withSecurityContext(uploaderContext)
                 .withEnv(storageEnvVars(rawPrefix, scriptObjectKey, outputPrefix))
                 .withEnvFrom(new EnvFromSourceBuilder()
                         .withNewSecretRef().withName(k8sProperties.getS3CredentialsSecretName()).endSecretRef()
                         .build())
                 .withVolumeMounts(
-                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/output").withSubPath("output").withReadOnly(true).build())
+                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/work/output").withSubPath("output").withReadOnly(true).build(),
+                        new VolumeMountBuilder().withName(WORK_VOLUME_NAME).withMountPath("/tmp").withSubPath("uploader-tmp").withReadOnly(false).build())
                 .build();
 
         PodSpecBuilder podSpecBuilder = new PodSpecBuilder()
@@ -146,7 +156,10 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
                 .endSpec()
                 .build();
 
-        kubernetesClient.batch().v1().jobs().inNamespace(k8sProperties.getNamespace()).resource(job).create();
+        Job existing = kubernetesClient.batch().v1().jobs().inNamespace(k8sProperties.getNamespace()).withName(k8sJobName).get();
+        if (existing == null) {
+            kubernetesClient.batch().v1().jobs().inNamespace(k8sProperties.getNamespace()).resource(job).create();
+        }
         return k8sJobName;
     }
 
@@ -187,18 +200,21 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
             return "沙箱 Job 执行失败，未找到关联 Pod 日志。";
         }
         String podName = pods.get(0).getMetadata().getName();
-        try {
-            String log = kubernetesClient.pods().inNamespace(k8sProperties.getNamespace())
-                    .withName(podName)
-                    .inContainer(MAIN_CONTAINER_NAME)
-                    .tailingLines(k8sProperties.getTailLogLines())
-                    .getLog();
-            if (log == null || log.isBlank()) {
-                return "沙箱 Job 执行失败（Pod " + podName + " 无错误输出）。";
+        List<String> containerOrder = List.of(MAIN_CONTAINER_NAME, "storage-fetcher", "storage-uploader");
+        for (String containerName : containerOrder) {
+            try {
+                String log = kubernetesClient.pods().inNamespace(k8sProperties.getNamespace())
+                        .withName(podName)
+                        .inContainer(containerName)
+                        .tailingLines(k8sProperties.getTailLogLines())
+                        .getLog();
+                if (log != null && !log.isBlank()) {
+                    String trimmed = log.length() > 4000 ? log.substring(log.length() - 4000) : log;
+                    return "[" + containerName + "] " + trimmed;
+                }
+            } catch (RuntimeException ignored) {
             }
-            return log.length() > 4000 ? log.substring(log.length() - 4000) : log;
-        } catch (RuntimeException ignored) {
-            return "沙箱 Job 执行失败（无法读取 Pod " + podName + " 日志）。";
         }
+        return "沙箱 Job 执行失败（Pod " + podName + " 无可用容器日志）。";
     }
 }
