@@ -1,13 +1,12 @@
 package com.dataagent.tool.skills;
 
+import com.dataagent.model.skills.ReadSkillArguments;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.JsonHelper;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
@@ -23,12 +22,6 @@ public final class ReadSkillTool implements ToolCallback {
             .inputSchema(JsonSchemaGenerator.generateForType(ReadSkillArguments.class)).build();
 
     private final FileSystemSkillRegistry skillRegistry;
-
-    private record ReadSkillArguments(
-            @JsonProperty("skill_name")
-            @ToolParam(description = "技能目录中的准确名称，不是文件路径或工具名称") String skillName,
-            @JsonProperty("reference")
-            @ToolParam(required = false, description = "可选，技能正文指引的 references 目录下的参考文档名，例如 intent-to-mql.md") String reference) { }
 
     @Override
     public ToolDefinition getToolDefinition() {

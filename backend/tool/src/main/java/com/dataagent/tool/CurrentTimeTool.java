@@ -1,5 +1,6 @@
 package com.dataagent.tool;
 
+import com.dataagent.model.time.CurrentTimeArguments;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -21,9 +22,6 @@ public final class CurrentTimeTool implements ToolCallback {
     private static final String NAME = "current_time";
     /** 为模型说明工具用途和时区参数。 */
     private static final String DESCRIPTION = "获取指定 IANA 时区的当前日期和时间。zone 示例：Asia/Tokyo。";
-
-    /** zone 为要查询当前时间的 IANA 时区名称。 */
-    private record CurrentTimeArguments(String zone) { }
 
     /** 提供给模型的名称、描述和 JSON 入参结构。 */
     private static final ToolDefinition DEFINITION = ToolDefinition.builder()

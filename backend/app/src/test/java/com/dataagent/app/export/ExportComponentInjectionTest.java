@@ -17,7 +17,6 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.time.Clock;
 import java.util.Map;
-import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -42,17 +41,7 @@ class ExportComponentInjectionTest {
                 context.registerBean(DataExporter.class, () -> request -> {
                     throw new AssertionError("装配测试不应执行数据导出");
                 });
-                context.registerBean(SandboxJobRunner.class, () -> new SandboxJobRunner() {
-                    @Override
-                    public String submitFormatJob(UUID jobId, String rawPrefix, String scriptObjectKey, String outputPrefix) {
-                        throw new AssertionError("装配测试不应提交沙箱任务");
-                    }
-
-                    @Override
-                    public SandboxJobState inspectJob(String k8sJobName) {
-                        throw new AssertionError("装配测试不应查询沙箱任务");
-                    }
-                });
+                context.registerBean(SandboxJobRunner.class, () -> new InjectionTestSandboxJobRunner());
             }
             context.scan("com.dataagent.app.export");
             context.refresh();

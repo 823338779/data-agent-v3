@@ -1,6 +1,6 @@
 package com.dataagent.app.api;
 
-import com.dataagent.app.account.AccountPrincipal;
+import com.dataagent.model.account.AccountPrincipal;
 import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.model.export.ExportJobStatus;
 import com.dataagent.model.export.ExportJobView;

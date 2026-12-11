@@ -1,5 +1,6 @@
 package com.dataagent.tool;
 
+import com.dataagent.model.time.DaysBetweenArguments;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -23,9 +24,6 @@ public final class DaysBetweenTool implements ToolCallback {
             计算从 startDate 到 endDate 相隔的天数，输入使用 ISO 日期，例如 2024-02-29。
             同一天返回 0，结束日期早于开始日期时返回负数。
             """;
-
-    /** startDate 与 endDate 是用于计算日期差的起止日期。 */
-    private record DaysBetweenArguments(String startDate, String endDate) { }
 
     /** 提供给模型的名称、描述和 JSON 入参结构。 */
     private static final ToolDefinition DEFINITION = ToolDefinition.builder()

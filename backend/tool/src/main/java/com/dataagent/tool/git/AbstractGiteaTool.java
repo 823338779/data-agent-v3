@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitRepositoryException;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -44,8 +45,8 @@ public abstract class AbstractGiteaTool implements ToolCallback {
         throw error(missingToolContext(), null);
     }
 
-    private static GitRepository.GitRepositoryException missingToolContext() {
-        return new GitRepository.GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
+    private static GitRepositoryException missingToolContext() {
+        return new GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }
 
     <T> T parse(String json, Class<T> type) {
@@ -55,14 +56,14 @@ public abstract class AbstractGiteaTool implements ToolCallback {
         } catch (JsonProcessingException invalid) {
             // 输入错误回执不包含用户原文。
         }
-        throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "请按 " + toolDefinition.name() + " 的参数定义提供 JSON 对象。");
+        throw new GitRepositoryException("INVALID_ARGUMENT", "请按 " + toolDefinition.name() + " 的参数定义提供 JSON 对象。");
     }
 
-    ToolExecutionException error(GitRepository.GitRepositoryException failure, GitRepository.RepositorySnapshot snapshot) {
+    ToolExecutionException error(GitRepositoryException failure, GitRepositorySnapshot snapshot) {
         LinkedHashMap<String, Object> result = new LinkedHashMap<>();
-        result.put("code", failure.code);
+        result.put("code", failure.code());
         result.put("message", failure.getMessage());
-        if (!failure.missingFields.isEmpty()) result.put("missingFields", failure.missingFields);
+        if (!failure.missingFields().isEmpty()) result.put("missingFields", failure.missingFields());
         if (snapshot != null) {
             result.put("repository", snapshot.target.repositoryName());
             result.put("branch", snapshot.target.branchName());

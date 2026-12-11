@@ -2,16 +2,9 @@ package com.dataagent.tool.export;
 
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -20,7 +13,7 @@ class StreamingCsvPartWriterTest {
 
     @Test
     void escapesCommasQuotesAndNewlinesAndPreservesLongNumericIds() throws IOException {
-        InMemoryObjectStore store = new InMemoryObjectStore();
+        CsvWriterInMemoryObjectStore store = new CsvWriterInMemoryObjectStore();
         try (StreamingCsvPartWriter writer = new StreamingCsvPartWriter(
                 store, "raw/job-1/", List.of("id", "note", "multi"), 1024 * 1024)) {
             writer.writeRow(List.of("12345678901234567890", "a,b \"quoted\"", "line1\nline2"));
@@ -34,7 +27,7 @@ class StreamingCsvPartWriterTest {
 
     @Test
     void splitsIntoMultiplePartFilesWhenMaxPartBytesExceeded() throws IOException {
-        InMemoryObjectStore store = new InMemoryObjectStore();
+        CsvWriterInMemoryObjectStore store = new CsvWriterInMemoryObjectStore();
         List<String> writtenKeys;
         long totalRows;
         try (StreamingCsvPartWriter writer = new StreamingCsvPartWriter(
@@ -56,41 +49,4 @@ class StreamingCsvPartWriterTest {
         }
     }
 
-    private static final class InMemoryObjectStore implements ExportObjectStore {
-        private final Map<String, byte[]> objects = new LinkedHashMap<>();
-
-        @Override
-        public void putBytes(String objectKey, byte[] content, String contentType) {
-            objects.put(objectKey, content.clone());
-        }
-
-        @Override
-        public void putStream(String objectKey, InputStream stream, long contentLength, String contentType) throws IOException {
-            objects.put(objectKey, stream.readAllBytes());
-        }
-
-        @Override
-        public InputStream getStream(String objectKey) {
-            return new ByteArrayInputStream(objects.get(objectKey));
-        }
-
-        @Override
-        public byte[] getBytes(String objectKey) {
-            return objects.get(objectKey);
-        }
-
-        @Override
-        public Optional<URI> presignDownload(String objectKey, String downloadFileName, Duration ttl) {
-            return Optional.empty();
-        }
-
-        @Override
-        public void deletePrefix(String prefix) {
-            objects.keySet().removeIf(key -> key.startsWith(prefix));
-        }
-
-        List<String> keys() {
-            return List.copyOf(objects.keySet());
-        }
-    }
 }

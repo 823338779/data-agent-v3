@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.agent.AgentState;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.Message;

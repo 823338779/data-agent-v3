@@ -1,5 +1,9 @@
 package com.dataagent.tool.export;
 
+import com.dataagent.model.export.ExportDataRequest;
+import com.dataagent.model.export.ExportDataResult;
+import com.dataagent.model.metric.QueryColumnMetadata;
+
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportSourceType;
 import com.dataagent.tool.metric.DeployedQueryClient;
@@ -36,7 +40,7 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
     public ExportDataResult exportToStorage(ExportDataRequest request) throws IOException {
         ObjectNode queryPayload = (ObjectNode) DeployedQueryClient.JSON_MAPPER.readTree(request.queryPayloadJson());
         String normalizedPrefix = request.rawPrefix().endsWith("/") ? request.rawPrefix() : request.rawPrefix() + "/";
-        AtomicReference<List<DeployedQueryClient.ColumnMetadata>> schemaColumns = new AtomicReference<>();
+        AtomicReference<List<QueryColumnMetadata>> schemaColumns = new AtomicReference<>();
         AtomicReference<StreamingCsvPartWriter> csvWriterRef = new AtomicReference<>();
 
         boolean succeeded = false;
@@ -57,9 +61,9 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
             List<String> partKeys;
             long exportedRows;
             if (writer == null) {
-                List<DeployedQueryClient.ColumnMetadata> emptyCols = schemaColumns.get() == null ? List.of() : schemaColumns.get();
+                List<QueryColumnMetadata> emptyCols = schemaColumns.get() == null ? List.of() : schemaColumns.get();
                 List<String> colNames = new ArrayList<>(emptyCols.size());
-                for (DeployedQueryClient.ColumnMetadata col : emptyCols) {
+                for (QueryColumnMetadata col : emptyCols) {
                     colNames.add(col.name());
                 }
                 try (StreamingCsvPartWriter emptyWriter = new StreamingCsvPartWriter(objectStore, normalizedPrefix, colNames, maxPartBytes)) {
@@ -90,7 +94,7 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
     }
 
     private void executeSqlExport(ExportDataRequest request, ObjectNode queryPayload,
-            AtomicReference<List<DeployedQueryClient.ColumnMetadata>> schemaColumns,
+            AtomicReference<List<QueryColumnMetadata>> schemaColumns,
             AtomicReference<StreamingCsvPartWriter> csvWriterRef) throws IOException {
         String baseSql = queryPayload.path("sql").asString();
         if (request.fetchMode() == ExportFetchMode.SINGLE) {
@@ -131,54 +135,18 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
     }
 
     private void streamIntoWriter(ExportDataRequest request, String endpoint, ObjectNode body,
-            AtomicReference<List<DeployedQueryClient.ColumnMetadata>> schemaColumns,
+            AtomicReference<List<QueryColumnMetadata>> schemaColumns,
             AtomicReference<StreamingCsvPartWriter> csvWriterRef) throws IOException {
         streamIntoWriter(request, endpoint, body, schemaColumns, csvWriterRef, null, null, null);
     }
 
     private void streamIntoWriter(ExportDataRequest request, String endpoint, ObjectNode body,
-            AtomicReference<List<DeployedQueryClient.ColumnMetadata>> schemaColumns,
+            AtomicReference<List<QueryColumnMetadata>> schemaColumns,
             AtomicReference<StreamingCsvPartWriter> csvWriterRef, String cursorColumn,
             AtomicLong pageRowCount, AtomicReference<String> pageLastCursor) throws IOException {
-        AtomicReference<Integer> cursorIndexRef = new AtomicReference<>(-1);
         queryClient.streamQueryRows(request.buildId(), endpoint, body, request.platformToken(), readTimeout,
-                new DeployedQueryClient.RowStreamConsumer() {
-                    @Override
-                    public void onColumns(List<DeployedQueryClient.ColumnMetadata> columns) throws IOException {
-                        if (schemaColumns.get() == null) {
-                            schemaColumns.set(columns);
-                            List<String> columnNames = new ArrayList<>(columns.size());
-                            for (DeployedQueryClient.ColumnMetadata col : columns) {
-                                columnNames.add(col.name());
-                            }
-                            csvWriterRef.set(new StreamingCsvPartWriter(objectStore, request.rawPrefix(), columnNames, maxPartBytes));
-                        }
-                        if (cursorColumn != null) {
-                            List<DeployedQueryClient.ColumnMetadata> cols = schemaColumns.get();
-                            for (int index = 0; index < cols.size(); index++) {
-                                if (cursorColumn.equalsIgnoreCase(cols.get(index).name())) {
-                                    cursorIndexRef.set(index);
-                                    break;
-                                }
-                            }
-                            if (cursorIndexRef.get() < 0) {
-                                throw new IllegalArgumentException("KEYSET 游标列在查询结果中不存在：" + cursorColumn);
-                            }
-                        }
-                    }
-
-                    @Override
-                    public void onRow(List<String> values) throws IOException {
-                        csvWriterRef.get().writeRow(values);
-                        if (pageRowCount != null) {
-                            pageRowCount.incrementAndGet();
-                        }
-                        int cursorIndex = cursorIndexRef.get();
-                        if (pageLastCursor != null && cursorIndex >= 0 && cursorIndex < values.size()) {
-                            pageLastCursor.set(values.get(cursorIndex));
-                        }
-                    }
-                });
+                new ExportCsvRowStreamConsumer(objectStore, request, maxPartBytes, schemaColumns, csvWriterRef,
+                        cursorColumn, pageRowCount, pageLastCursor));
     }
 
     private static String buildKeysetSql(String baseSql, String cursorColumn, String lastCursorValue,
@@ -197,11 +165,11 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
         return builder.toString();
     }
 
-    private static boolean isColumnNumeric(List<DeployedQueryClient.ColumnMetadata> columns, String cursorColumn) {
+    private static boolean isColumnNumeric(List<QueryColumnMetadata> columns, String cursorColumn) {
         if (columns == null) {
             return false;
         }
-        for (DeployedQueryClient.ColumnMetadata col : columns) {
+        for (QueryColumnMetadata col : columns) {
             if (cursorColumn.equalsIgnoreCase(col.name())) {
                 return NUMERIC_TYPES.contains(col.type().toUpperCase());
             }
@@ -209,10 +177,10 @@ public class MetricPlatformStreamingDataExporter implements DataExporter {
         return false;
     }
 
-    private static String buildSchemaJson(List<DeployedQueryClient.ColumnMetadata> columns) {
+    private static String buildSchemaJson(List<QueryColumnMetadata> columns) {
         ObjectNode root = DeployedQueryClient.JSON_MAPPER.createObjectNode();
         ArrayNode array = root.putArray("columns");
-        for (DeployedQueryClient.ColumnMetadata col : columns) {
+        for (QueryColumnMetadata col : columns) {
             array.addObject().put("name", col.name()).put("type", col.type());
         }
         return DeployedQueryClient.JSON_MAPPER.writeValueAsString(root);

@@ -1,6 +1,8 @@
 package com.dataagent.tool.memory;
 
-import java.util.List;
+import com.dataagent.model.memory.GetMemoryArguments;
+import com.dataagent.model.memory.MemoryResponse;
+import com.dataagent.model.memory.SaveMemoryArguments;
 import java.util.Map;
 import java.util.UUID;
 import com.dataagent.model.account.AccountToolContext;
@@ -14,9 +16,6 @@ import org.springframework.context.annotation.Configuration;
 /** 按命名空间和键读取或替换一条跨会话记忆。 */
 @Configuration(proxyBeanMethods = false)
 class MemoryToolConfiguration {
-    record GetMemoryArguments(List<String> namespace, String key) {}
-    record SaveMemoryArguments(List<String> namespace, String key, Map<String, Object> value) {}
-    record MemoryResponse(String message, Map<String, Object> value) {}
 
     private static UUID userId(ToolContext context) {
         if (context != null && context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext account) {

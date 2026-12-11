@@ -6,7 +6,7 @@ import com.dataagent.model.api.ConversationTitleRequest;
 import com.dataagent.model.api.ChatRequest;
 
 import java.util.List;
-import com.dataagent.app.account.AccountPrincipal;
+import com.dataagent.model.account.AccountPrincipal;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import com.dataagent.model.agent.AgentEvent;

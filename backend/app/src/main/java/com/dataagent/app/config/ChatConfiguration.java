@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.SummaryModelProperties;
 
@@ -20,7 +21,7 @@ import com.dataagent.tool.workflow.StartWorkflowTool;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.Interceptor;
 import com.dataagent.runtime.hook.SummarizationHook;
-import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
+import com.dataagent.model.tool.ToolCallLifecycleListener;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -69,14 +70,14 @@ public class ChatConfiguration {
             @Value("${app.chat.max-tokens-before-summary}") int summaryTriggerTokenCount,
             @Value("${app.chat.messages-to-keep}") int recentMessagesToKeep) {
         ChatModel supplied = models.getIfAvailable();
-        ChatProperties.ModelEndpoint chatEndpoint = properties.chatEndpoint();
+        ModelEndpoint chatEndpoint = properties.chatEndpoint();
         ChatModel chatModel = supplied == null && chatEndpoint.configured() ? createModel(properties.getProvider(), chatEndpoint, null) : supplied;
         if (chatModel == null) {
             return null;
         }
         ArrayList<Hook> configuredHooks = new ArrayList<>(hooks);
         SummaryModelProperties summary = properties.getSummary();
-        ChatProperties.ModelEndpoint endpoint = properties.summaryEndpoint();
+        ModelEndpoint endpoint = properties.summaryEndpoint();
         ChatModel summaryModel = chatModel;
         if (summary.explicitlyConfigured() || endpoint.configured()) {
             summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
@@ -125,7 +126,7 @@ public class ChatConfiguration {
         return new ChatService(properties, conversationStore, tools, accountService, chatAgent, workflowStarter, transactionTemplate);
     }
 
-    private static ChatModel createModel(String providerName, ChatProperties.ModelEndpoint endpoint, Integer maxOutputTokens) {
+    private static ChatModel createModel(String providerName, ModelEndpoint endpoint, Integer maxOutputTokens) {
         Assert.hasText(endpoint.apiKey(), providerName + " 缺少 api-key");
         Assert.hasText(endpoint.model(), providerName + " 缺少模型名");
         Assert.hasText(endpoint.baseUrl(), providerName + " 缺少 base-url");

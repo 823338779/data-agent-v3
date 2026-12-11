@@ -1,9 +1,11 @@
 package com.dataagent.app;
 
+import com.dataagent.model.persistence.AgentExecutionState;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
 import com.dataagent.persistence.service.WorkflowInstanceStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.Checkpoint;
@@ -13,7 +15,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
-import com.dataagent.runtime.persistence.ActiveConversationRunException;
+import com.dataagent.model.exception.ActiveConversationRunException;
 import com.dataagent.runtime.persistence.CheckpointStore;
 import com.dataagent.runtime.persistence.ConversationStore;
 
@@ -29,7 +31,7 @@ import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
+import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatRunPersistenceService;
 import com.dataagent.persistence.service.ChatSessionPersistenceService;
@@ -101,7 +103,7 @@ public class PostgresConversationStore implements ConversationStore {
                 AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, pendingToolBatch.originRunId(), pending, batch,
                         pendingToolBatch.completedReceipts());
                 int originAssistantMessageSequence = ((Number) stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
-                WorkflowSnapshot.WorkflowReactState frame = new WorkflowSnapshot.WorkflowReactState(target.activeReactState().nodeVisitId(),
+                WorkflowReactState frame = new WorkflowReactState(target.activeReactState().nodeVisitId(),
                         target.activeReactState().agentName(), messages, target.activeReactState().modelIterationCount(),
                         pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
                 target = new WorkflowSnapshot(target.workflowName(), target.definitionVersion(), target.nodeId(), target.nodeVisitId(),
@@ -136,7 +138,7 @@ public class PostgresConversationStore implements ConversationStore {
                     ? answer : "执行结果未确认，不自动重试"));
         }
         messages.add(ToolResponseMessage.builder().results(receipts).build());
-        return new CheckpointState(new CheckpointState.AgentExecutionState(messages, null), state.businessData());
+        return new CheckpointState(new AgentExecutionState(messages, null), state.businessData());
     }
 
     @Override
@@ -184,7 +186,7 @@ public class PostgresConversationStore implements ConversationStore {
             appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, publicAnswer, false);
         }
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
-        CheckpointState transcript = new CheckpointState(new CheckpointState.AgentExecutionState(publicState.executionState().messages(), null),
+        CheckpointState transcript = new CheckpointState(new AgentExecutionState(publicState.executionState().messages(), null),
                 publicState.businessData());
         checkpoints.put(userId, sessionId, runId, transcript);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);

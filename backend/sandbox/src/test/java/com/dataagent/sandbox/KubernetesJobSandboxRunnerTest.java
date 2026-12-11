@@ -1,5 +1,8 @@
 package com.dataagent.sandbox;
 
+import com.dataagent.model.sandbox.SandboxJobState;
+import com.dataagent.model.sandbox.SandboxJobStatus;
+import com.dataagent.model.sandbox.SandboxK8sProperties;
 import com.dataagent.model.config.ExportStorageProperties;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -135,14 +138,14 @@ class KubernetesJobSandboxRunnerTest {
             KubernetesJobSandboxRunner runner = new KubernetesJobSandboxRunner(
                     client, new SandboxK8sProperties(), new ExportStorageProperties());
 
-            assertEquals(SandboxJobRunner.Status.RUNNING, runner.inspectJob("excel-export-check").status());
+            assertEquals(SandboxJobStatus.RUNNING, runner.inspectJob("excel-export-check").status());
 
             jobStatusJson.set("{\"succeeded\":1}");
-            assertEquals(SandboxJobRunner.Status.SUCCEEDED, runner.inspectJob("excel-export-check").status());
+            assertEquals(SandboxJobStatus.SUCCEEDED, runner.inspectJob("excel-export-check").status());
 
             jobStatusJson.set("{\"failed\":1}");
-            SandboxJobRunner.SandboxJobState failed = runner.inspectJob("excel-export-check");
-            assertEquals(SandboxJobRunner.Status.FAILED, failed.status());
+            SandboxJobState failed = runner.inspectJob("excel-export-check");
+            assertEquals(SandboxJobStatus.FAILED, failed.status());
             assertTrue(failed.failureLog().contains("bad format script"));
         } finally {
             server.stop(0);

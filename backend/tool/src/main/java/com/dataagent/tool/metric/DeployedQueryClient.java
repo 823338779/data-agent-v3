@@ -1,5 +1,6 @@
 package com.dataagent.tool.metric;
 
+import com.dataagent.model.metric.QueryColumnMetadata;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DeserializationFeature;
@@ -43,15 +44,6 @@ public class DeployedQueryClient {
     public DeployedQueryClient(String platformUrl) {
         this.platformUrl = platformUrl;
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    }
-
-    public record ColumnMetadata(String name, String type) {
-    }
-
-    public interface RowStreamConsumer {
-        void onColumns(List<ColumnMetadata> columns) throws IOException;
-
-        void onRow(List<String> values) throws IOException;
     }
 
     public JsonNode resolveDeployedAsset(UUID environmentId, UUID expectedBuildId, String kind,
@@ -98,7 +90,7 @@ public class DeployedQueryClient {
     }
 
     public void streamQueryRows(UUID buildId, String endpoint, ObjectNode body, String platformToken,
-            Duration readTimeout, RowStreamConsumer consumer) throws IOException {
+            Duration readTimeout, QueryRowStreamConsumer consumer) throws IOException {
         String payload = JSON_MAPPER.writeValueAsString(body);
         HttpRequest post = request("/api/dbt/builds/" + buildId + endpoint, platformToken, readTimeout)
                 .header("Content-Type", "application/json")
@@ -205,8 +197,8 @@ public class DeployedQueryClient {
         }
     }
 
-    private static void parseStreamingResponse(InputStream stream, RowStreamConsumer consumer) throws IOException {
-        List<ColumnMetadata> columns = new ArrayList<>();
+    private static void parseStreamingResponse(InputStream stream, QueryRowStreamConsumer consumer) throws IOException {
+        List<QueryColumnMetadata> columns = new ArrayList<>();
         boolean columnsEmitted = false;
         try (JsonParser parser = JSON_MAPPER.createParser(stream)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
@@ -228,11 +220,11 @@ public class DeployedQueryClient {
         }
     }
 
-    private static void parseColumns(JsonParser parser, List<ColumnMetadata> columns) throws IOException {
+    private static void parseColumns(JsonParser parser, List<QueryColumnMetadata> columns) throws IOException {
         while (parser.nextToken() != JsonToken.END_ARRAY) {
             JsonToken token = parser.currentToken();
             if (token == JsonToken.VALUE_STRING) {
-                columns.add(new ColumnMetadata(parser.getString(), "STRING"));
+                columns.add(new QueryColumnMetadata(parser.getString(), "STRING"));
             } else if (token == JsonToken.START_OBJECT) {
                 String name = null;
                 String type = "STRING";
@@ -248,7 +240,7 @@ public class DeployedQueryClient {
                     }
                 }
                 if (name != null) {
-                    columns.add(new ColumnMetadata(name, type));
+                    columns.add(new QueryColumnMetadata(name, type));
                 }
             } else {
                 parser.skipChildren();
@@ -256,8 +248,8 @@ public class DeployedQueryClient {
         }
     }
 
-    private static void parseRows(JsonParser parser, List<ColumnMetadata> columns, boolean columnsEmitted,
-            RowStreamConsumer consumer) throws IOException {
+    private static void parseRows(JsonParser parser, List<QueryColumnMetadata> columns, boolean columnsEmitted,
+            QueryRowStreamConsumer consumer) throws IOException {
         boolean emitted = columnsEmitted;
         while (parser.nextToken() != JsonToken.END_ARRAY) {
             JsonToken rowToken = parser.currentToken();
@@ -267,9 +259,9 @@ public class DeployedQueryClient {
                     values.add(readScalarAsString(parser));
                 }
                 if (!emitted) {
-                    List<ColumnMetadata> inferred = new ArrayList<>(values.size());
+                    List<QueryColumnMetadata> inferred = new ArrayList<>(values.size());
                     for (int index = 0; index < values.size(); index++) {
-                        inferred.add(new ColumnMetadata("col_" + (index + 1), "STRING"));
+                        inferred.add(new QueryColumnMetadata("col_" + (index + 1), "STRING"));
                     }
                     consumer.onColumns(inferred);
                     emitted = true;
@@ -285,16 +277,16 @@ public class DeployedQueryClient {
                     byKey.put(key, readScalarAsString(parser));
                 }
                 if (!emitted) {
-                    List<ColumnMetadata> inferred = new ArrayList<>(keys.size());
+                    List<QueryColumnMetadata> inferred = new ArrayList<>(keys.size());
                     for (String key : keys) {
-                        inferred.add(new ColumnMetadata(key, "STRING"));
+                        inferred.add(new QueryColumnMetadata(key, "STRING"));
                     }
                     columns.addAll(inferred);
                     consumer.onColumns(inferred);
                     emitted = true;
                 }
                 List<String> alignedValues = new ArrayList<>(columns.size());
-                for (ColumnMetadata col : columns) {
+                for (QueryColumnMetadata col : columns) {
                     alignedValues.add(byKey.get(col.name()));
                 }
                 consumer.onRow(alignedValues);

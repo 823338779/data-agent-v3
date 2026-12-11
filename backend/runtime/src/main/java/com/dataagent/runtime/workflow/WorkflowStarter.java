@@ -1,5 +1,8 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.model.workflow.WorkflowHandoff;
+import com.dataagent.model.workflow.WorkflowRunContext;
+import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
@@ -11,8 +14,8 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.runtime.agent.ReactIterationLimitException;
-import com.dataagent.runtime.agent.ToolScopeChangedException;
+import com.dataagent.model.exception.ReactIterationLimitException;
+import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.runtime.helper.AgentRunSupport;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -81,7 +84,7 @@ public final class WorkflowStarter {
         CheckpointState previous = start.getCheckpointState();
         List<Message> history = new ArrayList<>(previous.executionState().messages());
         history.add(new UserMessage(message));
-        CheckpointState resumed = new CheckpointState(new CheckpointState.AgentExecutionState(history, null), previous.businessData());
+        CheckpointState resumed = new CheckpointState(new AgentExecutionState(history, null), previous.businessData());
         // 图节点直接提问时预留回执位置；ReAct 节点通过共享序号保存回执。
         int messageSequence = start.getWorkflowBinding().snapshot().activeReactState() == null ? 2 : 1;
         drive(identity, sessionId, toolContextValues, start.getRunId(), resumed, start.getWorkflowBinding(),
@@ -112,7 +115,7 @@ public final class WorkflowStarter {
                     }
                     List<Message> history = new ArrayList<>(conversationCheckpoint.executionState().messages());
                     history.add(question == null ? answer : new AssistantMessage(question.questionText()));
-                    CheckpointState visible = new CheckpointState(new CheckpointState.AgentExecutionState(history, null),
+                    CheckpointState visible = new CheckpointState(new AgentExecutionState(history, null),
                             conversationCheckpoint.businessData());
                     conversationStore.finishWorkflow(identity, runId, currentWorkflowBinding, nextWorkflowSnapshot,
                             visible, nextMessageSequence.get(), runModelIteration.get(), answer);
@@ -146,9 +149,4 @@ public final class WorkflowStarter {
         }
     }
 
-    /** 顶层聊天交接给工作流时传递的完整上下文。 */
-    public record WorkflowHandoff(AccountIdentity identity, String sessionId, String runId, String userMessage,
-            Map<String, Object> toolContextValues, Consumer<AgentEvent> eventConsumer, String workflowName,
-            String confirmedRequest, int nextSequence, int modelIteration, CheckpointState admittedState,
-            int assistantMessageSequence, List<ToolResultPart> receipts) {}
 }

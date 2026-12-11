@@ -1,5 +1,6 @@
 package com.dataagent.persistence.service;
 
+import com.dataagent.model.persistence.RestoredToolBatch;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.account.AccountIdentity;
@@ -8,8 +9,8 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowReactState;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
 import lombok.RequiredArgsConstructor;
@@ -180,7 +181,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
             batch = CheckpointJsonCodec.decodePendingBatch(storedBatch, messages).batch();
         } else if (pending != null) {
             // 旧快照把节点内断点写在末尾批次的 metadata 里。
-            CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.restoreLegacyPending(pending, messages);
+            RestoredToolBatch restored = CheckpointJsonCodec.restoreLegacyPending(pending, messages);
             messages = restored.messages();
             batch = restored.batch();
         }

@@ -1,5 +1,6 @@
 package com.dataagent.tool.export;
 
+import com.dataagent.model.export.CreateExportJobRequest;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.export.ExportFetchMode;
@@ -46,7 +47,7 @@ class ExportExcelToolTest {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            AtomicReference<ExportJobCreator.CreateExportJobRequest> captured = new AtomicReference<>();
+            AtomicReference<CreateExportJobRequest> captured = new AtomicReference<>();
             ExportJobCreator creator = request -> {
                 captured.set(request);
                 return expectedJobId;

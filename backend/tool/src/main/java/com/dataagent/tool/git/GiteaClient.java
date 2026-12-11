@@ -1,5 +1,8 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitCommitResult;
+import com.dataagent.model.git.GitRepositoryBranch;
+import com.dataagent.model.git.GitRepositoryException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,7 +17,6 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -25,23 +27,15 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitChangeSet.FileChange;
+import com.dataagent.model.git.GitFileChange;
 
 /** 通过 Gitea REST 读取分支、目录树和文件对象，响应仅在内存中处理。 */
 @Component
 public final class GiteaClient {
-    record GitTreeEntry(String path, String type, String objectSha) {
-        boolean directory() { return "directory".equals(type); }
-        private byte[] sortKey() {
-            return (directory() ? path + "/" : path).getBytes(StandardCharsets.UTF_8);
-        }
-    }
 
     private static final String JSON_MEDIA_TYPE = "application/json";
     private static final int MAX_METADATA_RESPONSE_BYTES = 256 * 1024, MAX_TREE_RESPONSE_BYTES = 16 * 1024 * 1024;
@@ -80,14 +74,14 @@ public final class GiteaClient {
         return System.nanoTime() + TIMEOUT.toNanos();
     }
 
-    String head(GitRepository.RepositoryBranch target) {
+    String head(GitRepositoryBranch target) {
         String encodedBranchName = URLEncoder.encode(target.branchName(), StandardCharsets.UTF_8).replace("+", "%20");
         JsonNode commit = json(target.repositoryName(), "/branches/" + encodedBranchName, MAX_METADATA_RESPONSE_BYTES, deadline()).path("commit");
         return objectId(commit.path("id"));
     }
 
     Map<String, Object> branches(String repositoryName, int page) {
-        if (page < 1) throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
+        if (page < 1) throw new GitRepositoryException("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
         HttpResponse<byte[]> response = request(repositoryName, "/branches?limit=30&page=" + page,
                 JSON_MEDIA_TYPE, MAX_METADATA_RESPONSE_BYTES, deadline());
         JsonNode items = parseJson(response.body());
@@ -143,8 +137,6 @@ public final class GiteaClient {
                 "application/octet-stream", MAX_BLOB_RESPONSE_BYTES, deadlineNanos).body());
     }
 
-    record GitCommitResult(String commitSha, String commitUrl) {}
-
     /** 单次请求提交所有文件；发生通信异常时不重试写入。 */
     GitCommitResult commit(GitChangeSet changeSet) {
         List<Map<String, Object>> files = new ArrayList<>();
@@ -165,15 +157,15 @@ public final class GiteaClient {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             if (!token.isEmpty()) request.header("Authorization", "token " + token);
             HttpResponse<byte[]> response = HTTP_CLIENT.send(request.build(), info ->
-                    new SizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), MAX_TREE_RESPONSE_BYTES));
+                    new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), MAX_TREE_RESPONSE_BYTES));
             int status = response.statusCode();
             if (status == 401 || status == 403) {
-                throw new GitRepository.GitRepositoryException("COMMIT_REJECTED", status == 401
+                throw new GitRepositoryException("COMMIT_REJECTED", status == 401
                         ? "Gitea 认证失败（HTTP 401），草稿已保留。请在账号设置中更新 Gitea token。"
                         : "Gitea 拒绝写入（HTTP 403），草稿已保留。请检查 token 的 write:repository 权限及账号的仓库写权限。");
             }
             if (status == 400 || status == 401 || status == 403 || status == 404 || status == 409 || status == 422 || status == 423) {
-                throw new GitRepository.GitRepositoryException("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
+                throw new GitRepositoryException("COMMIT_REJECTED", "Gitea 拒绝提交（HTTP " + status
                         + "），草稿已保留。请核对文件是否变化、已有分支及写入权限；冲突时放弃草稿并基于新版本重新编辑。");
             }
             if (status != 201) throw unknownCommit();
@@ -184,15 +176,15 @@ public final class GiteaClient {
             throw unknownCommit();
         } catch (IOException failure) {
             throw unknownCommit();
-        } catch (GitRepository.GitRepositoryException failure) {
-            if ("COMMIT_REJECTED".equals(failure.code)) throw failure;
+        } catch (GitRepositoryException failure) {
+            if ("COMMIT_REJECTED".equals(failure.code())) throw failure;
             throw unknownCommit();
         }
     }
 
     /** 核对提交标记、父版本文件 SHA 和提交后的内容；查不到时保持 SUBMITTING。 */
     GitCommitResult findCommit(GitChangeSet changeSet) {
-        String headCommitSha = head(new GitRepository.RepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()));
+        String headCommitSha = head(new GitRepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()));
         long deadlineNanos = deadline();
         for (int page = 1; ; page++) {
             HttpResponse<byte[]> response = request(changeSet.getRepositoryName(), "/commits?sha=" + headCommitSha + "&limit=30&page=" + page,
@@ -203,11 +195,11 @@ public final class GiteaClient {
                 if (item.path("parents").size() != 1) continue;
                 String commitSha = objectId(item.path("sha"));
                 String parentCommitSha = objectId(item.path("parents").get(0).path("sha"));
-                GitRepository.RepositoryBranch target = new GitRepository.RepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName());
-                GitRepository.RepositorySnapshot parentSnapshot = new GitRepository.RepositorySnapshot(this, target, parentCommitSha);
-                GitRepository.RepositorySnapshot commitSnapshot = new GitRepository.RepositorySnapshot(this, target, commitSha);
+                GitRepositoryBranch target = new GitRepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName());
+                GitRepositorySnapshot parentSnapshot = new GitRepositorySnapshot(this, target, parentCommitSha);
+                GitRepositorySnapshot commitSnapshot = new GitRepositorySnapshot(this, target, commitSha);
                 boolean matches = true;
-                for (Map.Entry<String, FileChange> entry : changeSet.getFileChangesByPath().entrySet()) {
+                for (Map.Entry<String, GitFileChange> entry : changeSet.getFileChangesByPath().entrySet()) {
                     GitTreeEntry original = parentSnapshot.findFile(entry.getKey());
                     if (!java.util.Objects.equals(original == null ? null : original.objectSha(), entry.getValue().originalBlobSha())
                             || !java.util.Objects.equals(commitSnapshot.content(entry.getKey()), entry.getValue().currentContent())) {
@@ -222,8 +214,8 @@ public final class GiteaClient {
         return null;
     }
 
-    private static GitRepository.GitRepositoryException unknownCommit() {
-        return new GitRepository.GitRepositoryException("COMMIT_UNKNOWN", "提交结果待确认，草稿保持 SUBMITTING；再次调用 git_commit 只查询结果，不会重复提交。");
+    private static GitRepositoryException unknownCommit() {
+        return new GitRepositoryException("COMMIT_UNKNOWN", "提交结果待确认，草稿保持 SUBMITTING；再次调用 git_commit 只查询结果，不会重复提交。");
     }
 
     private static String objectId(JsonNode value) {
@@ -261,7 +253,7 @@ public final class GiteaClient {
     }
 
     public String repositoryName(String repositoryName) {
-        if (repositoryName == null || repositoryName.isBlank()) throw new GitRepository.GitRepositoryException(List.of("repository"));
+        if (repositoryName == null || repositoryName.isBlank()) throw new GitRepositoryException(List.of("repository"));
         String name = repositoryName.strip();
         if (name.contains("://")) {
             URI remote;
@@ -304,12 +296,12 @@ public final class GiteaClient {
             if (!token.isEmpty() && sameOrigin(api, uri)) request.header("Authorization", "token " + token);
             CompletableFuture<HttpResponse<byte[]>> future = HTTP_CLIENT.sendAsync(request.GET().build(), info -> {
                 int status = info.statusCode();
-                if (redirect(status)) return new SizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.<byte[]>replacing(null), MAX_METADATA_RESPONSE_BYTES);
+                if (redirect(status)) return new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.<byte[]>replacing(null), MAX_METADATA_RESPONSE_BYTES);
                 if (status == 401) throw unavailable("Gitea 认证失败（HTTP 401），请在账号设置中更新 token。");
                 if (status == 403) throw unavailable("Gitea 拒绝访问（HTTP 403），请检查当前账号 token 的仓库权限。");
                 if (status != 200) throw unavailable("Gitea 返回 HTTP " + status + "，请核对仓库、分支、令牌权限和请求额度。");
                 if (info.headers().firstValueAsLong("Content-Length").orElse(0) > maxResponseBytes) throw tooLarge();
-                return new SizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), maxResponseBytes);
+                return new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), maxResponseBytes);
             });
             HttpResponse<byte[]> response;
             try {
@@ -318,7 +310,7 @@ public final class GiteaClient {
                 throw unavailable("Gitea 请求超时，请重试。");
             } catch (ExecutionException failed) {
                 for (Throwable cause = failed.getCause(); cause != null; cause = cause.getCause()) {
-                    if (cause instanceof GitRepository.GitRepositoryException known) throw known;
+                    if (cause instanceof GitRepositoryException known) throw known;
                 }
                 throw new IOException("Gitea HTTP 请求失败", failed);
             } finally {
@@ -353,45 +345,16 @@ public final class GiteaClient {
         return uri.getPort() >= 0 ? uri.getPort() : ("https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80);
     }
 
-    private static GitRepository.GitRepositoryException invalidRepository() {
-        return new GitRepository.GitRepositoryException("INVALID_REPOSITORY", "请向用户确认该 Gitea 实例上的 owner/repo、HTTP(S) 或 SSH 仓库地址。");
+    private static GitRepositoryException invalidRepository() {
+        return new GitRepositoryException("INVALID_REPOSITORY", "请向用户确认该 Gitea 实例上的 owner/repo、HTTP(S) 或 SSH 仓库地址。");
     }
 
-    private static GitRepository.GitRepositoryException unavailable(String message) {
-        return new GitRepository.GitRepositoryException("REPOSITORY_UNAVAILABLE", message);
+    private static GitRepositoryException unavailable(String message) {
+        return new GitRepositoryException("REPOSITORY_UNAVAILABLE", message);
     }
 
-    private static GitRepository.GitRepositoryException tooLarge() {
-        return new GitRepository.GitRepositoryException("RESPONSE_TOO_LARGE", "Gitea 响应超过单次读取上限。");
+    static GitRepositoryException tooLarge() {
+        return new GitRepositoryException("RESPONSE_TOO_LARGE", "Gitea 响应超过单次读取上限。");
     }
 
-    /** 同时限制分块传输的响应，超限立即取消订阅。 */
-    private static final class SizeLimitedBodySubscriber<T> implements HttpResponse.BodySubscriber<T> {
-        private final HttpResponse.BodySubscriber<T> delegate;
-        private long remainingBytes;
-        private Flow.Subscription subscription;
-
-        SizeLimitedBodySubscriber(HttpResponse.BodySubscriber<T> delegate, int maxResponseBytes) {
-            this.delegate = delegate;
-            this.remainingBytes = maxResponseBytes;
-        }
-
-        @Override public CompletionStage<T> getBody() { return delegate.getBody(); }
-        @Override public void onSubscribe(Flow.Subscription subscription) {
-            this.subscription = subscription;
-            delegate.onSubscribe(subscription);
-        }
-        @Override public void onNext(List<ByteBuffer> buffers) {
-            if (remainingBytes < 0) return;
-            for (ByteBuffer buffer : buffers) remainingBytes -= buffer.remaining();
-            if (remainingBytes < 0) {
-                subscription.cancel();
-                delegate.onError(tooLarge());
-            } else {
-                delegate.onNext(buffers);
-            }
-        }
-        @Override public void onError(Throwable failure) { if (remainingBytes >= 0) delegate.onError(failure); }
-        @Override public void onComplete() { if (remainingBytes >= 0) delegate.onComplete(); }
-    }
 }

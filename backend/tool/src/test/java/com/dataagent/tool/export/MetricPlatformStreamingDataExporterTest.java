@@ -1,5 +1,7 @@
 package com.dataagent.tool.export;
 
+import com.dataagent.model.export.ExportDataRequest;
+import com.dataagent.model.export.ExportDataResult;
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportSourceType;
 import com.dataagent.tool.metric.DeployedQueryClient;
@@ -9,19 +11,13 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,16 +51,16 @@ class MetricPlatformStreamingDataExporterTest {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            InMemoryObjectStore store = new InMemoryObjectStore();
+            StreamingExporterInMemoryObjectStore store = new StreamingExporterInMemoryObjectStore();
             DeployedQueryClient client = new DeployedQueryClient(baseUrl);
             MetricPlatformStreamingDataExporter exporter = new MetricPlatformStreamingDataExporter(
                     client, store, 64 * 1024, Duration.ofSeconds(30));
 
-            DataExporter.ExportDataRequest request = new DataExporter.ExportDataRequest(
+            ExportDataRequest request = new ExportDataRequest(
                     UUID.randomUUID(), buildId, ExportSourceType.SQL, ExportFetchMode.SINGLE,
                     "{\"sql\":\"SELECT order_id, gmv FROM orders\"}", "raw/job-single/", "token-1");
 
-            DataExporter.ExportDataResult result = exporter.exportToStorage(request);
+            ExportDataResult result = exporter.exportToStorage(request);
             assertEquals(5000L, result.exportedRowCount());
             assertTrue(result.partKeys().size() >= 1);
             assertEquals("raw/job-single/schema.json", result.schemaKey());
@@ -103,11 +99,11 @@ class MetricPlatformStreamingDataExporterTest {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            InMemoryObjectStore store = new InMemoryObjectStore();
+            StreamingExporterInMemoryObjectStore store = new StreamingExporterInMemoryObjectStore();
             MetricPlatformStreamingDataExporter exporter = new MetricPlatformStreamingDataExporter(
                     new DeployedQueryClient(baseUrl), store, 1024 * 1024, Duration.ofSeconds(30));
 
-            DataExporter.ExportDataResult keysetResult = exporter.exportToStorage(new DataExporter.ExportDataRequest(
+            ExportDataResult keysetResult = exporter.exportToStorage(new ExportDataRequest(
                     UUID.randomUUID(), buildId, ExportSourceType.SQL, ExportFetchMode.KEYSET,
                     "{\"sql\":\"SELECT id FROM orders\",\"cursorColumn\":\"id\",\"batchSize\":2}",
                     "raw/job-keyset/", "token-1"));
@@ -115,7 +111,7 @@ class MetricPlatformStreamingDataExporterTest {
             assertEquals(2, executedSqls.size());
 
             executedSqls.clear();
-            DataExporter.ExportDataResult partitionResult = exporter.exportToStorage(new DataExporter.ExportDataRequest(
+            ExportDataResult partitionResult = exporter.exportToStorage(new ExportDataRequest(
                     UUID.randomUUID(), buildId, ExportSourceType.SQL, ExportFetchMode.PARTITION,
                     "{\"sql\":\"SELECT id FROM orders WHERE dt = ':slice'\",\"sliceValues\":[\"2026-12-01\",\"2026-12-02\"]}",
                     "raw/job-partition/", "token-1"));
@@ -139,13 +135,13 @@ class MetricPlatformStreamingDataExporterTest {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
-            InMemoryObjectStore store = new InMemoryObjectStore();
+            StreamingExporterInMemoryObjectStore store = new StreamingExporterInMemoryObjectStore();
             MetricPlatformStreamingDataExporter exporter = new MetricPlatformStreamingDataExporter(
                     new DeployedQueryClient(baseUrl), store, 1024 * 1024, Duration.ofSeconds(30));
 
             String metricPayload = "{\"environmentId\":\"" + UUID.randomUUID() + "\",\"limit\":100,"
                     + "\"metrics\":[\"gmv\"],\"groupBy\":[{\"dimension\":\"order__channel\"}]}";
-            DataExporter.ExportDataResult result = exporter.exportToStorage(new DataExporter.ExportDataRequest(
+            ExportDataResult result = exporter.exportToStorage(new ExportDataRequest(
                     UUID.randomUUID(), buildId, ExportSourceType.METRIC, ExportFetchMode.SINGLE,
                     metricPayload, "raw/job-metric/", "token-1"));
 
@@ -172,37 +168,4 @@ class MetricPlatformStreamingDataExporterTest {
         }
     }
 
-    private static final class InMemoryObjectStore implements ExportObjectStore {
-        private final Map<String, byte[]> objects = new LinkedHashMap<>();
-
-        @Override
-        public void putBytes(String objectKey, byte[] content, String contentType) {
-            objects.put(objectKey, content.clone());
-        }
-
-        @Override
-        public void putStream(String objectKey, InputStream stream, long contentLength, String contentType) throws IOException {
-            objects.put(objectKey, stream.readAllBytes());
-        }
-
-        @Override
-        public InputStream getStream(String objectKey) {
-            return new ByteArrayInputStream(objects.get(objectKey));
-        }
-
-        @Override
-        public byte[] getBytes(String objectKey) {
-            return objects.get(objectKey);
-        }
-
-        @Override
-        public Optional<URI> presignDownload(String objectKey, String downloadFileName, Duration ttl) {
-            return Optional.empty();
-        }
-
-        @Override
-        public void deletePrefix(String prefix) {
-            objects.keySet().removeIf(key -> key.startsWith(prefix));
-        }
-    }
 }

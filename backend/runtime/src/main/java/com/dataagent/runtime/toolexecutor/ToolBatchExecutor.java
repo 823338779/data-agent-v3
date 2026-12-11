@@ -1,5 +1,14 @@
 package com.dataagent.runtime.toolexecutor;
 
+import com.dataagent.model.tool.AwaitingUserInputToolBatch;
+import com.dataagent.model.tool.CompletedToolBatch;
+import com.dataagent.model.tool.CompletionStatus;
+import com.dataagent.model.tool.ToolBatchOutcome;
+import com.dataagent.model.tool.ToolCallLifecycle;
+import com.dataagent.model.tool.ToolCallLifecycleListener;
+import com.dataagent.model.tool.ToolCallOutcome;
+import com.dataagent.model.tool.ToolInvocation;
+import com.dataagent.model.tool.WorkflowHandoffToolBatch;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -11,12 +20,12 @@ import java.util.function.Consumer;
 
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.runtime.agent.AgentState;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.runtime.toolexecutor.ToolCallOutcome.CompletionStatus;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
+import com.dataagent.model.workflow.StartWorkflowArguments;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -71,7 +80,7 @@ public final class ToolBatchExecutor {
             if (tool instanceof AskUserTool askUserTool) {
                 try {
                     PendingQuestion question = askUserTool.parseQuestion(call.id(), call.arguments());
-                    return new ToolBatchOutcome.AwaitingUserInput(call, question, receipts);
+                    return new AwaitingUserInputToolBatch(call, question, receipts);
                 } catch (RuntimeException parseFailure) {
                     // 参数解析失败时不中断整轮，提交错误回执让模型自我修正。
                     ToolResultPart errorReceipt = errorResult(call.id(), call.name(), parseFailure);
@@ -82,8 +91,8 @@ public final class ToolBatchExecutor {
             // 内置控制工具 2：startWorkFlow —— 解析合法后直接返回工作流交接信号。
             if (tool instanceof StartWorkflowTool startWorkflowTool) {
                 try {
-                    StartWorkflowTool.StartWorkflowArguments selection = startWorkflowTool.parseSelection(call.arguments());
-                    return new ToolBatchOutcome.WorkflowHandoff(call, selection.workflowName(), selection.confirmedRequest(), receipts);
+                    StartWorkflowArguments selection = startWorkflowTool.parseSelection(call.arguments());
+                    return new WorkflowHandoffToolBatch(call, selection.workflowName(), selection.confirmedRequest(), receipts);
                 } catch (RuntimeException parseFailure) {
                     // 参数解析失败时提交错误回执让模型重试。
                     ToolResultPart errorReceipt = errorResult(call.id(), call.name(), parseFailure);
@@ -103,7 +112,7 @@ public final class ToolBatchExecutor {
         }
 
         // 整批工具全部顺利执行并提交回执。
-        return new ToolBatchOutcome.Completed(receipts);
+        return new CompletedToolBatch(receipts);
     }
 
     /** 通过工具拦截器链执行单个普通工具，并将业务或执行异常收敛为 ToolResultPart。 */

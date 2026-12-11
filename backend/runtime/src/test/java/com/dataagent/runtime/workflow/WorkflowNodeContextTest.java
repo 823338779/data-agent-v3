@@ -4,7 +4,7 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.exception.WorkflowPausedException;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

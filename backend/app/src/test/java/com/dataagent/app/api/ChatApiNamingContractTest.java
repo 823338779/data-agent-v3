@@ -1,7 +1,9 @@
 package com.dataagent.app.api;
 
-import com.dataagent.app.account.AccountController;
-import com.dataagent.app.account.AccountService;
+import com.dataagent.model.account.PlatformTokenUpdateRequest;
+import com.dataagent.model.account.RepositoryConfigurationRequest;
+import com.dataagent.model.account.RepositoryConfigurationResponse;
+import com.dataagent.model.account.AccountProfileResponse;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentToolCall;
@@ -58,23 +60,23 @@ class ChatApiNamingContractTest {
         String input = """
                 {"repository":"https://git.example/owner/repo","token":"test-token","expectedVersion":3}
                 """;
-        AccountController.RepositoryConfigurationRequest request = jsonMapper.readValue(input, AccountController.RepositoryConfigurationRequest.class);
+        RepositoryConfigurationRequest request = jsonMapper.readValue(input, RepositoryConfigurationRequest.class);
         assertEquals("https://git.example/owner/repo", request.repositoryInput());
         assertEquals("test-token", request.giteaToken());
         assertEquals(3L, request.expectedConfigVersion());
         assertEquals(Set.of("repository", "token", "expectedVersion"), jsonMapper.convertValue(request, Map.class).keySet());
-        AccountController.PlatformTokenUpdateRequest platform = jsonMapper.readValue(
-                "{\"token\":\"platform-test\",\"expectedVersion\":3}", AccountController.PlatformTokenUpdateRequest.class);
+        PlatformTokenUpdateRequest platform = jsonMapper.readValue(
+                "{\"token\":\"platform-test\",\"expectedVersion\":3}", PlatformTokenUpdateRequest.class);
         assertEquals("platform-test", platform.platformToken());
         assertFalse(platform.toString().contains("platform-test"));
         assertFalse(request.toString().contains("test-token"));
 
-        AccountService.RepositoryConfigurationResponse response = new AccountService.RepositoryConfigurationResponse("owner/repo", true, false, 3, null);
+        RepositoryConfigurationResponse response = new RepositoryConfigurationResponse("owner/repo", true, false, 3, null);
         Set<String> keys = Set.of("repository", "tokenConfigured", "platformTokenConfigured", "configVersion", "updatedAt");
         assertEquals(keys, jsonMapper.convertValue(response, Map.class).keySet());
         com.fasterxml.jackson.databind.ObjectMapper securityJsonMapper = new com.fasterxml.jackson.databind.ObjectMapper();
         assertEquals(keys, securityJsonMapper.convertValue(response, Map.class).keySet());
-        AccountService.AccountProfileResponse profile = new AccountService.AccountProfileResponse(UUID.randomUUID(), "user");
+        AccountProfileResponse profile = new AccountProfileResponse(UUID.randomUUID(), "user");
         assertEquals(Set.of("userId", "username"), securityJsonMapper.convertValue(profile, Map.class).keySet());
     }
 }

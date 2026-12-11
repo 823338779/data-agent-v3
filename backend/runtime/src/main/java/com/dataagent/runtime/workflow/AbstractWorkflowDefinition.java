@@ -1,8 +1,7 @@
 package com.dataagent.runtime.workflow;
 
-import java.util.function.Supplier;
-
 import com.dataagent.runtime.agent.ReactAgent;
+import java.util.function.Supplier;
 
 /** 工作流定义可作为 Spring 单例；启动时构建供各 Run 共用的节点和边。 */
 public abstract class AbstractWorkflowDefinition {

@@ -1,6 +1,6 @@
 package com.dataagent.app.security;
 
-import com.dataagent.app.account.AccountPrincipal;
+import com.dataagent.model.account.AccountPrincipal;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.service.UserAccountPersistenceService;

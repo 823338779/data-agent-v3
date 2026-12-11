@@ -1,5 +1,13 @@
 package com.dataagent.runtime.toolexecutor;
 
+import com.dataagent.model.tool.AwaitingUserInputToolBatch;
+import com.dataagent.model.tool.CompletedToolBatch;
+import com.dataagent.model.tool.CompletionStatus;
+import com.dataagent.model.tool.ToolBatchOutcome;
+import com.dataagent.model.tool.ToolCallLifecycle;
+import com.dataagent.model.tool.ToolCallLifecycleListener;
+import com.dataagent.model.tool.ToolCallOutcome;
+import com.dataagent.model.tool.WorkflowHandoffToolBatch;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -14,16 +22,13 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.agent.AgentState;
-import com.dataagent.runtime.interceptor.ToolCallHandler;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.runtime.toolexecutor.ToolCallOutcome.CompletionStatus;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.DefaultToolDefinition;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -47,16 +52,7 @@ class ToolBatchExecutorTest {
             lifecycleEvents.add("call:second:" + argumentsJson);
             return "res2";
         });
-        ToolInterceptor interceptor = new ToolInterceptor() {
-            @Override
-            public String getName() { return "recording"; }
-
-            @Override
-            public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
-                return next.call(invocation);
-            }
-        };
+        ToolInterceptor interceptor = new RecordingToolInterceptor("recording", lifecycleEvents);
         List<ToolResultPart> savedReceipts = new ArrayList<>();
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
@@ -76,7 +72,7 @@ class ToolBatchExecutorTest {
 
         ToolBatchOutcome outcome = executor.executeBatch(calls, toolsByName, List.of(interceptor), context, state, lifecycle);
 
-        ToolBatchOutcome.Completed completed = assertInstanceOf(ToolBatchOutcome.Completed.class, outcome);
+        CompletedToolBatch completed = assertInstanceOf(CompletedToolBatch.class, outcome);
         assertEquals(2, completed.completedReceipts().size());
         assertEquals("c1", completed.completedReceipts().get(0).id());
         assertFalse(completed.completedReceipts().get(0).isError());
@@ -100,16 +96,7 @@ class ToolBatchExecutorTest {
             return "ok2";
         });
         AskUserTool askUserTool = new AskUserTool();
-        ToolInterceptor interceptor = new ToolInterceptor() {
-            @Override
-            public String getName() { return "guard"; }
-
-            @Override
-            public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
-                return next.call(invocation);
-            }
-        };
+        ToolInterceptor interceptor = new RecordingToolInterceptor("guard", lifecycleEvents);
         List<ToolResultPart> savedReceipts = new ArrayList<>();
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
@@ -128,7 +115,7 @@ class ToolBatchExecutorTest {
         ToolBatchOutcome outcome = executor.executeBatch(
                 calls, toolsByName, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
 
-        ToolBatchOutcome.AwaitingUserInput paused = assertInstanceOf(ToolBatchOutcome.AwaitingUserInput.class, outcome);
+        AwaitingUserInputToolBatch paused = assertInstanceOf(AwaitingUserInputToolBatch.class, outcome);
         assertEquals("c2", paused.call().id());
         assertEquals("c2", paused.pendingQuestion().toolCallId());
         assertEquals("选择哪个环境？", paused.pendingQuestion().questionText());
@@ -152,16 +139,7 @@ class ToolBatchExecutorTest {
             return "ok2";
         });
         StartWorkflowTool startWorkflowTool = new StartWorkflowTool(Map.of("dbt", "生成 dbt 模型"));
-        ToolInterceptor interceptor = new ToolInterceptor() {
-            @Override
-            public String getName() { return "guard"; }
-
-            @Override
-            public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                lifecycleEvents.add("intercept:" + invocation.toolCall().name());
-                return next.call(invocation);
-            }
-        };
+        ToolInterceptor interceptor = new RecordingToolInterceptor("guard", lifecycleEvents);
         List<ToolCallOutcome> outcomes = new ArrayList<>();
         ToolCallLifecycle lifecycle = new ToolCallLifecycle(
                 List.of(recordingListener(lifecycleEvents, outcomes)),
@@ -179,7 +157,7 @@ class ToolBatchExecutorTest {
         ToolBatchOutcome outcome = executor.executeBatch(
                 calls, toolsByName, List.of(interceptor), context, new AgentState(List.of()), lifecycle);
 
-        ToolBatchOutcome.WorkflowHandoff handoff = assertInstanceOf(ToolBatchOutcome.WorkflowHandoff.class, outcome);
+        WorkflowHandoffToolBatch handoff = assertInstanceOf(WorkflowHandoffToolBatch.class, outcome);
         assertEquals("c2", handoff.call().id());
         assertEquals("dbt", handoff.workflowName());
         assertEquals("构建订单汇总表", handoff.confirmedRequest());
@@ -215,7 +193,7 @@ class ToolBatchExecutorTest {
         ToolBatchOutcome outcome = executor.executeBatch(
                 calls, toolsByName, List.of(), context, new AgentState(List.of()), lifecycle);
 
-        ToolBatchOutcome.Completed completed = assertInstanceOf(ToolBatchOutcome.Completed.class, outcome);
+        CompletedToolBatch completed = assertInstanceOf(CompletedToolBatch.class, outcome);
         assertEquals(4, completed.completedReceipts().size());
         assertTrue(completed.completedReceipts().get(0).isError());
         assertTrue(completed.completedReceipts().get(1).isError());
@@ -277,29 +255,13 @@ class ToolBatchExecutorTest {
         assertEquals(storageFailure, outcomes.get(2).failure());
     }
 
-    @FunctionalInterface
-    private interface ToolHandler {
-        String handle(String argumentsJson, ToolContext context);
-    }
-
     private static ToolCallback stubTool(String name, ToolHandler handler) {
         ToolDefinition definition = DefaultToolDefinition.builder()
                 .name(name)
                 .description("stub " + name)
                 .inputSchema("{}")
                 .build();
-        return new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() { return definition; }
-
-            @Override
-            public String call(String toolInput) { return handler.handle(toolInput, new ToolContext(Map.of())); }
-
-            @Override
-            public String call(String toolInput, ToolContext toolContext) {
-                return handler.handle(toolInput, toolContext);
-            }
-        };
+        return new StubToolCallback(definition, handler);
     }
 
     private static Map<String, ToolCallback> toolMap(ToolCallback... callbacks) {
@@ -311,17 +273,6 @@ class ToolBatchExecutorTest {
     }
 
     private static ToolCallLifecycleListener recordingListener(List<String> lifecycleEvents, List<ToolCallOutcome> outcomes) {
-        return new ToolCallLifecycleListener() {
-            @Override
-            public void beforeToolCall(ToolInvocation invocation) {
-                lifecycleEvents.add("before:" + invocation.toolCall().id());
-            }
-
-            @Override
-            public void afterToolCall(ToolCallOutcome outcome) {
-                outcomes.add(outcome);
-                lifecycleEvents.add("after:" + outcome.invocation().toolCall().id() + ":" + outcome.completionStatus());
-            }
-        };
+        return new RecordingToolCallLifecycleListener(lifecycleEvents, outcomes);
     }
 }

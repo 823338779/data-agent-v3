@@ -1,9 +1,11 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.model.workflow.ReactNodeOutcome;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.exception.WorkflowPausedException;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowSnapshot.*;
+import com.dataagent.model.workflow.WorkflowReactState;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import java.util.Map;
 
@@ -102,7 +104,4 @@ public final class WorkflowNodeContext {
         return new WorkflowSnapshot(snapshot.workflowName(), snapshot.definitionVersion(), snapshot.nodeId(),
                 snapshot.nodeVisitId(), businessData, activeReactState, pendingQuestion, null);
     }
-
-    /** 节点内 ReAct 子循环的返回结果：完成时含 answerText，暂停时含 activeReactState 与 pendingQuestion。 */
-    public record ReactNodeOutcome(String answerText, WorkflowReactState activeReactState, PendingQuestion pendingQuestion) {}
 }

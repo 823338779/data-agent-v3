@@ -38,19 +38,6 @@ public class ChatProperties {
         this.maxIterations = maxIterations;
     }
 
-    public enum ModelApiProtocol { RESPONSES, CHAT_COMPLETIONS }
-
-    public record ModelEndpoint(ModelApiProtocol protocol, String baseUrl, String apiKey, String model) {
-        public boolean configured() {
-            return StringUtils.hasText(apiKey) && StringUtils.hasText(model);
-        }
-
-        @Override
-        public String toString() {
-            return "ModelEndpoint[protocol=" + protocol + ", baseUrl=" + baseUrl + ", model=" + model + "]";
-        }
-    }
-
     public ModelEndpoint chatEndpoint() {
         return resolve(provider, baseUrl, apiKey, model);
     }

@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
 import java.util.Map;
@@ -35,7 +36,7 @@ public final class GitToolContext {
                 && !gitToolContext.sessionId.isBlank()) {
             return gitToolContext;
         }
-        throw new GitRepository.GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
+        throw new GitRepositoryException("MISSING_TOOL_CONTEXT", "请从聊天轮次调用该工具。");
     }
 
     UUID userId() { return account.userId(); }

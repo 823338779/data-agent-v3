@@ -1,7 +1,7 @@
 package com.dataagent.runtime.hook;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.agent.AgentState;
+import com.dataagent.model.agent.AgentState;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 /** 每轮模型调用前后同步读写工作状态。 */

@@ -1,5 +1,6 @@
 package com.dataagent.persistence.service;
 
+import com.dataagent.model.persistence.RestoredToolBatch;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -15,6 +16,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.model.workflow.WorkflowReactState;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -65,7 +67,7 @@ class PendingToolBatchCodecTest {
                 List.of("git_search", "ask_user", "git_read"), "run-1", 3);
 
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
-        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(stored, List.of(batchMessage(Map.of())));
+        RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(stored, List.of(batchMessage(Map.of())));
 
         PendingToolBatch decoded = restored.batch();
         assertEquals(question(), decoded.pendingQuestion());
@@ -83,7 +85,7 @@ class PendingToolBatchCodecTest {
         JSONObject legacyQuestion = legacyQuestionJson();
         List<Message> messages = List.of(new UserMessage("改模型"), batchMessage(legacyMetadata()));
 
-        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion, messages);
+        RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion, messages);
 
         PendingToolBatch batch = restored.batch();
         assertEquals(question(), batch.pendingQuestion());
@@ -102,7 +104,7 @@ class PendingToolBatchCodecTest {
     void legacyChatCheckpointWithoutScopeKeepsScopeMissing() {
         JSONObject legacyQuestion = legacyQuestionJson();
 
-        CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion,
+        RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(legacyQuestion,
                 List.of(batchMessage(Map.of())));
 
         assertNull(restored.batch().allowedToolNames());
@@ -131,7 +133,7 @@ class PendingToolBatchCodecTest {
     @Test
     void workflowFrameRoundTripKeepsPendingBatch() {
         PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("ask_user"), "run-1", 1);
-        WorkflowSnapshot.WorkflowReactState frame = new WorkflowSnapshot.WorkflowReactState("visit-1", "planner",
+        WorkflowReactState frame = new WorkflowReactState("visit-1", "planner",
                 List.of(batchMessage(Map.of())), 2, batch);
         WorkflowSnapshot snapshot = new WorkflowSnapshot("dbt-modeling", 1, "plan", "visit-1", Map.of(), frame, question(), null);
 

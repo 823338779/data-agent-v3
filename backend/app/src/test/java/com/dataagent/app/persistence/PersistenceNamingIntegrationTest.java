@@ -1,5 +1,11 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.persistence.entity.UserAccountEntity;
+import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
+import com.dataagent.persistence.entity.WorkflowInstanceEntity;
+import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.persistence.AgentExecutionState;
+import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.app.AgentApplication;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
@@ -16,7 +22,6 @@ import com.dataagent.model.memory.MemoryStore;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.persistence.entity.*;
 import com.dataagent.persistence.service.*;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.sql.Connection;
@@ -84,7 +89,7 @@ class PersistenceNamingIntegrationTest {
         AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("call-2", "function", "ask_user", "{}"))).build();
         PendingToolBatch pending = new PendingToolBatch(question, List.of(), null, "run-origin", 3);
-        CheckpointState state = new CheckpointState(new CheckpointState.AgentExecutionState(List.of(message), pending),
+        CheckpointState state = new CheckpointState(new AgentExecutionState(List.of(message), pending),
                 Map.of("node", "plan"));
         bean(ChatCheckpointPersistenceService.class).put(userId, sessionId, runId, state);
         CheckpointState restored = bean(ChatCheckpointPersistenceService.class).getLatest(userId, sessionId).orElseThrow().state();
@@ -109,7 +114,7 @@ class PersistenceNamingIntegrationTest {
         draft.setRepositoryName("owner/repo");
         draft.setBranchName("main");
         draft.setBaseCommitSha("base-commit");
-        draft.getFileChangesByPath().put("model.sql", new GitChangeSet.FileChange(null, null, "select 1"));
+        draft.getFileChangesByPath().put("model.sql", new GitFileChange(null, null, "select 1"));
         bean(GitChangeSetRepository.class).save(userId, draft);
         assertEquals("select 1", bean(GitChangeSetRepository.class).find(userId, sessionId).orElseThrow()
                 .getFileChangesByPath().get("model.sql").currentContent());
@@ -160,7 +165,7 @@ class PersistenceNamingIntegrationTest {
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRun.getRunId(), 1);
-        CheckpointState state = new CheckpointState(new CheckpointState.AgentExecutionState(List.of(batch), pending), Map.of());
+        CheckpointState state = new CheckpointState(new AgentExecutionState(List.of(batch), pending), Map.of());
         conversationStore.finishCompleted(identity, firstRun.getRunId(), 1, 1, state, batch);
 
         RunStartContext claimed = conversationStore.begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
@@ -188,7 +193,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("second", "function", "ask_user", "{}"))).build();
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
         PendingToolBatch firstPending = new PendingToolBatch(firstQuestion, List.of(), List.of("ask_user"), firstRun.getRunId(), 0);
-        WorkflowSnapshot.WorkflowReactState firstFrame = new WorkflowSnapshot.WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, firstPending);
+        WorkflowReactState firstFrame = new WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, firstPending);
         WorkflowSnapshot firstWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), firstFrame, firstQuestion, null);
         conversationStore.finishWorkflow(identity, firstRun.getRunId(), binding, firstWaiting, CheckpointState.empty(), 5, 1, new AssistantMessage("First?"));
 
@@ -201,7 +206,7 @@ class PersistenceNamingIntegrationTest {
         ToolResultPart firstReceipt = ConversationTranscript.toolResult(batch.getToolCalls().get(0), "one");
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         PendingToolBatch secondPending = new PendingToolBatch(secondQuestion, List.of(firstReceipt), List.of("ask_user"), firstRun.getRunId(), 5);
-        WorkflowSnapshot.WorkflowReactState secondFrame = new WorkflowSnapshot.WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, secondPending);
+        WorkflowReactState secondFrame = new WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, secondPending);
         WorkflowSnapshot secondWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), secondFrame, secondQuestion, null);
         conversationStore.finishWorkflow(identity, secondRun.getRunId(), secondRun.getWorkflowBinding(), secondWaiting, CheckpointState.empty(), 2, 1, new AssistantMessage("Second?"));
 

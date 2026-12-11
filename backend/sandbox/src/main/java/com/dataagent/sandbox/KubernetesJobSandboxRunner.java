@@ -1,5 +1,8 @@
 package com.dataagent.sandbox;
 
+import com.dataagent.model.sandbox.SandboxJobState;
+import com.dataagent.model.sandbox.SandboxJobStatus;
+import com.dataagent.model.sandbox.SandboxK8sProperties;
 import com.dataagent.model.config.ExportStorageProperties;
 import io.fabric8.kubernetes.api.model.CapabilitiesBuilder;
 import io.fabric8.kubernetes.api.model.Container;
@@ -167,16 +170,16 @@ public class KubernetesJobSandboxRunner implements SandboxJobRunner {
     public SandboxJobState inspectJob(String k8sJobName) {
         Job job = kubernetesClient.batch().v1().jobs().inNamespace(k8sProperties.getNamespace()).withName(k8sJobName).get();
         if (job == null) {
-            return new SandboxJobState(Status.FAILED, "找不到对应的 K8s 沙箱 Job：" + k8sJobName);
+            return new SandboxJobState(SandboxJobStatus.FAILED, "找不到对应的 K8s 沙箱 Job：" + k8sJobName);
         }
         JobStatus status = job.getStatus();
         if (status != null && status.getSucceeded() != null && status.getSucceeded() > 0) {
-            return new SandboxJobState(Status.SUCCEEDED, null);
+            return new SandboxJobState(SandboxJobStatus.SUCCEEDED, null);
         }
         if (status != null && status.getFailed() != null && status.getFailed() > 0) {
-            return new SandboxJobState(Status.FAILED, readMainContainerLogs(k8sJobName));
+            return new SandboxJobState(SandboxJobStatus.FAILED, readMainContainerLogs(k8sJobName));
         }
-        return new SandboxJobState(Status.RUNNING, null);
+        return new SandboxJobState(SandboxJobStatus.RUNNING, null);
     }
 
     private List<EnvVar> storageEnvVars(String rawPrefix, String scriptObjectKey, String outputPrefix) {

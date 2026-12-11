@@ -1,5 +1,6 @@
 package com.dataagent.sandbox;
 
+import com.dataagent.model.sandbox.SandboxK8sProperties;
 import com.dataagent.model.config.ExportStorageProperties;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;

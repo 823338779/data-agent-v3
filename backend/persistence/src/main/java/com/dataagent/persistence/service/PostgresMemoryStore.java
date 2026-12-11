@@ -1,5 +1,6 @@
 package com.dataagent.persistence.service;
 
+import com.dataagent.model.memory.MemoryKey;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -11,7 +12,6 @@ import java.util.Map;
 import java.util.Optional;
 
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
-import com.fasterxml.jackson.annotation.JsonPropertyOrder;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.dataagent.persistence.entity.MemoryItemEntity;
@@ -62,6 +62,4 @@ public class PostgresMemoryStore extends ServiceImpl<MemoryItemMapper, MemoryIte
         }
     }
 
-    @JsonPropertyOrder({"namespace", "key"})
-    private record MemoryKey(List<String> namespace, String key) {}
 }

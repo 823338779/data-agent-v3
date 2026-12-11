@@ -1,6 +1,6 @@
 package com.dataagent.runtime.interceptor;
 
-import com.dataagent.runtime.toolexecutor.ToolInvocation;
+import com.dataagent.model.tool.ToolInvocation;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 执行拦截器链中的下一次工具调用。 */

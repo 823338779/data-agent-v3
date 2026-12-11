@@ -1,5 +1,6 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.model.workflow.WorkflowRunContext;
 import com.dataagent.model.exception.WorkflowPausedException;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.List;

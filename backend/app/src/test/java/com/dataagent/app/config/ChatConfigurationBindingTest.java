@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.config.ModelApiProtocol;
 import com.dataagent.model.config.ChatProperties;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,6 @@ class ChatConfigurationBindingTest {
         assertEquals("summary-model", properties.summaryEndpoint().model());
         assertEquals(37, properties.getMaxIterations());
         assertEquals(4096, properties.getSummary().getMaxTokens());
-        assertEquals(ChatProperties.ModelApiProtocol.CHAT_COMPLETIONS, properties.chatEndpoint().protocol());
+        assertEquals(ModelApiProtocol.CHAT_COMPLETIONS, properties.chatEndpoint().protocol());
     }
 }

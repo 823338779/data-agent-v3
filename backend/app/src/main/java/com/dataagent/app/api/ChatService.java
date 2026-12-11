@@ -1,5 +1,7 @@
 package com.dataagent.app.api;
 
+import com.dataagent.model.chat.AdmittedRun;
+import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
@@ -63,7 +65,7 @@ public class ChatService {
     }
 
     public ChatConfigResponse configuration() {
-        ChatProperties.ModelEndpoint chatEndpoint = this.properties.chatEndpoint();
+        ModelEndpoint chatEndpoint = this.properties.chatEndpoint();
         boolean configured = this.chatAgent != null;
         List<String> missingEnvironmentVariables = new ArrayList<>();
         if (!configured) {
@@ -121,8 +123,6 @@ public class ChatService {
         });
         return eventSink.asFlux();
     }
-
-    private record AdmittedRun(Map<String, Object> toolContextValues, RunStartContext runStartContext) {}
 
     public List<ConversationSummary> recent(AccountIdentity identity) {
         return this.conversationStore.recent(identity);

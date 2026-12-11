@@ -1,7 +1,10 @@
 package com.dataagent.app.account;
 
+import com.dataagent.model.account.AccountPrincipal;
+import com.dataagent.model.account.AccountProfileResponse;
+import com.dataagent.model.account.CsrfResponse;
+import com.dataagent.model.account.RegistrationRequest;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -16,10 +19,6 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthenticationController {
-    public record RegistrationRequest(@NotNull String username, @NotNull String password) {
-        @Override public String toString() { return "Registration[username=" + username + ", password=[REDACTED]]"; }
-    }
-    public record CsrfResponse(String token, String headerName) { }
     private final AccountService accountService;
 
     public AuthenticationController(AccountService accountService) { this.accountService = accountService; }
@@ -29,12 +28,12 @@ public class AuthenticationController {
 
     @PostMapping("/register")
     @ResponseStatus(HttpStatus.CREATED)
-    public AccountService.AccountProfileResponse register(@Valid @RequestBody RegistrationRequest request) {
+    public AccountProfileResponse register(@Valid @RequestBody RegistrationRequest request) {
         return accountService.register(request.username(), request.password());
     }
 
     @GetMapping("/me")
-    public AccountService.AccountProfileResponse me(@AuthenticationPrincipal AccountPrincipal principal) {
-        return new AccountService.AccountProfileResponse(principal.userId(), principal.getUsername());
+    public AccountProfileResponse me(@AuthenticationPrincipal AccountPrincipal principal) {
+        return new AccountProfileResponse(principal.userId(), principal.getUsername());
     }
 }

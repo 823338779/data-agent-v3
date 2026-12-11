@@ -1,7 +1,8 @@
 package com.dataagent.tool.metric;
 
+import com.dataagent.model.git.GitRepositoryException;
+
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.tool.git.GitRepository;
 import com.dataagent.tool.git.GiteaClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -62,7 +63,7 @@ public final class QuerySqlTool extends AbstractDeployedQueryTool {
     private boolean matchesRepository(String repository, String configuredRepository) {
         try {
             return configuredRepository.equals(giteaClient.repositoryName(repository));
-        } catch (GitRepository.GitRepositoryException otherRepository) {
+        } catch (GitRepositoryException otherRepository) {
             return false;
         }
     }

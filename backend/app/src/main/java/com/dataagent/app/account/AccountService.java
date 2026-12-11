@@ -1,6 +1,10 @@
 package com.dataagent.app.account;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
+import com.dataagent.model.account.RepositoryConfigurationBlockedException;
+import com.dataagent.model.git.GitRepositoryException;
+import com.dataagent.model.account.RepositoryConfigurationBlocker;
+import com.dataagent.model.account.RepositoryConfigurationResponse;
+import com.dataagent.model.account.AccountProfileResponse;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
@@ -14,11 +18,7 @@ import com.dataagent.persistence.service.GitChangeSetPersistenceService;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.UserRepositoryConfigPersistenceService;
 import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.tool.git.GitRepository;
-import lombok.AccessLevel;
-import lombok.Getter;
 import lombok.RequiredArgsConstructor;
-import lombok.experimental.Accessors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -26,7 +26,6 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -41,10 +40,6 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class AccountService {
-    public record AccountProfileResponse(UUID userId, String username) { }
-    public record RepositoryConfigurationResponse(@JsonProperty("repository") String repositoryName, @JsonProperty("tokenConfigured") boolean giteaTokenConfigured, boolean platformTokenConfigured, long configVersion,
-                                           Instant updatedAt) { }
-    public record RepositoryConfigurationBlocker(String sessionId, String title, @JsonProperty("repository") String repositoryName, String status) { }
 
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final UserRepositoryConfigPersistenceService repositoryConfigPersistenceService;
@@ -128,7 +123,7 @@ public class AccountService {
         String normalizedRepositoryName;
         try {
             normalizedRepositoryName = giteaClient.repositoryName(repositoryInput);
-        } catch (GitRepository.GitRepositoryException failure) {
+        } catch (GitRepositoryException failure) {
             throw invalid("仓库地址须为 owner/repo 或当前 Gitea 实例的仓库 URL。");
         }
         if (giteaToken != null && !GiteaClient.validToken(giteaToken)) {
@@ -209,14 +204,4 @@ public class AccountService {
     private static AccountException invalid(String message) { return new AccountException(400, "INVALID_REQUEST", message); }
     private static AccountException notFound() { return new AccountException(404, "NOT_FOUND", "未找到请求的资源。"); }
 
-    @Getter(AccessLevel.PACKAGE)
-    @Accessors(fluent = true)
-    static final class RepositoryConfigurationBlockedException extends AccountException {
-        private final List<RepositoryConfigurationBlocker> blockers;
-
-        RepositoryConfigurationBlockedException(String code, String message, List<RepositoryConfigurationBlocker> blockers) {
-            super(409, code, message);
-            this.blockers = List.copyOf(blockers);
-        }
-    }
 }

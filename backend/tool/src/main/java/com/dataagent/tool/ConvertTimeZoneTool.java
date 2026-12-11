@@ -1,5 +1,6 @@
 package com.dataagent.tool;
 
+import com.dataagent.model.time.ConvertTimeZoneArguments;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -24,9 +25,6 @@ public final class ConvertTimeZoneTool implements ToolCallback {
             把 dateTime 换算到 targetZone。dateTime 需包含 ISO 8601 时区偏移，例如 2026-12-02T23:30:00-05:00；
             targetZone 使用 IANA 时区名称，例如 Asia/Tokyo。
             """;
-
-    /** dateTime 为带偏移的原时间，targetZone 为目标 IANA 时区名称。 */
-    private record ConvertTimeZoneArguments(String dateTime, String targetZone) { }
 
     /** 提供给模型的名称、描述和 JSON 入参结构。 */
     private static final ToolDefinition DEFINITION = ToolDefinition.builder()

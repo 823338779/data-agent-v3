@@ -1,5 +1,6 @@
 package com.dataagent.tool.workflow;
 
+import com.dataagent.model.workflow.StartWorkflowArguments;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -59,5 +60,4 @@ public final class StartWorkflowTool implements ToolCallback {
         return new StartWorkflowArguments(workflow.asString(), request.asString());
     }
 
-    public record StartWorkflowArguments(String workflowName, String confirmedRequest) {}
 }

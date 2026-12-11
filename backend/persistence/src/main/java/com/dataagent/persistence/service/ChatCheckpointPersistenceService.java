@@ -1,5 +1,6 @@
 package com.dataagent.persistence.service;
 
+import com.dataagent.model.persistence.RestoredToolBatch;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -8,7 +9,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.persistence.Checkpoint;
 import com.dataagent.model.persistence.CheckpointState;
-import com.dataagent.model.persistence.CheckpointState.AgentExecutionState;
+import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.runtime.persistence.CheckpointStore;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
@@ -67,7 +68,7 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
         List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
         AgentExecutionState system = new AgentExecutionState(messages, null);
         if (row.getPendingToolBatchJson() != null) {
-            CheckpointJsonCodec.RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
+            RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
                     CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()), messages);
             system = new AgentExecutionState(restored.messages(), restored.batch());
         }

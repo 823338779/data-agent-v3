@@ -1,5 +1,6 @@
 package com.dataagent.runtime.extension;
 
+import com.dataagent.runtime.helper.ConversationTranscript;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,17 +16,15 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.persistence.CheckpointState;
-import com.dataagent.runtime.agent.AgentState;
-import com.dataagent.runtime.agent.ModelCallHandler;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
 import com.dataagent.runtime.hook.SummarizationHook;
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.interceptor.SkillCatalogInterceptor;
-import com.dataagent.runtime.interceptor.ToolCallHandler;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.runtime.toolexecutor.ToolInvocation;
+import com.dataagent.model.tool.ToolInvocation;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -38,11 +37,8 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
-import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.ai.tool.definition.DefaultToolDefinition;
-import org.springframework.ai.tool.definition.ToolDefinition;
 import reactor.core.publisher.Flux;
 
 class ExtensionLayerTest {
@@ -58,7 +54,7 @@ class ExtensionLayerTest {
         entry.put("items", originalItems);
         state.getBusinessData().put("draft", entry);
 
-        CheckpointState snapshot = state.checkpoint();
+        CheckpointState snapshot = ConversationTranscript.checkpoint(state);
         originalItems.add("v2");
         state.replaceMessages(List.of(new UserMessage("replaced")));
 
@@ -73,12 +69,7 @@ class ExtensionLayerTest {
 
     @Test
     void summarizationHookReplacesOlderMessagesSynchronously() {
-        ChatModel summaryModel = new ChatModel() {
-            @Override
-            public ChatResponse call(Prompt prompt) {
-                return new ChatResponse(List.of(new Generation(new AssistantMessage("{\"topic\":\"dbt\"}"))));
-            }
-        };
+        ChatModel summaryModel = new SummaryChatModel();
         SummarizationHook hook = new SummarizationHook(summaryModel, 20, 2);
         AgentState state = new AgentState(List.of(
                 new SystemMessage("system"),
@@ -111,21 +102,7 @@ class ExtensionLayerTest {
         FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);
         SkillCatalogInterceptor interceptor = new SkillCatalogInterceptor(registry);
 
-        ToolCallback readSkillTool = new ToolCallback() {
-            @Override
-            public ToolDefinition getToolDefinition() {
-                return DefaultToolDefinition.builder()
-                        .name("read_skill")
-                        .description("read skill")
-                        .inputSchema("{}")
-                        .build();
-            }
-
-            @Override
-            public String call(String toolInput) {
-                return "";
-            }
-        };
+        ToolCallback readSkillTool = new ReadSkillToolCallback();
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(List.of(readSkillTool))
                 .build();
@@ -148,30 +125,8 @@ class ExtensionLayerTest {
     @Test
     void interceptorChainExecutesOuterToInnerInRegistrationOrder() {
         List<String> modelOrder = new ArrayList<>();
-        ModelInterceptor firstModelInterceptor = new ModelInterceptor() {
-            @Override
-            public String getName() { return "first"; }
-
-            @Override
-            public Flux<ChatResponse> interceptModel(ModelRequest request, ModelCallHandler next) {
-                modelOrder.add("first-before");
-                Flux<ChatResponse> result = next.call(request);
-                modelOrder.add("first-after");
-                return result;
-            }
-        };
-        ModelInterceptor secondModelInterceptor = new ModelInterceptor() {
-            @Override
-            public String getName() { return "second"; }
-
-            @Override
-            public Flux<ChatResponse> interceptModel(ModelRequest request, ModelCallHandler next) {
-                modelOrder.add("second-before");
-                Flux<ChatResponse> result = next.call(request);
-                modelOrder.add("second-after");
-                return result;
-            }
-        };
+        ModelInterceptor firstModelInterceptor = new RecordingModelInterceptor("first", modelOrder);
+        ModelInterceptor secondModelInterceptor = new RecordingModelInterceptor("second", modelOrder);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 0, Map.of());
         ModelRequest modelRequest = new ModelRequest(null, List.of(), ToolCallingChatOptions.builder().build(), context);
         InterceptorChain.chainModelInterceptors(List.of(firstModelInterceptor, secondModelInterceptor), req -> {
@@ -182,30 +137,8 @@ class ExtensionLayerTest {
         assertEquals(List.of("first-before", "second-before", "base", "second-after", "first-after"), modelOrder);
 
         List<String> toolOrder = new ArrayList<>();
-        ToolInterceptor firstToolInterceptor = new ToolInterceptor() {
-            @Override
-            public String getName() { return "first"; }
-
-            @Override
-            public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                toolOrder.add("first-before");
-                ToolResultPart result = next.call(invocation);
-                toolOrder.add("first-after");
-                return result;
-            }
-        };
-        ToolInterceptor secondToolInterceptor = new ToolInterceptor() {
-            @Override
-            public String getName() { return "second"; }
-
-            @Override
-            public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
-                toolOrder.add("second-before");
-                ToolResultPart result = next.call(invocation);
-                toolOrder.add("second-after");
-                return result;
-            }
-        };
+        ToolInterceptor firstToolInterceptor = new RecordingToolInterceptor("first", toolOrder);
+        ToolInterceptor secondToolInterceptor = new RecordingToolInterceptor("second", toolOrder);
         ToolInvocation invocation = new ToolInvocation(
                 new AssistantMessage.ToolCall("c1", "function", "echo", "{}"),
                 context,

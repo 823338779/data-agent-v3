@@ -1,5 +1,9 @@
 package com.dataagent.app.export;
 
+import com.dataagent.model.export.ExportDataRequest;
+import com.dataagent.model.export.ExportDataResult;
+import com.dataagent.model.sandbox.SandboxJobStatus;
+import com.dataagent.model.sandbox.SandboxJobState;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.config.ExportStorageProperties;
 import com.dataagent.sandbox.SandboxJobRunner;
@@ -75,7 +79,7 @@ public class ExportJobOrchestrator {
         persistenceService.markExportingData(job.getId(), rawPrefix);
 
         String platformToken = accountService.platformToken(job.getUserId());
-        DataExporter.ExportDataResult exportResult = dataExporter.exportToStorage(new DataExporter.ExportDataRequest(
+        ExportDataResult exportResult = dataExporter.exportToStorage(new ExportDataRequest(
                 job.getId(),
                 job.getBuildId(),
                 ExportSourceType.valueOf(job.getSourceType()),
@@ -93,12 +97,12 @@ public class ExportJobOrchestrator {
     }
 
     private void checkSandboxCompletion(ExportJobEntity job) throws Exception {
-        SandboxJobRunner.SandboxJobState state = sandboxJobRunner.inspectJob(job.getK8sJobName());
-        if (state.status() == SandboxJobRunner.Status.RUNNING) {
+        SandboxJobState state = sandboxJobRunner.inspectJob(job.getK8sJobName());
+        if (state.status() == SandboxJobStatus.RUNNING) {
             persistenceService.releaseLeaseForNextPoll(job.getId(), RUNNING_POLL_DELAY);
             return;
         }
-        if (state.status() == SandboxJobRunner.Status.FAILED) {
+        if (state.status() == SandboxJobStatus.FAILED) {
             failAndCleanup(job.getId(), state.failureLog());
             return;
         }

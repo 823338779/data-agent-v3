@@ -1,5 +1,15 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.ModelCallResult;
+import com.dataagent.model.agent.ReactLoopOutcome;
+import com.dataagent.model.exception.ReactIterationLimitException;
+import com.dataagent.model.exception.ToolScopeChangedException;
+import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.model.tool.WorkflowHandoffToolBatch;
+import com.dataagent.model.tool.AwaitingUserInputToolBatch;
+import com.dataagent.model.tool.CompletedToolBatch;
+import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -8,19 +18,18 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowReactState;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowReactState;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
 import com.dataagent.runtime.helper.AgentRunSupport;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHook;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.hook.ModelHook;
-import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
-import com.dataagent.runtime.toolexecutor.ToolBatchOutcome;
-import com.dataagent.runtime.toolexecutor.ToolCallLifecycle;
-import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
-import com.dataagent.runtime.workflow.WorkflowNodeContext.ReactNodeOutcome;
-import com.dataagent.runtime.workflow.WorkflowStarter;
+import com.dataagent.model.exception.StaleQuestionReplyException;
+import com.dataagent.model.tool.ToolBatchOutcome;
+import com.dataagent.model.tool.ToolCallLifecycle;
+import com.dataagent.model.tool.ToolCallLifecycleListener;
+import com.dataagent.model.workflow.ReactNodeOutcome;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -63,7 +72,7 @@ public final class ReactLoop {
     /** 顶层聊天主入口：恢复快照、处理澄清答复、驱动模型迭代，并落库终态或交接工作流。 */
     void chat(String input, QuestionReply questionReply, RunStartContext start, Instant receivedAt) {
         try {
-            AgentState state = new AgentState(start.getCheckpointState());
+            AgentState state = ConversationTranscript.restoreState(start.getCheckpointState());
             if (!start.isCheckpointRestored() && StringUtils.hasText(agent.systemPrompt)) {
                 state.appendMessage(new SystemMessage(agent.systemPrompt));
             }
@@ -80,16 +89,16 @@ public final class ReactLoop {
                 finishAtIterationLimit();
             } else if (outcome.workflowHandoff() != null) {
                 Assert.state(agent.workflowStarter != null, "当前运行未配置工作流启动器");
-                ToolBatchOutcome.WorkflowHandoff startWorkflow = outcome.workflowHandoff();
-                agent.workflowStarter.start(new WorkflowStarter.WorkflowHandoff(
+                WorkflowHandoffToolBatch startWorkflow = outcome.workflowHandoff();
+                agent.workflowStarter.start(new WorkflowHandoff(
                         execution.identity(), execution.sessionId(), execution.runId(), input,
                         execution.toolContext(), execution.eventConsumer(),
                         startWorkflow.workflowName(), startWorkflow.confirmedRequest(), execution.currentSequence(),
-                        modelIteration, state.checkpoint(), outcome.assistantMessageSequence(), outcome.uncommittedReceipts()));
+                        modelIteration, ConversationTranscript.checkpoint(state), outcome.assistantMessageSequence(), outcome.uncommittedReceipts()));
             } else {
                 AssistantMessage reply = outcome.assistantMessage();
                 agent.conversationStore.finishCompleted(execution.identity(), execution.runId(),
-                        execution.currentSequence(), modelIteration, state.checkpoint(), reply);
+                        execution.currentSequence(), modelIteration, ConversationTranscript.checkpoint(state), reply);
                 execution.publish(AgentEvent.modelCompleted(execution.sessionId(), modelIteration, reply.getText()));
                 execution.publish(AgentEvent.completed(execution.sessionId(), modelIteration, reply.getText(),
                         AgentTerminalStatus.COMPLETED, state.pendingQuestion()));
@@ -206,7 +215,7 @@ public final class ReactLoop {
             execution.onModelIterationStarted();
             execution.publish(AgentEvent.modelStarted(execution.sessionId(), modelIteration));
 
-            ModelStreamCaller.CallResult result = agent.modelStreamCaller.call(
+            ModelCallResult result = agent.modelStreamCaller.call(
                     new Prompt(state.messages(), options), callContext, this::limitTools, this::publishText);
             state.appendMessage(result.reply());
 
@@ -249,17 +258,17 @@ public final class ReactLoop {
         ToolBatchOutcome outcome = agent.toolBatchExecutor.executeBatch(
                 remainingToolCalls, availableToolsByName, agent.toolInterceptors, batchContext, state, lifecycle(location));
 
-        if (outcome instanceof ToolBatchOutcome.Completed completed) {
+        if (outcome instanceof CompletedToolBatch completed) {
             completedReceipts.addAll(completed.completedReceipts());
             insertReceipts(state, toolCallMessage, ToolResponseMessage.builder().results(completedReceipts)
                     .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
             return null;
         }
-        if (outcome instanceof ToolBatchOutcome.AwaitingUserInput needUserInput) {
+        if (outcome instanceof AwaitingUserInputToolBatch needUserInput) {
             completedReceipts.addAll(needUserInput.completedReceipts());
             return pause(state, toolCallMessage, options, completedReceipts, needUserInput.pendingQuestion(), location);
         }
-        ToolBatchOutcome.WorkflowHandoff startWorkflow = (ToolBatchOutcome.WorkflowHandoff) outcome;
+        WorkflowHandoffToolBatch startWorkflow = (WorkflowHandoffToolBatch) outcome;
         completedReceipts.addAll(startWorkflow.completedReceipts());
         List<ToolResultPart> uncommittedReceipts = new ArrayList<>();
         uncommittedReceipts.add(ConversationTranscript.toolResult(startWorkflow.call(), "工作流已启动"));
@@ -388,10 +397,4 @@ public final class ReactLoop {
         });
     }
 
-    private record ToolBatchOrigin(String originRunId, int originAssistantMessageSequence) {}
-
-    private record ReactLoopOutcome(AssistantMessage assistantMessage, ToolBatchOutcome.WorkflowHandoff workflowHandoff,
-            int assistantMessageSequence, List<ToolResultPart> uncommittedReceipts) {
-        ReactLoopOutcome(AssistantMessage reply) { this(reply, null, 0, List.of()); }
-    }
 }

@@ -1,5 +1,8 @@
 package com.dataagent.app.workflow;
 
+import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.git.GitChangeSetStatus;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -24,7 +27,6 @@ import com.dataagent.tool.skills.ReadSkillTool;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowNodeContext;
@@ -200,7 +202,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     }
 
     private Optional<GitChangeSet> currentDraft(Map<String, Object> toolContextValues) {
-        return currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSet.Status.DRAFT);
+        return currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSetStatus.DRAFT);
     }
 
     private Map<String, Object> reviewDiff(Map<String, Object> toolContextValues) {
@@ -210,7 +212,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         // git_diff 限制单文件返回长度，审阅时同时提供该文件的完整前后内容。
         for (JSONObject file : result.getList("diffs", JSONObject.class)) {
             if (file.getBooleanValue("truncated")) {
-                GitChangeSet.FileChange change = draft.get().getFileChangesByPath().get(file.getString("path"));
+                GitFileChange change = draft.get().getFileChangesByPath().get(file.getString("path"));
                 file.put("diff", file.getString("diff") + "\n\n完整原文：\n" + Objects.toString(change.originalContent(), "")
                         + "\n\n完整新内容：\n" + Objects.toString(change.currentContent(), ""));
             }
@@ -222,7 +224,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         try {
             return callCommit(toolContextValues, message);
         } catch (RuntimeException failure) {
-            if (currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSet.Status.SUBMITTING).isPresent()) {
+            if (currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSetStatus.SUBMITTING).isPresent()) {
                 return Map.of("status", "UNKNOWN");
             }
             if (failure instanceof ToolExecutionException error) {
@@ -235,7 +237,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     private Map<String, Object> lookupCommit(Map<String, Object> toolContextValues, String changeSetId) {
         // 只有原修改集处于已发送状态时，git_commit 才具有只读查询语义。
         if (currentChangeSet(toolContextValues).filter(change -> change.getChangeSetId().equals(changeSetId)
-                && change.getStatus() != GitChangeSet.Status.DRAFT).isEmpty()) return Map.of("status", "UNKNOWN");
+                && change.getStatus() != GitChangeSetStatus.DRAFT).isEmpty()) return Map.of("status", "UNKNOWN");
         try {
             return callCommit(toolContextValues, "");
         } catch (RuntimeException unavailable) {

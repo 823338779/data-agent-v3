@@ -1,8 +1,8 @@
 package com.dataagent.app.security;
 
+import com.dataagent.model.account.AccountProfileResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.dataagent.app.account.AccountPrincipal;
-import com.dataagent.app.account.AccountService;
+import com.dataagent.model.account.AccountPrincipal;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
@@ -49,7 +49,7 @@ public class SecurityConfiguration {
                 .formLogin(login -> login.loginProcessingUrl("/api/auth/login")
                         .successHandler((request, response, authentication) -> {
                             AccountPrincipal principal = (AccountPrincipal) authentication.getPrincipal();
-                            write(response, 200, new AccountService.AccountProfileResponse(principal.userId(), principal.getUsername()));
+                            write(response, 200, new AccountProfileResponse(principal.userId(), principal.getUsername()));
                         })
                         .failureHandler((request, response, failure) ->
                                 error(response, 401, "INVALID_CREDENTIALS", "用户名或密码错误。")))

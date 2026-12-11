@@ -1,7 +1,8 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitDiscardArguments;
+import com.dataagent.model.git.GitRepositoryException;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Component;
 
@@ -9,7 +10,6 @@ import org.springframework.stereotype.Component;
 @Component
 public final class GitDiscardTool extends AbstractGiteaTool {
     static final String NAME = "git_discard";
-    private record GitDiscardArguments(@ToolParam(required = false) String path) { }
 
     private static final ToolDefinition DEFINITION = definition(NAME,
             "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。", GitDiscardArguments.class);
@@ -26,7 +26,7 @@ public final class GitDiscardTool extends AbstractGiteaTool {
             GitDiscardArguments input = parse(toolInput, GitDiscardArguments.class);
             GitToolContext gitToolContext = GitToolContext.from(context);
             return JSON_HELPER.toJson(changeSetService.discard(gitToolContext, input.path()));
-        } catch (GitRepository.GitRepositoryException failure) {
+        } catch (GitRepositoryException failure) {
             throw error(failure, null);
         }
     }

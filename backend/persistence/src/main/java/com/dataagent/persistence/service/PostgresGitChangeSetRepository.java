@@ -7,7 +7,8 @@ import java.util.UUID;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitChangeSet.FileChange;
+import com.dataagent.model.git.GitChangeSetStatus;
+import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.persistence.entity.GitChangeSetEntity;
 import com.dataagent.persistence.entity.GitFileChangeEntity;
@@ -35,12 +36,12 @@ public class PostgresGitChangeSetRepository implements GitChangeSetRepository {
         changeSet.setRepositoryName(entity.getRepositoryName());
         changeSet.setBranchName(entity.getBranchName());
         changeSet.setBaseCommitSha(entity.getBaseCommitSha());
-        changeSet.setStatus(GitChangeSet.Status.valueOf(entity.getStatus()));
+        changeSet.setStatus(GitChangeSetStatus.valueOf(entity.getStatus()));
         changeSet.setCommitMessage(entity.getCommitMessage());
         changeSet.setCommittedCommitSha(entity.getCommittedCommitSha());
         changeSet.setCommitUrl(entity.getCommitUrl());
         gitFileChangePersistenceService.find(userId, sessionId).forEach(file -> changeSet.getFileChangesByPath().put(file.getFilePath(),
-                new FileChange(file.getOriginalBlobSha(), file.getOriginalContent(), file.getCurrentContent())));
+                new GitFileChange(file.getOriginalBlobSha(), file.getOriginalContent(), file.getCurrentContent())));
         return Optional.of(changeSet);
     }
 

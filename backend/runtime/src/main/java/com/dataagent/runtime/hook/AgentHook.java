@@ -1,7 +1,7 @@
 package com.dataagent.runtime.hook;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.agent.AgentState;
+import com.dataagent.model.agent.AgentState;
 
 /** 一次 Agent 运行的入口和出口；每次正常运行各执行一次。 */
 public interface AgentHook extends Hook {

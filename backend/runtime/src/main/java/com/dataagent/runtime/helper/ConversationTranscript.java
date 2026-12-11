@@ -5,6 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.persistence.AgentExecutionState;
+import com.dataagent.model.persistence.CheckpointState;
 import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -40,6 +43,21 @@ public final class ConversationTranscript {
 
     /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
+
+    /** 从持久化快照恢复独立的运行状态，隔离消息和业务数据的后续修改。 */
+    public static AgentState restoreState(CheckpointState checkpoint) {
+        AgentState state = new AgentState(copyMessages(checkpoint.executionState().messages()));
+        state.setPendingToolBatch(checkpoint.executionState().pendingToolBatch());
+        state.getBusinessData().putAll(copyValues(checkpoint.businessData()));
+        return state;
+    }
+
+    /** 深拷贝运行状态，生成可持久化的检查点。 */
+    public static CheckpointState checkpoint(AgentState state) {
+        return new CheckpointState(
+                new AgentExecutionState(copyMessages(state.messages()), state.getPendingToolBatch()),
+                copyValues(state.getBusinessData()));
+    }
 
     /** 为指定调用生成一条成功的文本回执。 */
     public static ToolResultPart toolResult(AssistantMessage.ToolCall call, String text) {

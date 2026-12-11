@@ -1,6 +1,6 @@
 package com.dataagent.runtime.interceptor;
 
-import com.dataagent.runtime.toolexecutor.ToolInvocation;
+import com.dataagent.model.tool.ToolInvocation;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 包裹单次工具调用，可改写参数、替换结果、短路或重试。 */

@@ -10,7 +10,7 @@ import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
-import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
+import com.dataagent.model.tool.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.WorkflowStarter;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,15 +38,6 @@ import org.springframework.util.Assert;
  * 不可变且可并发复用的 Agent 配置载体；每次提问或节点访问会创建独立的 {@link ReactLoop}。
  */
 public final class ReactAgent {
-
-    /** 构建器未指定限制时，单次提问允许的模型调用次数。 */
-    private static final int DEFAULT_MAX_MODEL_ITERATIONS = 100;
-
-    /** 工具上下文使用的默认 Agent 名称。 */
-    private static final String DEFAULT_AGENT_NAME = "react_agent";
-
-    /** 没有显式配置时随每次模型请求发送的系统指令。 */
-    private static final String DEFAULT_SYSTEM_PROMPT = "你是一个能够使用工具完成任务的助手。根据工具结果回答，信息不足时说明限制。";
 
     /** 工作流节点和工具上下文使用的 Agent 名称。 */
     @Getter
@@ -173,6 +164,15 @@ public final class ReactAgent {
     @Setter
     @Accessors(fluent = true)
     public static final class Builder {
+        /** 构建器未指定限制时，单次提问允许的模型调用次数。 */
+        private static final int DEFAULT_MAX_MODEL_ITERATIONS = 100;
+
+        /** 工具上下文使用的默认 Agent 名称。 */
+        private static final String DEFAULT_AGENT_NAME = "react_agent";
+
+        /** 没有显式配置时随每次模型请求发送的系统指令。 */
+        private static final String DEFAULT_SYSTEM_PROMPT = "你是一个能够使用工具完成任务的助手。根据工具结果回答，信息不足时说明限制。";
+
         private String agentName = DEFAULT_AGENT_NAME;
         private ChatModel chatModel;
         private List<Hook> hooks = List.of();

@@ -1,5 +1,8 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitCommitResult;
+import com.dataagent.model.git.GitRepositoryBranch;
+import com.dataagent.model.git.GitRepositoryException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -11,8 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitChangeSet.FileChange;
-import com.dataagent.model.git.GitChangeSet.Status;
+import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.git.GitChangeSetStatus;
 import com.dataagent.model.git.GitChangeSetRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -24,9 +27,9 @@ public class GitChangeSetService {
     private final GitChangeSetRepository changeSetRepository;
 
     Map<String, Object> begin(String sessionId, GitRepository repository, String branchName) {
-        GitRepository.RepositorySnapshot snapshot = repository.snapshot(branchName);
+        GitRepositorySnapshot snapshot = repository.snapshot(branchName);
         GitChangeSet existing = changeSetRepository.find(repository.userId(), sessionId).orElse(null);
-        if (existing != null && existing.getStatus() != Status.COMMITTED) {
+        if (existing != null && existing.getStatus() != GitChangeSetStatus.COMMITTED) {
             if (!existing.getRepositoryName().equals(snapshot.target.repositoryName()) || !existing.getBranchName().equals(snapshot.target.branchName())) {
                 throw failure("ACTIVE_CHANGE_SET", "当前会话已有其他仓库或分支的修改集，请先提交或放弃草稿。");
             }
@@ -45,7 +48,7 @@ public class GitChangeSetService {
     Map<String, Object> edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
         GitChangeSet changeSet = draft(sessionId, repository.userId());
         requirePath(path);
-        GitRepository.RepositorySnapshot draftSnapshot = repository.snapshot(changeSet.getRepositoryName(), changeSet.getBranchName());
+        GitRepositorySnapshot draftSnapshot = repository.snapshot(changeSet.getRepositoryName(), changeSet.getBranchName());
         String currentContent = draftSnapshot.content(path);
         String updatedContent;
         if ("create".equals(operation)) {
@@ -70,14 +73,14 @@ public class GitChangeSetService {
         } else {
             throw failure("INVALID_ARGUMENT", "operation 只支持 create、replace、delete。");
         }
-        FileChange previous = changeSet.getFileChangesByPath().get(path);
+        GitFileChange previous = changeSet.getFileChangesByPath().get(path);
         if (previous == null) {
-            GitRepository.RepositorySnapshot baseSnapshot = base(changeSet, repository);
-            GiteaClient.GitTreeEntry entry = baseSnapshot.findFile(path);
-            previous = new FileChange(entry == null ? null : entry.objectSha(), currentContent, currentContent);
+            GitRepositorySnapshot baseSnapshot = base(changeSet, repository);
+            GitTreeEntry entry = baseSnapshot.findFile(path);
+            previous = new GitFileChange(entry == null ? null : entry.objectSha(), currentContent, currentContent);
         }
         if (Objects.equals(previous.originalContent(), updatedContent)) changeSet.getFileChangesByPath().remove(path);
-        else changeSet.getFileChangesByPath().put(path, new FileChange(previous.originalBlobSha(), previous.originalContent(), updatedContent));
+        else changeSet.getFileChangesByPath().put(path, new GitFileChange(previous.originalBlobSha(), previous.originalContent(), updatedContent));
         changeSetRepository.save(repository.userId(), changeSet);
         return describe(changeSet);
     }
@@ -114,26 +117,26 @@ public class GitChangeSetService {
 
     Map<String, Object> commit(String sessionId, GitRepository repository, String commitMessage) {
         GitChangeSet changeSet = current(sessionId, repository.userId());
-        if (changeSet.getStatus() == Status.COMMITTED) {
+        if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
             repository.useCommit(changeSet.getRepositoryName(), changeSet.getBranchName(), changeSet.getCommittedCommitSha());
             return describe(changeSet);
         }
         repository.requireRepository(changeSet.getRepositoryName());
-        GiteaClient.GitCommitResult result;
-        if (changeSet.getStatus() == Status.SUBMITTING) {
+        GitCommitResult result;
+        if (changeSet.getStatus() == GitChangeSetStatus.SUBMITTING) {
             result = repository.client().findCommit(changeSet);
             if (result == null) throw failure("COMMIT_UNKNOWN", "提交结果待确认，草稿已冻结；稍后再次调用 git_commit 查询，不会重复提交。");
         } else {
             if (changeSet.getFileChangesByPath().isEmpty()) throw failure("NO_CHANGES", "没有需要提交的修改。");
             if (commitMessage == null || commitMessage.isBlank()) throw failure("INVALID_ARGUMENT", "提交说明不能为空。");
             changeSet.setCommitMessage(commitMessage.strip() + "\n\nAgent-Change-Set: " + changeSet.getChangeSetId());
-            changeSet.setStatus(Status.SUBMITTING);
+            changeSet.setStatus(GitChangeSetStatus.SUBMITTING);
             changeSetRepository.save(repository.userId(), changeSet);
             try {
                 result = repository.client().commit(changeSet);
-            } catch (GitRepository.GitRepositoryException failure) {
-                if ("COMMIT_REJECTED".equals(failure.code)) {
-                    changeSet.setStatus(Status.DRAFT);
+            } catch (GitRepositoryException failure) {
+                if ("COMMIT_REJECTED".equals(failure.code())) {
+                    changeSet.setStatus(GitChangeSetStatus.DRAFT);
                     changeSetRepository.save(repository.userId(), changeSet);
                 }
                 throw failure;
@@ -141,7 +144,7 @@ public class GitChangeSetService {
         }
         changeSet.setCommittedCommitSha(result.commitSha());
         changeSet.setCommitUrl(result.commitUrl());
-        changeSet.setStatus(Status.COMMITTED);
+        changeSet.setStatus(GitChangeSetStatus.COMMITTED);
         changeSetRepository.save(repository.userId(), changeSet);
         repository.useCommit(changeSet.getRepositoryName(), changeSet.getBranchName(), result.commitSha());
         return describe(changeSet);
@@ -153,14 +156,14 @@ public class GitChangeSetService {
 
     private GitChangeSet draft(String sessionId, UUID userId) {
         GitChangeSet changeSet = current(sessionId, userId);
-        if (changeSet.getStatus() != Status.DRAFT) {
+        if (changeSet.getStatus() != GitChangeSetStatus.DRAFT) {
             throw failure("CHANGE_SET_FROZEN", "当前修改集为 " + changeSet.getStatus() + "；SUBMITTING 时请用 git_commit 确认结果，COMMITTED 后用 git_begin_edit 开始新修改。");
         }
         return changeSet;
     }
 
-    private GitRepository.RepositorySnapshot base(GitChangeSet changeSet, GitRepository repository) {
-        return new GitRepository.RepositorySnapshot(repository.client(), new GitRepository.RepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()), changeSet.getBaseCommitSha());
+    private GitRepositorySnapshot base(GitChangeSet changeSet, GitRepository repository) {
+        return new GitRepositorySnapshot(repository.client(), new GitRepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()), changeSet.getBaseCommitSha());
     }
 
     private static Map<String, Object> describe(GitChangeSet changeSet) {
@@ -191,12 +194,12 @@ public class GitChangeSetService {
         } catch (IOException failure) { throw new IllegalStateException(failure); }
     }
 
-    private static GitRepository.GitRepositoryException failure(String code, String commitMessage) {
-        return new GitRepository.GitRepositoryException(code, commitMessage);
+    private static GitRepositoryException failure(String code, String commitMessage) {
+        return new GitRepositoryException(code, commitMessage);
     }
 
     /** 用共同前后缀生成单个 unified diff hunk；保留换行差异及末行无换行标记。 */
-    private static String unifiedDiff(String path, FileChange change) {
+    private static String unifiedDiff(String path, GitFileChange change) {
         List<String> originalLines = lines(change.originalContent()), updatedLines = lines(change.currentContent());
         int commonPrefixLineCount = 0, commonSuffixLineCount = 0;
         while (commonPrefixLineCount < Math.min(originalLines.size(), updatedLines.size()) && originalLines.get(commonPrefixLineCount).equals(updatedLines.get(commonPrefixLineCount))) commonPrefixLineCount++;

@@ -44,7 +44,7 @@ public final class WorkflowGraph {
 
     /** 注册一个普通代码节点。 */
     public void addNode(String id, Consumer<WorkflowNodeContext> action) {
-        nodesById.put(id, new WorkflowNode.CodeNode(action));
+        nodesById.put(id, new CodeNode(action));
     }
 
     /** 注册一个 ReAct Agent 节点。 */
@@ -55,7 +55,7 @@ public final class WorkflowGraph {
     /** 注册一个带完成后处理动作的 ReAct Agent 节点。 */
     public void addAgentNode(String id, ReactAgent agent, String outputDataKey,
             Consumer<WorkflowNodeContext> afterComplete) {
-        nodesById.put(id, new WorkflowNode.ReactAgentNode(agent, outputDataKey, afterComplete));
+        nodesById.put(id, new ReactAgentNode(agent, outputDataKey, afterComplete));
     }
 
     /** 注册一条无条件有向边，节点完成后固定跳转到目标节点。 */

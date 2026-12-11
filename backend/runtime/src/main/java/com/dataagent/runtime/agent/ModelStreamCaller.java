@@ -1,5 +1,6 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
 import com.dataagent.runtime.interceptor.InterceptorChain;
@@ -40,7 +41,7 @@ final class ModelStreamCaller {
     }
 
     /** 发起一次模型流式调用，实时回调可见文本增量，返回聚合后的助手消息及生效选项。 */
-    CallResult call(Prompt prompt, AgentRunContext callContext,
+    ModelCallResult call(Prompt prompt, AgentRunContext callContext,
             UnaryOperator<ToolCallingChatOptions> toolLimiter, Consumer<String> onTextDelta) {
         ModelRequest initialRequest = ModelRequest.fromPrompt(prompt, callContext);
         AtomicReference<ModelRequest> effectiveRequestRef = new AtomicReference<>(initialRequest);
@@ -51,7 +52,7 @@ final class ModelStreamCaller {
             return chatModel.stream(ConversationSummarySupport.forInference(effective.toPrompt()));
         });
         ChatResponse response = aggregateStream(handler.call(initialRequest), onTextDelta);
-        return new CallResult(requireAssistant(response), effectiveRequestRef.get().getOptions());
+        return new ModelCallResult(requireAssistant(response), effectiveRequestRef.get().getOptions());
     }
 
     /** 消费模型流式输出：剥离旧版思考分片、推送可见文本增量并聚合为完整响应。 */
@@ -105,6 +106,4 @@ final class ModelStreamCaller {
         return assistant;
     }
 
-    /** 单次模型推理的聚合输出及最终生效的工具选项。 */
-    record CallResult(AssistantMessage reply, ToolCallingChatOptions effectiveOptions) {}
 }

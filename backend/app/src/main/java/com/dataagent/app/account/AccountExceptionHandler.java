@@ -1,5 +1,6 @@
 package com.dataagent.app.account;
 
+import com.dataagent.model.account.RepositoryConfigurationBlockedException;
 import com.dataagent.model.account.AccountException;
 
 import org.springframework.core.Ordered;
@@ -18,7 +19,7 @@ import java.util.Map;
 public class AccountExceptionHandler {
     @ExceptionHandler(AccountException.class)
     public ResponseEntity<?> accountFailure(AccountException failure) {
-        Object body = failure instanceof AccountService.RepositoryConfigurationBlockedException blocked
+        Object body = failure instanceof RepositoryConfigurationBlockedException blocked
                 ? Map.of("code", blocked.code(), "message", blocked.getMessage(), "blockers", blocked.blockers())
                 : Map.of("code", failure.code(), "message", failure.getMessage());
         return ResponseEntity.status(failure.httpStatus()).contentType(MediaType.APPLICATION_JSON)

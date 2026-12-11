@@ -1,6 +1,7 @@
 package com.dataagent.tool;
 
-import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.workflow.StartWorkflowArguments;
+
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.memory.MemoryStore;
 import com.dataagent.tool.chat.AskUserTool;
@@ -22,11 +23,7 @@ class ToolSchemaContractTest {
     @TempDir Path skillsDirectory;
 
     @Test void toolDefinitionsKeepNamesPropertiesAndRequiredFields() throws Exception {
-        GitChangeSetRepository changeSetRepository = new GitChangeSetRepository() {
-            public Optional<GitChangeSet> find(UUID userId, String sessionId) { return Optional.empty(); }
-            public void save(UUID userId, GitChangeSet changeSet) { throw new AssertionError("schema must not write"); }
-            public void delete(UUID userId, String sessionId) { throw new AssertionError("schema must not delete"); }
-        };
+        GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
         GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
         GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
         check(new CalculateTool(), "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
@@ -53,14 +50,7 @@ class ToolSchemaContractTest {
 
     @Test void memoryDefinitionsKeepLegacyNames() throws Exception {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.registerBean(MemoryStore.class, () -> new MemoryStore() {
-                public Optional<Map<String, Object>> findValue(UUID userId, List<String> namespace, String key) {
-                    throw new AssertionError("schema must not read");
-                }
-                public void put(UUID userId, List<String> namespace, String key, Map<String, Object> value) {
-                    throw new AssertionError("schema must not write");
-                }
-            });
+            context.registerBean(MemoryStore.class, SchemaMemoryStore::new);
             context.scan("com.dataagent.tool.memory");
             context.refresh();
             check(context.getBean("getMemory", ToolCallback.class), "getMemory", Set.of("namespace", "key"), Set.of("namespace", "key"));
@@ -69,7 +59,7 @@ class ToolSchemaContractTest {
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {
-        StartWorkflowTool.StartWorkflowArguments selection = new StartWorkflowTool(Map.of("dbt", "建模"))
+        StartWorkflowArguments selection = new StartWorkflowTool(Map.of("dbt", "建模"))
                 .parseSelection("{\"workflow\":\"dbt\",\"request\":\"建模\"}");
         assertEquals("dbt", selection.workflowName());
         assertEquals("建模", selection.confirmedRequest());

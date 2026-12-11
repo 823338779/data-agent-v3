@@ -1,11 +1,13 @@
 package com.dataagent.tool.export;
 
+import com.dataagent.model.export.CreateExportJobRequest;
+import com.dataagent.model.git.GitRepositoryException;
+
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.export.ExportFetchMode;
 import com.dataagent.model.export.ExportSourceType;
-import com.dataagent.tool.git.GitRepository;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.DeployedQueryClient;
 import org.springframework.ai.chat.model.ToolContext;
@@ -109,7 +111,7 @@ public final class ExportExcelTool implements ToolCallback {
         UUID buildId = UUID.fromString(deployedAsset.path("buildId").asString());
         ObjectNode queryPayload = buildQueryPayload(arguments, sourceType, fetchMode);
 
-        UUID jobId = jobCreator.createPendingJob(new ExportJobCreator.CreateExportJobRequest(
+        UUID jobId = jobCreator.createPendingJob(new CreateExportJobRequest(
                 account.userId(),
                 sessionId,
                 null,
@@ -201,7 +203,7 @@ public final class ExportExcelTool implements ToolCallback {
         }
         try {
             return configuredRepository.equals(giteaClient.repositoryName(repository));
-        } catch (GitRepository.GitRepositoryException otherRepository) {
+        } catch (GitRepositoryException otherRepository) {
             return false;
         }
     }

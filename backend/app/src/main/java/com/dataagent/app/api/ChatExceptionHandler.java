@@ -2,8 +2,8 @@ package com.dataagent.app.api;
 
 import com.dataagent.model.api.ApiError;
 
-import com.dataagent.runtime.persistence.ActiveConversationRunException;
-import com.dataagent.runtime.toolexecutor.StaleQuestionReplyException;
+import com.dataagent.model.exception.ActiveConversationRunException;
+import com.dataagent.model.exception.StaleQuestionReplyException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.TransactionException;

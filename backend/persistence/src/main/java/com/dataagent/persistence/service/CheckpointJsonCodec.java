@@ -1,5 +1,6 @@
 package com.dataagent.persistence.service;
 
+import com.dataagent.model.persistence.RestoredToolBatch;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -16,7 +17,7 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.workflow.WorkflowSnapshot.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowUserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -44,9 +45,6 @@ final class CheckpointJsonCodec {
     private static final String LEGACY_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
 
     private CheckpointJsonCodec() {}
-
-    /** 解码后的断点及清掉旧版内部 metadata 的工作消息。 */
-    record RestoredToolBatch(List<Message> messages, PendingToolBatch batch) {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
         return JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
