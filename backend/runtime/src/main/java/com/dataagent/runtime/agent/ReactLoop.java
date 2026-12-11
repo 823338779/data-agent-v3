@@ -20,6 +20,7 @@ import com.dataagent.runtime.toolexecutor.ToolBatchOutcome;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycle;
 import com.dataagent.runtime.toolexecutor.ToolCallLifecycleListener;
 import com.dataagent.runtime.workflow.WorkflowNodeContext.ReactNodeOutcome;
+import com.dataagent.runtime.workflow.WorkflowStarter;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -60,8 +61,7 @@ final class ReactLoop {
     }
 
     /** 顶层聊天主入口：恢复快照、处理澄清答复、驱动模型迭代，并落库终态或交接工作流。 */
-    void chat(String input, QuestionReply questionReply, RunStartContext start, Instant receivedAt,
-            Map<String, ReactAgent.WorkflowStarter> workflows) {
+    void chat(String input, QuestionReply questionReply, RunStartContext start, Instant receivedAt) {
         try {
             AgentState state = new AgentState(start.getCheckpointState());
             if (!start.isCheckpointRestored() && StringUtils.hasText(agent.systemPrompt)) {
@@ -79,11 +79,13 @@ final class ReactLoop {
             if (outcome == null) {
                 finishAtIterationLimit();
             } else if (outcome.workflowHandoff() != null) {
+                Assert.state(agent.workflowStarter != null, "当前运行未配置工作流启动器");
                 ToolBatchOutcome.WorkflowHandoff startWorkflow = outcome.workflowHandoff();
-                ReactAgent.WorkflowStarter workflow = workflows.get(startWorkflow.workflowName());
-                Assert.state(workflow != null, "请选择当前运行已注册的工作流");
-                workflow.start(startWorkflow.confirmedRequest(), execution.eventConsumer(), execution.currentSequence(),
-                        modelIteration, state.checkpoint(), outcome.assistantMessageSequence(), outcome.uncommittedReceipts());
+                agent.workflowStarter.start(new WorkflowStarter.WorkflowHandoff(
+                        execution.identity(), execution.sessionId(), execution.runId(), input,
+                        execution.toolContext(), execution.eventConsumer(),
+                        startWorkflow.workflowName(), startWorkflow.confirmedRequest(), execution.currentSequence(),
+                        modelIteration, state.checkpoint(), outcome.assistantMessageSequence(), outcome.uncommittedReceipts()));
             } else {
                 AssistantMessage reply = outcome.assistantMessage();
                 agent.conversationStore.finishCompleted(execution.identity(), execution.runId(),

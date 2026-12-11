@@ -37,6 +37,13 @@ public interface ConversationStore {
     void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
             CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer);
 
+    /** 工作流执行失败或超轮次时，保存已消费的用户回答并写入未完成终态。 */
+    void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+            ConversationRunStatus status, String note, int messageSequence, int modelIteration);
+
+    /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
+    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note);
+
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message);
 
