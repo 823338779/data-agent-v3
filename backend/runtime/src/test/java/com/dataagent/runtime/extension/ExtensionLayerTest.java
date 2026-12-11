@@ -56,7 +56,7 @@ class ExtensionLayerTest {
         List<String> originalItems = new ArrayList<>(List.of("v1"));
         Map<String, Object> entry = new LinkedHashMap<>();
         entry.put("items", originalItems);
-        state.businessData().put("draft", entry);
+        state.getBusinessData().put("draft", entry);
 
         CheckpointState snapshot = state.checkpoint();
         originalItems.add("v2");

@@ -4,6 +4,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
+import lombok.Getter;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
@@ -15,7 +16,8 @@ public final class StartWorkflowTool implements ToolCallback {
     public static final String NAME = "startWorkFlow";
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private final Set<String> workflowNames;
-    private final ToolDefinition definition;
+    @Getter
+    private final ToolDefinition toolDefinition;
 
     public StartWorkflowTool(Map<String, String> workflowDescriptionsByName) {
         Map<String, String> sortedWorkflowDescriptionsByName = new TreeMap<>(workflowDescriptionsByName);
@@ -28,14 +30,9 @@ public final class StartWorkflowTool implements ToolCallback {
                   "request":{"type":"string","description":"用户的原始需求和对话中已确认的上下文"}
                 },"required":["workflow","request"],"additionalProperties":false}
                 """.formatted(JSON_MAPPER.writeValueAsString(sortedWorkflowDescriptionsByName.keySet()));
-        this.definition = ToolDefinition.builder().name(NAME)
+        this.toolDefinition = ToolDefinition.builder().name(NAME)
                 .description(usage.toString())
                 .inputSchema(inputSchemaJson).build();
-    }
-
-    @Override
-    public ToolDefinition getToolDefinition() {
-        return definition;
     }
 
     @Override

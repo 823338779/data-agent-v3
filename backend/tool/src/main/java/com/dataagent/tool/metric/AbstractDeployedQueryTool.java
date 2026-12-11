@@ -2,6 +2,7 @@ package com.dataagent.tool.metric;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
+import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -32,7 +33,8 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
     private static final Duration TIMEOUT = Duration.ofSeconds(60);
     static final JsonMapper JSON_MAPPER = JsonMapper.builder()
             .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build();
-    private final ToolDefinition definition;
+    @Getter
+    private final ToolDefinition toolDefinition;
     private final HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     private final String platformUrl;
     private final Function<UUID, String> platformTokenProvider;
@@ -41,14 +43,9 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
             Function<UUID, String> platformTokenProvider) throws IOException {
         this.platformUrl = platformUrl;
         this.platformTokenProvider = platformTokenProvider;
-        definition = ToolDefinition.builder().name(name).description(description)
+        toolDefinition = ToolDefinition.builder().name(name).description(description)
                 .inputSchema(JSON_MAPPER.readTree(new ClassPathResource("metric-platform/" + schemaResourceName)
                         .getContentAsString(StandardCharsets.UTF_8)).toString()).build();
-    }
-
-    @Override
-    public ToolDefinition getToolDefinition() {
-        return definition;
     }
 
     @Override
@@ -143,6 +140,6 @@ abstract class AbstractDeployedQueryTool implements ToolCallback {
     }
 
     ToolExecutionException error(String message) {
-        return new ToolExecutionException(definition, new IllegalArgumentException(message));
+        return new ToolExecutionException(toolDefinition, new IllegalArgumentException(message));
     }
 }

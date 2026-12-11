@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.concurrent.atomic.AtomicInteger;
+import lombok.Getter;
 import lombok.Setter;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.model.ChatModel;
@@ -51,6 +52,8 @@ public final class ReactAgent {
     private static final String DEFAULT_SYSTEM_PROMPT = "你是一个能够使用工具完成任务的助手。根据工具结果回答，信息不足时说明限制。";
 
     /** 工作流节点和工具上下文使用的 Agent 名称。 */
+    @Getter
+    @Accessors(fluent = true)
     final String agentName;
 
     /** 负责本轮推理和流式输出的模型客户端。 */
@@ -70,8 +73,12 @@ public final class ReactAgent {
     /** 每次调用模型时放在历史记录之前的系统指令。 */
     final String systemPrompt;
     /** 作为工作流节点执行时的用户消息模板，支持 {key} 占位符替换。 */
+    @Getter
+    @Accessors(fluent = true)
     private final String nodeInstructionTemplate;
     /** 工作流节点完成后将模型最终回答写入业务数据的键名。 */
+    @Getter
+    @Accessors(fluent = true)
     private final String outputDataKey;
 
     /** 无状态的工具批次执行器。 */
@@ -183,15 +190,6 @@ public final class ReactAgent {
         Assert.hasText(sessionId, "会话标识不能为空");
         Assert.state(!chatRequestAdmitted, "每个 ReactAgent 只能受理一次提问");
     }
-
-    /** 返回 Agent 名称。 */
-    public String agentName() { return agentName; }
-
-    /** 返回工作流节点指令模板。 */
-    public String nodeInstructionTemplate() { return nodeInstructionTemplate; }
-
-    /** 返回工作流节点输出写入业务数据的键名。 */
-    public String outputDataKey() { return outputDataKey; }
 
     /** 图内执行沿用当前 Run，只有模型完成回答后才更新节点输出。 */
     public Consumer<WorkflowNodeContext> asNode() {

@@ -5,6 +5,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import lombok.Getter;
+import lombok.experimental.Accessors;
 import org.springframework.util.Assert;
 
 /** 普通节点只更新业务数据，图用注册的边决定下一个访问。 */
@@ -15,10 +17,16 @@ public final class WorkflowGraph {
     public static final String END = "__END__";
 
     /** 工作流名称。 */
+    @Getter
+    @Accessors(fluent = true)
     private final String workflowName;
     /** 工作流定义版本号。 */
+    @Getter
+    @Accessors(fluent = true)
     private final int definitionVersion;
     /** 工作流用途说明。 */
+    @Getter
+    @Accessors(fluent = true)
     private final String description;
     /** 节点 ID 到节点执行逻辑的映射表。 */
     private final Map<String, Consumer<WorkflowNodeContext>> nodeActionsById = new HashMap<>();
@@ -32,12 +40,6 @@ public final class WorkflowGraph {
         this.definitionVersion = definitionVersion;
         this.description = description;
     }
-    /** 返回工作流名称。 */
-    public String workflowName() { return workflowName; }
-    /** 返回工作流版本号。 */
-    public int definitionVersion() { return definitionVersion; }
-    /** 返回工作流用途描述。 */
-    public String description() { return description; }
 
     /** 注册一个可执行节点及其处理动作。 */
     public void addNode(String id, Consumer<WorkflowNodeContext> node) {

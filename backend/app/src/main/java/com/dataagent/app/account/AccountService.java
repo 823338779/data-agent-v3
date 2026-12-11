@@ -15,7 +15,10 @@ import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.UserRepositoryConfigPersistenceService;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.git.GitRepository;
+import lombok.AccessLevel;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.experimental.Accessors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -206,6 +209,8 @@ public class AccountService {
     private static AccountException invalid(String message) { return new AccountException(400, "INVALID_REQUEST", message); }
     private static AccountException notFound() { return new AccountException(404, "NOT_FOUND", "未找到请求的资源。"); }
 
+    @Getter(AccessLevel.PACKAGE)
+    @Accessors(fluent = true)
     static final class RepositoryConfigurationBlockedException extends AccountException {
         private final List<RepositoryConfigurationBlocker> blockers;
 
@@ -213,7 +218,5 @@ public class AccountService {
             super(409, code, message);
             this.blockers = List.copyOf(blockers);
         }
-
-        List<RepositoryConfigurationBlocker> blockers() { return blockers; }
     }
 }

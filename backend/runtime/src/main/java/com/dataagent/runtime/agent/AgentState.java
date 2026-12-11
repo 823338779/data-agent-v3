@@ -57,19 +57,9 @@ public final class AgentState {
         messages = new ArrayList<>(updated);
     }
 
-    /** 返回当前的待答工具批次断点。 */
-    public PendingToolBatch pendingToolBatch() {
-        return pendingToolBatch;
-    }
-
     /** 返回当前等待用户回答的问题；若未处于暂停待答状态则返回 null。 */
     public PendingQuestion pendingQuestion() {
         return pendingToolBatch == null ? null : pendingToolBatch.pendingQuestion();
-    }
-
-    /** 返回可变的业务数据 Map，供 Hook 或节点读写业务上下文。 */
-    public Map<String, Object> businessData() {
-        return businessData;
     }
 
     /** 导出可持久化快照，对消息和业务数据做深拷贝。 */

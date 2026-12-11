@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.cfg.CoercionAction;
 import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import lombok.Getter;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
@@ -26,20 +27,16 @@ public abstract class AbstractGiteaTool implements ToolCallback {
                     config.setCoercion(shape, CoercionAction.Fail);
                 }
             }).build();
-    private final ToolDefinition definition;
+    @Getter
+    private final ToolDefinition toolDefinition;
 
-    AbstractGiteaTool(ToolDefinition definition) {
-        this.definition = definition;
+    AbstractGiteaTool(ToolDefinition toolDefinition) {
+        this.toolDefinition = toolDefinition;
     }
 
     static ToolDefinition definition(String name, String description, Class<?> input) {
         return ToolDefinition.builder().name(name).description(description)
                 .inputSchema(JsonSchemaGenerator.generateForType(input)).build();
-    }
-
-    @Override
-    public ToolDefinition getToolDefinition() {
-        return definition;
     }
 
     @Override
@@ -58,7 +55,7 @@ public abstract class AbstractGiteaTool implements ToolCallback {
         } catch (JsonProcessingException invalid) {
             // 输入错误回执不包含用户原文。
         }
-        throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "请按 " + definition.name() + " 的参数定义提供 JSON 对象。");
+        throw new GitRepository.GitRepositoryException("INVALID_ARGUMENT", "请按 " + toolDefinition.name() + " 的参数定义提供 JSON 对象。");
     }
 
     ToolExecutionException error(GitRepository.GitRepositoryException failure, GitRepository.RepositorySnapshot snapshot) {
@@ -71,6 +68,6 @@ public abstract class AbstractGiteaTool implements ToolCallback {
             result.put("branch", snapshot.target.branchName());
             result.put("commitSha", snapshot.baseCommitSha);
         }
-        return new ToolExecutionException(definition, new IllegalArgumentException(JSON_HELPER.toJson(result), failure));
+        return new ToolExecutionException(toolDefinition, new IllegalArgumentException(JSON_HELPER.toJson(result), failure));
     }
 }

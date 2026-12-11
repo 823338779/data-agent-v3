@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import com.dataagent.model.chat.PendingQuestion;
+import lombok.Getter;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
@@ -14,14 +15,15 @@ import tools.jackson.databind.json.JsonMapper;
 public final class AskUserTool implements ToolCallback {
     public static final String NAME = "ask_user";
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
-    private final ToolDefinition definition;
+    @Getter
+    private final ToolDefinition toolDefinition;
 
     public AskUserTool() {
         this("向用户提出问题，等待回答后继续聊天。");
     }
 
     public AskUserTool(String description) {
-        definition = ToolDefinition.builder()
+        toolDefinition = ToolDefinition.builder()
             .name(NAME)
             .description(description)
             .inputSchema("""
@@ -29,11 +31,6 @@ public final class AskUserTool implements ToolCallback {
                     "options":{"type":"array","items":{"type":"string"}}},"required":["question"]}
                     """)
             .build();
-    }
-
-    @Override
-    public ToolDefinition getToolDefinition() {
-        return definition;
     }
 
     @Override
