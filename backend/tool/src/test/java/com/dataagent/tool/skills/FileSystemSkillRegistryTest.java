@@ -54,6 +54,15 @@ class FileSystemSkillRegistryTest {
         assertTrue(failure.getMessage().contains("没有可用参考文档"));
     }
 
+    @Test
+    void readSkillToolReadsBodyAndReference() throws IOException {
+        writeSkill("demo-skill", "Demo body", "intent-to-mql.md", "MQL rules");
+        ReadSkillTool tool = new ReadSkillTool(new FileSystemSkillRegistry(tempDir));
+
+        assertEquals("Demo body", tool.call("{\"skill_name\":\"demo-skill\"}").strip());
+        assertEquals("MQL rules", tool.call("{\"skill_name\":\"demo-skill\",\"reference\":\"intent-to-mql.md\"}"));
+    }
+
     private Path writeSkill(String name, String body, String refName, String refBody) throws IOException {
         Path skillDir = tempDir.resolve(name);
         Files.createDirectories(skillDir.resolve("references"));

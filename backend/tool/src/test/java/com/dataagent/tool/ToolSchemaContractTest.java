@@ -42,7 +42,7 @@ class ToolSchemaContractTest {
         check(new GitListTool(repositories), "git_list", Set.of("branch", "path", "offset"), Set.of("branch"));
         check(new GitReadTool(repositories), "git_read", Set.of("branch", "path", "startLine", "endLine"), Set.of("branch", "path"));
         check(new GitSearchTool(repositories), "git_search", Set.of("branch", "query", "target", "path", "offset"), Set.of("branch", "query"));
-        check(new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory)), "read_skill", Set.of("skill_name"), Set.of("skill_name"));
+        check(new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory)), "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
         check(new AskUserTool(), "ask_user", Set.of("question", "options"), Set.of("question"));
         check(new StartWorkflowTool(Map.of("dbt", "建模")), "startWorkFlow", Set.of("workflow", "request"), Set.of("workflow", "request"));
         JsonNode calculator = new ObjectMapper().readTree(new CalculateTool().getToolDefinition().inputSchema());

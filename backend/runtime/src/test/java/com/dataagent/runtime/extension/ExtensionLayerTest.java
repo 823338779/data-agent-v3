@@ -141,6 +141,7 @@ class ExtensionLayerTest {
 
         assertNotNull(capturedRequest.get());
         assertTrue(capturedRequest.get().getSystemMessage().getText().contains("demo-skill"));
+        assertTrue(capturedRequest.get().getSystemMessage().getText().contains("reference"));
         assertEquals(List.of(expected), responses);
     }
 

@@ -19,13 +19,16 @@ import org.springframework.stereotype.Component;
 public final class ReadSkillTool implements ToolCallback {
     private static final JsonHelper JSON_HELPER = new JsonHelper();
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("read_skill")
-            .description("按技能目录中的名称读取 SKILL.md 完整正文。任务符合技能描述时先调用本工具，再按正文执行。")
+            .description("按技能目录中的名称读取 SKILL.md 完整正文；传入可选的 reference 时读取该技能 references 目录下的指定参考文档。任务符合技能描述时先调用本工具，再按正文执行。")
             .inputSchema(JsonSchemaGenerator.generateForType(ReadSkillArguments.class)).build();
 
     private final FileSystemSkillRegistry skillRegistry;
 
-    private record ReadSkillArguments(@JsonProperty("skill_name")
-                         @ToolParam(description = "技能目录中的准确名称，不是文件路径或工具名称") String skillName) { }
+    private record ReadSkillArguments(
+            @JsonProperty("skill_name")
+            @ToolParam(description = "技能目录中的准确名称，不是文件路径或工具名称") String skillName,
+            @JsonProperty("reference")
+            @ToolParam(required = false, description = "可选，技能正文指引的 references 目录下的参考文档名，例如 intent-to-mql.md") String reference) { }
 
     @Override
     public ToolDefinition getToolDefinition() {
@@ -36,7 +39,7 @@ public final class ReadSkillTool implements ToolCallback {
     public String call(String toolInput) {
         ReadSkillArguments input = JSON_HELPER.fromJson(toolInput, ReadSkillArguments.class);
         try {
-            return skillRegistry.readSkill(input.skillName());
+            return skillRegistry.readSkill(input.skillName(), input.reference());
         } catch (IOException failure) {
             throw new UncheckedIOException("读取技能失败：" + input.skillName(), failure);
         }
