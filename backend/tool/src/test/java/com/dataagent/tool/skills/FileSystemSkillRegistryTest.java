@@ -63,6 +63,23 @@ class FileSystemSkillRegistryTest {
         assertEquals("MQL rules", tool.call("{\"skill_name\":\"demo-skill\",\"reference\":\"intent-to-mql.md\"}"));
     }
 
+    @Test
+    void loadsWorkspaceDbtMqlQuerySkillAndAllReferences() throws IOException {
+        Path workspaceSkills = Path.of("..", "..", "skills").toAbsolutePath().normalize();
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(workspaceSkills);
+
+        String body = registry.readSkill("dbt-mql-query");
+        assertTrue(body.contains("dbt-asset-derivation.md"));
+        assertTrue(body.contains("intent-to-mql.md"));
+        assertTrue(body.contains("mql-examples.md"));
+        assertTrue(body.contains("dataset-sql-fallback.md"));
+        assertFalse(registry.readSkill("dbt-mql-query", "dbt-asset-derivation.md").isBlank());
+        assertFalse(registry.readSkill("dbt-mql-query", "intent-to-mql.md").isBlank());
+        assertFalse(registry.readSkill("dbt-mql-query", "mql-examples.md").isBlank());
+        assertFalse(registry.readSkill("dbt-mql-query", "dataset-sql-fallback.md").isBlank());
+        assertThrows(IllegalArgumentException.class, () -> registry.readSkill("dbt-metric-query"));
+    }
+
     private Path writeSkill(String name, String body, String refName, String refBody) throws IOException {
         Path skillDir = tempDir.resolve(name);
         Files.createDirectories(skillDir.resolve("references"));
