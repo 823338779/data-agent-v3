@@ -73,6 +73,9 @@ export function ExportTaskCard({ jobId, initialFileName }: { jobId: string; init
           <div style={{ fontWeight: 600 }}>{fileName}</div>
           <div style={{ fontSize: '12px', opacity: 0.8, marginTop: '4px' }}>
             {STAGE_LABEL[status]}
+            {status === 'FORMATTING' && job?.exportedRowCount !== null && job?.exportedRowCount !== undefined
+              ? ` · 已导出 ${job.exportedRowCount.toLocaleString()} 行`
+              : ''}
             {job?.rowCount !== null && job?.rowCount !== undefined ? ` · ${job.rowCount.toLocaleString()} 行` : ''}
             {job?.fileSizeBytes !== null && job?.fileSizeBytes !== undefined ? ` · ${formatBytes(job.fileSizeBytes)}` : ''}
             {job?.partCount && job.partCount > 1 ? ` · 共 ${job.partCount} 个 Excel 分片（ZIP）` : ''}

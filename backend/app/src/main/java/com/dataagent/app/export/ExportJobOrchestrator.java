@@ -28,7 +28,7 @@ public class ExportJobOrchestrator {
     private static final Logger LOG = LoggerFactory.getLogger(ExportJobOrchestrator.class);
     private static final Duration LEASE_DURATION = Duration.ofMinutes(35);
     private static final Duration RUNNING_POLL_DELAY = Duration.ofSeconds(3);
-    private static final Pattern SAFE_ARTIFACT_NAME = Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N}._ -]{0,194}\\.(xlsx|zip)$");
+    private static final Pattern SAFE_ARTIFACT_NAME = Pattern.compile("^[\\p{L}\\p{N}][\\p{L}\\p{N}._ ()（）+,\\-]{0,194}\\.(xlsx|zip)$");
 
     private final ExportJobPersistenceService persistenceService;
     private final ExportObjectStore objectStore;

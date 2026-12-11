@@ -110,7 +110,7 @@ class KubernetesJobSandboxRunnerTest {
                 writeResponse(exchange, 200, "text/plain", "Traceback: ValueError: bad format script"));
         server.createContext("/api/v1/namespaces/agent-sandbox/pods", exchange ->
                 writeResponse(exchange, 200, "application/json",
-                        "{\"apiVersion\":\"v1\",\"kind\":\"PodList\",\"items\":[{\"metadata\":{\"name\":\"excel-export-check-pod\",\"namespace\":\"agent-sandbox\"}}]}"));
+                        "{\"apiVersion\":\"v1\",\"kind\":\"PodList\",\"metadata\":{\"resourceVersion\":\"1\"},\"items\":[{\"metadata\":{\"name\":\"excel-export-check-pod\",\"namespace\":\"agent-sandbox\"}}]}"));
         server.start();
         try (KubernetesClient client = localClient(server.getAddress().getPort())) {
             KubernetesJobSandboxRunner runner = new KubernetesJobSandboxRunner(

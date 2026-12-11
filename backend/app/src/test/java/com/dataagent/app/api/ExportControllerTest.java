@@ -73,6 +73,7 @@ class ExportControllerTest {
 
         ResponseEntity<StreamingResponseBody> response = controller.download(new AccountPrincipal(userId, "alice", "hash"), jobId);
         assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(4096L, response.getHeaders().getContentLength());
         String disposition = response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION);
         assertNotNull(disposition);
         assertTrue(disposition.contains("attachment"));

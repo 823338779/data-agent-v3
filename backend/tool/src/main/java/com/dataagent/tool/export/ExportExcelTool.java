@@ -26,7 +26,7 @@ import java.util.regex.Pattern;
 /** 提交百万～千万级异步 Excel 导出与 K8s 沙箱排版任务的工具。 */
 public final class ExportExcelTool implements ToolCallback {
 
-    private static final Pattern SAFE_FILE_NAME = Pattern.compile("^[\\p{L}\\p{N}._ -]{1,200}$");
+    private static final Pattern SAFE_FILE_NAME = Pattern.compile("^[\\p{L}\\p{N}._ ()（）+,\\-]{1,200}$");
 
     private final ToolDefinition definition;
     private final DeployedQueryClient queryClient;
@@ -75,11 +75,11 @@ public final class ExportExcelTool implements ToolCallback {
             return call(toolInput);
         }
         ObjectNode arguments = parseArguments(toolInput);
-        UUID environmentId = UUID.fromString(requireText(arguments, "environmentId"));
-        UUID expectedBuildId = UUID.fromString(requireText(arguments, "expectedBuildId"));
-        ExportSourceType sourceType = ExportSourceType.valueOf(requireText(arguments, "sourceType"));
+        UUID environmentId = parseUuid(arguments, "environmentId");
+        UUID expectedBuildId = parseUuid(arguments, "expectedBuildId");
+        ExportSourceType sourceType = parseEnum(ExportSourceType.class, arguments, "sourceType");
         ExportFetchMode fetchMode = arguments.has("fetchMode")
-                ? ExportFetchMode.valueOf(arguments.path("fetchMode").asString())
+                ? parseEnum(ExportFetchMode.class, arguments, "fetchMode")
                 : ExportFetchMode.SINGLE;
         String fileName = requireText(arguments, "fileName").trim();
         if (!SAFE_FILE_NAME.matcher(fileName).matches() || fileName.contains("..")) {
@@ -166,6 +166,24 @@ public final class ExportExcelTool implements ToolCallback {
             return parsed;
         } catch (JacksonException invalid) {
             throw error("导出参数须为 JSON 对象。");
+        }
+    }
+
+    private UUID parseUuid(ObjectNode node, String field) {
+        String raw = requireText(node, field);
+        try {
+            return UUID.fromString(raw);
+        } catch (IllegalArgumentException invalid) {
+            throw error("参数 " + field + " 须为合法的 UUID：" + raw);
+        }
+    }
+
+    private <E extends Enum<E>> E parseEnum(Class<E> enumType, ObjectNode node, String field) {
+        String raw = requireText(node, field);
+        try {
+            return Enum.valueOf(enumType, raw);
+        } catch (IllegalArgumentException invalid) {
+            throw error("参数 " + field + " 取值不合法：" + raw);
         }
     }
 

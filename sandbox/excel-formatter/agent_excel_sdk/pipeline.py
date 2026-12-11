@@ -370,7 +370,7 @@ class ExportPipeline:
             if self.freeze_panes is not None:
                 freeze_row_offset, freeze_col = self.freeze_panes
                 worksheet.freeze_panes(header_row + freeze_row_offset, freeze_col)
-            if self.auto_filter and selected_columns:
+            if (self.auto_filter and selected_columns and data_row_index > 0):
                 worksheet.autofilter(header_row, 0, last_data_row, len(selected_columns) - 1)
             if data_row_index > 0 and self.conditional_rules:
                 self._apply_conditional_rules(
@@ -520,7 +520,10 @@ class ExportPipeline:
                 worksheet.conditional_format(start_row, col_idx, end_row, col_idx, {"type": "3_color_scale"})
 
     def _write_summary_sheet(self, workbook: xlsxwriter.Workbook, summary: SummarySheetSpec) -> None:
-        sheet = workbook.add_worksheet(summary.name[:31])
+        sheet_name = summary.name[:31]
+        if sheet_name == "数据明细":
+            sheet_name = "汇总概览"
+        sheet = workbook.add_worksheet(sheet_name)
         row = self._write_title_block(workbook, sheet, summary.title_block, len(summary.columns))
         header_row = row
         header_fmt = workbook.add_format(
@@ -561,9 +564,9 @@ class ExportPipeline:
                 val_idx = summary.columns.index(val_col)
                 chart.add_series(
                     {
-                        "name": [summary.name[:31], header_row, val_idx],
-                        "categories": [summary.name[:31], data_start, cat_idx, data_end, cat_idx],
-                        "values": [summary.name[:31], data_start, val_idx, data_end, val_idx],
+                        "name": [sheet_name, header_row, val_idx],
+                        "categories": [sheet_name, data_start, cat_idx, data_end, cat_idx],
+                        "values": [sheet_name, data_start, val_idx, data_end, val_idx],
                     }
                 )
             sheet.insert_chart(spec.position, chart)

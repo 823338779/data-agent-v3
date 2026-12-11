@@ -119,11 +119,14 @@ public class ExportController {
                 source.transferTo(outputStream);
             }
         };
-        return ResponseEntity.ok()
+        ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .contentType(mediaType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition)
-                .body(body);
+                .header(HttpHeaders.CONTENT_DISPOSITION, contentDisposition);
+        if (entity.getFileSizeBytes() != null && entity.getFileSizeBytes() > 0L) {
+            responseBuilder.contentLength(entity.getFileSizeBytes());
+        }
+        return responseBuilder.body(body);
     }
 
     private boolean isExpired(ExportJobEntity entity, ExportJobStatus status) {

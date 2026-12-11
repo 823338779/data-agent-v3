@@ -67,14 +67,14 @@ class ExportExcelToolTest {
                     + "\"expectedBuildId\":\"" + buildId + "\","
                     + "\"sourceType\":\"SQL\","
                     + "\"sql\":\"SELECT id, gmv FROM orders\","
-                    + "\"fileName\":\"2026Q4_销售明细.xlsx\","
-                    + "\"formatScript\":\"from agent_excel_sdk import ExportPipeline\\nExportPipeline('/work/input','/work/output','2026Q4_销售明细.xlsx').run()\"}";
+                    + "\"fileName\":\"销售明细(2026Q4).xlsx\","
+                    + "\"formatScript\":\"from agent_excel_sdk import ExportPipeline\\nExportPipeline('/work/input','/work/output','销售明细(2026Q4).xlsx').run()\"}";
 
             String output = tool.call(input, context);
             JsonNode receipt = JSON_MAPPER.readTree(output);
             assertEquals(expectedJobId.toString(), receipt.path("jobId").asString());
             assertEquals("PENDING", receipt.path("status").asString());
-            assertEquals("2026Q4_销售明细.xlsx", receipt.path("fileName").asString());
+            assertEquals("销售明细(2026Q4).xlsx", receipt.path("fileName").asString());
 
             assertNotNull(captured.get());
             assertEquals(userId, captured.get().userId());
