@@ -57,6 +57,6 @@ public final class SkillCatalogInterceptor implements ModelInterceptor {
         SystemMessage enhancedSystemMessage = systemMessage == null ? new SystemMessage(instructions)
                 : systemMessage.mutate().text(systemMessage.getText() + "\n\n" + instructions).build();
         // 使用增强后的系统提示词继续执行下游拦截器与模型调用。
-        return next.call(ModelRequest.builder(request).systemMessage(enhancedSystemMessage).build());
+        return next.call(request.toBuilder().systemMessage(enhancedSystemMessage).build());
     }
 }

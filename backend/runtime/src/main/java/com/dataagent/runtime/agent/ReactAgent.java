@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -81,9 +80,6 @@ public final class ReactAgent {
     /** 工具执行抛出异常时决定转换为文本还是向上抛出的处理器。 */
     final ToolExecutionExceptionProcessor toolExecutionExceptionProcessor;
 
-    /** 一次用户提问允许的最大模型调用次数。 */
-    final int maxModelIterations;
-
     /** 跨提问复用的会话存储，负责登记运行并提交消息和终态。 */
     final ConversationStore conversationStore;
 
@@ -102,20 +98,9 @@ public final class ReactAgent {
         Assert.notNull(builder.conversationStore, "必须提供对话存储");
         this.conversationStore = builder.conversationStore;
         this.agentName = builder.agentName;
-        List<String> explicitDuplicates = ToolUtils.getDuplicateToolNames(builder.tools);
-        Assert.isTrue(explicitDuplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", explicitDuplicates));
-        List<ToolCallback> mergedTools = new ArrayList<>(builder.tools);
-        Set<String> declaredToolNames = new LinkedHashSet<>();
-        for (ToolCallback tool : builder.tools) {
-            declaredToolNames.add(tool.getToolDefinition().name());
-        }
-        for (ToolCallback defaultTool : builder.defaultTools) {
-            String defaultToolName = defaultTool.getToolDefinition().name();
-            if (declaredToolNames.add(defaultToolName)) {
-                mergedTools.add(defaultTool);
-            }
-        }
-        this.tools = List.copyOf(mergedTools);
+        List<String> duplicates = ToolUtils.getDuplicateToolNames(builder.tools);
+        Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
+        this.tools = List.copyOf(builder.tools);
         Map<String, ToolCallback> toolLookup = new LinkedHashMap<>();
         for (ToolCallback tool : tools) {
             String toolName = tool.getToolDefinition().name();
@@ -123,8 +108,6 @@ public final class ReactAgent {
             Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + toolName);
             toolLookup.put(toolName, tool);
         }
-        List<String> duplicates = ToolUtils.getDuplicateToolNames(tools);
-        Assert.isTrue(duplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", duplicates));
         this.toolsByName = Collections.unmodifiableMap(toolLookup);
         this.toolCallListeners = List.copyOf(builder.toolCallListeners);
         this.toolExecutionExceptionProcessor = builder.toolExecutionExceptionProcessor;
@@ -143,7 +126,6 @@ public final class ReactAgent {
                 .toList();
         this.systemPrompt = builder.systemPrompt;
         this.instructionTemplate = builder.instructionTemplate;
-        this.maxModelIterations = builder.maxModelIterations;
         Assert.notNull(builder.toolBatchExecutor, "必须提供工具批次执行器");
         this.toolBatchExecutor = builder.toolBatchExecutor;
         this.workflowStarter = builder.workflowStarter;
@@ -179,9 +161,6 @@ public final class ReactAgent {
     @Setter
     @Accessors(fluent = true)
     public static final class Builder {
-        /** 构建器未指定限制时，单次提问允许的模型调用次数。 */
-        private static final int DEFAULT_MAX_MODEL_ITERATIONS = 100;
-
         /** 工具上下文使用的默认 Agent 名称。 */
         private static final String DEFAULT_AGENT_NAME = "react_agent";
 
@@ -197,12 +176,10 @@ public final class ReactAgent {
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
         private String instructionTemplate;
         private List<ToolCallback> tools = List.of();
-        private List<ToolCallback> defaultTools = List.of();
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
         private ToolExecutionExceptionProcessor toolExecutionExceptionProcessor =
                 DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build();
         private ToolBatchExecutor toolBatchExecutor = new ToolBatchExecutor();
-        private int maxModelIterations = DEFAULT_MAX_MODEL_ITERATIONS;
 
         public Builder() {}
 
@@ -213,10 +190,11 @@ public final class ReactAgent {
             return this;
         }
 
-        public Builder defaultTools(ToolCallback... defaultTools) { return defaultTools(List.of(defaultTools)); }
-
-        public Builder defaultTools(List<? extends ToolCallback> defaultTools) {
-            this.defaultTools = List.copyOf(defaultTools);
+        public Builder removeTools(String... toolNames) {
+            Set<String> excluded = Set.of(toolNames);
+            this.tools = this.tools.stream()
+                    .filter(tool -> !excluded.contains(tool.getToolDefinition().name()))
+                    .toList();
             return this;
         }
 
@@ -240,12 +218,6 @@ public final class ReactAgent {
 
         public Builder interceptors(List<? extends Interceptor> interceptors) {
             this.interceptors = List.copyOf(interceptors);
-            return this;
-        }
-
-        public Builder maxModelIterations(int maxModelIterations) {
-            Assert.isTrue(maxModelIterations > 0, "最大迭代次数必须大于 0");
-            this.maxModelIterations = maxModelIterations;
             return this;
         }
 

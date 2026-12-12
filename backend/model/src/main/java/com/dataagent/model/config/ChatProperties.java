@@ -23,20 +23,11 @@ public class ChatProperties {
     private String apiKey;
     /** 模型提供方识别的模型名称。 */
     private String model;
-    /** 同一次提问最多允许发出的模型请求数。 */
-    private int maxIterations;
     @NestedConfigurationProperty
     private final SummaryModelProperties summary = new SummaryModelProperties();
     private final Map<String, ModelEndpoint> providers = new HashMap<>(Map.of(
             "openai", new ModelEndpoint(ModelApiProtocol.RESPONSES, null, null, null),
             "openrouter", new ModelEndpoint(ModelApiProtocol.CHAT_COMPLETIONS, null, null, null)));
-
-    public ChatProperties(String baseUrl, String apiKey, String model, int maxIterations) {
-        this.baseUrl = baseUrl;
-        this.apiKey = apiKey;
-        this.model = model;
-        this.maxIterations = maxIterations;
-    }
 
     public ModelEndpoint chatEndpoint() {
         return resolve(provider, baseUrl, apiKey, model);
@@ -54,12 +45,8 @@ public class ChatProperties {
                 StringUtils.hasText(modelName) ? modelName : providerEndpoint.model());
     }
 
-    public boolean configured() {
-        return chatEndpoint().configured();
-    }
-
     @Override
     public String toString() {
-        return "ChatProperties[provider=" + provider + ", model=" + model + ", maxIterations=" + maxIterations + "]";
+        return "ChatProperties[provider=" + provider + ", model=" + model + "]";
     }
 }

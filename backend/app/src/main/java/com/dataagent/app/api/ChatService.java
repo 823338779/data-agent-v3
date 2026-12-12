@@ -8,7 +8,6 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
-import com.dataagent.model.api.ChatToolDescriptor;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
@@ -17,14 +16,12 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowStarter;
 import com.dataagent.tool.git.GitToolContext;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
@@ -42,9 +39,6 @@ public class ChatService {
     /** 供配置端点生成公开模型配置的服务端设置。 */
     private final ChatProperties properties;
 
-    /** 应用业务工具的公开目录，不包含运行专用控制工具。 */
-    private final List<ToolCallback> tools;
-
     /** 在多次提问间共享的持久化会话历史。 */
     private final ConversationStore conversationStore;
     private final AccountService accountService;
@@ -52,12 +46,11 @@ public class ChatService {
     private final WorkflowStarter workflowStarter;
     private final TransactionTemplate transactionTemplate;
 
-    public ChatService(ChatProperties properties, ConversationStore conversationStore, List<ToolCallback> tools,
+    public ChatService(ChatProperties properties, ConversationStore conversationStore,
             AccountService accountService, ReactAgent chatAgent, WorkflowStarter workflowStarter,
             TransactionTemplate transactionTemplate) {
         this.properties = properties;
         this.conversationStore = conversationStore;
-        this.tools = tools.stream().sorted(Comparator.comparing(tool -> tool.getToolDefinition().name())).toList();
         this.accountService = accountService;
         this.chatAgent = chatAgent;
         this.workflowStarter = workflowStarter;
@@ -78,9 +71,7 @@ public class ChatService {
         }
         return new ChatConfigResponse(configured,
                 StringUtils.hasText(chatEndpoint.model()) ? chatEndpoint.model() : null,
-                chatEndpoint.baseUrl(), this.properties.getMaxIterations(), List.copyOf(missingEnvironmentVariables),
-                tools.stream().map(ToolCallback::getToolDefinition)
-                        .map(tool -> new ChatToolDescriptor(tool.name(), tool.description())).toList());
+                List.copyOf(missingEnvironmentVariables));
     }
 
     public Flux<AgentEvent> stream(AccountIdentity identity, ChatRequest request) {

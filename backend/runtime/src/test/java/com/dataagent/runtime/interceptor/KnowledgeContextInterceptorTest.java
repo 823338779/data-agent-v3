@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
@@ -13,6 +12,7 @@ import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeContextKeys;
 import com.dataagent.model.knowledge.KnowledgeMatchSource;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.runtime.agent.CapturingModelCallHandler;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.agent.NamedStubToolCallback;
 import org.junit.jupiter.api.Test;
@@ -20,7 +20,6 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import reactor.core.publisher.Flux;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -51,18 +50,15 @@ class KnowledgeContextInterceptorTest {
                 .businessData(Map.of(KnowledgeContextKeys.INITIAL_HITS, List.of(hit)))
                 .build();
 
-        AtomicReference<ModelRequest> forwarded = new AtomicReference<>();
-        interceptor.interceptModel(request, nextReq -> {
-            forwarded.set(nextReq);
-            return Flux.empty();
-        }).blockLast();
+        CapturingModelCallHandler handler = new CapturingModelCallHandler();
+        interceptor.interceptModel(request, handler).blockLast();
 
-        String enhanced = forwarded.get().getSystemMessage().getText();
+        String enhanced = handler.capturedRequest().getSystemMessage().getText();
         assertTrue(enhanced.contains("基础系统提示词"));
         assertTrue(enhanced.contains("财务口径"));
         assertTrue(enhanced.contains("扣非归母净利润口径说明"));
-        assertEquals(1, forwarded.get().getMessages().size());
-        assertEquals("查净利润", forwarded.get().getMessages().get(0).getText());
+        assertEquals(1, handler.capturedRequest().getMessages().size());
+        assertEquals("查净利润", handler.capturedRequest().getMessages().get(0).getText());
     }
 
     @Test
@@ -80,13 +76,10 @@ class KnowledgeContextInterceptorTest {
                 .businessData(Map.of())
                 .build();
 
-        AtomicReference<ModelRequest> forwarded = new AtomicReference<>();
-        interceptor.interceptModel(request, nextReq -> {
-            forwarded.set(nextReq);
-            return Flux.empty();
-        }).blockLast();
+        CapturingModelCallHandler handler = new CapturingModelCallHandler();
+        interceptor.interceptModel(request, handler).blockLast();
 
-        assertEquals("基础系统提示词", forwarded.get().getSystemMessage().getText());
+        assertEquals("基础系统提示词", handler.capturedRequest().getSystemMessage().getText());
     }
 
     private static AgentRunContext runContext(UUID userId) {

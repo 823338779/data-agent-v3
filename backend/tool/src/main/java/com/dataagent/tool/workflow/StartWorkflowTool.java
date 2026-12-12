@@ -1,19 +1,22 @@
 package com.dataagent.tool.workflow;
 
+import com.dataagent.model.tool.BatchControlTool;
+import com.dataagent.model.tool.ToolExecutionResult;
+import com.dataagent.model.tool.ToolInvocation;
+import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
 import lombok.Getter;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 在当前聊天 Run 中启动一个已注册的工作流。 */
-public final class StartWorkflowTool implements ToolCallback {
+public final class StartWorkflowTool implements BatchControlTool {
     public static final String NAME = "startWorkFlow";
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private final Set<String> workflowNames;
@@ -37,8 +40,9 @@ public final class StartWorkflowTool implements ToolCallback {
     }
 
     @Override
-    public String call(String argumentsJson) {
-        throw new UnsupportedOperationException("startWorkFlow 由 ToolBatchExecutor 直接处理");
+    public ToolExecutionResult execute(ToolInvocation invocation) {
+        StartWorkflowArguments selection = parseSelection(invocation.toolCall().arguments());
+        return new WorkflowHandoffResult(selection.workflowName(), selection.confirmedRequest());
     }
 
     /** 验证声明的工作流目录，运行时负责绑定当前 Run 并移交控制。 */

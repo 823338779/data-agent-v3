@@ -87,7 +87,7 @@ class ToolBatchExecutorTest {
     }
 
     @Test
-    void pausesMidBatchOnAskUserPreservingPrefixFiringBeforeAndSkippingInterceptors() {
+    void pausesMidBatchOnAskUserPreservingPrefixAndPassingThroughInterceptors() {
         List<String> lifecycleEvents = new ArrayList<>();
         AtomicBoolean secondToolExecuted = new AtomicBoolean(false);
         ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> "ok1");
@@ -126,11 +126,11 @@ class ToolBatchExecutorTest {
         assertFalse(secondToolExecuted.get());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "after:c1:RECEIPT_COMMITTED",
-                "before:c2"), lifecycleEvents);
+                "before:c2", "intercept:" + AskUserTool.NAME), lifecycleEvents);
     }
 
     @Test
-    void handsOffOnStartWorkflowPreservingPrefixAndSkippingInterceptors() {
+    void handsOffOnStartWorkflowPreservingPrefixAndPassingThroughInterceptors() {
         List<String> lifecycleEvents = new ArrayList<>();
         AtomicBoolean trailingToolExecuted = new AtomicBoolean(false);
         ToolCallback firstTool = stubTool("first", (argumentsJson, ctx) -> "ok1");
@@ -166,7 +166,7 @@ class ToolBatchExecutorTest {
         assertFalse(trailingToolExecuted.get());
         assertEquals(List.of(
                 "before:c1", "intercept:first", "after:c1:RECEIPT_COMMITTED",
-                "before:c2"), lifecycleEvents);
+                "before:c2", "intercept:" + StartWorkflowTool.NAME), lifecycleEvents);
     }
 
     @Test

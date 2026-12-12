@@ -90,7 +90,7 @@ public final class KnowledgeContextInterceptor implements ModelInterceptor {
         SystemMessage enhanced = systemMessage == null
                 ? new SystemMessage(injected)
                 : systemMessage.mutate().text(systemMessage.getText() + "\n\n" + injected).build();
-        return next.call(ModelRequest.builder(request).systemMessage(enhanced).build());
+        return next.call(request.toBuilder().systemMessage(enhanced).build());
     }
 
     private static boolean hasSearchKnowledgeTool(ModelRequest request) {

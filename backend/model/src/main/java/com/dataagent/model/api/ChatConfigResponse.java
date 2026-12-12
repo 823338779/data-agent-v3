@@ -18,16 +18,7 @@ public class ChatConfigResponse {
     /** 配置的模型名称，未指定时为空。 */
     @JsonProperty("model")
     private String modelName;
-    /** 模型服务的请求根地址。 */
-    @JsonProperty("baseUrl")
-    private String modelBaseUrl;
-    /** 一次提问允许调用模型的最大轮数。 */
-    @JsonProperty("maxIterations")
-    private int maxModelIterations;
     /** 发送提问前还需补充的环境变量名。 */
     @JsonProperty("missing")
     private List<String> missingEnvironmentVariables;
-    /** 聊天界面可展示的内置工具清单。 */
-    @JsonProperty("tools")
-    private List<ChatToolDescriptor> availableTools;
 }

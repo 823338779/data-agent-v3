@@ -51,6 +51,7 @@ import org.springframework.util.StringUtils;
 
 /** 已受理 Run 的一次 ReAct 执行，聊天与图内访问共用模型、Hook 和工具批次语义。 */
 public final class ReactLoop {
+    private static final int MAX_MODEL_ITERATIONS = 100;
     private static final String RUN_FAILED = "本轮未完成，请检查模型或对话存储后重试。";
 
     private final ReactAgent agent;
@@ -183,7 +184,7 @@ public final class ReactLoop {
 
     /** 基于模型默认选项、当前 Agent 工具列表与运行上下文构建本次请求的工具调用选项。 */
     private ToolCallingChatOptions options() {
-        ToolCallingChatOptions defaults = ModelRequest.toolOptions(agent.chatModel.getOptions());
+        ToolCallingChatOptions defaults = (ToolCallingChatOptions) agent.chatModel.getOptions();
         ToolCallingChatOptions.Builder<?> builder = defaults == null ? ToolCallingChatOptions.builder() : defaults.mutate();
         return builder.toolCallbacks(tools)
                 .toolContext(execution.toolContext())
@@ -207,7 +208,7 @@ public final class ReactLoop {
 
     /** 核心 ReAct 迭代循环：交替执行“模型推理 → 校验工具 → 执行工具批次”。 */
     private ReactLoopOutcome doReact(AgentState state) {
-        while (modelIteration < agent.maxModelIterations) {
+        while (modelIteration < MAX_MODEL_ITERATIONS) {
             AgentRunContext nextContext = baseContext.withModelIteration(modelIteration + 1);
             ToolCallingChatOptions options = options();
             runHooks(agent.hooks, ModelHook.class, hook -> hook.beforeModel(state, options, nextContext));

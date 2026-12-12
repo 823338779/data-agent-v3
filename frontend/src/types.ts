@@ -43,20 +43,14 @@ export interface AgentEvent {
   pendingQuestion?: PendingQuestion | null;
 }
 
-/** 配置接口返回的公开模型设置和工具清单。 */
+/** 配置接口返回的公开模型设置。 */
 export interface AgentConfig {
   /** 服务端是否已配置可调用的模型。 */
   configured: boolean;
   /** 提供方的模型名称，未配置时为 null。 */
   model: string | null;
-  /** 模型提供方的请求根地址。 */
-  baseUrl: string;
-  /** 每次提问允许的最大模型调用次数。 */
-  maxIterations: number;
   /** 模型配置尚缺的环境变量名。 */
   missing: string[];
-  /** 可供界面展示的工具注册名和用途。 */
-  tools: { name: string; description: string }[];
 }
 
 /** running 来自实时开始事件，pending 来自活动运行快照，unknown 表示缺少回执，当前无法确认工具结果。 */

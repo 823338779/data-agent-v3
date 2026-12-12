@@ -16,16 +16,10 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.tool.git.GitCommitTool;
-import com.dataagent.tool.git.GitBranchesTool;
-import com.dataagent.tool.git.GitListTool;
-import com.dataagent.tool.git.GitSearchTool;
-import com.dataagent.tool.git.GitReadTool;
-import com.dataagent.tool.git.GitBeginEditTool;
-import com.dataagent.tool.git.GitEditTool;
-import com.dataagent.tool.skills.ReadSkillTool;
 import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
@@ -43,29 +37,13 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     private final GitChangeSetRepository changeSetRepository;
     private final GitDiffTool diffTool;
     private final GitCommitTool commitTool;
-    private final GitBranchesTool branchesTool;
-    private final GitListTool listTool;
-    private final GitSearchTool searchTool;
-    private final GitReadTool readTool;
-    private final GitBeginEditTool beginEditTool;
-    private final GitEditTool editTool;
-    private final ReadSkillTool readSkillTool;
 
-    public DbtModelingWorkflow(GitChangeSetRepository changeSetRepository, GitDiffTool diffTool, GitCommitTool commitTool,
-            GitBranchesTool branchesTool, GitListTool listTool, GitSearchTool searchTool, GitReadTool readTool,
-            GitBeginEditTool beginEditTool, GitEditTool editTool, ReadSkillTool readSkillTool) {
+    public DbtModelingWorkflow(GitChangeSetRepository changeSetRepository, GitDiffTool diffTool, GitCommitTool commitTool) {
         super(NAME, VERSION,
                 "用户要求实际修改仓库时使用：dbt 物理模型（SQL、列声明、数据测试），或 MetricFlow 语义定义（数据集、实体、关系、维度、指标），也支持两者一起改。变更先写草稿，再经审阅确认后提交。无修改的方案讨论、资产查看和指标查询留在普通对话。");
         this.changeSetRepository = changeSetRepository;
         this.diffTool = diffTool;
         this.commitTool = commitTool;
-        this.branchesTool = branchesTool;
-        this.listTool = listTool;
-        this.searchTool = searchTool;
-        this.readTool = readTool;
-        this.beginEditTool = beginEditTool;
-        this.editTool = editTool;
-        this.readSkillTool = readSkillTool;
     }
 
     @Override
@@ -80,7 +58,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         已分析需求：{spec}
                         用户变更：{feedback}
                         """)
-                .tools(new AskUserTool())
+                .removeTools(StartWorkflowTool.NAME, "git_begin_edit", "git_edit", "git_commit", "git_discard")
                 .build();
         ReactAgent planningAgent = agentBuilderFactory.get()
                 .agentName("planner")
@@ -91,7 +69,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
 
                         需求说明：{spec}
                         """)
-                .tools(branchesTool, listTool, searchTool, readTool, diffTool, new AskUserTool())
+                .removeTools(StartWorkflowTool.NAME, "git_begin_edit", "git_edit", "git_commit", "git_discard")
                 .build();
         ReactAgent developerAgent = agentBuilderFactory.get()
                 .agentName("developer")
@@ -106,7 +84,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         已有草稿：{draftSummary}
                         修改意见：{feedback}
                         """)
-                .tools(readSkillTool, listTool, searchTool, readTool, beginEditTool, editTool, diffTool)
+                .removeTools(StartWorkflowTool.NAME, AskUserTool.NAME, "git_commit", "git_discard")
                 .build();
 
         graph.addAgentNode("spec", specAnalystAgent, "spec", nodeContext -> nodeContext.businessData().remove("feedback"));

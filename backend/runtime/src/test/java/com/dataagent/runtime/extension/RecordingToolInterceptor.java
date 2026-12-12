@@ -3,8 +3,8 @@ package com.dataagent.runtime.extension;
 import java.util.List;
 import com.dataagent.runtime.interceptor.ToolCallHandler;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
+import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolInvocation;
-import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 final class RecordingToolInterceptor implements ToolInterceptor {
     private final String name;
@@ -19,9 +19,9 @@ final class RecordingToolInterceptor implements ToolInterceptor {
     public String getName() { return name; }
 
     @Override
-    public ToolResultPart interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
+    public ToolExecutionResult interceptToolCall(ToolInvocation invocation, ToolCallHandler next) {
         toolOrder.add(name + "-before");
-        ToolResultPart result = next.call(invocation);
+        ToolExecutionResult result = next.call(invocation);
         toolOrder.add(name + "-after");
         return result;
     }

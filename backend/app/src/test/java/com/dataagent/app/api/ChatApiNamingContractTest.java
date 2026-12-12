@@ -38,11 +38,11 @@ class ChatApiNamingContractTest {
     }
 
     @Test void configurationKeepsLegacyKeys() {
-        ChatConfigResponse response = new ChatConfigResponse(true, "model", "https://model.example", 37, List.of(), List.of());
+        ChatConfigResponse response = new ChatConfigResponse(true, "model", List.of());
         Map<?, ?> json = jsonMapper.convertValue(response, Map.class);
-        assertEquals(Set.of("configured", "model", "baseUrl", "maxIterations", "missing", "tools"), json.keySet());
+        assertEquals(Set.of("configured", "model", "missing"), json.keySet());
         assertEquals(Boolean.TRUE, json.get("configured"));
-        assertEquals(37, json.get("maxIterations"));
+        assertEquals("model", json.get("model"));
     }
 
     @Test void chatRequestReadsLegacyFeedback() {

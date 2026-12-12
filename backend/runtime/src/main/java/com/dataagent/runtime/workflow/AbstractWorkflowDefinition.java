@@ -19,6 +19,16 @@ public abstract class AbstractWorkflowDefinition {
         this.description = description;
     }
 
+    /** 返回工作流唯一注册名称。 */
+    public final String workflowName() {
+        return workflowName;
+    }
+
+    /** 返回供模型路由决策参考的工作流用途说明。 */
+    public final String description() {
+        return description;
+    }
+
     /** 构建并装配完整的工作流图对象，供驱动器在所有 Run 间复用。 */
     public final WorkflowGraph build(Supplier<ReactAgent.Builder> agentBuilderFactory) {
         WorkflowGraph graph = new WorkflowGraph(workflowName, definitionVersion, description);

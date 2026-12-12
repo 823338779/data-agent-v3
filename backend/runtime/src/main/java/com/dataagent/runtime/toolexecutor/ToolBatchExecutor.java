@@ -1,13 +1,18 @@
 package com.dataagent.runtime.toolexecutor;
 
+import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.AwaitingUserInputToolBatch;
+import com.dataagent.model.tool.BatchControlTool;
 import com.dataagent.model.tool.CompletedToolBatch;
 import com.dataagent.model.tool.CompletionStatus;
 import com.dataagent.model.tool.ToolBatchOutcome;
 import com.dataagent.model.tool.ToolCallLifecycle;
 import com.dataagent.model.tool.ToolCallLifecycleListener;
 import com.dataagent.model.tool.ToolCallOutcome;
+import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolInvocation;
+import com.dataagent.model.tool.ToolReceiptResult;
+import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.tool.WorkflowHandoffToolBatch;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,13 +24,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.workflow.StartWorkflowTool;
-import com.dataagent.model.workflow.StartWorkflowArguments;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -35,7 +36,7 @@ import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
-/** 按模型顺序执行工具批次，内置控制工具直接返回显式控制结果，普通工具走拦截器链并逐条提交回执。 */
+/** 按模型顺序统一执行工具批次：所有工具经拦截器链归一化为 ToolExecutionResult，再按结果提交回执或返回控制流信号。 */
 @Slf4j
 public final class ToolBatchExecutor {
 
@@ -51,7 +52,7 @@ public final class ToolBatchExecutor {
         }
     }
 
-    /** 按顺序执行工具调用；遇到内置控制工具立即返回显式结果，否则逐条落库回执。 */
+    /** 按顺序执行工具调用；控制流结果立即终止当前批次并返回，回执结果逐条落库后继续执行。 */
     public ToolBatchOutcome executeBatch(
             List<AssistantMessage.ToolCall> calls,
             Map<String, ToolCallback> availableTools,
@@ -75,48 +76,31 @@ public final class ToolBatchExecutor {
             // 通知所有监听器该工具即将开始执行。
             notifyListeners(listeners, invocation, listener -> listener.beforeToolCall(invocation));
 
-            ToolCallback tool = availableTools.get(call.name());
-            // 内置控制工具 1：ask_user —— 解析合法后直接返回待答控制信号，暂停后续工具执行。
-            if (tool instanceof AskUserTool askUserTool) {
-                try {
-                    PendingQuestion question = askUserTool.parseQuestion(call.id(), call.arguments());
-                    return new AwaitingUserInputToolBatch(call, question, receipts);
-                } catch (RuntimeException parseFailure) {
-                    // 参数解析失败时不中断整轮，提交错误回执让模型自我修正。
-                    ToolResultPart errorReceipt = errorResult(call.id(), call.name(), parseFailure);
-                    receipts.add(commitReceipt(invocation, errorReceipt, startedAtNanos, parseFailure, lifecycle, invocations, index));
-                    continue;
-                }
-            }
-            // 内置控制工具 2：startWorkFlow —— 解析合法后直接返回工作流交接信号。
-            if (tool instanceof StartWorkflowTool startWorkflowTool) {
-                try {
-                    StartWorkflowArguments selection = startWorkflowTool.parseSelection(call.arguments());
-                    return new WorkflowHandoffToolBatch(call, selection.workflowName(), selection.confirmedRequest(), receipts);
-                } catch (RuntimeException parseFailure) {
-                    // 参数解析失败时提交错误回执让模型重试。
-                    ToolResultPart errorReceipt = errorResult(call.id(), call.name(), parseFailure);
-                    receipts.add(commitReceipt(invocation, errorReceipt, startedAtNanos, parseFailure, lifecycle, invocations, index));
-                    continue;
-                }
-            }
-
-            // 普通工具：通过工具拦截器链执行并捕获底层失败原因（如有）供监听器记录。
+            // 统一通过工具拦截器链执行，并捕获底层失败原因（如有）供监听器记录。
             AtomicReference<Throwable> toolFailure = new AtomicReference<>();
-            ToolResultPart result = executeRegularTool(invocation, availableTools, interceptors, lifecycle, toolFailure);
-            // 拦截器可以改写执行参数和结果，回执仍与模型发起的原始调用配对。
-            ToolResultPart receipt = new ToolResultPart(
-                    call.id(), call.name(), result.content(), result.isError(), result.payload(), result.attributes());
-            // 逐条将回执写入存储并触发 afterToolCall 通知。
-            receipts.add(commitReceipt(invocation, receipt, startedAtNanos, toolFailure.get(), lifecycle, invocations, index));
+            ToolExecutionResult executionResult = executeTool(invocation, availableTools, interceptors, lifecycle, toolFailure);
+            if (executionResult instanceof ToolReceiptResult receiptResult) {
+                ToolResultPart result = receiptResult.receipt();
+                // 拦截器可以改写执行参数和结果，回执仍与模型发起的原始调用配对。
+                ToolResultPart receipt = new ToolResultPart(
+                        call.id(), call.name(), result.content(), result.isError(), result.payload(), result.attributes());
+                // 逐条将回执写入存储并触发 afterToolCall 通知。
+                receipts.add(commitReceipt(invocation, receipt, startedAtNanos, toolFailure.get(), lifecycle, invocations, index));
+                continue;
+            }
+            if (executionResult instanceof AwaitUserInputResult awaitUserInput) {
+                return new AwaitingUserInputToolBatch(call, awaitUserInput.pendingQuestion(), receipts);
+            }
+            WorkflowHandoffResult handoff = (WorkflowHandoffResult) executionResult;
+            return new WorkflowHandoffToolBatch(call, handoff.workflowName(), handoff.confirmedRequest(), receipts);
         }
 
         // 整批工具全部顺利执行并提交回执。
         return new CompletedToolBatch(receipts);
     }
 
-    /** 通过工具拦截器链执行单个普通工具，并将业务或执行异常收敛为 ToolResultPart。 */
-    private ToolResultPart executeRegularTool(
+    /** 通过工具拦截器链统一执行单个工具（含控制流工具与普通工具），并将异常收敛为错误回执。 */
+    private ToolExecutionResult executeTool(
             ToolInvocation invocation,
             Map<String, ToolCallback> availableTools,
             List<ToolInterceptor> interceptors,
@@ -127,36 +111,39 @@ public final class ToolBatchExecutor {
             return InterceptorChain.chainToolInterceptors(interceptors, interceptedInvocation -> {
                 AssistantMessage.ToolCall nextCall = interceptedInvocation.toolCall();
                 ToolCallback target = availableTools.get(nextCall.name());
-                // 若拦截器把工具名改成了未注册工具，返回错误回执。
+                // 若工具未注册或被拦截器改写为未注册工具，返回错误回执。
                 if (target == null) {
                     IllegalArgumentException failure = new IllegalArgumentException("工具未注册：" + nextCall.name());
                     toolFailure.set(failure);
-                    return errorResult(nextCall.id(), nextCall.name(), failure);
+                    return new ToolReceiptResult(errorResult(nextCall.id(), nextCall.name(), failure));
                 }
-                // 空参数兜底为空 JSON 对象，兼容无参工具的 JSON 反序列化。
-                String argumentsJson = StringUtils.hasText(nextCall.arguments()) ? nextCall.arguments() : "{}";
                 // 重试拦截器再次进入内层前清空上次记录的失败异常。
                 toolFailure.set(null);
                 try {
+                    if (target instanceof BatchControlTool controlTool) {
+                        return controlTool.execute(interceptedInvocation);
+                    }
+                    // 空参数兜底为空 JSON 对象，兼容无参工具的 JSON 反序列化。
+                    String argumentsJson = StringUtils.hasText(nextCall.arguments()) ? nextCall.arguments() : "{}";
                     // 调用真实工具回调并把 null 返回值归一化为空字符串。
                     String text = Objects.toString(target.call(argumentsJson, interceptedInvocation.runContext().toSpringToolContext()), "");
-                    return successResult(nextCall.id(), nextCall.name(), text);
+                    return new ToolReceiptResult(successResult(nextCall.id(), nextCall.name(), text));
                 } catch (ToolExecutionException failure) {
                     // Spring AI 标准工具异常交由异常处理器决定转为回执文本还是继续上抛。
                     toolFailure.set(failure);
-                    return successResult(nextCall.id(), nextCall.name(),
-                            lifecycle.exceptionProcessor().process(failure));
+                    return new ToolReceiptResult(successResult(nextCall.id(), nextCall.name(),
+                            lifecycle.exceptionProcessor().process(failure)));
                 } catch (Exception failure) {
-                    // 其他未预期异常统一转为带 Error 前缀的错误回执交回模型处理。
+                    // 其他未预期异常（含控制流工具参数校验异常）统一转为带 Error 前缀的错误回执交回模型处理。
                     toolFailure.set(failure);
-                    return errorResult(nextCall.id(), nextCall.name(), failure);
+                    return new ToolReceiptResult(errorResult(nextCall.id(), nextCall.name(), failure));
                 }
             }).call(invocation);
         } catch (RuntimeException failure) {
             // 拦截器本身抛出的运行时异常同样收敛为错误回执，不直接崩溃整轮对话。
             toolFailure.set(failure);
             String text = failure instanceof ToolExecutionException ? failure.getMessage() : "工具执行失败：" + failure.getMessage();
-            return errorResult(call.id(), call.name(), text);
+            return new ToolReceiptResult(errorResult(call.id(), call.name(), text));
         }
     }
 

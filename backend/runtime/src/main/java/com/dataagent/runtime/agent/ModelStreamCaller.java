@@ -2,7 +2,6 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.helper.ConversationSummarySupport;
 import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import java.time.Duration;
@@ -44,15 +43,10 @@ final class ModelStreamCaller {
     ModelCallResult call(Prompt prompt, AgentRunContext callContext, Map<String, Object> businessData,
             UnaryOperator<ToolCallingChatOptions> toolLimiter, Consumer<String> onTextDelta) {
         ModelRequest initialRequest = ModelRequest.fromPrompt(prompt, callContext, businessData);
-        AtomicReference<ModelRequest> effectiveRequestRef = new AtomicReference<>(initialRequest);
-        ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, intercepted -> {
-            ModelRequest effective = ModelRequest.builder(intercepted)
-                    .options(toolLimiter.apply(intercepted.getOptions())).build();
-            effectiveRequestRef.set(effective);
-            return chatModel.stream(ConversationSummarySupport.forInference(effective.toPrompt()));
-        });
+        StreamingModelCallHandler baseHandler = new StreamingModelCallHandler(chatModel, toolLimiter, initialRequest);
+        ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, baseHandler);
         ChatResponse response = aggregateStream(handler.call(initialRequest), onTextDelta);
-        return new ModelCallResult(requireAssistant(response), effectiveRequestRef.get().getOptions());
+        return new ModelCallResult(requireAssistant(response), baseHandler.effectiveRequest().getOptions());
     }
 
     /** 消费模型流式输出：剥离旧版思考分片、推送可见文本增量并聚合为完整响应。 */

@@ -2,6 +2,7 @@ package com.dataagent.runtime.extension;
 
 import com.dataagent.runtime.helper.ConversationTranscript;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -12,11 +13,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.runtime.agent.CapturingModelCallHandler;
 import com.dataagent.runtime.agent.ModelRequest;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
 import com.dataagent.runtime.hook.SummarizationHook;
@@ -24,7 +25,9 @@ import com.dataagent.runtime.interceptor.InterceptorChain;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.interceptor.SkillCatalogInterceptor;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
+import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolInvocation;
+import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,7 +42,6 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
-import reactor.core.publisher.Flux;
 
 class ExtensionLayerTest {
 
@@ -107,18 +109,20 @@ class ExtensionLayerTest {
                 .toolCallbacks(List.of(readSkillTool))
                 .build();
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 0, Map.of());
-        ModelRequest request = new ModelRequest(new SystemMessage("base"), List.of(new UserMessage("hi")), options, context);
+        ModelRequest request = ModelRequest.builder()
+                .systemMessage(new SystemMessage("base"))
+                .messages(List.of(new UserMessage("hi")))
+                .options(options)
+                .runContext(context)
+                .build();
 
-        AtomicReference<ModelRequest> capturedRequest = new AtomicReference<>();
         ChatResponse expected = new ChatResponse(List.of(new Generation(new AssistantMessage("ok"))));
-        List<ChatResponse> responses = interceptor.interceptModel(request, nextRequest -> {
-            capturedRequest.set(nextRequest);
-            return Flux.just(expected);
-        }).collectList().block();
+        CapturingModelCallHandler handler = new CapturingModelCallHandler(expected);
+        List<ChatResponse> responses = interceptor.interceptModel(request, handler).collectList().block();
 
-        assertNotNull(capturedRequest.get());
-        assertTrue(capturedRequest.get().getSystemMessage().getText().contains("demo-skill"));
-        assertTrue(capturedRequest.get().getSystemMessage().getText().contains("reference"));
+        assertNotNull(handler.capturedRequest());
+        assertTrue(handler.capturedRequest().getSystemMessage().getText().contains("demo-skill"));
+        assertTrue(handler.capturedRequest().getSystemMessage().getText().contains("reference"));
         assertEquals(List.of(expected), responses);
     }
 
@@ -128,11 +132,12 @@ class ExtensionLayerTest {
         ModelInterceptor firstModelInterceptor = new RecordingModelInterceptor("first", modelOrder);
         ModelInterceptor secondModelInterceptor = new RecordingModelInterceptor("second", modelOrder);
         AgentRunContext context = new AgentRunContext("s1", "r1", "assistant", 1, 0, Map.of());
-        ModelRequest modelRequest = new ModelRequest(null, List.of(), ToolCallingChatOptions.builder().build(), context);
-        InterceptorChain.chainModelInterceptors(List.of(firstModelInterceptor, secondModelInterceptor), req -> {
-            modelOrder.add("base");
-            return Flux.empty();
-        }).call(modelRequest).collectList().block();
+        ModelRequest modelRequest = ModelRequest.builder()
+                .options(ToolCallingChatOptions.builder().build())
+                .runContext(context)
+                .build();
+        InterceptorChain.chainModelInterceptors(List.of(firstModelInterceptor, secondModelInterceptor),
+                new RecordingModelCallHandler("base", modelOrder)).call(modelRequest).collectList().block();
 
         assertEquals(List.of("first-before", "second-before", "base", "second-after", "first-after"), modelOrder);
 
@@ -143,12 +148,13 @@ class ExtensionLayerTest {
                 new AssistantMessage.ToolCall("c1", "function", "echo", "{}"),
                 context,
                 new AgentState(List.of()));
-        ToolResultPart toolReceipt = InterceptorChain.chainToolInterceptors(List.of(firstToolInterceptor, secondToolInterceptor), inv -> {
+        ToolExecutionResult executionResult = InterceptorChain.chainToolInterceptors(List.of(firstToolInterceptor, secondToolInterceptor), inv -> {
             toolOrder.add("base");
-            return new ToolResultPart("c1", "echo", List.of(TextPart.of("done")), false, null, Map.of());
+            return new ToolReceiptResult(new ToolResultPart("c1", "echo", List.of(TextPart.of("done")), false, null, Map.of()));
         }).call(invocation);
 
-        assertEquals("c1", toolReceipt.id());
+        ToolReceiptResult receiptResult = assertInstanceOf(ToolReceiptResult.class, executionResult);
+        assertEquals("c1", receiptResult.receipt().id());
         assertEquals(List.of("first-before", "second-before", "base", "second-after", "first-after"), toolOrder);
     }
 }

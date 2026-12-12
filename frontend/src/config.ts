@@ -5,11 +5,7 @@ export function parseAgentConfig(value: unknown): AgentConfig {
   const config = value as Record<string, unknown>;
   if (typeof config.configured !== 'boolean'
     || (config.model !== null && typeof config.model !== 'string')
-    || typeof config.baseUrl !== 'string'
-    || typeof config.maxIterations !== 'number' || !Number.isInteger(config.maxIterations) || config.maxIterations < 1
-    || !Array.isArray(config.missing) || !config.missing.every(item => typeof item === 'string')
-    || !Array.isArray(config.tools) || !config.tools.every(tool => typeof tool === 'object' && tool !== null
-      && typeof tool.name === 'string' && typeof tool.description === 'string')) {
+    || !Array.isArray(config.missing) || !config.missing.every(item => typeof item === 'string')) {
     throw new Error('后端返回的模型配置无效。');
   }
   return value as AgentConfig;

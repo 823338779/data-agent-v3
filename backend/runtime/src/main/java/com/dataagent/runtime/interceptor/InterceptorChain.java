@@ -18,7 +18,7 @@ public final class InterceptorChain {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
             ModelCallHandler next = current;
-            current = request -> interceptor.interceptModel(request, next);
+            current = new InterceptingModelCallHandler(interceptor, next);
         }
         return current;
     }
