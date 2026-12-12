@@ -89,6 +89,7 @@ public final class ReactLoop {
                 finishAtIterationLimit();
             } else if (outcome.workflowHandoff() != null) {
                 Assert.state(agent.workflowStarter != null, "当前运行未配置工作流启动器");
+                runHooks(agent.afterHooks, AgentHook.class, hook -> hook.afterAgent(state, baseContext.withModelIteration(modelIteration)));
                 WorkflowHandoffToolBatch startWorkflow = outcome.workflowHandoff();
                 agent.workflowStarter.start(new WorkflowHandoff(
                         execution.identity(), execution.sessionId(), execution.runId(), input,
@@ -216,7 +217,7 @@ public final class ReactLoop {
             execution.publish(AgentEvent.modelStarted(execution.sessionId(), modelIteration));
 
             ModelCallResult result = agent.modelStreamCaller.call(
-                    new Prompt(state.messages(), options), callContext, this::limitTools, this::publishText);
+                    new Prompt(state.messages(), options), callContext, state.getBusinessData(), this::limitTools, this::publishText);
             state.appendMessage(result.reply());
 
             AgentRunContext completedContext = baseContext.withModelIteration(modelIteration);

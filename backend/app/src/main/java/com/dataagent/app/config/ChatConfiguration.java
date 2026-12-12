@@ -15,6 +15,7 @@ import com.dataagent.runtime.agent.ReactAgent;
 
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
@@ -66,7 +67,7 @@ public class ChatConfiguration {
     @Bean
     Supplier<ReactAgent.Builder> reactAgentBuilderFactory(ChatProperties properties, ObjectProvider<ChatModel> models,
             PostgresConversationStore conversationStore, List<ToolCallLifecycleListener> listeners, List<Hook> hooks,
-            List<Interceptor> interceptors,
+            List<Interceptor> interceptors, ObjectProvider<SearchKnowledgeTool> searchKnowledgeToolProvider,
             @Value("${app.chat.max-tokens-before-summary}") int summaryTriggerTokenCount,
             @Value("${app.chat.messages-to-keep}") int recentMessagesToKeep) {
         ChatModel supplied = models.getIfAvailable();
@@ -83,9 +84,12 @@ public class ChatConfiguration {
             summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
         }
         configuredHooks.add(0, new SummarizationHook(summaryModel, summaryTriggerTokenCount, recentMessagesToKeep));
+        SearchKnowledgeTool searchKnowledgeTool = searchKnowledgeToolProvider.getIfAvailable();
+        List<ToolCallback> defaultTools = searchKnowledgeTool == null ? List.of() : List.of(searchKnowledgeTool);
         return () -> new ReactAgent.Builder().agentName("runtime-assistant")
                 .chatModel(chatModel).conversationStore(conversationStore).toolCallListeners(listeners).hooks(configuredHooks)
                 .interceptors(interceptors)
+                .defaultTools(defaultTools)
                 .maxModelIterations(properties.getMaxIterations())
                 .systemPrompt("你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。\n"

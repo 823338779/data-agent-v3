@@ -41,9 +41,9 @@ final class ModelStreamCaller {
     }
 
     /** 发起一次模型流式调用，实时回调可见文本增量，返回聚合后的助手消息及生效选项。 */
-    ModelCallResult call(Prompt prompt, AgentRunContext callContext,
+    ModelCallResult call(Prompt prompt, AgentRunContext callContext, Map<String, Object> businessData,
             UnaryOperator<ToolCallingChatOptions> toolLimiter, Consumer<String> onTextDelta) {
-        ModelRequest initialRequest = ModelRequest.fromPrompt(prompt, callContext);
+        ModelRequest initialRequest = ModelRequest.fromPrompt(prompt, callContext, businessData);
         AtomicReference<ModelRequest> effectiveRequestRef = new AtomicReference<>(initialRequest);
         ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, intercepted -> {
             ModelRequest effective = ModelRequest.builder(intercepted)

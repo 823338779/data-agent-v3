@@ -17,8 +17,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import lombok.Getter;
 import lombok.Setter;
@@ -100,7 +102,20 @@ public final class ReactAgent {
         Assert.notNull(builder.conversationStore, "必须提供对话存储");
         this.conversationStore = builder.conversationStore;
         this.agentName = builder.agentName;
-        this.tools = List.copyOf(builder.tools);
+        List<String> explicitDuplicates = ToolUtils.getDuplicateToolNames(builder.tools);
+        Assert.isTrue(explicitDuplicates.isEmpty(), () -> "工具名称重复：" + String.join(", ", explicitDuplicates));
+        List<ToolCallback> mergedTools = new ArrayList<>(builder.tools);
+        Set<String> declaredToolNames = new LinkedHashSet<>();
+        for (ToolCallback tool : builder.tools) {
+            declaredToolNames.add(tool.getToolDefinition().name());
+        }
+        for (ToolCallback defaultTool : builder.defaultTools) {
+            String defaultToolName = defaultTool.getToolDefinition().name();
+            if (declaredToolNames.add(defaultToolName)) {
+                mergedTools.add(defaultTool);
+            }
+        }
+        this.tools = List.copyOf(mergedTools);
         Map<String, ToolCallback> toolLookup = new LinkedHashMap<>();
         for (ToolCallback tool : tools) {
             String toolName = tool.getToolDefinition().name();
@@ -182,6 +197,7 @@ public final class ReactAgent {
         private String systemPrompt = DEFAULT_SYSTEM_PROMPT;
         private String instructionTemplate;
         private List<ToolCallback> tools = List.of();
+        private List<ToolCallback> defaultTools = List.of();
         private List<ToolCallLifecycleListener> toolCallListeners = List.of();
         private ToolExecutionExceptionProcessor toolExecutionExceptionProcessor =
                 DefaultToolExecutionExceptionProcessor.builder().alwaysThrow(false).build();
@@ -194,6 +210,13 @@ public final class ReactAgent {
 
         public Builder tools(List<? extends ToolCallback> tools) {
             this.tools = List.copyOf(tools);
+            return this;
+        }
+
+        public Builder defaultTools(ToolCallback... defaultTools) { return defaultTools(List.of(defaultTools)); }
+
+        public Builder defaultTools(List<? extends ToolCallback> defaultTools) {
+            this.defaultTools = List.copyOf(defaultTools);
             return this;
         }
 

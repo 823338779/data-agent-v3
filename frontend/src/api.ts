@@ -107,3 +107,81 @@ export const fetchExportJob = (jobId: string, signal?: AbortSignal) =>
 export const exportDownloadUrl = (jobId: string) =>
   `/api/exports/${encodeURIComponent(jobId)}/download`;
 export const discardDraft = (sessionId: string, signal?: AbortSignal) => apiFetch(`/api/conversations/${encodeURIComponent(sessionId)}/git-draft`, { method: 'DELETE', signal });
+
+export type KnowledgeIndexStatus = 'PENDING' | 'INDEXED' | 'FAILED';
+
+export type KnowledgeBaseSummary = {
+  id: string;
+  name: string;
+  description: string;
+  documentCount: number;
+  updatedAt: string;
+};
+
+export type KnowledgeDocumentSummary = {
+  id: string;
+  knowledgeBaseId: string;
+  title: string;
+  indexStatus: KnowledgeIndexStatus;
+  chunkCount: number;
+  indexError: string | null;
+  indexedAt: string | null;
+  updatedAt: string;
+};
+
+export type KnowledgeDocumentDetail = KnowledgeDocumentSummary & {
+  content: string;
+};
+
+export const listKnowledgeBases = (signal?: AbortSignal) =>
+  apiJson<KnowledgeBaseSummary[]>('/api/knowledge-bases', { signal });
+
+export const createKnowledgeBase = (payload: { name: string; description: string }, signal?: AbortSignal) =>
+  apiJson<KnowledgeBaseSummary>('/api/knowledge-bases', {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const updateKnowledgeBase = (kbId: string, payload: { name: string; description: string }, signal?: AbortSignal) =>
+  apiJson<KnowledgeBaseSummary>(`/api/knowledge-bases/${encodeURIComponent(kbId)}`, {
+    method: 'PUT',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const deleteKnowledgeBase = (kbId: string, signal?: AbortSignal) =>
+  apiFetch(`/api/knowledge-bases/${encodeURIComponent(kbId)}`, { method: 'DELETE', signal });
+
+export const listKnowledgeDocuments = (kbId: string, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentSummary[]>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents`, { signal });
+
+export const getKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { signal });
+
+export const createKnowledgeDocument = (kbId: string, payload: { title: string; content: string }, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const updateKnowledgeDocument = (kbId: string, docId: string, payload: { title: string; content: string }, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, {
+    method: 'PUT',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const deleteKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
+  apiFetch(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { method: 'DELETE', signal });
+
+export const reindexKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/reindex`, {
+    method: 'POST',
+    signal,
+  });

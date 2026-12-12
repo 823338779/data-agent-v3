@@ -11,6 +11,7 @@ import type { AgentConfig, AssistantMessage, Conversation, MessagePart, Workflow
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
+import KnowledgeBaseManager from './KnowledgeBaseManager';
 import ConversationTitle from './ConversationTitle';
 import { ExportTaskCard } from './ExportTaskCard';
 
@@ -55,6 +56,7 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const name = tool.name === 'calculate' ? '计算'
     : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
     : tool.name === 'export_excel' ? '导出 Excel'
+    : tool.name === 'search_knowledge' ? '检索知识库'
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
@@ -130,6 +132,7 @@ function ConnectionNotice({ connection, retry }: { connection: Connection; retry
 
 export default function App({ account, onLogout }: { account: Account; onLogout: () => void }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [workspace, setWorkspace] = useState(() => {
     const first = newConversation();
     return { conversations: [first], selectedId: first.id };
@@ -393,7 +396,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
           return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
         })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
+      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setKnowledgeOpen(true); }}>知识库</button><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
       <div className="sidebar-footer"><span className="local-indicator" />对话保存在当前账号中</div>
     </aside>
 
@@ -453,5 +456,6 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       setWorkspace(current => ({ ...current, conversations: mergeRecent(current.conversations, [{ sessionId: id, title }]), selectedId: id }));
       setHistoryRevision(value => value + 1);
     }} /> : null}
+    {knowledgeOpen ? <KnowledgeBaseManager onClose={() => setKnowledgeOpen(false)} /> : null}
   </div>;
 }

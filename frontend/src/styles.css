@@ -305,6 +305,38 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
   .account-controls button { min-height: 44px; }
 }
 
+.kb-dialog { width: min(1120px, calc(100% - 32px)); max-height: calc(100dvh - 40px); margin: auto; padding: 24px 28px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); overflow-y: auto; }
+.kb-dialog::backdrop { background: rgb(45 48 44 / 35%); }
+.kb-layout { display: grid; grid-template-columns: 230px 240px minmax(0, 1fr); gap: 20px; margin-top: 18px; min-height: 460px; }
+.kb-column { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: #fefdfa; min-width: 0; }
+.kb-column-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.kb-column-header h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.kb-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; flex: 1; }
+.kb-item { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--ink); text-align: left; font-size: 13px; cursor: pointer; }
+.kb-item:hover { background: var(--sidebar); }
+.kb-item.is-selected { background: var(--sidebar); border-color: var(--accent); font-weight: 550; }
+.kb-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-item-meta { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.kb-column-footer { display: flex; justify-content: space-between; gap: 10px; padding-top: 10px; margin-top: 10px; border-top: 1px solid var(--line); }
+.kb-inline-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; padding: 10px; border-radius: 8px; background: var(--sidebar); }
+.kb-inline-form label, .kb-doc-form label { font-size: 12px; font-weight: 550; }
+.kb-inline-form input, .kb-doc-form input, .kb-doc-form textarea { width: 100%; min-width: 0; padding: 8px 10px; color: var(--ink); background: #fff; border: 1px solid #cfcec4; border-radius: 8px; font: inherit; font-size: 13px; }
+.kb-inline-actions, .kb-editor-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.kb-doc-form { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.kb-doc-form textarea { resize: vertical; min-height: 260px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.6; }
+.kb-editor-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.kb-mode-tabs { display: flex; gap: 10px; }
+.kb-mode-tabs .is-active { color: var(--accent); font-weight: 600; }
+.kb-doc-status-bar { display: flex; align-items: center; gap: 10px; }
+.kb-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.kb-status.status-indexed { background: #e8f2e4; color: #365c2c; }
+.kb-status.status-pending { background: #f3eedc; color: #7a5c1d; }
+.kb-status.status-failed { background: #f9e6e2; color: #95412f; }
+.kb-preview { flex: 1; min-height: 260px; max-height: 420px; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+@media (max-width: 900px) {
+  .kb-layout { grid-template-columns: 1fr; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }

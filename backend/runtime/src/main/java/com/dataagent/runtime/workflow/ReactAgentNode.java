@@ -1,5 +1,6 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.model.knowledge.KnowledgeContextKeys;
 import com.dataagent.model.workflow.ReactNodeOutcome;
 import com.dataagent.model.workflow.WorkflowRunContext;
 import com.dataagent.model.workflow.WorkflowReactState;
@@ -34,11 +35,21 @@ public record ReactAgentNode(
     @Override
     public void execute(WorkflowNodeContext nodeContext, WorkflowRunContext runContext) {
         String input = null;
+        String retrievalQuery = null;
         WorkflowReactState activeReactState = nodeContext.getActiveReactState();
         // 首次进入该节点时按业务数据渲染指令模板，并初始化空的节点 ReAct 帧。
         if (activeReactState == null) {
-            input = STATE_FIELD.matcher(agent.instructionTemplate()).replaceAll(field ->
-                    Matcher.quoteReplacement(Objects.toString(nodeContext.businessData().get(field.group(1)), "")));
+            Matcher matcher = STATE_FIELD.matcher(agent.instructionTemplate());
+            StringBuilder rendered = new StringBuilder();
+            while (matcher.find()) {
+                String value = Objects.toString(nodeContext.businessData().get(matcher.group(1)), "");
+                if (retrievalQuery == null && !value.isBlank()) {
+                    retrievalQuery = value;
+                }
+                matcher.appendReplacement(rendered, Matcher.quoteReplacement(value));
+            }
+            matcher.appendTail(rendered);
+            input = rendered.toString();
             activeReactState = new WorkflowReactState(nodeContext.nodeVisitId(), agent.agentName(), List.of(), 0, null);
             nodeContext.setActiveReactState(activeReactState);
         }
@@ -54,9 +65,13 @@ public record ReactAgentNode(
                 .toList();
         Map<String, ToolCallback> nodeToolsByName = new LinkedHashMap<>();
         nodeTools.forEach(tool -> nodeToolsByName.put(tool.getToolDefinition().name(), tool));
+        Map<String, Object> nodeToolContext = new LinkedHashMap<>(runContext.toolContext());
+        if (retrievalQuery != null) {
+            nodeToolContext.put(KnowledgeContextKeys.RETRIEVAL_QUERY, retrievalQuery);
+        }
         RunExecution execution = RunExecution.forWorkflowNode(
                 runContext.identity(), runContext.sessionId(), runContext.runId(),
-                runContext.toolContext(), runContext.eventConsumer(),
+                nodeToolContext, runContext.eventConsumer(),
                 runContext.nextMessageSequence(), runContext.runModelIteration());
         ReactNodeOutcome result = new ReactLoop(agent, execution, nodeTools, nodeToolsByName)
                 .run(activeReactState, answer, input);

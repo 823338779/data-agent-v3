@@ -1,7 +1,10 @@
 package com.dataagent.runtime.agent;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.runtime.helper.ConversationSummarySupport;
@@ -25,15 +28,24 @@ public class ModelRequest {
     private final ToolCallingChatOptions options;
     /** 当前运行的上下文信息（会话 ID、Run ID、轮次与工具上下文）。 */
     private final AgentRunContext runContext;
+    /** 本次运行的状态业务数据只读视图（如 BeforeAgent 初始检索结果）。 */
+    private final Map<String, Object> businessData;
 
     /** 构造一次模型请求对象，并复制消息列表防止外部共享修改。 */
     public ModelRequest(SystemMessage systemMessage, List<Message> messages, ToolCallingChatOptions options,
                         AgentRunContext runContext) {
+        this(systemMessage, messages, options, runContext, Map.of());
+    }
+
+    /** 构造携带状态业务数据视图的模型请求对象。 */
+    public ModelRequest(SystemMessage systemMessage, List<Message> messages, ToolCallingChatOptions options,
+                        AgentRunContext runContext, Map<String, Object> businessData) {
         this.systemMessage = systemMessage;
         // 复制一份列表，确保不同拦截器之间的修改互不污染。
         this.messages = new ArrayList<>(messages);
         this.options = options;
         this.runContext = runContext;
+        this.businessData = businessData == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(businessData));
     }
 
     /** 创建一个空的请求构建器。 */
@@ -44,11 +56,16 @@ public class ModelRequest {
     /** 基于已有请求创建构建器，方便拦截器只覆写其中个别字段。 */
     public static Builder builder(ModelRequest request) {
         return new Builder().systemMessage(request.systemMessage).messages(request.messages)
-                .options(request.options).runContext(request.runContext);
+                .options(request.options).runContext(request.runContext).businessData(request.businessData);
     }
 
     /** 只提取第一条系统规则；摘要和其余消息仍属于会话历史。 */
     public static ModelRequest fromPrompt(Prompt prompt, AgentRunContext runContext) {
+        return fromPrompt(prompt, runContext, Map.of());
+    }
+
+    /** 提取第一条系统规则并携带当前状态业务数据视图。 */
+    public static ModelRequest fromPrompt(Prompt prompt, AgentRunContext runContext, Map<String, Object> businessData) {
         // 记录抽取出的第一条非摘要系统消息。
         SystemMessage system = null;
         // 收集其余属于会话历史的消息。
@@ -65,7 +82,7 @@ public class ModelRequest {
             }
         }
         // 将普通 ChatOptions 规范化为 ToolCallingChatOptions 后组装 ModelRequest。
-        return new ModelRequest(system, messages, toolOptions(prompt.getOptions()), runContext);
+        return new ModelRequest(system, messages, toolOptions(prompt.getOptions()), runContext, businessData);
     }
 
     /** 将拆分开的系统提示词与会话历史重新拼回 Spring AI 的 Prompt 对象。 */
@@ -110,10 +127,12 @@ public class ModelRequest {
         private ToolCallingChatOptions options;
         /** 待设置的运行上下文。 */
         private AgentRunContext runContext;
+        /** 待设置的状态业务数据只读视图。 */
+        private Map<String, Object> businessData = Map.of();
 
         /** 构建不可变的 ModelRequest 实例。 */
         public ModelRequest build() {
-            return new ModelRequest(systemMessage, messages, options, runContext);
+            return new ModelRequest(systemMessage, messages, options, runContext, businessData);
         }
     }
 }
