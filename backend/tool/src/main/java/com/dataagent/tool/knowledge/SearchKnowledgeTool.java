@@ -1,19 +1,17 @@
 package com.dataagent.tool.knowledge;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
-import com.dataagent.model.knowledge.KnowledgeMatchSource;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.knowledge.SearchKnowledgeArguments;
+import com.dataagent.model.knowledge.SearchKnowledgeResponse;
+import com.dataagent.tool.AbstractTool;
 import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
@@ -22,7 +20,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 
 /** 供所有 ReAct Agent 自主调用的混合知识检索工具（BM25 + 向量 + RRF）。 */
-public final class SearchKnowledgeTool implements ToolCallback {
+public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> {
 
     public static final String NAME = "search_knowledge";
     private static final int MIN_TOP_K = 1;
@@ -46,6 +44,7 @@ public final class SearchKnowledgeTool implements ToolCallback {
     private ToolDefinition toolDefinition = DEFAULT_DEFINITION;
 
     public SearchKnowledgeTool(KnowledgeRetriever retriever, int defaultTopK) {
+        super(SearchKnowledgeArguments.class);
         this.retriever = retriever;
         this.defaultTopK = clampTopK(defaultTopK);
     }
@@ -66,49 +65,48 @@ public final class SearchKnowledgeTool implements ToolCallback {
     }
 
     @Override
-    public String call(String toolInput) {
-        return call(toolInput, new ToolContext(Map.of()));
+    public String call(String input, ToolContext context) {
+        if (extractUserId(context) == null) {
+            return serialize(error("缺少当前账号上下文，无法检索知识库"));
+        }
+        SearchKnowledgeArguments arguments;
+        try {
+            arguments = parse(input);
+        } catch (JacksonException ex) {
+            return serialize(error("检索参数不是合法的 JSON：" + ex.getOriginalMessage()));
+        }
+        return serialize(execute(arguments, context));
     }
 
     @Override
-    public String call(String toolInput, ToolContext toolContext) {
-        UUID userId = extractUserId(toolContext);
-        if (userId == null) {
-            return errorJson("缺少当前账号上下文，无法检索知识库");
-        }
-        JsonNode root;
-        try {
-            root = JSON_MAPPER.readTree(toolInput);
-        } catch (JacksonException ex) {
-            return errorJson("检索参数不是合法的 JSON：" + ex.getOriginalMessage());
-        }
-        String query = root.path("query").asString("");
-        if (!StringUtils.hasText(query)) {
-            return errorJson("参数 query 不能为空");
+    protected SearchKnowledgeArguments parse(String input) {
+        JsonNode root = JSON_MAPPER.readTree(input);
+        JsonNode topK = root.path("topK");
+        return new SearchKnowledgeArguments(root.path("query").asString(""),
+                root.path("knowledgeBaseId").asString(""), topK.isIntegralNumber() ? topK.asInt() : null);
+    }
+
+    @Override
+    public SearchKnowledgeResponse execute(SearchKnowledgeArguments input, ToolContext context) {
+        if (!StringUtils.hasText(input.query())) {
+            return error("参数 query 不能为空");
         }
         UUID knowledgeBaseId = null;
-        JsonNode kbNode = root.path("knowledgeBaseId");
-        if (!kbNode.isMissingNode() && !kbNode.isNull()) {
-            String rawKbId = kbNode.asString("");
-            if (StringUtils.hasText(rawKbId)) {
-                try {
-                    knowledgeBaseId = UUID.fromString(rawKbId.trim());
-                } catch (IllegalArgumentException ex) {
-                    return errorJson("参数 knowledgeBaseId 不是合法的 UUID：" + rawKbId);
-                }
+        if (StringUtils.hasText(input.knowledgeBaseId())) {
+            try {
+                knowledgeBaseId = UUID.fromString(input.knowledgeBaseId().trim());
+            } catch (IllegalArgumentException ex) {
+                return error("参数 knowledgeBaseId 不是合法的 UUID：" + input.knowledgeBaseId());
             }
         }
-        int topK = defaultTopK;
-        JsonNode topKNode = root.path("topK");
-        if (topKNode.isIntegralNumber()) {
-            topK = clampTopK(topKNode.asInt());
-        }
+        String query = input.query().trim();
+        int topK = input.topK() == null ? defaultTopK : clampTopK(input.topK());
         try {
-            List<KnowledgeSearchHit> hits = retriever.search(userId, query.trim(), knowledgeBaseId, topK);
-            return formatHits(query.trim(), hits);
+            List<KnowledgeSearchHit> hits = retriever.search(extractUserId(context), query, knowledgeBaseId, topK);
+            return new SearchKnowledgeResponse(query, hits.size(), hits, null);
         } catch (RuntimeException ex) {
             String reason = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
-            return errorJson("知识库检索失败：" + reason);
+            return error("知识库检索失败：" + reason);
         }
     }
 
@@ -133,33 +131,7 @@ public final class SearchKnowledgeTool implements ToolCallback {
         return requested;
     }
 
-    private static String formatHits(String query, List<KnowledgeSearchHit> hits) {
-        List<Map<String, Object>> hitItems = new ArrayList<>(hits.size());
-        for (KnowledgeSearchHit hit : hits) {
-            List<String> sources = new ArrayList<>(hit.matchSources().size());
-            for (KnowledgeMatchSource source : hit.matchSources()) {
-                sources.add(source.name());
-            }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("chunkId", hit.chunkId());
-            item.put("knowledgeBaseId", hit.knowledgeBaseId().toString());
-            item.put("knowledgeBaseName", hit.knowledgeBaseName());
-            item.put("documentId", hit.documentId().toString());
-            item.put("documentTitle", hit.documentTitle());
-            item.put("headingPath", hit.headingPath());
-            item.put("content", hit.content());
-            item.put("score", hit.score());
-            item.put("matchSources", sources);
-            hitItems.add(item);
-        }
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("query", query);
-        payload.put("hitCount", hitItems.size());
-        payload.put("hits", hitItems);
-        return JSON_MAPPER.writeValueAsString(payload);
-    }
-
-    private static String errorJson(String message) {
-        return JSON_MAPPER.writeValueAsString(Map.of("error", message));
+    private static SearchKnowledgeResponse error(String message) {
+        return new SearchKnowledgeResponse(null, null, null, message);
     }
 }

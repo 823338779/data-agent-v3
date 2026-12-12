@@ -10,6 +10,7 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeMatchSource;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import tools.jackson.databind.JsonNode;
@@ -17,10 +18,33 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class SearchKnowledgeToolTest {
 
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+
+    @Test
+    void missingAccountPrecedesMalformedInput() {
+        SearchKnowledgeTool search = new SearchKnowledgeTool((uid, query, kb, topK) -> List.of(), 5);
+        assertEquals("{\"error\":\"缺少当前账号上下文，无法检索知识库\"}", search.call("{"));
+    }
+
+    @Test
+    void emptyHitsAndFilesKeepTheirShapes() {
+        SearchKnowledgeTool search = new SearchKnowledgeTool((uid, query, kb, topK) -> {
+            assertEquals(5, topK);
+            assertNull(kb);
+            return List.of();
+        }, 5);
+        ToolContext context = new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY,
+                new AccountToolContext(UUID.randomUUID(), "repo", "tok", 1L, null)));
+        assertEquals(0, search.execute(new SearchKnowledgeArguments("GMV", null, null), context).hitCount());
+        String query = "{\"query\":\" GMV \",\"knowledgeBaseId\":\"  \",\"topK\":\"7\"}";
+        assertEquals(JSON_MAPPER.readTree("{\"query\":\"GMV\",\"hitCount\":0,\"hits\":[]}"),
+                JSON_MAPPER.readTree(search.call(query, context)));
+        assertTrue(JSON_MAPPER.readTree(search.call("{", context)).path("error").asString().startsWith("检索参数不是合法的 JSON"));
+    }
 
     @Test
     void returnsJsonHitsAndClampsTopK() {
@@ -53,6 +77,8 @@ class SearchKnowledgeToolTest {
         JsonNode root = JSON_MAPPER.readTree(raw);
         assertEquals("净利率口径", root.path("query").asString());
         assertEquals(1, root.path("hitCount").asInt());
+        assertEquals("VECTOR", root.at("/hits/0/matchSources/1").asString());
+        assertEquals(docId.toString(), root.at("/hits/0/documentId").asString());
         assertEquals("财务口径", root.path("hits").get(0).path("knowledgeBaseName").asString());
     }
 

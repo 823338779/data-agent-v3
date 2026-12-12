@@ -75,17 +75,17 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/sandbox/RunPythonArguments.java`。修改 `M/knowledge/SearchKnowledgeResponse.java`、`T/knowledge/SearchKnowledgeTool.java`、`T/sandbox/RunPythonTool.java`、`J/knowledge/SearchKnowledgeToolTest.java`、`J/sandbox/RunPythonToolTest.java`。继承任务 1 的基类，使用现有 `KnowledgeRetriever` 和 `SandboxExecutor`。
 
-- [ ] 增加 `missingAccountPrecedesMalformedInput` 和 `emptyHitsAndFilesKeepTheirShapes`，先在旧工具验证。
+- [x] 增加 `missingAccountPrecedesMalformedInput` 和 `emptyHitsAndFilesKeepTheirShapes`，先在旧工具验证。
   ```java
   assertEquals("{\"error\":\"缺少当前账号上下文，无法检索知识库\"}", search.call("{"));
   assertEquals("请登录后执行 Python 脚本。", assertThrows(IllegalArgumentException.class, () -> python.call("{")).getMessage());
   assertEquals(json.readTree("{\"query\":\"GMV\",\"hitCount\":0,\"hits\":[]}"), json.readTree(search.call(query, context)));
   assertEquals("/file", json.readTree(python.call(script, context)).at("/files/0/downloadUrl").asString());
   ```
-- [ ] 追加 `assertEquals(0, search.execute(args, context).hitCount())` 和 `assertEquals("ok", python.execute(new RunPythonArguments("pass"), context).stdout())`。运行红阶段。
-- [ ] 实现 `SearchKnowledgeResponse execute(SearchKnowledgeArguments input, ToolContext context)`。按现有读取规则构造入参，保留 query 去空白、空白知识库 ID、非整数 topK 取默认值与 1 至 10 裁剪。响应为 `String query, Integer hitCount, List<KnowledgeSearchHit> hits, String error`，仅顶层省略无值属性。直接用命中类型，保留动态 `setCatalog` 及原检索异常文本。
-- [ ] 实现 `SandboxResult execute(RunPythonArguments input, ToolContext context)`，复用 `SandboxFile`。在解码为 `RunPythonArguments(String code)` 前按原逻辑检查账号、唯一字符串字段和 UTF-8 上限 65536 字节，不让类型强转接受数值。
-- [ ] 运行绿阶段并提交 `refactor: 明确检索和沙箱工具契约`。
+- [x] 追加 `assertEquals(0, search.execute(args, context).hitCount())` 和 `assertEquals("ok", python.execute(new RunPythonArguments("pass"), context).stdout())`。运行红阶段。
+- [x] 实现 `SearchKnowledgeResponse execute(SearchKnowledgeArguments input, ToolContext context)`。按现有读取规则构造入参，保留 query 去空白、空白知识库 ID、非整数 topK 取默认值与 1 至 10 裁剪。响应为 `String query, Integer hitCount, List<KnowledgeSearchHit> hits, String error`，仅顶层省略无值属性。直接用命中类型，保留动态 `setCatalog` 及原检索异常文本。
+- [x] 实现 `SandboxResult execute(RunPythonArguments input, ToolContext context)`，复用 `SandboxFile`。在解码为 `RunPythonArguments(String code)` 前按原逻辑检查账号、唯一字符串字段和 UTF-8 上限 65536 字节，不让类型强转接受数值。
+- [x] 运行绿阶段并提交 `refactor: 明确检索和沙箱工具契约`。
 
 ### Task 3 - 让 Git 修改集服务直接返回具名结果
 

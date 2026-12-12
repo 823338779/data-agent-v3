@@ -1,9 +1,10 @@
 package com.dataagent.tool.sandbox;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.sandbox.RunPythonArguments;
 import com.dataagent.model.sandbox.SandboxResult;
+import com.dataagent.tool.AbstractTool;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
@@ -13,12 +14,13 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 
-public final class RunPythonTool implements ToolCallback {
+public final class RunPythonTool extends AbstractTool<RunPythonArguments, SandboxResult> {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final ToolDefinition definition;
     private final SandboxExecutor executor;
 
     public RunPythonTool(SandboxExecutor executor) {
+        super(RunPythonArguments.class);
         this.executor = executor;
         try {
             definition = ToolDefinition.builder().name("run_python")
@@ -39,24 +41,29 @@ public final class RunPythonTool implements ToolCallback {
     }
 
     @Override
-    public String call(String input) {
-        throw new IllegalArgumentException("请登录后执行 Python 脚本。");
+    public String call(String input, ToolContext context) {
+        if (context == null || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext)) {
+            throw new IllegalArgumentException("请登录后执行 Python 脚本。");
+        }
+        return super.call(input, context);
     }
 
     @Override
-    public String call(String input, ToolContext context) {
-        if (context == null || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext account)) {
-            return call(input);
-        }
+    protected RunPythonArguments parse(String input) {
         JsonNode args = JSON.readTree(input);
         if (!args.isObject() || args.size() != 1 || !args.path("code").isString()) {
             throw new IllegalArgumentException("只接受字符串参数 code。");
         }
-        String code = args.get("code").asString();
+        return new RunPythonArguments(args.get("code").asString());
+    }
+
+    @Override
+    public SandboxResult execute(RunPythonArguments input, ToolContext context) {
+        AccountToolContext account = (AccountToolContext) context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY);
+        String code = input.code();
         if (code.isBlank() || code.getBytes(StandardCharsets.UTF_8).length > 65536) {
             throw new IllegalArgumentException("脚本不能为空，UTF-8 长度上限为 64 KiB。");
         }
-        SandboxResult result = executor.execute(account.userId(), code);
-        return JSON.writeValueAsString(result);
+        return executor.execute(account.userId(), code);
     }
 }
