@@ -17,14 +17,6 @@ public record PendingQuestion(String toolCallId, @JsonProperty("question") Strin
         this(toolCallId, questionText, answerOptions, questionKind, allowedActions, true);
     }
 
-    /** 仅允许用户在给定选项中选择，禁止自由输入其他回答。 */
-    public static PendingQuestion strictOptions(String toolCallId, String questionText, List<String> answerOptions) {
-        if (answerOptions.isEmpty()) {
-            throw new IllegalArgumentException("严格选项问题至少提供一个选项");
-        }
-        return new PendingQuestion(toolCallId, questionText, answerOptions, null, List.of(), false);
-    }
-
     public PendingQuestion {
         answerOptions = List.copyOf(answerOptions);
         allowedActions = allowedActions == null ? List.of() : List.copyOf(allowedActions);
@@ -36,13 +28,9 @@ public record PendingQuestion(String toolCallId, @JsonProperty("question") Strin
         }
     }
 
-    public boolean matches(QuestionReply reply) {
-        return reply != null && toolCallId.equals(reply.toolCallId());
-    }
-
     /** 业务动作必须来自本次展示的按钮；禁止自由输入时回答必须命中候选选项。 */
     public boolean accepts(QuestionReply reply, String answer) {
-        if (!matches(reply) || answer == null || answer.isBlank()) return false;
+        if (reply == null || !toolCallId.equals(reply.toolCallId()) || answer == null || answer.isBlank()) return false;
         if (!allowedActions.isEmpty()) {
             return allowedActions.contains(reply.selectedAction() == null ? "" : reply.selectedAction());
         }

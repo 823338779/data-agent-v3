@@ -1,10 +1,24 @@
 package com.dataagent.runtime.hook;
 
-/** 运行时扩展钩子的统一命名与排序契约。 */
-public interface Hook {
-    /** 返回钩子的唯一可读名称，用于日志与调试识别。 */
-    String getName();
+import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.tool.ToolExecutionResult;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
-    /** 返回执行优先级，数值越小越先执行 before、越晚执行 after，默认为 0。 */
-    default int getOrder() { return 0; }
+/**
+ * 注册为 Spring Bean，按 @Order 正序进入、逆序退出。每次聊天或节点访问独立触发，恢复也算一次访问。
+ * 恢复时 context.answer() 提供本次答复。正常退出包括待答和交接，可从 context.state() 区分。
+ * afterModel 在回复写入工作状态后触发，afterToolCall 在工具返回、回执持久化前触发。执行中断时触发 onError。
+ */
+public interface Hook {
+    default void beforeAgent(AgentRunContext context) {}
+    default void afterAgent(AgentRunContext context) {}
+
+    default void beforeModel(AgentRunContext context, ToolCallingChatOptions options) {}
+    default void afterModel(AgentRunContext context) {}
+
+    default void beforeToolCall(AgentRunContext context, ToolCall call) {}
+    default void afterToolCall(AgentRunContext context, ToolCall call, ToolExecutionResult result) {}
+
+    default void onError(AgentRunContext context, RuntimeException failure) {}
 }

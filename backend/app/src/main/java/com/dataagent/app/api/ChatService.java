@@ -1,28 +1,30 @@
 package com.dataagent.app.api;
 
-import com.dataagent.model.chat.AdmittedRun;
-import com.dataagent.model.config.ModelEndpoint;
+import com.dataagent.app.PostgresConversationStore;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
+import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.config.ChatProperties;
+import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.persistence.RunStartContext;
-import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.persistence.ConversationStore;
-import com.dataagent.runtime.workflow.WorkflowStarter;
+import com.dataagent.runtime.agent.ChatRuntime;
 import com.dataagent.tool.git.GitToolContext;
+import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,32 +36,28 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * 对话服务入口：负责配置查询、历史读取、短事务受理与异步流式调度。
  */
+@Service
+@DependsOnDatabaseInitialization
+@RequiredArgsConstructor
 public class ChatService {
 
     /** 供配置端点生成公开模型配置的服务端设置。 */
     private final ChatProperties properties;
 
     /** 在多次提问间共享的持久化会话历史。 */
-    private final ConversationStore conversationStore;
+    private final PostgresConversationStore conversationStore;
     private final AccountService accountService;
-    private final ReactAgent chatAgent;
-    private final WorkflowStarter workflowStarter;
+    private final ChatRuntime runtime;
     private final TransactionTemplate transactionTemplate;
 
-    public ChatService(ChatProperties properties, ConversationStore conversationStore,
-            AccountService accountService, ReactAgent chatAgent, WorkflowStarter workflowStarter,
-            TransactionTemplate transactionTemplate) {
-        this.properties = properties;
-        this.conversationStore = conversationStore;
-        this.accountService = accountService;
-        this.chatAgent = chatAgent;
-        this.workflowStarter = workflowStarter;
-        this.transactionTemplate = transactionTemplate;
+    @PostConstruct
+    void interruptPreviousRuns() {
+        conversationStore.interruptActive();
     }
 
     public ChatConfigResponse configuration() {
         ModelEndpoint chatEndpoint = this.properties.chatEndpoint();
-        boolean configured = this.chatAgent != null;
+        boolean configured = runtime.configured();
         List<String> missingEnvironmentVariables = new ArrayList<>();
         if (!configured) {
             if (!StringUtils.hasText(chatEndpoint.apiKey())) {
@@ -75,7 +73,7 @@ public class ChatService {
     }
 
     public Flux<AgentEvent> stream(AccountIdentity identity, ChatRequest request) {
-        if (chatAgent == null) {
+        if (!runtime.configured()) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。");
         }
@@ -91,23 +89,11 @@ public class ChatService {
                     request.getQuestionReply());
             return new AdmittedRun(toolContextValues, start);
         });
-        // 第二步：受理事务已提交，按是否领取工作流分别启动普通聊天或工作流恢复事件流。
-        if (admitted.runStartContext().getWorkflowBinding() == null) {
-            return runAsync(eventConsumer -> chatAgent.runChat(
-                    identity, message, sessionId, admitted.toolContextValues(), request.getQuestionReply(),
-                    admitted.runStartContext(), eventConsumer));
-        } else {
-            return runAsync(eventConsumer -> workflowStarter.resume(
-                    identity, sessionId, message, admitted.toolContextValues(), admitted.runStartContext(), eventConsumer));
-        }
-    }
-
-    /** 统一的异步 SSE 事件流外壳：Run 由后台任务驱动，结束时统一关闭事件流。 */
-    private static Flux<AgentEvent> runAsync(Consumer<Consumer<AgentEvent>> task) {
+        // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
         Schedulers.boundedElastic().schedule(() -> {
             try {
-                task.accept(eventSink::tryEmitNext);
+                runtime.run(identity, sessionId, message, request.getQuestionReply(), admitted, eventSink::tryEmitNext);
             } finally {
                 eventSink.tryEmitComplete();
             }

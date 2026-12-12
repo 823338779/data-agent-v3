@@ -9,7 +9,7 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.workflow.WorkflowUserAnswer;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
@@ -72,7 +72,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     }
 
     @Transactional
-    public WorkflowBinding claim(UUID userId, String sessionId, String runId, WorkflowBinding waiting, WorkflowUserAnswer answer) {
+    public WorkflowBinding claim(UUID userId, String sessionId, String runId, WorkflowBinding waiting, UserAnswer answer) {
         // 领取保留原节点和访问；在同一写入里记录答复并切换拥有它的 Run。
         WorkflowSnapshot claimed = waiting.snapshot().withAnswer(answer);
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();

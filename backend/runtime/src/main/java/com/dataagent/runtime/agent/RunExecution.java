@@ -3,85 +3,127 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
+import com.dataagent.model.agent.AgentTerminalStatus;
+import com.dataagent.model.agent.AgentToolCall;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.runtime.persistence.ConversationStore;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-/** 单次已受理 Run 的共享执行上下文，收敛身份、事件通道与持久化序号/轮次状态。 */
-@Getter
+/** 一次已受理的 Run。聊天和后续工作流顺序执行，共用消息序号、模型轮次和事件流。 */
+@Slf4j
+@RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class RunExecution {
-    private final AccountIdentity identity;
-    private final String sessionId;
-    private final String runId;
-    private final Map<String, Object> toolContext;
-    private final Consumer<AgentEvent> eventConsumer;
-    private final boolean workflowNodeExecution;
-    private final AtomicInteger nextMessageSequence;
-    private final AtomicInteger runModelIteration;
+    @Getter private final AccountIdentity identity;
+    @Getter private final String sessionId;
+    @Getter private final String runId;
+    @Getter private final Map<String, Object> toolContext;
+    private final Consumer<AgentEvent> events;
+    private final ConversationStore store;
+    @Getter private int nextSequence = 1;
+    @Getter private int modelIteration;
+    private final StringBuffer partialText = new StringBuffer();
+    private boolean inWorkflow;
 
-    private RunExecution(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            Consumer<AgentEvent> eventConsumer, boolean workflowNodeExecution,
-            AtomicInteger nextMessageSequence, AtomicInteger runModelIteration) {
-        this.identity = identity;
-        this.sessionId = sessionId;
-        this.runId = runId;
-        this.toolContext = toolContext;
-        this.eventConsumer = eventConsumer;
-        this.workflowNodeExecution = workflowNodeExecution;
-        this.nextMessageSequence = nextMessageSequence;
-        this.runModelIteration = runModelIteration;
+    public void enterWorkflow(int nextSequence, int modelIteration) {
+        this.inWorkflow = true;
+        this.nextSequence = nextSequence;
+        this.modelIteration = modelIteration;
     }
 
-    /** 创建顶层聊天 Run 的执行上下文。 */
-    static RunExecution forChat(AccountIdentity identity, String sessionId, String runId,
-            Map<String, Object> toolContext, Consumer<AgentEvent> eventConsumer) {
-        return new RunExecution(identity, sessionId, runId, toolContext, eventConsumer, false,
-                new AtomicInteger(1), new AtomicInteger(0));
+    void startModel() {
+        modelIteration++;
+        if (!inWorkflow) events.accept(AgentEvent.modelStarted(sessionId, modelIteration));
     }
 
-    /** 创建工作流节点内 ReAct 子循环的执行上下文：共享外层序号与轮次，只透出工具进度事件。 */
-    public static RunExecution forWorkflowNode(AccountIdentity identity, String sessionId, String runId,
-            Map<String, Object> toolContext, Consumer<AgentEvent> parentConsumer,
-            AtomicInteger nextMessageSequence, AtomicInteger runModelIteration) {
-        Consumer<AgentEvent> toolOnlyConsumer = event -> {
-            if (event.getEventType() == AgentEventType.TOOL_STARTED
-                    || event.getEventType() == AgentEventType.TOOL_COMPLETED
-                    || event.getEventType() == AgentEventType.TOOL_SKIPPED) {
-                event.setModelIteration(runModelIteration.get());
-                parentConsumer.accept(event);
-            }
-        };
-        return new RunExecution(identity, sessionId, runId, toolContext, toolOnlyConsumer, true,
-                nextMessageSequence, runModelIteration);
+    void textDelta(String text) {
+        if (inWorkflow) return;
+        partialText.append(text);
+        events.accept(AgentEvent.textDelta(sessionId, modelIteration, text));
     }
 
-    void publish(AgentEvent event) {
-        eventConsumer.accept(event);
+    public int appendAssistant(AssistantMessage message) {
+        store.appendAssistant(identity, runId, nextSequence, modelIteration, message);
+        partialText.setLength(0);
+        return nextSequence++;
     }
 
-    int currentSequence() {
-        return nextMessageSequence.get();
+    public int saveToolRequest(AssistantMessage message) {
+        int sequence = appendAssistant(message);
+        if (!inWorkflow) modelCompleted(message.getText());
+        return sequence;
     }
 
-    void advanceSequence() {
-        nextMessageSequence.incrementAndGet();
+    public void modelCompleted(String text) {
+        events.accept(AgentEvent.modelCompleted(sessionId, modelIteration, text));
     }
 
-    void onModelIterationStarted() {
-        if (workflowNodeExecution) {
-            runModelIteration.incrementAndGet();
+    public void appendTool(ToolBatchOrigin origin, ToolResultPart receipt, long durationMs) {
+        runUninterruptibly(() -> {
+            store.appendToolResult(identity, runId, nextSequence, modelIteration,
+                    origin.originAssistantMessageSequence(), located(receipt, origin), durationMs);
+            nextSequence++;
+        });
+    }
+
+    /** 只有跨 Run 的公开回执需要显式指回原助手消息，模型历史保留原始回执。 */
+    public ToolResultPart located(ToolResultPart receipt, ToolBatchOrigin origin) {
+        if (runId.equals(origin.originRunId())) return receipt;
+        Map<String, String> attributes = new LinkedHashMap<>(receipt.attributes());
+        attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, origin.originRunId());
+        return receipt.withAttributes(attributes);
+    }
+
+    public void toolStarted(ToolCall call) {
+        publishTool(AgentEventType.TOOL_STARTED, new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null));
+    }
+
+    public void toolCommitted(ToolCall call, ToolResultPart receipt, Long durationMs) {
+        AgentEventType type = receipt.attributes().containsKey(ConversationTranscript.TOOL_SKIPPED)
+                ? AgentEventType.TOOL_SKIPPED : AgentEventType.TOOL_COMPLETED;
+        publishTool(type, new AgentToolCall(call.id(), call.name(), call.arguments(),
+                receipt.toToolResponse().responseData(), receipt.isError(), durationMs));
+    }
+
+    private void publishTool(AgentEventType type, AgentToolCall call) {
+        try {
+            events.accept(AgentEvent.tool(type, sessionId, modelIteration, call));
+        } catch (RuntimeException failure) {
+            log.warn("工具进度推送失败：{}", failure.getClass().getSimpleName());
         }
     }
 
-    int persistenceIteration(int localIteration) {
-        return workflowNodeExecution ? runModelIteration.get() : localIteration;
+    public void complete(String text, PendingQuestion question) {
+        events.accept(AgentEvent.completed(sessionId, modelIteration, text, AgentTerminalStatus.COMPLETED, question));
+    }
+
+    public void iterationLimit() {
+        events.accept(AgentEvent.completed(sessionId, modelIteration, null, AgentTerminalStatus.ITERATION_LIMIT, null));
+    }
+
+    public void error(String note) {
+        events.accept(AgentEvent.error(sessionId, modelIteration, note));
+    }
+
+    void finishIncomplete(ConversationRunStatus status, String note) {
+        AssistantMessage partial = partialText.isEmpty() ? null : new AssistantMessage(partialText.toString());
+        runUninterruptibly(() -> store.finishIncomplete(identity, runId, status, note, nextSequence, modelIteration, partial));
     }
 
     /** 在线程已置中断标记时临时清除中断以完成关键落库，结束后恢复原中断状态。 */
-    static void runUninterruptibly(Runnable action) {
+    private static void runUninterruptibly(Runnable action) {
         boolean interrupted = Thread.interrupted();
         try {
             action.run();

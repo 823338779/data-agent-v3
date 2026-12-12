@@ -1,107 +1,98 @@
 package com.dataagent.runtime.workflow;
 
-import com.dataagent.model.workflow.ReactNodeOutcome;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.WorkflowPausedException;
-import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.workflow.WorkflowReactState;
-import com.dataagent.model.workflow.WorkflowUserAnswer;
+import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.agent.ReactAgent;
+import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
+import java.util.List;
 import java.util.Map;
-
-import lombok.Data;
+import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.Getter;
 import lombok.experimental.Accessors;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 
-/** 节点内只保留当前访问的工作副本；暂停会把控制交回驱动器。 */
-@Data
+/** 一次节点访问。代码提问与 Agent 提问都在原访问上等待，答复只消费一次。 */
+@Accessors(fluent = true)
 public final class WorkflowNodeContext {
-    /** 进入本次节点访问时的原始不可变快照。 */
-    private final WorkflowSnapshot snapshot;
-    /** 节点内可读写的业务数据副本，仅在节点完成或暂停时由驱动器落盘。 */
-    @Getter
-    @Accessors(fluent = true)
-    private final Map<String, Object> businessData;
-    /** 当前 Run 的瞬态工具上下文（如账号、环境），不持久化进快照。 */
-    @Getter
-    @Accessors(fluent = true)
-    private final Map<String, Object> toolContext;
-    /** 当前节点内正在进行的 ReAct 子循环帧状态（暂停恢复时复用）。 */
-    @Getter
-    private WorkflowReactState activeReactState;
-    /** 当前节点尚未被用户回答的待答问题。 */
-    @Getter
-    @Accessors(fluent = true)
-    private PendingQuestion pendingQuestion;
-    /** 本次恢复传入的用户答复，消费后立即清零。 */
-    private WorkflowUserAnswer answer;
+    private static final Pattern FIELD = Pattern.compile("(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}(?!\\})");
 
-    /** 基于工作流快照构造单次节点访问的可变上下文。 */
-    WorkflowNodeContext(WorkflowSnapshot snapshot, Map<String, Object> toolContext) {
+    private final WorkflowSnapshot snapshot;
+    private final RunExecution run;
+    @Getter private final Map<String, Object> businessData;
+    @Getter private PendingQuestion pendingQuestion;
+    private WorkflowReactState frame;
+    private UserAnswer answer;
+
+    WorkflowNodeContext(WorkflowSnapshot snapshot, RunExecution run) {
         this.snapshot = snapshot;
-        this.toolContext = toolContext;
-        // 节点只改自己的工作副本；驱动器决定何时把变化提交为快照。
+        this.run = run;
         businessData = ConversationTranscript.copyValues(snapshot.businessData());
-        activeReactState = snapshot.activeReactState();
+        frame = snapshot.activeReactState();
         pendingQuestion = snapshot.pendingQuestion();
         answer = snapshot.answer();
     }
 
-    /** 在普通代码节点中向人工提问：无答复时抛暂停信号交回驱动器，有答复时校验并消费答复后返回。 */
-    public WorkflowUserAnswer askHuman(PendingQuestion newQuestion) {
-        // 恢复时用原问题，不重新生成问题 ID 或重新展示一份不同的审阅内容。
-        if (pendingQuestion == null) pendingQuestion = newQuestion;
-        // 若带有答复则校验其是否匹配当前待答问题。
-        requireReply();
-        // 尚无用户答复时抛出轻量暂停信号，驱动器将保存当前等待快照。
+    public Map<String, Object> toolContext() {
+        return run.toolContext();
+    }
+
+    public UserAnswer askHuman(PendingQuestion question) {
+        if (pendingQuestion == null) pendingQuestion = question;
         if (answer == null) throw new WorkflowPausedException();
-        // 消费答复后立即清掉当前问题，后面的等待必须创建新的问题。
-        WorkflowUserAnswer result = answer;
-        pendingQuestion = null;
+        if (!pendingQuestion.accepts(answer.questionReply(), answer.answerText())) {
+            throw new IllegalStateException("答复与待答问题不匹配");
+        }
+        UserAnswer result = answer;
         answer = null;
+        pendingQuestion = null;
         return result;
     }
 
-    /** 当前节点访问的唯一标识，用于识别返工重访。 */
-    String nodeVisitId() {
-        return snapshot.nodeVisitId();
-    }
-
-    /** 若当前处于待答暂停态，校验并消费用户答复；否则返回 null。 */
-    WorkflowUserAnswer consumeAnswerIfWaiting() {
-        if (pendingQuestion != null) {
-            requireReply();
-            if (answer == null) throw new WorkflowPausedException();
+    public void runAgent(ReactAgent agent, String instruction, String outputKey) {
+        AgentState state;
+        if (frame == null) {
+            Matcher matcher = FIELD.matcher(instruction);
+            StringBuilder rendered = new StringBuilder();
+            String query = null;
+            while (matcher.find()) {
+                String value = Objects.toString(businessData.get(matcher.group(1)), "");
+                if (query == null && !value.isBlank()) query = value;
+                matcher.appendReplacement(rendered, Matcher.quoteReplacement(value));
+            }
+            matcher.appendTail(rendered);
+            String input = rendered.toString();
+            state = new AgentState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(input)), businessData);
+            agent.run(run, state, query == null ? input : query, null);
+        } else {
+            if (!frame.nodeVisitId().equals(snapshot.nodeVisitId()) || !frame.agentName().equals(agent.agentName())) {
+                throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
+            }
+            state = new AgentState(frame.messages(), businessData);
+            state.setModelIteration(frame.modelIterationCount());
+            state.setPendingToolBatch(frame.pendingToolBatch());
+            agent.run(run, state, null, askHuman(pendingQuestion));
         }
-        WorkflowUserAnswer currentAnswer = answer;
-        answer = null;
-        return currentAnswer;
-    }
 
-    /** 应用 ReAct 子循环的执行结果：暂停时记录待答问题并交回驱动器，完成时写入业务输出键。 */
-    void applyReactOutcome(ReactNodeOutcome result, String outputDataKey) {
-        activeReactState = result.activeReactState();
-        // 子循环若再次发起 ask_user，记录新的待答问题并抛暂停信号交回驱动器。
-        if (result.pendingQuestion() != null) {
-            pendingQuestion = result.pendingQuestion();
+        if (state.getPendingToolBatch() != null) {
+            frame = new WorkflowReactState(snapshot.nodeVisitId(), agent.agentName(), state.messages(),
+                    state.getModelIteration(), state.getPendingToolBatch());
+            pendingQuestion = state.pendingQuestion();
             throw new WorkflowPausedException();
         }
-        pendingQuestion = null;
-        // 节点只有在 ReAct 完成时才写业务输出，暂停不会覆盖上一版输出。
-        businessData.put(outputDataKey, result.answerText());
+        frame = null;
+        businessData.put(outputKey, state.lastAssistant().getText());
     }
 
-    /** 校验传入答复是否满足当前待答问题的匹配与约束条件。 */
-    private void requireReply() {
-        if (answer != null && !pendingQuestion.accepts(answer.questionReply(), answer.answerText())) {
-            throw new IllegalStateException("答复与待答问题不匹配");
-        }
-    }
-
-    /** 构造节点暂停时的等待快照，保留当前访问标识、ReAct 帧与待答问题，清空已消费的答复。 */
     WorkflowSnapshot waiting() {
-        // 待答快照仍指向当前访问，已经消费的答复不能随快照再次交付。
         return new WorkflowSnapshot(snapshot.workflowName(), snapshot.definitionVersion(), snapshot.nodeId(),
-                snapshot.nodeVisitId(), businessData, activeReactState, pendingQuestion, null);
+                snapshot.nodeVisitId(), businessData, frame, pendingQuestion, null);
     }
 }

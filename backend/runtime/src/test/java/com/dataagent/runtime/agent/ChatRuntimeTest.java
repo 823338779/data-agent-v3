@@ -1,0 +1,267 @@
+package com.dataagent.runtime.agent;
+
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.AgentEventType;
+import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentTerminalStatus;
+import com.dataagent.model.chat.AdmittedRun;
+import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.prompt.ConversationSummarizer;
+import com.dataagent.runtime.prompt.KnowledgeContext;
+import com.dataagent.runtime.prompt.SkillCatalogInterceptor;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.runtime.workflow.WorkflowGraph;
+import com.dataagent.runtime.workflow.WorkflowRunner;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.skills.FileSystemSkillRegistry;
+import com.dataagent.tool.workflow.StartWorkflowTool;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import reactor.core.publisher.Flux;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ChatRuntimeTest {
+    private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());
+    private final ScriptedChatModel model = new ScriptedChatModel();
+    private final RecordingConversationStore store = new RecordingConversationStore();
+    private final List<AgentEvent> events = new ArrayList<>();
+    private final List<ToolCallback> tools = List.of(new NamedStubToolCallback("echo"), new AskUserTool(),
+            new StartWorkflowTool(Map.of("demo", "演示")));
+    private final RunStartContext first = new RunStartContext("r1", CheckpointState.empty(), false, null);
+
+    private final List<String> queries = new ArrayList<>();
+    private final List<AgentRunContext> modelCalls = new ArrayList<>();
+    private ReactAgent agent;
+    private ChatRuntime runtime;
+
+    @BeforeEach
+    void setup(@TempDir Path skills) throws IOException {
+        KnowledgeContext knowledge = new KnowledgeContext((userId, query, kb, topK) -> {
+            assertEquals(identity.userId(), userId);
+            queries.add(query);
+            return List.of(new KnowledgeSearchHit("hit", UUID.randomUUID(), "知识库", UUID.randomUUID(),
+                    "文件", "章节", "本次命中", 1, List.of()));
+        }, userId -> List.of(), 5);
+        SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
+        AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge));
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
+        ModelInterceptor capture = (context, prompt, next) -> {
+            modelCalls.add(context);
+            return next.apply(prompt);
+        };
+        agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of(catalog, knowledge, capture)),
+                hooks, executor, tools);
+        runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
+    }
+
+    private void chat(String input, QuestionReply reply, RunStartContext start) {
+        runtime.run(identity, "s", input, reply, new AdmittedRun(Map.of(), start), events::add);
+    }
+
+    @Test
+    void resumesAfterTheQuestionAndLinksReceiptsToTheOriginalBatch() {
+        model.reply(batch(echo("first"), ask(), echo("last")));
+        chat("开始", null, first);
+        assertEquals("继续吗？", store.answer.getText());
+        assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "finish/3/1"), store.writes);
+        assertEquals("ask", store.checkpoint.executionState().pendingQuestion().toolCallId());
+        model.reply(new AssistantMessage("完成"));
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+
+        assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "finish/3/1",
+                "ask/1/0/r1/1", "last/2/0/r1/1", "finish/3/1"), store.writes);
+        ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertEquals(List.of("first", "ask", "last"), results.getResults().stream().map(ToolResultPart::id).toList());
+        assertEquals("继续", results.getResults().get(1).toToolResponse().responseData());
+        assertNotNull(results.getMetadata().get("receivedAt"));
+        assertNull(store.checkpoint.executionState().pendingQuestion());
+        assertEquals(List.of("开始"), queries);
+        assertTrue(model.requests.get(0).getInstructions().get(0).getText().contains("本次命中"));
+        assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
+        assertEquals("规则", store.checkpoint.executionState().messages().get(0).getText());
+        assertTrue(store.checkpoint.businessData().isEmpty());
+    }
+
+    @Test
+    void oneRetrievalCoversAllModelCallsWithinTheSameTurn() {
+        model.reply(batch(echo("a"), echo("b")));
+        model.reply(new AssistantMessage("答复"));
+        chat("  查询  ", null, first);
+
+        assertEquals(List.of("查询"), queries);
+        assertEquals(List.of("assistant/1/1", "a/2/1/r1/1", "b/3/1/r1/1", "finish/4/2"), store.writes);
+        assertTrue(model.requests.stream().allMatch(prompt -> prompt.getInstructions().get(0).getText().contains("本次命中")));
+        assertEquals(List.of(AgentEventType.STARTED, AgentEventType.MODEL_STARTED, AgentEventType.MODEL_COMPLETED,
+                AgentEventType.TOOL_STARTED, AgentEventType.TOOL_COMPLETED, AgentEventType.TOOL_STARTED,
+                AgentEventType.TOOL_COMPLETED, AgentEventType.MODEL_STARTED, AgentEventType.TEXT_DELTA,
+                AgentEventType.MODEL_COMPLETED, AgentEventType.COMPLETED),
+                events.stream().map(AgentEvent::getEventType).toList());
+    }
+
+    @Test
+    void resumedBatchCannotCallAToolThatWasRemoved() {
+        model.reply(batch(ask(), echo("tail")));
+        chat("开始", null, first);
+        runtime = new ChatRuntime(Optional.of(agent.forNode("limited", "echo")), store, new WorkflowRunner(store, List.of()));
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals(List.of("assistant/1/1", "finish/2/1"), store.writes);
+        assertEquals("待答批次的工具范围已变化：echo，请新建会话重新发起需求。", events.get(events.size() - 1).getText());
+    }
+
+    @Test
+    void streamFailurePersistsOnlyVisibleText() {
+        AssistantMessage thought = AssistantMessage.builder().content("思考").properties(Map.of("isThought", true)).build();
+        model.replies.add(Flux.concat(
+                Flux.just(new ChatResponse(List.of(new Generation(thought))),
+                        new ChatResponse(List.of(new Generation(new AssistantMessage("部分答案"))))),
+                Flux.error(new IllegalStateException("上游中断"))));
+        chat("开始", null, first);
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals("部分答案", store.answer.getText());
+        assertEquals(List.of("部分答案"), events.stream().filter(e -> e.getEventType() == AgentEventType.TEXT_DELTA)
+                .map(AgentEvent::getText).toList());
+    }
+
+    @Test
+    void stopsAtTheModelIterationLimit() {
+        for (int index = 0; index < 100; index++) model.reply(batch(echo("c" + index)));
+        chat("开始", null, first);
+
+        assertEquals(100, model.requests.size());
+        assertEquals(ConversationRunStatus.ITERATION_LIMIT, store.status);
+        assertEquals(AgentTerminalStatus.ITERATION_LIMIT, events.get(events.size() - 1).getTerminalStatus());
+    }
+
+    @Test
+    void rejectsTheWholeBatchBeforeWritingOrExecutingAnyCall() {
+        model.reply(batch(echo("first"), new ToolCall("other", "function", "absent", "{}")));
+        chat("开始", null, first);
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertTrue(store.writes.isEmpty());
+        assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TOOL_STARTED));
+    }
+
+    @Test
+    void failedReceiptDoesNotPublishCompletionOrExecuteTheNextTool() {
+        model.reply(batch(echo("first"), echo("last")));
+        store.failOnReceipt = true;
+        chat("开始", null, first);
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals(List.of(AgentEventType.STARTED, AgentEventType.MODEL_STARTED, AgentEventType.MODEL_COMPLETED,
+                AgentEventType.TOOL_STARTED, AgentEventType.ERROR), events.stream().map(AgentEvent::getEventType).toList());
+    }
+
+    @Test
+    void workflowSkipsRemainingCallsAndResumesTheSameVisitWithoutLeakingNodeOutput() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        ReactAgent planner = agent.forNode("planner");
+        graph.addNode("plan", context -> context.runAgent(planner, "规划 {request}", "result"));
+        graph.addEdge(WorkflowGraph.START, "plan");
+        graph.addEdge("plan", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
+        model.reply(batch(echo("first"), new ToolCall("start", "function", StartWorkflowTool.NAME,
+                "{\"workflow\":\"demo\",\"request\":\"确认需求\"}"), echo("last")));
+        model.reply(AssistantMessage.builder().content("内部计划").toolCalls(List.of(ask(), echo("tail"))).build());
+        chat("需求", null, first);
+
+        assertNotNull(store.workflow);
+        assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
+        assertEquals(1, store.workflow.activeReactState().modelIterationCount());
+        assertTrue(events.stream().anyMatch(event -> event.getEventType() == AgentEventType.TOOL_SKIPPED
+                && event.getToolCall().getToolCallId().equals("last")));
+        ToolCallingChatOptions nodeOptions = (ToolCallingChatOptions) model.requests.get(1).getOptions();
+        assertTrue(nodeOptions.getToolCallbacks().stream().noneMatch(t -> t.getToolDefinition().name().equals(StartWorkflowTool.NAME)));
+        assertTrue(model.requests.get(1).getUserMessage().getText().contains("确认需求"));
+
+        UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
+        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
+        model.reply(new AssistantMessage("最终结果"));
+        chat("继续", answer.questionReply(), new RunStartContext("r2", store.checkpoint, true, claimed));
+
+        assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "start/3/1/r1/1", "last/4/1/r1/1",
+                "assistant/5/2", "finish/6/2", "ask/1/1/r1/5", "tail/2/1/r1/5", "finish/3/2"), store.writes);
+        assertEquals("最终结果", store.answer.getText());
+        assertNull(modelCalls.get(1).answer());
+        AgentRunContext resumed = modelCalls.get(2);
+        assertEquals(answer, resumed.answer());
+        assertEquals("需求\n已确认的对话上下文：确认需求", resumed.state().getBusinessData().get("request"));
+        assertEquals("最终结果", resumed.state().getBusinessData().get("result"));
+        assertTrue(resumed.attributes().isEmpty());
+        assertTrue(store.checkpoint.businessData().isEmpty());
+        assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), queries);
+        assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TEXT_DELTA));
+        assertEquals(1, events.stream().filter(event -> event.getEventType() == AgentEventType.MODEL_STARTED).count());
+    }
+
+    @Test
+    void invalidControlArgumentsBecomeErrorReceiptsAndTheBatchContinues() {
+        model.reply(batch(new ToolCall("blank", "function", AskUserTool.NAME, "{\"question\":\"  \"}"),
+                new ToolCall("missing", "function", StartWorkflowTool.NAME, "{\"workflow\":\"missing\",\"request\":\"x\"}"),
+                new ToolCall("invalid", "function", AskUserTool.NAME, "{invalid-json"), echo("last")));
+        model.reply(new AssistantMessage("完成"));
+        chat("开始", null, first);
+
+        ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertEquals(List.of(true, true, true, false), results.getResults().stream().map(ToolResultPart::isError).toList());
+        assertEquals(List.of("assistant/1/1", "blank/2/1/r1/1", "missing/3/1/r1/1", "invalid/4/1/r1/1",
+                "last/5/1/r1/1", "finish/6/2"), store.writes);
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+    }
+
+    @Test
+    void nodeRestrictionsPreserveToolOrderAndLeaveTheParentUntouched() {
+        ReactAgent restricted = agent.forNode("reader", AskUserTool.NAME);
+        runtime = new ChatRuntime(Optional.of(restricted), store, new WorkflowRunner(store, List.of()));
+        model.reply(new AssistantMessage("好"));
+        chat("范围", null, first);
+        ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(0).getOptions();
+        assertEquals(List.of("echo"), options.getToolCallbacks().stream().map(t -> t.getToolDefinition().name()).toList());
+
+        runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
+        model.reply(new AssistantMessage("好"));
+        chat("范围", null, first);
+        ToolCallingChatOptions parent = (ToolCallingChatOptions) model.requests.get(1).getOptions();
+        assertEquals(tools, parent.getToolCallbacks());
+    }
+
+    private static AssistantMessage batch(ToolCall... calls) {
+        return AssistantMessage.builder().toolCalls(List.of(calls)).build();
+    }
+
+    private static ToolCall echo(String id) {
+        return new ToolCall(id, "function", "echo", "{}");
+    }
+
+    private static ToolCall ask() {
+        return new ToolCall("ask", "function", "ask_user", "{\"question\":\"继续吗？\"}");
+    }
+}

@@ -1,15 +1,13 @@
 package com.dataagent.tool.workflow;
 
 import com.dataagent.model.tool.BatchControlTool;
-import com.dataagent.model.tool.ToolExecutionResult;
-import com.dataagent.model.tool.ToolInvocation;
 import com.dataagent.model.tool.WorkflowHandoffResult;
-import com.dataagent.model.workflow.StartWorkflowArguments;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
 import lombok.Getter;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -40,16 +38,10 @@ public final class StartWorkflowTool implements BatchControlTool {
     }
 
     @Override
-    public ToolExecutionResult execute(ToolInvocation invocation) {
-        StartWorkflowArguments selection = parseSelection(invocation.toolCall().arguments());
-        return new WorkflowHandoffResult(selection.workflowName(), selection.confirmedRequest());
-    }
-
-    /** 验证声明的工作流目录，运行时负责绑定当前 Run 并移交控制。 */
-    public StartWorkflowArguments parseSelection(String argumentsJson) {
+    public WorkflowHandoffResult execute(ToolCall call) {
         JsonNode input;
         try {
-            input = JSON_MAPPER.readTree(argumentsJson);
+            input = JSON_MAPPER.readTree(call.arguments());
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("工作流参数格式无效", failure);
         }
@@ -61,7 +53,7 @@ public final class StartWorkflowTool implements BatchControlTool {
         if (!request.isString() || request.asString().isBlank()) {
             throw new IllegalArgumentException("工作流请求不能为空");
         }
-        return new StartWorkflowArguments(workflow.asString(), request.asString());
+        return new WorkflowHandoffResult(workflow.asString(), request.asString());
     }
 
 }

@@ -1,18 +1,20 @@
 package com.dataagent.app.sandbox;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.model.sandbox.PythonOutput;
 import com.dataagent.model.sandbox.SandboxResult;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
-import com.dataagent.model.tool.CompletedToolBatch;
-import com.dataagent.model.tool.ToolCallLifecycle;
-import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
+import com.dataagent.model.tool.ToolReceiptResult;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import com.dataagent.tool.sandbox.RunPythonTool;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.chat.model.ToolContext;
 
 import java.util.List;
 import java.util.Map;
@@ -66,15 +68,16 @@ class SandboxServiceTest {
             throw new IllegalStateException("文件上传失败");
         }, store));
         AccountToolContext account = new AccountToolContext(owner, "repo", "token", 1L, null);
-        AgentRunContext context = new AgentRunContext("s", "r", "agent", 1, 1, Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account));
-        ToolCallLifecycle lifecycle = new ToolCallLifecycle(List.of(), DefaultToolExecutionExceptionProcessor.builder()
-                .alwaysThrow(false).build(), (receipt, duration) -> {});
+        ToolContext context = new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account));
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("c", "function", "run_python", "{\"code\":\"pass\"}");
-        CompletedToolBatch batch = (CompletedToolBatch) new ToolBatchExecutor().executeBatch(
-                List.of(call), Map.of("run_python", tool), List.of(), context, new AgentState(List.of()), lifecycle);
-        assertTrue(batch.completedReceipts().get(0).isError());
-        assertTrue(batch.completedReceipts().get(0).toString().contains("文件上传失败"));
-        assertFalse(batch.completedReceipts().get(0).toString().contains("downloadUrl"));
+        AgentRunContext run = new AgentRunContext(new AccountIdentity(owner), "s", "r", "agent", context.getContext(),
+                new AgentState(List.of()), "run", null);
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false),
+                new AgentHooks(List.of()), List.of());
+        ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class, executor.invoke(run, tool, call, context));
+        assertTrue(result.receipt().isError());
+        assertTrue(result.receipt().toString().contains("文件上传失败"));
+        assertFalse(result.receipt().toString().contains("downloadUrl"));
         assertEquals(List.of("sandbox/other.txt"), List.copyOf(backend.objects.keySet()));
     }
 }

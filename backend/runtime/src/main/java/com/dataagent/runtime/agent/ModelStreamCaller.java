@@ -1,9 +1,9 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.runtime.interceptor.InterceptorChain;
+import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.prompt.ConversationSummarySupport;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
-import java.util.function.UnaryOperator;
+import java.util.function.Function;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
@@ -22,31 +22,88 @@ import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.MessageAggregator;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
-/** 负责通过模型拦截器链发起流式推理、推送正文增量并聚合校验最终助手响应。 */
-final class ModelStreamCaller {
+/** 保留供应商的推理选项，向模型提供当前 Agent 声明的工具，聚合并校验流式响应。 */
+public final class ModelStreamCaller {
     private static final Duration STREAM_TIMEOUT = Duration.ofMinutes(2);
 
     private final ChatModel chatModel;
-    private final List<ModelInterceptor> modelInterceptors;
+    private final List<ModelInterceptor> interceptors;
 
-    ModelStreamCaller(ChatModel chatModel, List<ModelInterceptor> modelInterceptors) {
+    public ModelStreamCaller(ChatModel chatModel, List<ModelInterceptor> interceptors) {
+        this.interceptors = List.copyOf(interceptors);
         this.chatModel = chatModel;
-        this.modelInterceptors = modelInterceptors;
+        ChatOptions defaults = chatModel.getOptions();
+        requireDeclaredProviderTools(defaults);
+        if (defaults instanceof ToolCallingChatOptions options) {
+            Assert.isTrue(options.getToolCallbacks() == null || options.getToolCallbacks().isEmpty(),
+                    "工具必须通过 Agent 声明，不能配置在模型默认选项中");
+        }
     }
 
-    /** 发起一次模型流式调用，实时回调可见文本增量，返回聚合后的助手消息及生效选项。 */
-    ModelCallResult call(Prompt prompt, AgentRunContext callContext, Map<String, Object> businessData,
-            UnaryOperator<ToolCallingChatOptions> toolLimiter, Consumer<String> onTextDelta) {
-        ModelRequest initialRequest = ModelRequest.fromPrompt(prompt, callContext, businessData);
-        StreamingModelCallHandler baseHandler = new StreamingModelCallHandler(chatModel, toolLimiter, initialRequest);
-        ModelCallHandler handler = InterceptorChain.chainModelInterceptors(modelInterceptors, baseHandler);
-        ChatResponse response = aggregateStream(handler.call(initialRequest), onTextDelta);
-        return new ModelCallResult(requireAssistant(response), baseHandler.effectiveRequest().getOptions());
+    ToolCallingChatOptions options(AgentRunContext context, List<ToolCallback> tools) {
+        ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
+                ? defaults.mutate() : ToolCallingChatOptions.builder();
+        return builder.toolCallbacks(tools)
+                .toolContext(context.toolContextValues())
+                .toolContext(AgentRunContext.AGENT_NAME, context.agentName())
+                .toolContext(AgentRunContext.SESSION_ID, context.sessionId())
+                .build();
+    }
+
+    private static void requireDeclaredProviderTools(ChatOptions options) {
+        Map<String, Object> extra = null;
+        if (options instanceof OpenAiResponsesChatOptions responses) {
+            Assert.isTrue(responses.getHostedTools() == null || responses.getHostedTools().isEmpty(),
+                    "工具必须通过 Agent 声明，不支持 hostedTools");
+            extra = responses.getExtraBody();
+        } else if (options instanceof OpenAiChatOptions chat) {
+            extra = chat.getExtraBody();
+        }
+        if (extra != null) {
+            for (String field : List.of("tools", "functions", "web_search_options", "plugins")) {
+                Assert.isTrue(!extra.containsKey(field), "工具必须通过 Agent 声明，不能使用 extraBody." + field);
+            }
+        }
+    }
+
+    ModelCallResult call(AgentRunContext context, ToolCallingChatOptions options, Map<String, ToolCallback> tools,
+            Consumer<String> onTextDelta) {
+        AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
+        Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
+            ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
+            effective.set(scoped);
+            return chatModel.stream(ConversationSummarySupport.forInference(new Prompt(prompt.getInstructions(), scoped)));
+        };
+        for (int i = interceptors.size() - 1; i >= 0; i--) {
+            ModelInterceptor interceptor = interceptors.get(i);
+            Function<Prompt, Flux<ChatResponse>> next = chain;
+            chain = prompt -> interceptor.interceptModel(context, prompt, next);
+        }
+        Prompt prompt = new Prompt(context.state().messages(), options);
+        ChatResponse response = aggregateStream(chain.apply(prompt), onTextDelta);
+        return new ModelCallResult(requireAssistant(response), effective.get());
+    }
+
+    /** 拦截器可以缩小工具范围。工具实现、账号和运行标识始终来自已受理的 Agent。 */
+    private ToolCallingChatOptions scopeOptions(ChatOptions requested, ToolCallingChatOptions original,
+            Map<String, ToolCallback> tools) {
+        if (requested == original) return original;
+        requireDeclaredProviderTools(requested);
+        if (!(requested instanceof ToolCallingChatOptions options)) return original;
+        List<ToolCallback> callbacks = options.getToolCallbacks() == null ? List.of() : options.getToolCallbacks();
+        List<ToolCallback> selected = callbacks.stream().map(tool -> tool.getToolDefinition().name())
+                .distinct().filter(tools::containsKey).map(tools::get).toList();
+        return options.mutate().toolCallbacks(selected).toolContext(original.getToolContext()).build();
     }
 
     /** 消费模型流式输出：剥离旧版思考分片、推送可见文本增量并聚合为完整响应。 */

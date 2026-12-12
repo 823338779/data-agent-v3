@@ -1,15 +1,13 @@
 package com.dataagent.runtime.helper;
 
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.persistence.AgentExecutionState;
+import com.dataagent.model.persistence.CheckpointState;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.agent.AgentState;
-import com.dataagent.model.persistence.AgentExecutionState;
-import com.dataagent.model.persistence.CheckpointState;
-import tools.jackson.databind.json.JsonMapper;
-
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
@@ -19,6 +17,7 @@ import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.content.Media;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
@@ -28,8 +27,6 @@ public final class ConversationTranscript {
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     /** 跨 Run 恢复时标记工具回执对应原始 Run 的属性键。 */
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
-    /** 旧版助手消息中的工具来源序号，保留用于历史断点兼容。 */
-    public static final String TOOL_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
     /** 消息在一次运行中的写入序号，0 留给用户提问。 */
     public static final String MESSAGE_SEQUENCE = "messageSequence";
     /** 生成助手正文或发起工具调用的模型轮次。 */
@@ -46,9 +43,9 @@ public final class ConversationTranscript {
 
     /** 从持久化快照恢复独立的运行状态，隔离消息和业务数据的后续修改。 */
     public static AgentState restoreState(CheckpointState checkpoint) {
-        AgentState state = new AgentState(copyMessages(checkpoint.executionState().messages()));
+        AgentState state = new AgentState(copyMessages(checkpoint.executionState().messages()),
+                copyValues(checkpoint.businessData()));
         state.setPendingToolBatch(checkpoint.executionState().pendingToolBatch());
-        state.getBusinessData().putAll(copyValues(checkpoint.businessData()));
         return state;
     }
 
@@ -91,7 +88,7 @@ public final class ConversationTranscript {
     }
 
     /** 复制本轮工作消息，保留工具回执的元数据。 */
-    public static List<Message> copyMessages(List<Message> messages) {
+    private static List<Message> copyMessages(List<Message> messages) {
         List<Message> copies = new ArrayList<>(messages.size());
         for (Message message : messages) {
             // 深拷贝每条消息的 metadata，避免快照与运行期共享同一 Map。

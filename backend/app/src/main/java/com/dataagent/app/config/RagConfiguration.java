@@ -15,8 +15,7 @@ import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
 import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
-import com.dataagent.runtime.hook.KnowledgeRetrievalHook;
-import com.dataagent.runtime.interceptor.KnowledgeContextInterceptor;
+import com.dataagent.runtime.prompt.KnowledgeContext;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import org.apache.http.HttpHost;
 import org.elasticsearch.client.RestClient;
@@ -96,12 +95,7 @@ public class RagConfiguration {
     }
 
     @Bean
-    KnowledgeRetrievalHook knowledgeRetrievalHook(KnowledgeRetriever knowledgeRetriever, RagProperties properties) {
-        return new KnowledgeRetrievalHook(knowledgeRetriever, properties.getRetrieval().getBeforeAgentTopK());
-    }
-
-    @Bean
-    KnowledgeContextInterceptor knowledgeContextInterceptor(KnowledgeCatalogProvider catalogProvider) {
-        return new KnowledgeContextInterceptor(catalogProvider);
+    KnowledgeContext knowledgeContext(KnowledgeRetriever retriever, KnowledgeCatalogProvider catalog, RagProperties properties) {
+        return new KnowledgeContext(retriever, catalog, properties.getRetrieval().getBeforeAgentTopK());
     }
 }

@@ -1,31 +1,16 @@
 package com.dataagent.runtime.persistence;
 
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.ConversationSnapshot;
-import com.dataagent.model.persistence.ConversationSummary;
-import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-
 import java.util.List;
-import java.util.Optional;
-import com.dataagent.model.chat.QuestionReply;
-
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-/** 按显式账号身份保存会话与执行进度。多个账号可共用同一个实例。 */
+/** 已受理 Run 的消息、工作流进度和终态写入。会话受理与查询由应用层负责。 */
 public interface ConversationStore {
-    /** 原子登记本轮提问并恢复最近成功的状态。会话已有活动运行时抛出 {@link ActiveConversationRunException}。 */
-    RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
-            QuestionReply questionReply);
-
-    /** 直接为当前会话和 Run 绑定并持久化一个初始工作流快照。 */
-    WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
-
     /** 从聊天工具批次交接启动工作流，并在同一事务内提交启动回执及被跳过的剩余工具回执。 */
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts);
@@ -58,16 +43,4 @@ public interface ConversationStore {
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
             int messageSequence, int modelIteration, AssistantMessage partialMessage);
-
-    /** 按最近活动时间倒序返回至多 50 个会话，时间相同时按 sessionId 升序。 */
-    List<ConversationSummary> recent(AccountIdentity identity);
-
-    /** 返回指定会话的一致快照。 */
-    Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId);
-
-    /** 只修改已有会话的标题，不改变会话活动时间及运行状态。 */
-    void rename(AccountIdentity identity, String sessionId, String title);
-
-    /** 删除会话。会话仍有活动运行时抛出 {@link ActiveConversationRunException}。 */
-    void clear(AccountIdentity identity, String sessionId);
 }

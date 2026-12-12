@@ -1,6 +1,7 @@
 package com.dataagent.tool;
 
-import com.dataagent.model.workflow.StartWorkflowArguments;
+import com.dataagent.model.tool.WorkflowHandoffResult;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.tool.chat.AskUserTool;
@@ -47,8 +48,8 @@ class ToolSchemaContractTest {
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {
-        StartWorkflowArguments selection = new StartWorkflowTool(Map.of("dbt", "建模"))
-                .parseSelection("{\"workflow\":\"dbt\",\"request\":\"建模\"}");
+        WorkflowHandoffResult selection = new StartWorkflowTool(Map.of("dbt", "建模"))
+                .execute(new ToolCall("id", "function", StartWorkflowTool.NAME, "{\"workflow\":\"dbt\",\"request\":\"建模\"}"));
         assertEquals("dbt", selection.workflowName());
         assertEquals("建模", selection.confirmedRequest());
     }

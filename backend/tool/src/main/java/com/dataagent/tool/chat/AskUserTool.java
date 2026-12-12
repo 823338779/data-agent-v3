@@ -7,12 +7,10 @@ import com.dataagent.model.chat.AskUserArguments;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.BatchControlTool;
-import com.dataagent.model.tool.ToolExecutionResult;
-import com.dataagent.model.tool.ToolInvocation;
 import lombok.Getter;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -27,30 +25,19 @@ public final class AskUserTool implements BatchControlTool {
     @Getter
     private final ToolDefinition toolDefinition;
 
-    @Autowired
     public AskUserTool() {
-        this("向用户提出问题，等待回答后继续聊天。");
-    }
-
-    public AskUserTool(String description) {
         toolDefinition = ToolDefinition.builder()
             .name(NAME)
-            .description(description)
+            .description("向用户提出问题，等待回答后继续聊天。")
             .inputSchema(INPUT_SCHEMA)
             .build();
     }
 
     @Override
-    public ToolExecutionResult execute(ToolInvocation invocation) {
-        PendingQuestion question = parseQuestion(invocation.toolCall().id(), invocation.toolCall().arguments());
-        return new AwaitUserInputResult(question);
-    }
-
-    /** 解析并校验提问参数，构造待答问题。 */
-    private PendingQuestion parseQuestion(String toolCallId, String argumentsJson) {
+    public AwaitUserInputResult execute(ToolCall call) {
         JsonNode arguments;
         try {
-            arguments = JSON_MAPPER.readTree(argumentsJson);
+            arguments = JSON_MAPPER.readTree(call.arguments());
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("提问参数格式无效", failure);
         }
@@ -71,6 +58,6 @@ public final class AskUserTool implements BatchControlTool {
                 options.add(choice.asString());
             }
         }
-        return new PendingQuestion(toolCallId, question.asString().trim(), options);
+        return new AwaitUserInputResult(new PendingQuestion(call.id(), question.asString().trim(), options));
     }
 }

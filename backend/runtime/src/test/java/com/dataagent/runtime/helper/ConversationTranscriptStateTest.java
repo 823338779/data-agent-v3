@@ -4,14 +4,40 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.persistence.CheckpointState;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class ConversationTranscriptStateTest {
+    @Test
+    void agentStateSupportsAppendReplaceBusinessDataAndDeepCopyCheckpoint() {
+        AgentState state = new AgentState(List.of(new UserMessage("hello")));
+        state.appendMessage(new AssistantMessage("hi"));
+        assertEquals(2, state.messages().size());
+
+        List<String> originalItems = new ArrayList<>(List.of("v1"));
+        Map<String, Object> entry = new LinkedHashMap<>();
+        entry.put("items", originalItems);
+        state.getBusinessData().put("draft", entry);
+
+        CheckpointState snapshot = ConversationTranscript.checkpoint(state);
+        originalItems.add("v2");
+        state.replaceMessages(List.of(new UserMessage("replaced")));
+
+        assertEquals(1, state.messages().size());
+        assertEquals(2, snapshot.executionState().messages().size());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> copiedDraft = (Map<String, Object>) snapshot.businessData().get("draft");
+        @SuppressWarnings("unchecked")
+        List<String> copiedItems = (List<String>) copiedDraft.get("items");
+        assertEquals(List.of("v1"), copiedItems);
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void restoredStateDoesNotMutateCheckpointMessagesOrBusinessData() {

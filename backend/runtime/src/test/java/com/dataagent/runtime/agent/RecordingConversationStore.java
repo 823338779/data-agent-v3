@@ -1,0 +1,82 @@
+package com.dataagent.runtime.agent;
+
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.persistence.ConversationStore;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+
+final class RecordingConversationStore implements ConversationStore {
+    final List<String> writes = new ArrayList<>();
+    CheckpointState checkpoint;
+    WorkflowSnapshot workflow;
+    AssistantMessage answer;
+    ConversationRunStatus status;
+    boolean failOnReceipt;
+
+    @Override
+    public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+            int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts) {
+        for (ToolResultPart receipt : receipts) {
+            appendToolResult(identity, runId, messageSequence++, modelIteration, assistantMessageSequence, receipt, 0);
+        }
+        return new WorkflowBinding("workflow", 1, initial);
+    }
+
+    @Override
+    public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
+        return new WorkflowBinding("workflow", current.instanceVersion() + 1, next);
+    }
+
+    @Override
+    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+            CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
+        workflow = next;
+        finishCompleted(identity, runId, messageSequence, modelIteration, publicState, publicAnswer);
+    }
+
+    @Override
+    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+            ConversationRunStatus status, String note, int messageSequence, int modelIteration) {
+        this.status = status;
+    }
+
+    @Override
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note) {
+        status = ConversationRunStatus.FAILED;
+    }
+
+    @Override
+    public void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message) {
+        writes.add("assistant/" + messageSequence + "/" + modelIteration);
+    }
+
+    @Override
+    public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
+            int assistantMessageSequence, ToolResultPart result, long durationMs) {
+        if (failOnReceipt) throw new IllegalStateException("storage unavailable");
+        String origin = result.attributes().getOrDefault("runtime.toolOriginRun", runId);
+        writes.add(result.id() + "/" + messageSequence + "/" + modelIteration + "/" + origin + "/" + assistantMessageSequence);
+    }
+
+    @Override
+    public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
+            CheckpointState state, AssistantMessage answer) {
+        writes.add("finish/" + messageSequence + "/" + modelIteration);
+        this.checkpoint = state;
+        this.answer = answer;
+        status = ConversationRunStatus.COMPLETED;
+    }
+
+    @Override
+    public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
+            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
+        this.status = status;
+        answer = partialMessage;
+    }
+}

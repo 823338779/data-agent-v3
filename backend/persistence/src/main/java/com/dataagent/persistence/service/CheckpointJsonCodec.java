@@ -17,7 +17,7 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.workflow.WorkflowUserAnswer;
+import com.dataagent.model.chat.UserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -90,14 +90,14 @@ final class CheckpointJsonCodec {
         return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
     }
 
-    static JSONObject encodeAnswer(WorkflowUserAnswer answer) {
+    static JSONObject encodeAnswer(UserAnswer answer) {
         return JSONObject.of("feedback", answer.questionReply() == null ? null : encodeReply(answer.questionReply()),
                 "text", answer.answerText(), "receivedAt", answer.receivedAt());
     }
 
-    static WorkflowUserAnswer decodeAnswer(JSONObject answer) {
+    static UserAnswer decodeAnswer(JSONObject answer) {
         JSONObject reply = answer.getJSONObject("feedback");
-        return new WorkflowUserAnswer(reply == null ? null : decodeReply(reply),
+        return new UserAnswer(reply == null ? null : decodeReply(reply),
                 answer.getString("text"), answer.getString("receivedAt"));
     }
 
