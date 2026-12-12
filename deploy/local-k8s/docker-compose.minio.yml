@@ -3,8 +3,8 @@ services:
     image: minio/minio:latest
     command: server /data --console-address ":9001"
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
@@ -12,14 +12,16 @@ services:
       - minio-data:/data
 
   minio-init:
-    image: minio/mc:latest
+    image: data-agent/python-sandbox:local
     depends_on:
       - minio
-    entrypoint: >
-      /bin/sh -c "
-      until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done;
-      mc mb --ignore-existing local/data-agent-exports;
-      "
+    entrypoint: ["python3", "/init_minio.py"]
+    volumes:
+      - ./init_minio.py:/init_minio.py:ro
+    environment:
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: minioadmin
+      S3_SECRET_KEY: minioadmin
 
 volumes:
   minio-data:

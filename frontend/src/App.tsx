@@ -13,7 +13,7 @@ import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
 import KnowledgeBaseManager from './KnowledgeBaseManager';
 import ConversationTitle from './ConversationTitle';
-import { ExportTaskCard } from './ExportTaskCard';
+import { SandboxFiles } from './SandboxFiles';
 
 type Connection =
   | { state: 'checking' }
@@ -39,23 +39,11 @@ function pretty(value: string): string {
   try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
 }
 
-function parseExportReceipt(tool: Extract<MessagePart, { kind: 'tool' }>['tool']): { jobId: string; fileName?: string } | null {
-  if (tool.name !== 'export_excel' || tool.error || !tool.result) return null;
-  try {
-    const parsed = JSON.parse(tool.result);
-    if (parsed && typeof parsed.jobId === 'string' && parsed.jobId.length > 0) {
-      return { jobId: parsed.jobId, fileName: typeof parsed.fileName === 'string' ? parsed.fileName : undefined };
-    }
-  } catch { /* ignore non-JSON tool receipts */ }
-  return null;
-}
-
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
-  const exportReceipt = parseExportReceipt(tool);
   const name = tool.name === 'calculate' ? '计算'
     : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
-    : tool.name === 'export_excel' ? '导出 Excel'
+    : tool.name === 'run_python' ? '执行 Python'
     : tool.name === 'search_knowledge' ? '检索知识库'
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
@@ -76,7 +64,8 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
         {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
       </div>
     </details>
-    {exportReceipt ? <ExportTaskCard jobId={exportReceipt.jobId} initialFileName={exportReceipt.fileName} /> : null}
+    {tool.name === 'run_python' && state === 'success' && !tool.error && tool.result
+      ? <SandboxFiles result={tool.result} /> : null}
   </>;
 }
 

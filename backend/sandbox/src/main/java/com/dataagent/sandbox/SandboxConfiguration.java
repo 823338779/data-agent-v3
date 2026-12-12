@@ -1,7 +1,7 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxK8sProperties;
-import com.dataagent.model.config.ExportStorageProperties;
+import com.dataagent.model.sandbox.SandboxStorageProperties;
 import io.fabric8.kubernetes.client.Config;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.KubernetesClientBuilder;
@@ -14,19 +14,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** K8s 沙箱客户端与任务执行器装配，随 Excel 导出功能启用。 */
+/** K8s 沙箱客户端与任务执行器装配，随沙箱功能启用。 */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({ExportStorageProperties.class, SandboxK8sProperties.class})
-@ConditionalOnProperty(prefix = "app.export", name = "enabled", havingValue = "true")
+@EnableConfigurationProperties({SandboxStorageProperties.class, SandboxK8sProperties.class})
+@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 public class SandboxConfiguration {
 
     @Bean(destroyMethod = "close")
     KubernetesClient sandboxKubernetesClient(SandboxK8sProperties properties) throws IOException {
-        if (properties.getKubeconfig() != null && !properties.getKubeconfig().isBlank()) {
-            String kubeconfigContent = Files.readString(Path.of(properties.getKubeconfig()));
-            Config config = Config.fromKubeconfig(kubeconfigContent);
-            return new KubernetesClientBuilder().withConfig(config).build();
-        }
-        return new KubernetesClientBuilder().build();
+        Config config = properties.getKubeconfig() == null || properties.getKubeconfig().isBlank()
+                ? Config.autoConfigure(null)
+                : Config.fromKubeconfig(Files.readString(Path.of(properties.getKubeconfig())));
+        config.setRequestTimeout(10000);
+        config.setRequestRetryBackoffLimit(0);
+        return new KubernetesClientBuilder().withConfig(config).build();
     }
 }

@@ -95,7 +95,7 @@ public class ChatConfiguration {
                         + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。\n"
                         + "实际修改仓库里的 dbt 物理模型或 MetricFlow 语义定义，走 dbt-modeling 工作流（startWorkFlow）；只查看、查询、分析或讨论方案时留在普通对话。\n"
                         + "工作流草稿通过审阅确认后由提交节点处理。普通对话中的 git_commit 只用于用户明确要求提交的当前草稿，不能代替工作流审阅。\n"
-                        + "用户需要导出 Excel 文档时：先用 query_sql(mode=PREVIEW) 或 query_metrics(mode=QUERY) 小样本核对 SQL 和口径，再调用 export_excel 提交异步导出任务；所有数据计算必须留在 SQL 中完成，formatScript 仅调用内置 agent_excel_sdk 做排版美化，严禁二次计算。");
+                        + "使用 Python 沙箱时，仅运行自带样例数据的脚本，禁止将业务查询结果或凭据传入脚本。");
     }
 
     @Bean

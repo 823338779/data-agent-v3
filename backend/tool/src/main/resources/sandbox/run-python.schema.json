@@ -1,0 +1,8 @@
+{
+  "type": "object",
+  "properties": {
+    "code": { "type": "string", "pattern": "\\S", "maxLength": 65536, "description": "Python 脚本，UTF-8 最多 64 KiB。" }
+  },
+  "required": ["code"],
+  "additionalProperties": false
+}

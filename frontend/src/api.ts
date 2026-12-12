@@ -1,4 +1,4 @@
-import type { ExportJobView } from './types';
+import type { SandboxFile } from './types';
 
 export type Account = { userId: string; username: string };
 export type RepositoryConfig = { repository: string | null; tokenConfigured: boolean; platformTokenConfigured: boolean; configVersion: number; updatedAt: string };
@@ -101,11 +101,16 @@ export const saveRepository = (repository: string, token: string, expectedVersio
   body: JSON.stringify({ repository, ...(token ? { token } : {}), expectedVersion }),
 });
 
-export const fetchExportJob = (jobId: string, signal?: AbortSignal) =>
-  apiJson<ExportJobView>(`/api/exports/${encodeURIComponent(jobId)}`, { signal });
+export async function downloadSandboxFile(file: SandboxFile): Promise<void> {
+  const response = await apiFetch(file.downloadUrl);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = file.name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
-export const exportDownloadUrl = (jobId: string) =>
-  `/api/exports/${encodeURIComponent(jobId)}/download`;
 export const discardDraft = (sessionId: string, signal?: AbortSignal) => apiFetch(`/api/conversations/${encodeURIComponent(sessionId)}/git-draft`, { method: 'DELETE', signal });
 
 export type KnowledgeIndexStatus = 'PENDING' | 'INDEXED' | 'FAILED';

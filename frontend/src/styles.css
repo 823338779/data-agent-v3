@@ -155,6 +155,12 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .tool-method { display: inline-block; margin-top: 14px; color: #5c6652; font-size: 11px; }
 .tool-details h3 { font-size: 11px; font-weight: 550; color: var(--muted); margin: 16px 0 7px; }
 .tool-details pre { margin: 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; color: #454d3d; }
+.sandbox-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; }
+.sandbox-file strong { overflow-wrap: anywhere; }
+.sandbox-file span { color: var(--muted); }
+.sandbox-file button { border: 1px solid #dedfd5; background: #f4f3ee; padding: 5px 10px; border-radius: 7px; }
+.sandbox-file button:hover { background: #eaece2; }
+.sandbox-file [role="alert"] { color: #95412f; }
 .tool-details pre.tool-error-result { color: #95412f; }
 .tool-pending { margin: 16px 0 0; font-size: 12px; color: var(--muted); }
 .activity-dot { display: inline-block; flex: 0 0 auto; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: breathe 1.6s ease-in-out infinite; }

@@ -6,13 +6,20 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      app: data-agent-excel-sandbox
+      app: data-agent-python-sandbox
   policyTypes:
     - Ingress
     - Egress
   ingress: []
   egress:
-    - ports:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
         - protocol: UDP
           port: 53
         - protocol: TCP
@@ -20,9 +27,7 @@ spec:
     # 生产环境请替换为对象存储（OSS/S3/MinIO）实际 CIDR 与端口
     - to:
         - ipBlock:
-            cidr: 192.168.0.0/16
+            cidr: 192.168.65.254/32
       ports:
         - protocol: TCP
           port: 9000
-        - protocol: TCP
-          port: 443

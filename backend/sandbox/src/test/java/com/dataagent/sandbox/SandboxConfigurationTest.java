@@ -1,7 +1,7 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxK8sProperties;
-import com.dataagent.model.config.ExportStorageProperties;
+import com.dataagent.model.sandbox.SandboxStorageProperties;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,20 +19,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SandboxConfigurationTest {
 
     @Test
-    void disabledExportDoesNotCreateSandboxClient(@TempDir Path directory) {
+    void disabledSandboxDoesNotCreateSandboxClient(@TempDir Path directory) {
         for (Map<String, Object> properties : java.util.List.<Map<String, Object>>of(
                 Map.of("app.sandbox.k8s.kubeconfig", directory.resolve("missing.yaml").toString()),
-                Map.of("app.export.enabled", "false",
+                Map.of("app.sandbox.enabled", "false",
                         "app.sandbox.k8s.kubeconfig", directory.resolve("missing.yaml").toString()))) {
             try (AnnotationConfigApplicationContext context = context(properties)) {
                 assertTrue(context.getBeansOfType(KubernetesClient.class).isEmpty());
-                assertTrue(context.getBeansOfType(SandboxJobRunner.class).isEmpty());
+                assertTrue(context.getBeansOfType(PythonJobRunner.class).isEmpty());
             }
         }
     }
 
     @Test
-    void enabledExportBindsPropertiesAndCreatesRunner(@TempDir Path directory) throws Exception {
+    void enabledSandboxBindsPropertiesAndCreatesRunner(@TempDir Path directory) throws Exception {
         Path kubeconfig = directory.resolve("config.yaml");
         Files.writeString(kubeconfig, """
                 apiVersion: v1
@@ -48,16 +48,16 @@ class SandboxConfigurationTest {
                 current-context: sandbox-test
                 """);
         try (AnnotationConfigApplicationContext context = context(Map.of(
-                "app.export.enabled", "true",
+                "app.sandbox.enabled", "true",
                 "app.sandbox.k8s.kubeconfig", kubeconfig.toString(),
                 "app.sandbox.k8s.namespace", "sandbox-test",
-                "app.export.storage.bucket", "sandbox-exports"))) {
+                "app.sandbox.storage.bucket", "sandbox-exports"))) {
             assertEquals(1, context.getBeansOfType(KubernetesClient.class).size());
             assertEquals("http://127.0.0.1:18080/",
                     context.getBean(KubernetesClient.class).getMasterUrl().toString());
             assertEquals("sandbox-test", context.getBean(SandboxK8sProperties.class).getNamespace());
-            assertEquals("sandbox-exports", context.getBean(ExportStorageProperties.class).getBucket());
-            assertInstanceOf(KubernetesJobSandboxRunner.class, context.getBean(SandboxJobRunner.class));
+            assertEquals("sandbox-exports", context.getBean(SandboxStorageProperties.class).getBucket());
+            assertInstanceOf(KubernetesPythonJobRunner.class, context.getBean(PythonJobRunner.class));
         }
     }
 

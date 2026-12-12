@@ -23,8 +23,7 @@
       "type": "string",
       "enum": [
         "QUERY",
-        "EXPLAIN",
-        "FULL_QUERY"
+        "EXPLAIN"
       ],
       "default": "QUERY"
     },

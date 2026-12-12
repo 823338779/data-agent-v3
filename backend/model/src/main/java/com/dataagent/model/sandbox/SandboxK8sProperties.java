@@ -14,9 +14,9 @@ import java.util.Map;
 public class SandboxK8sProperties {
     private String namespace = "agent-sandbox";
     private String kubeconfig;
-    /** Pod 访问对象存储的地址；未配置时使用导出存储地址。 */
+    /** Pod 访问对象存储的地址；未配置时使用后端存储地址。 */
     private String storageEndpoint;
-    private String image = "data-agent/excel-sandbox:latest";
+    private String image = "data-agent/python-sandbox:local";
     private String imagePullPolicy = "IfNotPresent";
     private String s3CredentialsSecretName = "sandbox-s3-credentials";
     private String runtimeClassName;
@@ -27,6 +27,5 @@ public class SandboxK8sProperties {
     private String cpuLimit = "2";
     private String memoryLimit = "2Gi";
     private String ephemeralStorageLimit = "20Gi";
-    private int tailLogLines = 200;
     private Map<String, String> nodeSelector = new LinkedHashMap<>();
 }
