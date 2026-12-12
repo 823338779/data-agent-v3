@@ -1,10 +1,9 @@
 package com.dataagent.tool;
 
 import com.dataagent.model.time.ConvertTimeZoneArguments;
+import com.dataagent.model.time.ConvertTimeZoneResponse;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.util.JsonHelper;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.stereotype.Component;
 
@@ -15,9 +14,7 @@ import java.time.format.DateTimeFormatter;
 
 /** 将带偏移的时间换算到目标时区。 */
 @Component
-public final class ConvertTimeZoneTool implements ToolCallback {
-    private static final JsonHelper JSON_HELPER = new JsonHelper();
-
+public final class ConvertTimeZoneTool extends AbstractTool<ConvertTimeZoneArguments, ConvertTimeZoneResponse> {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "convert_time_zone";
     /** 为模型说明源时间和目标时区的格式。 */
@@ -31,34 +28,32 @@ public final class ConvertTimeZoneTool implements ToolCallback {
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(ConvertTimeZoneArguments.class))
             .build();
 
+    public ConvertTimeZoneTool() {
+        super(ConvertTimeZoneArguments.class);
+    }
+
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
     }
 
     @Override
-    public String call(String toolInput) {
-        // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
-        ConvertTimeZoneArguments query = JSON_HELPER.fromJson(toolInput, ConvertTimeZoneArguments.class);
-        return JSON_HELPER.toJson(execute(query));
+    public ConvertTimeZoneResponse execute(ConvertTimeZoneArguments query, ToolContext context) {
+        // 保持同一时间点，按目标时区的夏令时与偏移规则计算当地时间。
+        if (query.dateTime() == null || query.targetZone() == null) {
+            return new ConvertTimeZoneResponse(null, "请提供带偏移的日期时间和目标时区。");
+        }
+        try {
+            String dateTime = OffsetDateTime.parse(query.dateTime()).atZoneSameInstant(ZoneId.of(query.targetZone()))
+                    .format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
+            return new ConvertTimeZoneResponse(dateTime, null);
+        } catch (DateTimeException ex) {
+            return new ConvertTimeZoneResponse(null, "日期时间或时区格式无效，请使用带偏移的 ISO 8601 时间和 IANA 时区名称。");
+        }
     }
 
     @Override
-    public String call(String toolInput, ToolContext toolContext) {
-        // 此工具只使用模型传入的参数。
-        return call(toolInput);
-    }
-
-    private static String execute(ConvertTimeZoneArguments query) {
-        // 保持同一时间点，按目标时区的夏令时与偏移规则计算当地时间。
-        if (query.dateTime() == null || query.targetZone() == null) {
-            return "请提供带偏移的日期时间和目标时区。";
-        }
-        try {
-            return OffsetDateTime.parse(query.dateTime()).atZoneSameInstant(ZoneId.of(query.targetZone()))
-                    .format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
-        } catch (DateTimeException ex) {
-            return "日期时间或时区格式无效，请使用带偏移的 ISO 8601 时间和 IANA 时区名称。";
-        }
+    protected String serialize(ConvertTimeZoneResponse response) {
+        return JSON_HELPER.toJson(response.error() != null ? response.error() : response.dateTime());
     }
 }

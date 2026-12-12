@@ -1,5 +1,6 @@
 package com.dataagent.tool.skills;
 
+import com.dataagent.model.skills.ReadSkillArguments;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -61,6 +62,15 @@ class FileSystemSkillRegistryTest {
 
         assertEquals("Demo body", tool.call("{\"skill_name\":\"demo-skill\"}").strip());
         assertEquals("MQL rules", tool.call("{\"skill_name\":\"demo-skill\",\"reference\":\"intent-to-mql.md\"}"));
+    }
+
+    @Test
+    void keepsReferenceVerbatim() throws IOException {
+        String referenceText = "  \"a\"\n中\n";
+        writeSkill("demo-skill", "Demo body", "guide.md", referenceText);
+        ReadSkillTool skill = new ReadSkillTool(new FileSystemSkillRegistry(tempDir));
+        assertEquals(referenceText, skill.execute(new ReadSkillArguments("demo-skill", "guide.md"), null).content());
+        assertEquals(referenceText, skill.call("{\"skill_name\":\"demo-skill\",\"reference\":\"guide.md\"}"));
     }
 
     @Test

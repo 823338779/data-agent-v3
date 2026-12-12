@@ -48,7 +48,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 每个任务在记录现有行为、验证新类型尚未实现（红）、验证重构通过（绿）三个阶段都运行根目录命令 `.\mvnw.cmd -pl backend/tool -am test`。红阶段须由新签名或新字段缺失引起，绿阶段须看到 `BUILD SUCCESS`、零失败和零错误。提交前检查 `git diff --check`，仅按当前任务路径执行 `git add -- <文件>` 和 `git commit -m "<任务消息>" -- <文件>`。执行前已用 `.\mvnw.cmd -o -pl backend/app -am test` 建立基线，92 项通过，4 项因未启用 `naming.db.tests` 跳过，其中 `tool` 的 19 项全部通过。
 
-### 任务 1　统一适配计算、时间和技能读取
+### Task 1 - 统一适配计算、时间和技能读取
 
 **文件与接口**
 
@@ -56,20 +56,20 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 输入使用同名 `*Arguments`。后续任务复用 `protected AbstractTool(Class<I> inputType)`、`protected I parse(String input)`、`public abstract O execute(I input, ToolContext context)`、`protected String serialize(O response)`。
 
-- [ ] 先运行 `preservesScalarEncoding` 和 `keepsReferenceVerbatim`。下列 `add` 是 1 加 2，`range` 跨闰日从 2024-02-28 到 2024-03-02，参考文件正文为 `"  \"a\"\n中\n"`。
+- [x] 先运行 `preservesScalarEncoding` 和 `keepsReferenceVerbatim`。下列 `add` 是 1 加 2，`range` 跨闰日从 2024-02-28 到 2024-03-02，参考文件正文为 `"  \"a\"\n中\n"`。
   ```java
   assertEquals("3", calculator.call(add));
   assertEquals("\"3\"", days.call(range, context));
   assertEquals("\"日期格式无效，请使用 ISO 日期。\"", days.call(invalidDate));
   assertEquals(referenceText, skill.call(referenceInput));
   ```
-- [ ] 增加 `preservesTimeAndFailureCases`，断言 `assertEquals(-3L, Long.parseLong(json.readTree(days.call(reversed)).asString()))`、`assertEquals("Asia/Tokyo", ZonedDateTime.parse(json.readTree(now.call(tokyo)).asString()).getZone().getId())`、`assertEquals("\"2026-12-03T13:30:00+09:00[Asia/Tokyo]\"", convert.call(fromNewYork))` 和 `assertThrows(ArithmeticException.class, () -> calculator.call(divideByZero))`。源时间为 `2026-12-02T23:30:00-05:00`。
-- [ ] 添加 `returnsTypedScalarValues`，断言 `assertEquals(3L, days.execute(dates, context).days())`、`assertEquals(new BigDecimal("3"), calculator.execute(sum, context).result())`、`assertEquals(referenceText, skill.execute(reference, context).content())`。运行红阶段。
-- [ ] 实现基类。仅保存输入类型，默认用 `JsonHelper` 读写。单参入口委托双参入口，后者只执行一次 `execute`。保留各工具的 `getToolDefinition()` 与构造依赖。
-- [ ] 五个工具按设计表分别实现具体的 `execute` 签名。响应字段为 `BigDecimal result`、两个时间响应各自的 `String dateTime, String error`、`Long days, String error`、`String content`。按设计选择字段编码，保留 DECIMAL128、零除异常、时间错误文本和技能读取异常。验证当前时间能按请求时区解析、跨日转换及负天数。
-- [ ] 运行绿阶段并提交 `refactor: 明确计算时间和技能工具的输入输出`。
+- [x] 增加 `preservesTimeAndFailureCases`，断言 `assertEquals(-3L, Long.parseLong(json.readTree(days.call(reversed)).asString()))`、`assertEquals("Asia/Tokyo", ZonedDateTime.parse(json.readTree(now.call(tokyo)).asString()).getZone().getId())`、`assertEquals("\"2026-12-03T13:30:00+09:00[Asia/Tokyo]\"", convert.call(fromNewYork))` 和 `assertThrows(ArithmeticException.class, () -> calculator.call(divideByZero))`。源时间为 `2026-12-02T23:30:00-05:00`。
+- [x] 添加 `returnsTypedScalarValues`，断言 `assertEquals(3L, days.execute(dates, context).days())`、`assertEquals(new BigDecimal("3"), calculator.execute(sum, context).result())`、`assertEquals(referenceText, skill.execute(reference, context).content())`。运行红阶段。
+- [x] 实现基类。仅保存输入类型，默认用 `JsonHelper` 读写。单参入口委托双参入口，后者只执行一次 `execute`。保留各工具的 `getToolDefinition()` 与构造依赖。
+- [x] 五个工具按设计表分别实现具体的 `execute` 签名。响应字段为 `BigDecimal result`、两个时间响应各自的 `String dateTime, String error`、`Long days, String error`、`String content`。按设计选择字段编码，保留 DECIMAL128、零除异常、时间错误文本和技能读取异常。验证当前时间能按请求时区解析、跨日转换及负天数。
+- [x] 运行绿阶段并提交 `refactor: 明确计算时间和技能工具的输入输出`。
 
-### 任务 2　保留知识检索与 Python 沙箱的不同错误路径
+### Task 2 - 保留知识检索与 Python 沙箱的不同错误路径
 
 **文件与接口**
 
@@ -87,7 +87,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 - [ ] 实现 `SandboxResult execute(RunPythonArguments input, ToolContext context)`，复用 `SandboxFile`。在解码为 `RunPythonArguments(String code)` 前按原逻辑检查账号、唯一字符串字段和 UTF-8 上限 65536 字节，不让类型强转接受数值。
 - [ ] 运行绿阶段并提交 `refactor: 明确检索和沙箱工具契约`。
 
-### 任务 3　让 Git 修改集服务直接返回具名结果
+### Task 3 - 让 Git 修改集服务直接返回具名结果
 
 **文件与接口**
 
@@ -108,7 +108,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 - [ ] `discard` 返回顶层 sealed 接口 `GitDiscardResponse`，由摘要和 `GitDiscardMessage(String message)` 实现。保留现有状态转换和提交确认，确认未提交时 `committedSha/commitUrl` 的字段存在性。
 - [ ] 运行绿阶段并提交 `refactor: 使用具名 Git 修改集和差异结果`。
 
-### 任务 4　让 Git 快照、分页和分支返回具名条目
+### Task 4 - 让 Git 快照、分页和分支返回具名条目
 
 **文件与接口**
 
@@ -133,7 +133,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 - [ ] 将分页器改为 `GitResultPageAccumulator<T>`。`void add(T item, String... values)` 按旧算法估算字节数，行号按十进制字符串传入，每项 80 加上各非空值经 `JsonStringEncoder.quoteAsUTF8` 的长度。`Integer nextOffset()` 保留越界检查，结果对象取有类型的 `items`。两个收集器直接生成命中项与行，保留扫描通过后才合并命中的行为。
 - [ ] 运行绿阶段并提交 `refactor: 明确 Git 浏览与分页数据结构`。
 
-### 任务 5　统一九个 Git 工具的类型签名与错误编码
+### Task 5 - 统一九个 Git 工具的类型签名与错误编码
 
 **文件与接口**
 
@@ -151,7 +151,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 - [ ] 九个类按设计表实现 `public O execute(I input, ToolContext context)`，分别返回任务 3、4 的类型。快照已建立时由该次调用的局部变量提供错误信息。保持分支页码 1、起始行 1、列表与搜索偏移 0 和原有构造器。
 - [ ] 运行绿阶段并提交 `refactor: 将 Git 工具接入强类型执行接口`。
 
-### 任务 6　明确查询平台响应并验证无损编码
+### Task 6 - 明确查询平台响应并验证无损编码
 
 **文件与接口**
 
@@ -170,7 +170,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 - [ ] 在 `QueryResponseMapper` 实现 `static QuerySqlResponse sql(ObjectNode result)` 和 `static QueryMetricsResponse metrics(ObjectNode result, QueryScope scope)`。用原解析器保持精度，保留无时区时 `scope.businessTimezone` 的原有值，指标作用域覆盖同名平台字段。两个查询工具在原序列化点使用具名响应。
 - [ ] 运行绿阶段并提交 `refactor: 声明查询回执并保留平台扩展字段`。
 
-### 任务 7　迁移查询入参并完成全部工具回归
+### Task 7 - 迁移查询入参并完成全部工具回归
 
 **文件与接口**
 

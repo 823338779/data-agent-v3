@@ -1,10 +1,9 @@
 package com.dataagent.tool;
 
 import com.dataagent.model.time.CurrentTimeArguments;
+import com.dataagent.model.time.CurrentTimeResponse;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.util.JsonHelper;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.stereotype.Component;
 
@@ -15,9 +14,7 @@ import java.time.format.DateTimeFormatter;
 
 /** 获取指定时区的当前时间。 */
 @Component
-public final class CurrentTimeTool implements ToolCallback {
-    private static final JsonHelper JSON_HELPER = new JsonHelper();
-
+public final class CurrentTimeTool extends AbstractTool<CurrentTimeArguments, CurrentTimeResponse> {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "current_time";
     /** 为模型说明工具用途和时区参数。 */
@@ -28,33 +25,31 @@ public final class CurrentTimeTool implements ToolCallback {
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(CurrentTimeArguments.class))
             .build();
 
+    public CurrentTimeTool() {
+        super(CurrentTimeArguments.class);
+    }
+
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
     }
 
     @Override
-    public String call(String toolInput) {
-        // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
-        CurrentTimeArguments query = JSON_HELPER.fromJson(toolInput, CurrentTimeArguments.class);
-        return JSON_HELPER.toJson(execute(query));
+    public CurrentTimeResponse execute(CurrentTimeArguments query, ToolContext context) {
+        // 按 IANA 时区读取当前时间，输出包含偏移和时区名。
+        if (query.zone() == null || query.zone().isBlank()) {
+            return new CurrentTimeResponse(null, "请提供 IANA 时区名称。");
+        }
+        try {
+            String dateTime = ZonedDateTime.now(ZoneId.of(query.zone())).format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
+            return new CurrentTimeResponse(dateTime, null);
+        } catch (DateTimeException ex) {
+            return new CurrentTimeResponse(null, "无法识别时区，请使用 IANA 时区名称。");
+        }
     }
 
     @Override
-    public String call(String toolInput, ToolContext toolContext) {
-        // 此工具只使用模型传入的参数。
-        return call(toolInput);
-    }
-
-    private static String execute(CurrentTimeArguments query) {
-        // 按 IANA 时区读取当前时间，输出包含偏移和时区名。
-        if (query.zone() == null || query.zone().isBlank()) {
-            return "请提供 IANA 时区名称。";
-        }
-        try {
-            return ZonedDateTime.now(ZoneId.of(query.zone())).format(DateTimeFormatter.ISO_ZONED_DATE_TIME);
-        } catch (DateTimeException ex) {
-            return "无法识别时区，请使用 IANA 时区名称。";
-        }
+    protected String serialize(CurrentTimeResponse response) {
+        return JSON_HELPER.toJson(response.error() != null ? response.error() : response.dateTime());
     }
 }

@@ -1,10 +1,9 @@
 package com.dataagent.tool;
 
 import com.dataagent.model.time.DaysBetweenArguments;
+import com.dataagent.model.time.DaysBetweenResponse;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.util.JsonHelper;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.stereotype.Component;
 
@@ -14,9 +13,7 @@ import java.time.temporal.ChronoUnit;
 
 /** 按日历计算两个日期相隔的天数。 */
 @Component
-public final class DaysBetweenTool implements ToolCallback {
-    private static final JsonHelper JSON_HELPER = new JsonHelper();
-
+public final class DaysBetweenTool extends AbstractTool<DaysBetweenArguments, DaysBetweenResponse> {
     /** 注册给 Agent 的工具名称。 */
     private static final String NAME = "days_between";
     /** 为模型说明日期参数格式和负数结果。 */
@@ -30,34 +27,31 @@ public final class DaysBetweenTool implements ToolCallback {
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(DaysBetweenArguments.class))
             .build();
 
+    public DaysBetweenTool() {
+        super(DaysBetweenArguments.class);
+    }
+
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
     }
 
     @Override
-    public String call(String toolInput) {
-        // 将模型传入的参数解码为业务输入，再把结果编码回工具响应。
-        DaysBetweenArguments range = JSON_HELPER.fromJson(toolInput, DaysBetweenArguments.class);
-        return JSON_HELPER.toJson(execute(range));
-    }
-
-    @Override
-    public String call(String toolInput, ToolContext toolContext) {
-        // 此工具只使用模型传入的参数。
-        return call(toolInput);
-    }
-
-    private static String execute(DaysBetweenArguments range) {
+    public DaysBetweenResponse execute(DaysBetweenArguments range, ToolContext context) {
         // 按日历日期计算有符号天数，覆盖闰日且避免时区对结果产生影响。
         if (range.startDate() == null || range.endDate() == null) {
-            return "请提供开始日期和结束日期。";
+            return new DaysBetweenResponse(null, "请提供开始日期和结束日期。");
         }
         try {
             long days = ChronoUnit.DAYS.between(LocalDate.parse(range.startDate()), LocalDate.parse(range.endDate()));
-            return Long.toString(days);
+            return new DaysBetweenResponse(days, null);
         } catch (DateTimeException ex) {
-            return "日期格式无效，请使用 ISO 日期。";
+            return new DaysBetweenResponse(null, "日期格式无效，请使用 ISO 日期。");
         }
+    }
+
+    @Override
+    protected String serialize(DaysBetweenResponse response) {
+        return JSON_HELPER.toJson(response.error() != null ? response.error() : response.days().toString());
     }
 }
