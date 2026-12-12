@@ -1,6 +1,7 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.git.GitDiffArguments;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -53,7 +54,9 @@ class GitChangeSetToolTest {
             respond(exchange, 201, "{\"commit\":{\"sha\":\"" + COMMIT + "\",\"html_url\":\"https://git.test/commit\"}}");
         });
         createDraft();
-        JsonNode diff = json.readTree(new GitDiffTool(service).call("{}", context));
+        GitDiffTool diffTool = new GitDiffTool(service);
+        assertEquals("model.sql", diffTool.execute(new GitDiffArguments(null), context).diffs().get(0).path());
+        JsonNode diff = json.readTree(diffTool.call("{}", context));
         assertEquals("org/repo", diff.path("repository").asString());
         assertEquals("main", diff.path("branch").asString());
         assertEquals(BASE, diff.path("baseCommitSha").asString());

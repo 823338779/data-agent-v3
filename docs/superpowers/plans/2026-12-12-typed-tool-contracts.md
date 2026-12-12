@@ -139,17 +139,17 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/git/GitToolError.java`。修改 `T/git/AbstractGiteaTool.java`、`T/git/Git{Branches,List,Read,Search,BeginEdit,Edit,Diff,Discard,Commit}Tool.java`、`J/git/{GitSnapshotToolTest,GitChangeSetToolTest}.java` 和 `J/ToolSchemaContractTest.java`。使用任务 1 的基类和任务 3、4 的结果类型。
 
-- [ ] 用 `gitFailuresKeepTheirOriginalCause` 验证单参、双参和快照建立后的错误，解析 `failure.getCause().getMessage()`。单参缺上下文优先，双参 `git_branches` 先查上下文，其余八个先解析。测试数字字符串与尾随 JSON 仍被拒绝。
+- [x] 用 `gitFailuresKeepTheirOriginalCause` 验证单参、双参和快照建立后的错误，解析 `failure.getCause().getMessage()`。单参缺上下文优先，双参 `git_branches` 先查上下文，其余八个先解析。测试数字字符串与尾随 JSON 仍被拒绝。
   ```java
   assertEquals("MISSING_TOOL_CONTEXT", noContext.path("code").asString());
   assertEquals("INVALID_ARGUMENT", badPage.path("code").asString());
   assertEquals("NOT_FOUND", missingFile.path("code").asString());
   assertEquals(head, missingFile.path("commitSha").asString());
   ```
-- [ ] 在现有 Schema 用例为九个工具逐一加编译期类型断言。以 `AbstractTool<GitReadArguments, GitSnapshotResponse<GitReadData>> read = new GitReadTool(repositories)` 为例，复用原有 `check`，另断言 `assertEquals(path, read.execute(args, context).data().path())`。运行红阶段。
-- [ ] `AbstractGiteaTool<I,O> extends AbstractTool<I,O>` 接收 `ToolDefinition` 和 `Class<I>`。保留严格的 Jackson 2 参数解码、单参报错与异常翻译。`GitToolError` 声明 `code/message/missingFields/repository/branch/commitSha`，省略空缺项，仍由 `ToolExecutionException` 包装。
-- [ ] 九个类按设计表实现 `public O execute(I input, ToolContext context)`，分别返回任务 3、4 的类型。快照已建立时由该次调用的局部变量提供错误信息。保持分支页码 1、起始行 1、列表与搜索偏移 0 和原有构造器。
-- [ ] 运行绿阶段并提交 `refactor: 将 Git 工具接入强类型执行接口`。
+- [x] 在现有 Schema 用例为九个工具逐一加编译期类型断言。以 `AbstractTool<GitReadArguments, GitSnapshotResponse<GitReadData>> read = new GitReadTool(repositories)` 为例，复用原有 `check`，另断言 `assertEquals(path, read.execute(args, context).data().path())`。运行红阶段。
+- [x] `AbstractGiteaTool<I,O> extends AbstractTool<I,O>` 接收 `ToolDefinition` 和 `Class<I>`。保留严格的 Jackson 2 参数解码、单参报错与异常翻译。`GitToolError` 声明 `code/message/missingFields/repository/branch/commitSha`，省略空缺项，仍由 `ToolExecutionException` 包装。
+- [x] 九个类按设计表实现 `public O execute(I input, ToolContext context)`，分别返回任务 3、4 的类型。快照已建立时由该次调用的局部变量提供错误信息。保持分支页码 1、起始行 1、列表与搜索偏移 0 和原有构造器。
+- [x] 运行绿阶段并提交 `refactor: 将 Git 工具接入强类型执行接口`。
 
 ### Task 6 - 明确查询平台响应并验证无损编码
 

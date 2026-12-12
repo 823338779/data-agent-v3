@@ -2,6 +2,7 @@ package com.dataagent.tool.git;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.git.GitReadArguments;
 import com.dataagent.model.git.GitFileChange;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -13,6 +14,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.junit.jupiter.api.function.Executable;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -56,7 +59,35 @@ class GitSnapshotToolTest {
     }
 
     @Test
+    void gitFailuresKeepTheirOriginalCause() {
+        GitBranchesTool branches = new GitBranchesTool(repositories);
+        GitReadTool read = new GitReadTool(repositories);
+        ToolContext empty = new ToolContext(java.util.Map.of());
+        assertEquals("MISSING_TOOL_CONTEXT", error(() -> read.call("{")).path("code").asString());
+        assertEquals("MISSING_TOOL_CONTEXT", error(() -> branches.call("{", empty)).path("code").asString());
+        assertEquals("INVALID_ARGUMENT", error(() -> read.call("{", empty)).path("code").asString());
+        JsonNode badPage = error(() -> branches.call("{\"page\":\"1\"}", context));
+        assertEquals("INVALID_ARGUMENT", badPage.path("code").asString());
+        assertFalse(badPage.has("missingFields"));
+        assertFalse(badPage.has("repository"));
+        assertEquals("INVALID_ARGUMENT", error(() -> branches.call("{} {}", context)).path("code").asString());
+        JsonNode missingFile = error(() -> read.call("{\"branch\":\"main\",\"path\":\"absent\"}", context));
+        assertEquals("NOT_FOUND", missingFile.path("code").asString());
+        assertEquals(HEAD, missingFile.path("commitSha").asString());
+        assertEquals("org/repo", missingFile.path("repository").asString());
+        assertEquals("main", missingFile.path("branch").asString());
+        assertEquals("branch", error(() -> read.call("{\"path\":\"x\"}", context)).at("/missingFields/0").asString());
+    }
+
+    private JsonNode error(Executable call) {
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, call);
+        return json.readTree(failure.getCause().getMessage());
+    }
+
+    @Test
     void typedSnapshotEntries() {
+        GitReadTool read = new GitReadTool(repositories);
+        assertEquals("model.sql", read.execute(new GitReadArguments("main", "model.sql", null, null), context).data().path());
         GitRepositorySnapshot snapshot = GitToolContext.from(context).repository(repositories).snapshot("main");
         assertEquals(1, snapshot.read("model.sql", 1, null).data().lines().get(0).line());
         assertEquals("model.sql", snapshot.search("model.sql", "path", null, 0).data().matches().get(0).path());

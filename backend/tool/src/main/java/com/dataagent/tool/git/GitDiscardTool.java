@@ -1,14 +1,14 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitDiscardArguments;
-import com.dataagent.model.git.GitRepositoryException;
+import com.dataagent.model.git.GitDiscardResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Component;
 
 /** 撤销指定文件的修改或放弃整份草稿。 */
 @Component
-public final class GitDiscardTool extends AbstractGiteaTool {
+public final class GitDiscardTool extends AbstractGiteaTool<GitDiscardArguments, GitDiscardResponse> {
     static final String NAME = "git_discard";
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -16,18 +16,13 @@ public final class GitDiscardTool extends AbstractGiteaTool {
     private final GitChangeSetService changeSetService;
 
     public GitDiscardTool(GitChangeSetService changeSetService) {
-        super(DEFINITION);
+        super(DEFINITION, GitDiscardArguments.class);
         this.changeSetService = changeSetService;
     }
 
     @Override
-    public String call(String toolInput, ToolContext context) {
-        try {
-            GitDiscardArguments input = parse(toolInput, GitDiscardArguments.class);
-            GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON_HELPER.toJson(changeSetService.discard(gitToolContext, input.path()));
-        } catch (GitRepositoryException failure) {
-            throw error(failure, null);
-        }
+    public GitDiscardResponse execute(GitDiscardArguments input, ToolContext context) {
+        GitToolContext gitToolContext = GitToolContext.from(context);
+        return changeSetService.discard(gitToolContext, input.path());
     }
 }

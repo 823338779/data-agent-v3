@@ -1,14 +1,14 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitEditArguments;
-import com.dataagent.model.git.GitRepositoryException;
+import com.dataagent.model.git.GitChangeSetResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Component;
 
 /** 在当前修改集中新增、替换或删除文件。 */
 @Component
-public final class GitEditTool extends AbstractGiteaTool {
+public final class GitEditTool extends AbstractGiteaTool<GitEditArguments, GitChangeSetResponse> {
     static final String NAME = "git_edit";
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -17,19 +17,15 @@ public final class GitEditTool extends AbstractGiteaTool {
     private final GitChangeSetService changeSetService;
 
     public GitEditTool(GitChangeSetService changeSetService, GitRepositoryFactory repositoryFactory) {
-        super(DEFINITION);
+        super(DEFINITION, GitEditArguments.class);
         this.repositoryFactory = repositoryFactory;
         this.changeSetService = changeSetService;
     }
 
     @Override
-    public String call(String toolInput, ToolContext context) {
-        try {
-            GitEditArguments input = parse(toolInput, GitEditArguments.class);
-            GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON_HELPER.toJson(changeSetService.edit(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.path(), input.operation(), input.oldText(), input.newText()));
-        } catch (GitRepositoryException failure) {
-            throw error(failure, null);
-        }
+    public GitChangeSetResponse execute(GitEditArguments input, ToolContext context) {
+        GitToolContext gitToolContext = GitToolContext.from(context);
+        return changeSetService.edit(gitToolContext.sessionId(),
+                gitToolContext.repository(repositoryFactory), input.path(), input.operation(), input.oldText(), input.newText());
     }
 }

@@ -1,6 +1,8 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitListArguments;
+import com.dataagent.model.git.GitSnapshotResponse;
+import com.dataagent.model.git.GitListData;
 import com.dataagent.model.git.GitRepositoryException;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
@@ -10,7 +12,7 @@ import java.util.Objects;
 
 /** 列出指定分支上目录的直接子项。 */
 @Component
-public final class GitListTool extends AbstractGiteaTool {
+public final class GitListTool extends AbstractGiteaTool<GitListArguments, GitSnapshotResponse<GitListData>> {
     static final String NAME = "git_list";
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -19,17 +21,15 @@ public final class GitListTool extends AbstractGiteaTool {
     private final GitRepositoryFactory repositoryFactory;
 
     public GitListTool(GitRepositoryFactory repositoryFactory) {
-        super(DEFINITION);
+        super(DEFINITION, GitListArguments.class);
         this.repositoryFactory = repositoryFactory;
     }
 
     @Override
-    public String call(String toolInput, ToolContext context) {
-        GitRepositorySnapshot snapshot = null;
+    public GitSnapshotResponse<GitListData> execute(GitListArguments input, ToolContext context) {
+        GitRepositorySnapshot snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
         try {
-            GitListArguments input = parse(toolInput, GitListArguments.class);
-            snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
-            return JSON_HELPER.toJson(snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0)));
+            return snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0));
         } catch (GitRepositoryException failure) {
             throw error(failure, snapshot);
         }

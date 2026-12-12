@@ -1,14 +1,14 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitBeginEditArguments;
-import com.dataagent.model.git.GitRepositoryException;
+import com.dataagent.model.git.GitChangeSetResponse;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.stereotype.Component;
 
 /** 开始或恢复会话的代码修改集。 */
 @Component
-public final class GitBeginEditTool extends AbstractGiteaTool {
+public final class GitBeginEditTool extends AbstractGiteaTool<GitBeginEditArguments, GitChangeSetResponse> {
     static final String NAME = "git_begin_edit";
 
     private static final ToolDefinition DEFINITION = definition(NAME,
@@ -17,19 +17,15 @@ public final class GitBeginEditTool extends AbstractGiteaTool {
     private final GitChangeSetService changeSetService;
 
     public GitBeginEditTool(GitChangeSetService changeSetService, GitRepositoryFactory repositoryFactory) {
-        super(DEFINITION);
+        super(DEFINITION, GitBeginEditArguments.class);
         this.repositoryFactory = repositoryFactory;
         this.changeSetService = changeSetService;
     }
 
     @Override
-    public String call(String toolInput, ToolContext context) {
-        try {
-            GitBeginEditArguments input = parse(toolInput, GitBeginEditArguments.class);
-            GitToolContext gitToolContext = GitToolContext.from(context);
-            return JSON_HELPER.toJson(changeSetService.begin(gitToolContext.sessionId(), gitToolContext.repository(repositoryFactory), input.branch()));
-        } catch (GitRepositoryException failure) {
-            throw error(failure, null);
-        }
+    public GitChangeSetResponse execute(GitBeginEditArguments input, ToolContext context) {
+        GitToolContext gitToolContext = GitToolContext.from(context);
+        return changeSetService.begin(gitToolContext.sessionId(),
+                gitToolContext.repository(repositoryFactory), input.branch());
     }
 }
