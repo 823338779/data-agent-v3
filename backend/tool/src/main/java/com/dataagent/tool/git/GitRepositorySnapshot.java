@@ -1,5 +1,11 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitListData;
+import com.dataagent.model.git.GitListEntry;
+import com.dataagent.model.git.GitReadData;
+import com.dataagent.model.git.GitSearchData;
+import com.dataagent.model.git.GitSearchMatch;
+import com.dataagent.model.git.GitSnapshotResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
 import static com.dataagent.tool.git.GitRepository.scope;
@@ -117,25 +123,27 @@ final class GitRepositorySnapshot {
         return new GitRepositoryException("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
     }
 
-    Map<String, Object> list(String path, int offset) {
-        GitResultPageAccumulator page = new GitResultPageAccumulator(offset, 50);
+    GitSnapshotResponse<GitListData> list(String path, int offset) {
+        GitResultPageAccumulator<GitListEntry> page = new GitResultPageAccumulator<>(offset, 50);
         long deadlineNanos = GiteaClient.deadline();
         GitTreeEntry directory = resolve(scope(path), "directory", deadlineNanos);
         for (GitTreeEntry entry : children(directory, deadlineNanos)) {
-            if (!"unsupported".equals(entry.type())) page.add(Map.of("path", entry.path(), "type", entry.type()));
+            if (!"unsupported".equals(entry.type())) {
+                page.add(new GitListEntry(entry.path(), entry.type()), entry.path(), entry.type());
+            }
             if (page.hasMore) break;
         }
-        return result(page.data("entries"));
+        return result(new GitListData(page.items, page.nextOffset()));
     }
 
-    Map<String, Object> search(String query, String target, String path, int offset) {
+    GitSnapshotResponse<GitSearchData> search(String query, String target, String path, int offset) {
         if (query == null || query.isEmpty() || query.length() > 256 || query.chars().anyMatch(c -> c == 0 || c == '\n' || c == '\r')) {
             throw invalid("query 必须是 1 到 256 个字符的单行字面文本");
         }
         String scope = scope(path);
         boolean searchByPath = "path".equals(target);
         if (!searchByPath && target != null && !"content".equals(target)) throw invalid("target 必须为 path 或 content");
-        GitResultPageAccumulator page = new GitResultPageAccumulator(offset, 20);
+        GitResultPageAccumulator<GitSearchMatch> page = new GitResultPageAccumulator<>(offset, 20);
         long deadlineNanos = GiteaClient.deadline();
         Deque<GitTreeEntry> pendingEntries = new ArrayDeque<>();
         pendingEntries.push(resolve(scope, null, deadlineNanos));
@@ -148,7 +156,7 @@ final class GitRepositorySnapshot {
             } else if ("file".equals(entry.type())) {
                 String name = entry.path();
                 if (searchByPath) {
-                    if (name.contains(query)) page.add(Map.of("path", name));
+                    if (name.contains(query)) page.add(new GitSearchMatch(name, null, null, null, null), name);
                 } else {
                     if (suggestedPath == null && (name.equals(query) || name.endsWith("/" + query))) {
                         suggestedPath = name;
@@ -157,14 +165,12 @@ final class GitRepositorySnapshot {
                 }
             }
         }
-        Map<String, Object> data = page.data("matches");
-        if (suggestedPath != null && page.matchedItemCount == 0) data.put("suggestedPath", suggestedPath);
-        return result(data);
+        return result(new GitSearchData(page.items, page.nextOffset(), page.matchedItemCount == 0 ? suggestedPath : null));
     }
 
-    private void searchFile(GitTreeEntry entry, String query, GitResultPageAccumulator page, long deadlineNanos) {
+    private void searchFile(GitTreeEntry entry, String query, GitResultPageAccumulator<GitSearchMatch> page, long deadlineNanos) {
         // 全文件通过 UTF-8 校验后才提交命中行及相邻上下文。
-        GitResultPageAccumulator candidate = new GitResultPageAccumulator(page);
+        GitResultPageAccumulator<GitSearchMatch> candidate = new GitResultPageAccumulator<>(page);
         GitSearchMatchCollector context = new GitSearchMatchCollector(candidate, entry);
         try (InputStream input = openFile(entry, deadlineNanos)) {
             GitText.scan(input, query, context::accept);
@@ -177,7 +183,7 @@ final class GitRepositorySnapshot {
         }
     }
 
-    Map<String, Object> read(String path, int startLine, Integer endLine) {
+    GitSnapshotResponse<GitReadData> read(String path, int startLine, Integer endLine) {
         if (scope(path).isEmpty()) throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
         if (startLine < 1 || endLine != null && endLine < startLine) throw invalid("行号从 1 开始，结束行须大于等于起始行");
         long deadlineNanos = GiteaClient.deadline();
@@ -190,21 +196,14 @@ final class GitRepositorySnapshot {
             throw unavailable();
         }
         if (startLine > range.totalLineCount && !(range.totalLineCount == 0 && startLine == 1)) throw invalid("起始行超出文件范围");
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("path", path);
-        data.put("startLine", startLine);
-        data.put("endLine", startLine + range.lines.size() - 1);
-        data.put("totalLines", range.totalLineCount);
-        data.put("lines", range.lines);
-        data.put("nextLine", range.nextLineNumber);
-        return result(data);
+        return result(new GitReadData(path, startLine, startLine + range.lines.size() - 1, range.totalLineCount,
+                range.lines, range.nextLineNumber));
     }
 
-    private Map<String, Object> result(Map<String, Object> data) {
+    private <D> GitSnapshotResponse<D> result(D data) {
         if (fileChangesByPath != null) {
-            return Map.of("repository", target.repositoryName(), "baseCommitSha", baseCommitSha, "branch", target.branchName(),
-                    "view", "draft", "data", data);
+            return new GitSnapshotResponse<>(target.repositoryName(), target.branchName(), null, baseCommitSha, "draft", data);
         }
-        return Map.of("repository", target.repositoryName(), "commitSha", baseCommitSha, "branch", target.branchName(), "data", data);
+        return new GitSnapshotResponse<>(target.repositoryName(), target.branchName(), baseCommitSha, null, null, data);
     }
 }

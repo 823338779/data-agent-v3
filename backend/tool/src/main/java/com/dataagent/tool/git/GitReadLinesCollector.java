@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitReadLine;
 import com.dataagent.model.git.GitRepositoryException;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -13,7 +14,7 @@ final class GitReadLinesCollector {
         this.last = last;
     }
 
-    final List<Map<String, Object>> lines = new ArrayList<>();
+    final List<GitReadLine> lines = new ArrayList<>();
     int totalLineCount, returnedBytes;
     Integer nextLineNumber;
     void accept(GitScannedLine line) {
@@ -25,7 +26,7 @@ final class GitReadLinesCollector {
             nextLineNumber = totalLineCount;
             return;
         }
-        lines.add(Map.of("line", totalLineCount, "text", line.text()));
+        lines.add(new GitReadLine(totalLineCount, line.text()));
         returnedBytes += size;
     }
 }

@@ -114,7 +114,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/git/{GitSnapshotResponse,GitBranchesResponse,GitBranchesData,GitListData,GitListEntry,GitReadData,GitReadLine,GitSearchData,GitSearchMatch}.java`。修改 `T/git/{GiteaClient,GitRepository,GitRepositorySnapshot,GitResultPageAccumulator,GitReadLinesCollector,GitSearchMatchCollector}.java`。新增 `J/git/GitSnapshotToolTest.java`，复用任务 3 的内存仓库。
 
-- [ ] 先验证 `preservesRemoteDraftAndPagination`。用 51 个条目、201 行文件、路径和内容搜索构造本地回执。用含引号与中文的命中项在 16 KiB 边界记录旧版的下一页索引。分支测试覆盖有无 `Link` 下一页。
+- [x] 先验证 `preservesRemoteDraftAndPagination`。用 51 个条目、201 行文件、路径和内容搜索构造本地回执。用含引号与中文的命中项在 16 KiB 边界记录旧版的下一页索引。分支测试覆盖有无 `Link` 下一页。
   ```java
   assertEquals(50, firstList.at("/data/nextOffset").asInt());
   assertTrue(lastList.at("/data/nextOffset").isNull());
@@ -127,11 +127,11 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
   assertEquals("前一行", byContent.at("/data/matches/0/before").asString());
   assertEquals("后一行", byContent.at("/data/matches/0/after").asString());
   ```
-- [ ] 新增 `typedSnapshotEntries`，用 `assertEquals(1, snapshot.read(path, 1, null).data().lines().get(0).line())`、`assertEquals(path, snapshot.search(path, "path", null, 0).data().matches().get(0).path())` 验证具体字段，运行红阶段。
-- [ ] `GiteaClient.branches(String, int)` 与 `GitRepository.branches(int)` 返回 `GitBranchesResponse(String repository, GitBranchesData data)`。`GitBranchesData` 含 `List<String> branches, Long nextPage`，仅缺省下一页时省略该属性。
-- [ ] `GitRepositorySnapshot.result(D data)` 返回 `GitSnapshotResponse<D>`，按设计区分远端与草稿。`list/read/search` 参数不变，`D` 依次为 `GitListData/GitReadData/GitSearchData`。成员名沿用设计表，条目类型分别为 `GitListEntry(path,type)`、`GitReadLine(line,text)`、`GitSearchMatch(path,line,text,before,after)`。只省略缺省的搜索上下文、路径命中的非路径字段和无值的 `suggestedPath`。
-- [ ] 将分页器改为 `GitResultPageAccumulator<T>`。`void add(T item, String... values)` 按旧算法估算字节数，行号按十进制字符串传入，每项 80 加上各非空值经 `JsonStringEncoder.quoteAsUTF8` 的长度。`Integer nextOffset()` 保留越界检查，结果对象取有类型的 `items`。两个收集器直接生成命中项与行，保留扫描通过后才合并命中的行为。
-- [ ] 运行绿阶段并提交 `refactor: 明确 Git 浏览与分页数据结构`。
+- [x] 新增 `typedSnapshotEntries`，用 `assertEquals(1, snapshot.read(path, 1, null).data().lines().get(0).line())`、`assertEquals(path, snapshot.search(path, "path", null, 0).data().matches().get(0).path())` 验证具体字段，运行红阶段。
+- [x] `GiteaClient.branches(String, int)` 与 `GitRepository.branches(int)` 返回 `GitBranchesResponse(String repository, GitBranchesData data)`。`GitBranchesData` 含 `List<String> branches, Long nextPage`，仅缺省下一页时省略该属性。
+- [x] `GitRepositorySnapshot.result(D data)` 返回 `GitSnapshotResponse<D>`，按设计区分远端与草稿。`list/read/search` 参数不变，`D` 依次为 `GitListData/GitReadData/GitSearchData`。成员名沿用设计表，条目类型分别为 `GitListEntry(path,type)`、`GitReadLine(line,text)`、`GitSearchMatch(path,line,text,before,after)`。只省略缺省的搜索上下文、路径命中的非路径字段和无值的 `suggestedPath`。
+- [x] 将分页器改为 `GitResultPageAccumulator<T>`。`void add(T item, String... values)` 按旧算法估算字节数，行号按十进制字符串传入，每项 80 加上各非空值经 `JsonStringEncoder.quoteAsUTF8` 的长度。`Integer nextOffset()` 保留越界检查，结果对象取有类型的 `items`。两个收集器直接生成命中项与行，保留扫描通过后才合并命中的行为。
+- [x] 运行绿阶段并提交 `refactor: 明确 Git 浏览与分页数据结构`。
 
 ### Task 5 - 统一九个 Git 工具的类型签名与错误编码
 

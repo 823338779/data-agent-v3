@@ -5,9 +5,9 @@ import static com.dataagent.tool.git.GitRepository.invalid;
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import java.util.*;
 
-final class GitResultPageAccumulator {
+final class GitResultPageAccumulator<T> {
     final int offset, pageSize;
-    List<Map<String, Object>> items = new ArrayList<>();
+    List<T> items = new ArrayList<>();
     int matchedItemCount, estimatedResponseBytes;
     boolean hasMore;
 
@@ -17,23 +17,25 @@ final class GitResultPageAccumulator {
         this.pageSize = pageSize;
     }
 
-    GitResultPageAccumulator(GitResultPageAccumulator other) {
+    GitResultPageAccumulator(GitResultPageAccumulator<T> other) {
         this(other.offset, other.pageSize);
         copyFrom(other);
         items = new ArrayList<>(other.items);
     }
 
-    void copyFrom(GitResultPageAccumulator other) {
+    void copyFrom(GitResultPageAccumulator<T> other) {
         matchedItemCount = other.matchedItemCount;
         estimatedResponseBytes = other.estimatedResponseBytes;
         hasMore = other.hasMore;
         items = other.items;
     }
 
-    void add(Map<String, Object> row) {
+    void add(T row, String... values) {
         if (matchedItemCount++ < offset) return;
         int cost = 80;
-        for (Object value : row.values()) cost += JsonStringEncoder.getInstance().quoteAsUTF8(value.toString()).length;
+        for (String value : values) {
+            if (value != null) cost += JsonStringEncoder.getInstance().quoteAsUTF8(value).length;
+        }
         if (items.size() == pageSize || !items.isEmpty() && estimatedResponseBytes + cost > GitText.MAX_RESPONSE_BYTES) {
             hasMore = true;
             return;
@@ -42,11 +44,8 @@ final class GitResultPageAccumulator {
         estimatedResponseBytes += cost;
     }
 
-    Map<String, Object> data(String field) {
+    Integer nextOffset() {
         if (offset > matchedItemCount) throw invalid("offset 超出结果范围");
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put(field, items);
-        data.put("nextOffset", hasMore ? offset + items.size() : null);
-        return data;
+        return hasMore ? offset + items.size() : null;
     }
 }

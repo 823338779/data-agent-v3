@@ -1,5 +1,7 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitBranchesData;
+import com.dataagent.model.git.GitBranchesResponse;
 import com.dataagent.model.git.GitCommitResult;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
@@ -80,7 +82,7 @@ public final class GiteaClient {
         return objectId(commit.path("id"));
     }
 
-    Map<String, Object> branches(String repositoryName, int page) {
+    GitBranchesResponse branches(String repositoryName, int page) {
         if (page < 1) throw new GitRepositoryException("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
         HttpResponse<byte[]> response = request(repositoryName, "/branches?limit=30&page=" + page,
                 JSON_MEDIA_TYPE, MAX_METADATA_RESPONSE_BYTES, deadline());
@@ -93,12 +95,8 @@ public final class GiteaClient {
             if (!name.isTextual() || name.textValue().isBlank()) throw unavailable("Gitea 返回了无效的分支名。");
             names.add(name.textValue());
         }
-        LinkedHashMap<String, Object> data = new LinkedHashMap<>();
-        data.put("branches", names);
-        if (response.headers().allValues("Link").stream().anyMatch(link -> link.contains("rel=\"next\""))) {
-            data.put("nextPage", (long) page + 1);
-        }
-        return Map.of("repository", repositoryName, "data", data);
+        boolean hasMore = response.headers().allValues("Link").stream().anyMatch(link -> link.contains("rel=\"next\""));
+        return new GitBranchesResponse(repositoryName, new GitBranchesData(names, hasMore ? (long) page + 1 : null));
     }
 
     List<GitTreeEntry> children(String repositoryName, GitTreeEntry directory, long deadlineNanos) {

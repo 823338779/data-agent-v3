@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitBranchesResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.git.GitChangeSetStatus;
@@ -46,7 +47,7 @@ public final class GitRepository {
         }
     }
 
-    Map<String, Object> branches(int page) { return client().branches(account.repositoryName(), page); }
+    GitBranchesResponse branches(int page) { return client().branches(account.repositoryName(), page); }
 
     GitRepositorySnapshot snapshot(String branchName) { return snapshot(account.repositoryName(), branchName); }
 
