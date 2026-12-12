@@ -1,7 +1,13 @@
 package com.dataagent.tool.metric;
 
-import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.metric.MetricFilter;
+import com.dataagent.model.metric.MetricGroup;
+import com.dataagent.model.metric.MetricOrder;
+import com.dataagent.model.metric.QueryMetricsArguments;
+import com.dataagent.model.metric.QueryMetricsResponse;
 import com.dataagent.model.metric.QueryScope;
+import org.springframework.ai.chat.model.ToolContext;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -19,9 +25,9 @@ import java.util.UUID;
 import java.util.function.Function;
 
 /** 用当前用户的平台身份查询已部署的 dbt 指标。 */
-public final class QueryMetricsTool extends AbstractDeployedQueryTool {
+public final class QueryMetricsTool extends AbstractDeployedQueryTool<QueryMetricsArguments, QueryMetricsResponse> {
     public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) throws IOException {
-        super("query_metrics", "通过指标平台查询目标环境已部署的 dbt 语义指标。使用 dbt 指标的查询名，"
+        super(QueryMetricsArguments.class, "query_metrics", "通过指标平台查询目标环境已部署的 dbt 语义指标。使用 dbt 指标的查询名，"
                 + "分组和筛选传入从 Git 仓库 YAML 模型推导的 MetricFlow 维度路径，工具按生效构建转换。"
                 + "QUERY 返回行列，EXPLAIN 返回 SQL，不是查询结果。续查时把 scope.buildId 传入 expectedBuildId。"
                 + "权限拒绝或维度尚未核实时，不改用 query_sql 代替。",
@@ -29,9 +35,37 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool {
     }
 
     @Override
-    String query(ObjectNode arguments, String platformToken, AccountToolContext account) {
-        JsonNode deployedAsset = deployedAsset(arguments, platformToken, "METRIC", target -> true);
+    QueryMetricsArguments parseArguments(ObjectNode input) {
+        return new QueryMetricsArguments(takeText(input, "environmentId"), takeText(input, "expectedBuildId"),
+                takeList(input, "metrics", String.class), takeText(input, "mode"),
+                takeList(input, "groupBy", MetricGroup.class), takeList(input, "filters", MetricFilter.class),
+                takeText(input, "startTime"), takeText(input, "endTime"), takeLimit(input),
+                takeList(input, "orderBy", MetricOrder.class), remainingFields(input));
+    }
+
+    // 平台扩展或类型不匹配的列表仍按原值转发，避免丢失字段或提前替平台拒绝请求。
+    private static <T> List<T> takeList(ObjectNode input, String field, Class<T> itemType) {
+        JsonNode items = input.path(field);
+        if (!items.isArray()) return null;
+        List<T> values;
+        try {
+            values = items.valueStream().map(item -> JSON_MAPPER.treeToValue(item, itemType)).toList();
+        } catch (JacksonException mismatch) {
+            return null;
+        }
+        if (!items.equals(JSON_MAPPER.valueToTree(values))) return null;
+        input.remove(field);
+        return values;
+    }
+
+    @Override
+    public QueryMetricsResponse execute(QueryMetricsArguments input, ToolContext context) {
+        String platformToken = platformToken(account(context));
+        JsonNode deployedAsset = deployedAsset(input.environmentId(), input.expectedBuildId(), platformToken, "METRIC", target -> true);
         String buildId = deployedAsset.path("buildId").asString();
+        ObjectNode arguments = JSON_MAPPER.valueToTree(input);
+        arguments.remove("environmentId");
+        arguments.remove("expectedBuildId");
         if (!arguments.has("mode")) arguments.put("mode", "QUERY");
         if (!arguments.has("limit")) arguments.put("limit", 1000);
         if (!Set.of("QUERY", "EXPLAIN").contains(arguments.path("mode").asString())) {
@@ -47,7 +81,7 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool {
         String environmentId = deployedAsset.at("/target/environmentId").asString();
         QueryScope scope = new QueryScope(environmentId, deployedAsset.path("environmentName").asString(),
                 buildId, result.path("businessTimezone"));
-        return JSON_MAPPER.writeValueAsString(QueryResponseMapper.metrics(result, scope));
+        return QueryResponseMapper.metrics(result, scope);
     }
 
     private void resolveDimensionPaths(ObjectNode query, String buildId) {

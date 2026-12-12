@@ -26,6 +26,7 @@ class QueryToolModeContractTest {
         QuerySqlTool sqlTool = new QuerySqlTool("http://127.0.0.1:1", userId -> "token",
                 new GiteaClient("http://127.0.0.1:1/api/v1"));
         JsonNode sqlSchema = JSON_MAPPER.readTree(sqlTool.getToolDefinition().inputSchema());
+        assertEquals("PREVIEW", sqlSchema.at("/properties/mode/default").asString());
         assertEquals(100000, sqlSchema.at("/properties/limit/maximum").asInt());
         Set<String> sqlModes = new HashSet<>();
         sqlSchema.at("/properties/mode/enum").forEach(node -> sqlModes.add(node.asString()));
@@ -33,6 +34,7 @@ class QueryToolModeContractTest {
 
         QueryMetricsTool metricsTool = new QueryMetricsTool("http://127.0.0.1:1", userId -> "token");
         JsonNode metricsSchema = JSON_MAPPER.readTree(metricsTool.getToolDefinition().inputSchema());
+        assertEquals(2, metricsSchema.at("/properties/groupBy/items/oneOf").size());
         assertEquals(100000, metricsSchema.at("/properties/limit/maximum").asInt());
         Set<String> metricModes = new HashSet<>();
         metricsSchema.at("/properties/mode/enum").forEach(node -> metricModes.add(node.asString()));

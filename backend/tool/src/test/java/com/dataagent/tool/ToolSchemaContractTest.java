@@ -3,9 +3,23 @@ package com.dataagent.tool;
 import com.dataagent.model.tool.WorkflowHandoffResult;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 
+import com.dataagent.model.calculation.CalculateArguments;
+import com.dataagent.model.calculation.CalculateResponse;
 import com.dataagent.model.git.*;
+import com.dataagent.model.knowledge.SearchKnowledgeArguments;
+import com.dataagent.model.knowledge.SearchKnowledgeResponse;
+import com.dataagent.model.metric.*;
+import com.dataagent.model.sandbox.RunPythonArguments;
+import com.dataagent.model.sandbox.SandboxResult;
+import com.dataagent.model.skills.ReadSkillArguments;
+import com.dataagent.model.skills.ReadSkillResponse;
+import com.dataagent.model.time.*;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.*;
+import com.dataagent.tool.knowledge.SearchKnowledgeTool;
+import com.dataagent.tool.metric.QueryMetricsTool;
+import com.dataagent.tool.metric.QuerySqlTool;
+import com.dataagent.tool.sandbox.RunPythonTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import com.dataagent.tool.skills.ReadSkillTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
@@ -25,10 +39,14 @@ class ToolSchemaContractTest {
         GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
         GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
         GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
-        check(new CalculateTool(), "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
-        check(new CurrentTimeTool(), "current_time", Set.of("zone"), Set.of("zone"));
-        check(new ConvertTimeZoneTool(), "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));
-        check(new DaysBetweenTool(), "days_between", Set.of("startDate", "endDate"), Set.of("startDate", "endDate"));
+        AbstractTool<CalculateArguments, CalculateResponse> calculate = new CalculateTool();
+        check(calculate, "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
+        AbstractTool<CurrentTimeArguments, CurrentTimeResponse> currentTime = new CurrentTimeTool();
+        check(currentTime, "current_time", Set.of("zone"), Set.of("zone"));
+        AbstractTool<ConvertTimeZoneArguments, ConvertTimeZoneResponse> convertTimeZone = new ConvertTimeZoneTool();
+        check(convertTimeZone, "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));
+        AbstractTool<DaysBetweenArguments, DaysBetweenResponse> daysBetween = new DaysBetweenTool();
+        check(daysBetween, "days_between", Set.of("startDate", "endDate"), Set.of("startDate", "endDate"));
         AbstractTool<GitBeginEditArguments, GitChangeSetResponse> gitBeginEdit = new GitBeginEditTool(changeSets, repositories);
         check(gitBeginEdit, "git_begin_edit", Set.of("branch"), Set.of("branch"));
         AbstractTool<GitBranchesArguments, GitBranchesResponse> gitBranches = new GitBranchesTool(repositories);
@@ -47,13 +65,28 @@ class ToolSchemaContractTest {
         check(gitRead, "git_read", Set.of("branch", "path", "startLine", "endLine"), Set.of("branch", "path"));
         AbstractTool<GitSearchArguments, GitSnapshotResponse<GitSearchData>> gitSearch = new GitSearchTool(repositories);
         check(gitSearch, "git_search", Set.of("branch", "query", "target", "path", "offset"), Set.of("branch", "query"));
-        check(new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory)), "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
+        AbstractTool<ReadSkillArguments, ReadSkillResponse> readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
+        check(readSkill, "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
         check(new AskUserTool(), "ask_user", Set.of("question", "options"), Set.of("question"));
         check(new StartWorkflowTool(Map.of("dbt", "建模")), "startWorkFlow", Set.of("workflow", "request"), Set.of("workflow", "request"));
-        JsonNode calculator = new ObjectMapper().readTree(new CalculateTool().getToolDefinition().inputSchema());
+        JsonNode calculator = new ObjectMapper().readTree(calculate.getToolDefinition().inputSchema());
         Set<String> operations = new HashSet<>();
         calculator.path("properties").path("operation").path("enum").forEach(value -> operations.add(value.asText()));
         assertEquals(Set.of("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"), operations);
+    }
+
+    @Test void contextualToolsKeepTheirArgumentSchemas() throws Exception {
+        AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> search = new SearchKnowledgeTool(
+                (id, query, kb, limit) -> List.of(), 5);
+        check(search, "search_knowledge", Set.of("query", "knowledgeBaseId", "topK"), Set.of("query"));
+        AbstractTool<RunPythonArguments, SandboxResult> python = new RunPythonTool((owner, script) -> fail());
+        check(python, "run_python", Set.of("code"), Set.of("code"));
+        String url = "http://127.0.0.1:1";
+        AbstractTool<QuerySqlArguments, QuerySqlResponse> sql = new QuerySqlTool(url, id -> fail(), new GiteaClient(url + "/api/v1"));
+        check(sql, "query_sql", Set.of("environmentId", "expectedBuildId", "sql", "mode", "limit"), Set.of("environmentId", "sql"));
+        AbstractTool<QueryMetricsArguments, QueryMetricsResponse> metrics = new QueryMetricsTool(url, id -> fail());
+        check(metrics, "query_metrics", Set.of("environmentId", "expectedBuildId", "metrics", "mode", "groupBy",
+                "filters", "startTime", "endTime", "orderBy", "limit"), Set.of("environmentId", "metrics"));
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {

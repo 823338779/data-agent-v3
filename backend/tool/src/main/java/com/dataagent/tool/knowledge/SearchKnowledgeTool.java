@@ -23,6 +23,7 @@ import tools.jackson.databind.node.ArrayNode;
 public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> {
 
     public static final String NAME = "search_knowledge";
+    private static final SearchKnowledgeResponse MISSING_ACCOUNT = error("缺少当前账号上下文，无法检索知识库");
     private static final int MIN_TOP_K = 1;
     private static final int MAX_TOP_K = 10;
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
@@ -67,7 +68,7 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
     @Override
     public String call(String input, ToolContext context) {
         if (extractUserId(context) == null) {
-            return serialize(error("缺少当前账号上下文，无法检索知识库"));
+            return serialize(MISSING_ACCOUNT);
         }
         SearchKnowledgeArguments arguments;
         try {
@@ -88,6 +89,8 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
 
     @Override
     public SearchKnowledgeResponse execute(SearchKnowledgeArguments input, ToolContext context) {
+        UUID userId = extractUserId(context);
+        if (userId == null) return MISSING_ACCOUNT;
         if (!StringUtils.hasText(input.query())) {
             return error("参数 query 不能为空");
         }
@@ -102,7 +105,7 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
         String query = input.query().trim();
         int topK = input.topK() == null ? defaultTopK : clampTopK(input.topK());
         try {
-            List<KnowledgeSearchHit> hits = retriever.search(extractUserId(context), query, knowledgeBaseId, topK);
+            List<KnowledgeSearchHit> hits = retriever.search(userId, query, knowledgeBaseId, topK);
             return new SearchKnowledgeResponse(query, hits.size(), hits, null);
         } catch (RuntimeException ex) {
             String reason = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();

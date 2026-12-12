@@ -176,7 +176,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/metric/{QuerySqlArguments,QueryMetricsArguments,MetricDimension,MetricGroup,MetricFilter,MetricOrder}.java`。修改 `T/metric/{AbstractDeployedQueryTool,QuerySqlTool,QueryMetricsTool}.java` 和 `J/metric/{QueryToolModeContractTest,QueryResponseContractTest}.java`、`J/ToolSchemaContractTest.java`。接入任务 1 的基类和任务 6 的响应映射。
 
-- [ ] 先用 `preservesQueryRequestAndFailureOrder` 捕获真实发给本地替身的 POST。覆盖 SQL 的 PREVIEW、未知键、100001、错误构建，指标 QUERY、EXPLAIN、共享与逐指标维度绑定、排序、筛选值、部署变化。平台对对象筛选值返回 400 时仍由工具转达该错误。
+- [x] 先用 `preservesQueryRequestAndFailureOrder` 捕获真实发给本地替身的 POST。覆盖 SQL 的 PREVIEW、未知键、100001、错误构建，指标 QUERY、EXPLAIN、共享与逐指标维度绑定、排序、筛选值、部署变化。平台对对象筛选值返回 400 时仍由工具转达该错误。
   ```java
   assertEquals(Set.of("sql", "limit"), Set.copyOf(sqlBody.propertyNames()));
   assertEquals(1000, sqlBody.path("limit").asInt());
@@ -188,9 +188,9 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
   assertEquals(0, postsForRejectedSql.get());
   assertTrue(platformError.getMessage().contains("HTTP 400"));
   ```
-- [ ] 在 `ToolSchemaContractTest` 为剩余九个普通工具加上与任务 5 相同的编译期类型检查，覆盖设计表全部 18 对类型。断言 `assertEquals("PREVIEW", sqlSchema.at("/properties/mode/default").asString())`、`assertEquals(2, metricsSchema.at("/properties/groupBy/items/oneOf").size())`。补齐知识库、沙箱的 required 和 properties。运行红阶段。
-- [ ] 两种入参均声明 `String environmentId, String expectedBuildId, String mode, Integer limit`。SQL 另含 `String sql`，指标另含 `List<String> metrics, List<MetricGroup> groupBy, List<MetricFilter> filters, String startTime, String endTime, List<MetricOrder> orderBy`。`MetricGroup` 表达 `dimension/grain` 或 `name/bindings`，绑定值为 `MetricDimension(dimension,grain)`。`MetricFilter(String dimension, String operator, JsonNode value)` 保留筛选值，排序用 `MetricOrder(fieldId,direction)`。
-- [ ] `AbstractDeployedQueryTool<I,O> extends AbstractTool<I,O>` 先核对账号再解析对象。保留原始类型不符、显式 null 和额外字段供既有校验或平台转发，避免字符串转数字及缺省值覆盖 null。保留每次只取一次令牌、SQL 先本地校验、指标先选部署再验证模式和上限的顺序，使用任务 6 的 mapper 编码方式。
-- [ ] 两个工具分别实现 `QuerySqlResponse execute(QuerySqlArguments input, ToolContext context)`、`QueryMetricsResponse execute(QueryMetricsArguments input, ToolContext context)`。按现有规则构造平台请求，沿用维度路径换算和查询后部署检查。模型侧使用原资源 Schema，令牌只留在本次调用。
-- [ ] 运行绿阶段。再执行 `.\mvnw.cmd -pl backend/app -am test`，要求 `BUILD SUCCESS`、零失败和零错误，无新增跳过。确认 `ChatRuntimeTest` 的两种控制流、`KnowledgeToolScopeTest` 的账号隔离、`PythonSandboxConfigurationTest` 的注册开关和 `SandboxServiceTest` 的异常标记通过。
-- [ ] 检查 `git diff --stat 6926bed` 及 `git status --short`。逐一比对 18 个普通工具和 2 个控制工具的名称、构造方式与注册注解，核对 `git diff --check 6926bed`，确认生产变更限定在 `model` 与 `tool`。仅提交本任务文件，消息为 `refactor: 统一 SQL 和指标查询的强类型调用`。
+- [x] 在 `ToolSchemaContractTest` 为剩余九个普通工具加上与任务 5 相同的编译期类型检查，覆盖设计表全部 18 对类型。断言 `assertEquals("PREVIEW", sqlSchema.at("/properties/mode/default").asString())`、`assertEquals(2, metricsSchema.at("/properties/groupBy/items/oneOf").size())`。补齐知识库、沙箱的 required 和 properties。运行红阶段。
+- [x] 两种入参均声明 `String environmentId, String expectedBuildId, String mode, Integer limit`。SQL 另含 `String sql`，指标另含 `List<String> metrics, List<MetricGroup> groupBy, List<MetricFilter> filters, String startTime, String endTime, List<MetricOrder> orderBy`。`MetricGroup` 表达 `dimension/grain` 或 `name/bindings`，绑定值为 `MetricDimension(dimension,grain)`。`MetricFilter(String dimension, String operator, JsonNode value)` 保留筛选值，排序用 `MetricOrder(fieldId,direction)`。
+- [x] `AbstractDeployedQueryTool<I,O> extends AbstractTool<I,O>` 先核对账号再解析对象。保留原始类型不符、显式 null 和额外字段供既有校验或平台转发，避免字符串转数字及缺省值覆盖 null。保留每次只取一次令牌、SQL 先本地校验、指标先选部署再验证模式和上限的顺序，使用任务 6 的 mapper 编码方式。
+- [x] 两个工具分别实现 `QuerySqlResponse execute(QuerySqlArguments input, ToolContext context)`、`QueryMetricsResponse execute(QueryMetricsArguments input, ToolContext context)`。按现有规则构造平台请求，沿用维度路径换算和查询后部署检查。模型侧使用原资源 Schema，令牌只留在本次调用。
+- [x] 运行绿阶段。再执行 `.\mvnw.cmd -pl backend/app -am test`，要求 `BUILD SUCCESS`、零失败和零错误，无新增跳过。确认 `ChatRuntimeTest` 的两种控制流、`KnowledgeToolScopeTest` 的账号隔离、`PythonSandboxConfigurationTest` 的注册开关和 `SandboxServiceTest` 的异常标记通过。
+- [x] 检查 `git diff --stat 6926bed` 及 `git status --short`。逐一比对 18 个普通工具和 2 个控制工具的名称、构造方式与注册注解，核对 `git diff --check 6926bed`，确认生产变更限定在 `model` 与 `tool`。仅提交本任务文件，消息为 `refactor: 统一 SQL 和指标查询的强类型调用`。

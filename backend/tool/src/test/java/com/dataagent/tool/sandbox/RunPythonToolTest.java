@@ -18,6 +18,8 @@ class RunPythonToolTest {
     @Test
     void missingAccountPrecedesMalformedInput() {
         RunPythonTool python = new RunPythonTool((owner, code) -> fail("不能执行"));
+        assertEquals("请登录后执行 Python 脚本。", assertThrows(IllegalArgumentException.class,
+                () -> python.execute(new RunPythonArguments("pass"), new ToolContext(Map.of()))).getMessage());
         assertEquals("请登录后执行 Python 脚本。", assertThrows(IllegalArgumentException.class, () -> python.call("{")).getMessage());
     }
 

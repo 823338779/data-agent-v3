@@ -42,10 +42,15 @@ public final class RunPythonTool extends AbstractTool<RunPythonArguments, Sandbo
 
     @Override
     public String call(String input, ToolContext context) {
-        if (context == null || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext)) {
+        account(context);
+        return super.call(input, context);
+    }
+
+    private static AccountToolContext account(ToolContext context) {
+        if (context == null || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY) instanceof AccountToolContext account)) {
             throw new IllegalArgumentException("请登录后执行 Python 脚本。");
         }
-        return super.call(input, context);
+        return account;
     }
 
     @Override
@@ -59,7 +64,7 @@ public final class RunPythonTool extends AbstractTool<RunPythonArguments, Sandbo
 
     @Override
     public SandboxResult execute(RunPythonArguments input, ToolContext context) {
-        AccountToolContext account = (AccountToolContext) context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY);
+        AccountToolContext account = account(context);
         String code = input.code();
         if (code.isBlank() || code.getBytes(StandardCharsets.UTF_8).length > 65536) {
             throw new IllegalArgumentException("脚本不能为空，UTF-8 长度上限为 64 KiB。");

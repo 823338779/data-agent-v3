@@ -26,7 +26,11 @@ class SearchKnowledgeToolTest {
 
     @Test
     void missingAccountPrecedesMalformedInput() {
-        SearchKnowledgeTool search = new SearchKnowledgeTool((uid, query, kb, topK) -> List.of(), 5);
+        SearchKnowledgeTool search = new SearchKnowledgeTool((uid, query, kb, topK) -> {
+            throw new AssertionError("未登录时不能检索");
+        }, 5);
+        assertEquals("缺少当前账号上下文，无法检索知识库",
+                search.execute(new SearchKnowledgeArguments("GMV", null, null), new ToolContext(Map.of())).error());
         assertEquals("{\"error\":\"缺少当前账号上下文，无法检索知识库\"}", search.call("{"));
     }
 
