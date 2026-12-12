@@ -1,0 +1,114 @@
+package com.dataagent.tool.git;
+
+import com.dataagent.model.account.AccountToolContext;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.execution.ToolExecutionException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class GitChangeSetToolTest {
+    private static final String BASE = "a".repeat(40);
+    private static final String COMMIT = "b".repeat(40);
+    private static final String MESSAGE = "{\"message\":\"add model\"}";
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final AccountToolContext account = new AccountToolContext(UUID.randomUUID(), "org/repo", "token", 1, null);
+    private final ToolContext context = new ToolContext(GitToolContext.forTurn(account, "session"));
+    private final InMemoryGitChangeSetRepository store = new InMemoryGitChangeSetRepository();
+    private final GitChangeSetService service = new GitChangeSetService(store);
+    private final AtomicInteger posts = new AtomicInteger();
+    private HttpServer server;
+    private GitRepositoryFactory repositories;
+
+    @BeforeEach
+    void start() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String root = "/api/v1/repos/org/repo/";
+        server.createContext(root + "branches/main", exchange -> respond(exchange, 200, "{\"commit\":{\"id\":\"" + BASE + "\"}}"));
+        server.createContext(root + "git/trees/", exchange -> respond(exchange, 200, "{\"tree\":[],\"truncated\":false}"));
+        server.start();
+        repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"), store);
+    }
+
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    @Test
+    void preservesDraftAndCommitReceipts() {
+        server.createContext("/api/v1/repos/org/repo/contents", exchange -> {
+            posts.incrementAndGet();
+            respond(exchange, 201, "{\"commit\":{\"sha\":\"" + COMMIT + "\",\"html_url\":\"https://git.test/commit\"}}");
+        });
+        createDraft();
+        JsonNode diff = json.readTree(new GitDiffTool(service).call("{}", context));
+        assertEquals("org/repo", diff.path("repository").asString());
+        assertEquals("main", diff.path("branch").asString());
+        assertEquals(BASE, diff.path("baseCommitSha").asString());
+        assertTrue(diff.path("committedSha").isNull());
+        assertTrue(diff.path("commitUrl").isNull());
+        assertEquals("model.sql", diff.at("/diffs/0/path").asString());
+        assertEquals("create", diff.at("/diffs/0/operation").asString());
+        assertTrue(diff.at("/diffs/0/diff").asString().contains("+select 1"));
+        assertEquals(json.readTree("false"), diff.at("/diffs/0/truncated"));
+        GitCommitTool commit = new GitCommitTool(service, repositories);
+        JsonNode committed = json.readTree(commit.call(MESSAGE, context));
+        assertEquals("COMMITTED", committed.path("status").asString());
+        assertEquals(COMMIT, committed.path("committedSha").asString());
+        assertEquals("https://git.test/commit", committed.path("commitUrl").asString());
+        assertEquals("model.sql", committed.at("/files/0/path").asString());
+        assertEquals(committed, json.readTree(commit.call(MESSAGE, context)));
+        assertEquals(1, posts.get());
+    }
+
+    @Test
+    void distinguishesFileAndDraftDiscard() {
+        createDraft();
+        GitDiscardTool discard = new GitDiscardTool(service);
+        JsonNode single = json.readTree(discard.call("{\"path\":\"model.sql\"}", context));
+        assertTrue(single.has("changeSetId"));
+        assertTrue(single.path("files").isEmpty());
+        assertEquals(json.readTree("{\"message\":\"已放弃草稿，远端未改变。\"}"), json.readTree(discard.call("{}", context)));
+        assertTrue(store.find(account.userId(), "session").isEmpty());
+    }
+
+    @Test
+    void rejectionKeepsDraftAndWorkflowError() {
+        server.createContext("/api/v1/repos/org/repo/contents", exchange -> respond(exchange, 409, "{}"));
+        createDraft();
+        GitCommitTool commit = new GitCommitTool(service, repositories);
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> commit.call(MESSAGE, context));
+        JsonNode rejected = json.readTree(failure.getCause().getMessage());
+        assertEquals("COMMIT_REJECTED", rejected.path("code").asString());
+        assertTrue(rejected.path("message").asString().contains("HTTP 409"));
+        assertEquals("DRAFT", json.readTree(new GitDiffTool(service).call("{}", context)).path("status").asString());
+    }
+
+    private void createDraft() {
+        String begin = new GitBeginEditTool(service, repositories).call("{\"branch\":\"main\"}", context);
+        String edit = new GitEditTool(service, repositories).call(
+                "{\"path\":\"model.sql\",\"operation\":\"create\",\"newText\":\"select 1\"}", context);
+        assertEquals(json.readTree(begin).path("changeSetId"), json.readTree(edit).path("changeSetId"));
+        assertEquals("create", json.readTree(edit).at("/files/0/operation").asString());
+    }
+
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        try (exchange) {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            exchange.getResponseBody().write(bytes);
+        }
+    }
+}

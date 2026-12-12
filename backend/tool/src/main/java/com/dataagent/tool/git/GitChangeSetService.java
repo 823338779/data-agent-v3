@@ -1,6 +1,12 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitChangeSetResponse;
+import com.dataagent.model.git.GitChangedFile;
 import com.dataagent.model.git.GitCommitResult;
+import com.dataagent.model.git.GitDiffEntry;
+import com.dataagent.model.git.GitDiffResponse;
+import com.dataagent.model.git.GitDiscardMessage;
+import com.dataagent.model.git.GitDiscardResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
 import java.io.ByteArrayInputStream;
@@ -8,9 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import com.dataagent.model.git.GitChangeSet;
@@ -26,7 +30,7 @@ import org.springframework.stereotype.Service;
 public class GitChangeSetService {
     private final GitChangeSetRepository changeSetRepository;
 
-    Map<String, Object> begin(String sessionId, GitRepository repository, String branchName) {
+    GitChangeSetResponse begin(String sessionId, GitRepository repository, String branchName) {
         GitRepositorySnapshot snapshot = repository.snapshot(branchName);
         GitChangeSet existing = changeSetRepository.find(repository.userId(), sessionId).orElse(null);
         if (existing != null && existing.getStatus() != GitChangeSetStatus.COMMITTED) {
@@ -45,7 +49,7 @@ public class GitChangeSetService {
         return describe(changeSet);
     }
 
-    Map<String, Object> edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
+    GitChangeSetResponse edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
         GitChangeSet changeSet = draft(sessionId, repository.userId());
         requirePath(path);
         GitRepositorySnapshot draftSnapshot = repository.snapshot(changeSet.getRepositoryName(), changeSet.getBranchName());
@@ -85,29 +89,27 @@ public class GitChangeSetService {
         return describe(changeSet);
     }
 
-    Map<String, Object> diff(String sessionId, UUID userId, String path) {
+    GitDiffResponse diff(String sessionId, UUID userId, String path) {
         GitChangeSet changeSet = current(sessionId, userId);
         if (path != null) requirePath(path);
-        Map<String, Object> result = describe(changeSet);
-        List<Map<String, Object>> diffs = new ArrayList<>();
+        List<GitDiffEntry> diffs = new ArrayList<>();
         changeSet.getFileChangesByPath().forEach((name, change) -> {
             if (path == null || path.equals(name)) {
                 String text = unifiedDiff(name, change);
                 boolean truncated = text.length() > GitText.MAX_TEXT_CHARS;
-                diffs.add(Map.of("path", name, "operation", change.operation(), "diff",
-                        truncated ? text.substring(0, GitText.MAX_TEXT_CHARS) : text, "truncated", truncated));
+                diffs.add(new GitDiffEntry(name, change.operation(),
+                        truncated ? text.substring(0, GitText.MAX_TEXT_CHARS) : text, truncated));
             }
         });
-        result.put("diffs", diffs);
-        return result;
+        return new GitDiffResponse(describe(changeSet), diffs);
     }
 
-    Map<String, Object> discard(GitToolContext gitToolContext, String path) {
+    GitDiscardResponse discard(GitToolContext gitToolContext, String path) {
         GitChangeSet changeSet = draft(gitToolContext.sessionId(), gitToolContext.userId());
         if (path == null) {
             changeSetRepository.delete(gitToolContext.userId(), gitToolContext.sessionId());
             gitToolContext.refresh(changeSet.getRepositoryName(), changeSet.getBranchName());
-            return Map.of("message", "已放弃草稿，远端未改变。");
+            return new GitDiscardMessage("已放弃草稿，远端未改变。");
         }
         requirePath(path);
         changeSet.getFileChangesByPath().remove(path);
@@ -115,7 +117,7 @@ public class GitChangeSetService {
         return describe(changeSet);
     }
 
-    Map<String, Object> commit(String sessionId, GitRepository repository, String commitMessage) {
+    GitChangeSetResponse commit(String sessionId, GitRepository repository, String commitMessage) {
         GitChangeSet changeSet = current(sessionId, repository.userId());
         if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
             repository.useCommit(changeSet.getRepositoryName(), changeSet.getBranchName(), changeSet.getCommittedCommitSha());
@@ -166,18 +168,12 @@ public class GitChangeSetService {
         return new GitRepositorySnapshot(repository.client(), new GitRepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()), changeSet.getBaseCommitSha());
     }
 
-    private static Map<String, Object> describe(GitChangeSet changeSet) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("changeSetId", changeSet.getChangeSetId());
-        result.put("repository", changeSet.getRepositoryName());
-        result.put("branch", changeSet.getBranchName());
-        result.put("baseCommitSha", changeSet.getBaseCommitSha());
-        result.put("status", changeSet.getStatus());
-        result.put("files", changeSet.getFileChangesByPath().entrySet().stream()
-                .map(entry -> Map.of("path", entry.getKey(), "operation", entry.getValue().operation())).toList());
-        result.put("committedSha", changeSet.getCommittedCommitSha());
-        result.put("commitUrl", changeSet.getCommitUrl());
-        return result;
+    private static GitChangeSetResponse describe(GitChangeSet changeSet) {
+        List<GitChangedFile> files = changeSet.getFileChangesByPath().entrySet().stream()
+                .map(entry -> new GitChangedFile(entry.getKey(), entry.getValue().operation())).toList();
+        return new GitChangeSetResponse(changeSet.getChangeSetId(), changeSet.getRepositoryName(),
+                changeSet.getBranchName(), changeSet.getBaseCommitSha(), changeSet.getStatus(), files,
+                changeSet.getCommittedCommitSha(), changeSet.getCommitUrl());
     }
 
     private static void requirePath(String path) {

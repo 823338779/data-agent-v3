@@ -93,7 +93,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/git/{GitChangeSetResponse,GitChangedFile,GitDiffResponse,GitDiffEntry,GitDiscardResponse,GitDiscardMessage}.java`。修改 `T/git/GitChangeSetService.java`、`J/git/GitChangeSetNamingContractTest.java`。新增 `J/git/{GitChangeSetToolTest,InMemoryGitChangeSetRepository}.java`。现有五个工具仍可序列化服务返回值，任务 5 再迁移入口。
 
-- [ ] 用内存仓库和 JDK `HttpServer` 在 `preservesDraftAndCommitReceipts` 中验证当前 `call`。启动、编辑、差异、撤销、提交使用 `GitToolContext.forTurn`。模拟合法 40 位 SHA 的 201 提交和另一次独立的 409 拒绝，检查异常原因中的 `code/message`。
+- [x] 用内存仓库和 JDK `HttpServer` 在 `preservesDraftAndCommitReceipts` 中验证当前 `call`。启动、编辑、差异、撤销、提交使用 `GitToolContext.forTurn`。模拟合法 40 位 SHA 的 201 提交和另一次独立的 409 拒绝，检查异常原因中的 `code/message`。
   ```java
   assertTrue(single.has("changeSetId"));
   assertEquals(json.readTree("{\"message\":\"已放弃草稿，远端未改变。\"}"), discarded);
@@ -103,10 +103,10 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
   assertEquals("COMMIT_REJECTED", rejected.path("code").asString());
   assertTrue(diff.has("diffs") && diff.has("repository") && diff.path("committedSha").isNull());
   ```
-- [ ] 把 `diffKeepsLegacyKeysAndCharacterLimit` 的 Map 访问改成 `GitDiffResponse result = service.diff("session-1", userId, null)`、`assertTrue(result.diffs().get(0).truncated())`、`assertEquals(16384, result.diffs().get(0).diff().length())`、`assertEquals("owner/repo", result.changeSet().repository())`，保留分支断言。运行红阶段。
-- [ ] 保持方法参数。`begin/edit/commit/describe` 返回 `GitChangeSetResponse`，按设计声明八个摘要字段，`status` 使用 `GitChangeSetStatus`，`files` 为 `List<GitChangedFile>`，每项含 `path/operation`。`diff` 返回 `GitDiffResponse(@JsonUnwrapped GitChangeSetResponse changeSet, List<GitDiffEntry> diffs)`，差异项含 `path/operation/diff/truncated`。断言序列化后 `diffs` 与 `repository` 同级。
-- [ ] `discard` 返回顶层 sealed 接口 `GitDiscardResponse`，由摘要和 `GitDiscardMessage(String message)` 实现。保留现有状态转换和提交确认，确认未提交时 `committedSha/commitUrl` 的字段存在性。
-- [ ] 运行绿阶段并提交 `refactor: 使用具名 Git 修改集和差异结果`。
+- [x] 把 `diffKeepsLegacyKeysAndCharacterLimit` 的 Map 访问改成 `GitDiffResponse result = service.diff("session-1", userId, null)`、`assertTrue(result.diffs().get(0).truncated())`、`assertEquals(16384, result.diffs().get(0).diff().length())`、`assertEquals("owner/repo", result.changeSet().repository())`，保留分支断言。运行红阶段。
+- [x] 保持方法参数。`begin/edit/commit/describe` 返回 `GitChangeSetResponse`，按设计声明八个摘要字段，`status` 使用 `GitChangeSetStatus`，`files` 为 `List<GitChangedFile>`，每项含 `path/operation`。`diff` 返回 `GitDiffResponse(@JsonUnwrapped GitChangeSetResponse changeSet, List<GitDiffEntry> diffs)`，差异项含 `path/operation/diff/truncated`。断言序列化后 `diffs` 与 `repository` 同级。
+- [x] `discard` 返回顶层 sealed 接口 `GitDiscardResponse`，由摘要和 `GitDiscardMessage(String message)` 实现。保留现有状态转换和提交确认，确认未提交时 `committedSha/commitUrl` 的字段存在性。
+- [x] 运行绿阶段并提交 `refactor: 使用具名 Git 修改集和差异结果`。
 
 ### Task 4 - 让 Git 快照、分页和分支返回具名条目
 

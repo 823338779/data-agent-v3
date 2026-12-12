@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitDiffResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.git.GitFileChange;
@@ -9,7 +10,6 @@ import com.dataagent.model.git.GitChangeSetRepository;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -23,12 +23,11 @@ class GitChangeSetNamingContractTest {
         draft.setBranchName("main");
         draft.getFileChangesByPath().put("model.sql", new GitFileChange(null, "", "中".repeat(20000)));
         GitChangeSetRepository repository = new DiffGitChangeSetRepository(draft);
-        Map<String, Object> result = new GitChangeSetService(repository).diff("session-1", UUID.randomUUID(), null);
-        Map<?, ?> diff = (Map<?, ?>) ((List<?>) result.get("diffs")).get(0);
-        assertEquals(Boolean.TRUE, diff.get("truncated"));
-        assertEquals(16384, ((String) diff.get("diff")).length());
-        assertEquals("owner/repo", result.get("repository"));
-        assertEquals("main", result.get("branch"));
+        GitDiffResponse result = new GitChangeSetService(repository).diff("session-1", UUID.randomUUID(), null);
+        assertTrue(result.diffs().get(0).truncated());
+        assertEquals(16384, result.diffs().get(0).diff().length());
+        assertEquals("owner/repo", result.changeSet().repository());
+        assertEquals("main", result.changeSet().branch());
     }
 
     @Test void readRejectsLineExceedingUtf8Limit() throws Exception {
