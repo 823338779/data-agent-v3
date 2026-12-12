@@ -3,7 +3,6 @@ package com.dataagent.tool;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.model.memory.MemoryStore;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.*;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
@@ -16,7 +15,6 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.tool.ToolCallback;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
@@ -46,16 +44,6 @@ class ToolSchemaContractTest {
         Set<String> operations = new HashSet<>();
         calculator.path("properties").path("operation").path("enum").forEach(value -> operations.add(value.asText()));
         assertEquals(Set.of("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"), operations);
-    }
-
-    @Test void memoryDefinitionsKeepLegacyNames() throws Exception {
-        try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
-            context.registerBean(MemoryStore.class, SchemaMemoryStore::new);
-            context.scan("com.dataagent.tool.memory");
-            context.refresh();
-            check(context.getBean("getMemory", ToolCallback.class), "getMemory", Set.of("namespace", "key"), Set.of("namespace", "key"));
-            check(context.getBean("saveMemory", ToolCallback.class), "saveMemory", Set.of("namespace", "key", "value"), Set.of("namespace", "key", "value"));
-        }
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {

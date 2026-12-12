@@ -18,7 +18,6 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.model.memory.MemoryStore;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -137,21 +136,6 @@ class PersistenceNamingIntegrationTest {
         assertDeleted("user_repository_config", "user_id", configuredUser);
     }
 
-    @Test void memoryKeyEncodingIsStable() {
-        UUID firstUser = createUser(), secondUser = createUser();
-        List<String> namespace = List.of("users", "local-user", "memories");
-        MemoryStore store = bean(MemoryStore.class);
-        store.put(firstUser, namespace, "preferences", Map.of("language", "zh"));
-        store.put(firstUser, namespace, "preferences", Map.of("language", "en"));
-        store.put(secondUser, namespace, "preferences", Map.of("language", "ja"));
-        assertEquals(Map.of("language", "en"), store.findValue(firstUser, namespace, "preferences").orElseThrow());
-        assertEquals(Map.of("language", "ja"), store.findValue(secondUser, namespace, "preferences").orElseThrow());
-        Map<String, Object> row = jdbc.queryForMap("SELECT id, id_hash FROM agent_memory WHERE user_id=?", firstUser);
-        assertEquals("eyJuYW1lc3BhY2UiOlsidXNlcnMiLCJsb2NhbC11c2VyIiwibWVtb3JpZXMiXSwia2V5IjoicHJlZmVyZW5jZXMifQ==", row.get("id"));
-        assertEquals("80c44c5337e348365f1b058ff0e3a7448ed592d38023196937c95a3d99c18d31", row.get("id_hash"));
-        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM agent_memory WHERE user_id=?", Integer.class, firstUser));
-    }
-
     @Test void chatReplyPreservesCompletedReceiptsWhenClosingClaimedQuestion() {
         UUID userId = createUser();
         AccountIdentity identity = new AccountIdentity(userId);
@@ -223,7 +207,6 @@ class PersistenceNamingIntegrationTest {
     @Test void renamedServicesWireWithoutDuplicateBeans() {
         assertEquals(1, context.getBeansOfType(ConversationStore.class).size());
         assertEquals(1, context.getBeansOfType(GitChangeSetRepository.class).size());
-        assertEquals(1, context.getBeansOfType(MemoryStore.class).size());
         assertNotNull(bean(com.dataagent.tool.git.GitChangeSetService.class));
         assertSame(bean(GitChangeSetPersistenceService.class), context.getBean("gitChangeSetPersistenceService"));
     }
