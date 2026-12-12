@@ -157,7 +157,7 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
 
 新增 `M/metric/{QueryColumn,QueryScope,QuerySqlResponse,QueryMetricsResponse}.java`、`T/metric/QueryResponseMapper.java`、`J/metric/QueryResponseContractTest.java`。修改 `T/metric/{QuerySqlTool,QueryMetricsTool}.java`。复用 `DeployedQueryClient.JSON_MAPPER` 与现有部署校验。
 
-- [ ] 用本地 HTTP 服务在 `keepsPlatformPayloads` 验证原有回执。SQL 返回列 `name=amount,type=DECIMAL`、附加属性 `scale=2`、行中含高精度小数、0 和 null，指标返回附加顶层字段与时间范围。EXPLAIN 只含构建、SQL 和工具补充的作用域。
+- [x] 用本地 HTTP 服务在 `keepsPlatformPayloads` 验证原有回执。SQL 返回列 `name=amount,type=DECIMAL`、附加属性 `scale=2`、行中含高精度小数、0 和 null，指标返回附加顶层字段与时间范围。EXPLAIN 只含构建、SQL 和工具补充的作用域。
   ```java
   assertEquals(expectedSql, json.readTree(sqlText));
   assertTrue(sqlText.contains("123456789012345678.91"));
@@ -165,10 +165,10 @@ Java 17、Spring AI 2.1.0、项目已有 Jackson 2/3、JUnit Jupiter、JDK HttpS
   assertEquals(buildId, explain.at("/scope/buildId").asString());
   assertFalse(explain.has("rows"));
   ```
-- [ ] 增加 `mapsKnownFieldsAndKeepsExtensions`，断言 `assertEquals("amount", QueryResponseMapper.sql(raw).columns().get(0).name())` 和 `assertEquals(expected, json.valueToTree(QueryResponseMapper.metrics(rawMetrics, scope)))`。增加显式 null、字段缺失、意外列形态和空行数组用例，运行红阶段。
-- [ ] 按设计声明响应。`columns` 为 `List<QueryColumn>`，`rows` 为 `List<List<JsonNode>>`，`resultTruncated` 为 `Boolean`。`QueryScope` 含 `environmentId/environmentName/buildId/businessTimezone`。平台扩展用对应层级的 `Map<String, JsonNode>` 与 `@JsonAnyGetter`，只装未建模、显式 null 或与既定形态不符的字段，相同键只输出一次。
-- [ ] 在 `QueryResponseMapper` 实现 `static QuerySqlResponse sql(ObjectNode result)` 和 `static QueryMetricsResponse metrics(ObjectNode result, QueryScope scope)`。用原解析器保持精度，保留无时区时 `scope.businessTimezone` 的原有值，指标作用域覆盖同名平台字段。两个查询工具在原序列化点使用具名响应。
-- [ ] 运行绿阶段并提交 `refactor: 声明查询回执并保留平台扩展字段`。
+- [x] 增加 `mapsKnownFieldsAndKeepsExtensions`，断言 `assertEquals("amount", QueryResponseMapper.sql(raw).columns().get(0).name())` 和 `assertEquals(expected, json.valueToTree(QueryResponseMapper.metrics(rawMetrics, scope)))`。增加显式 null、字段缺失、意外列形态和空行数组用例，运行红阶段。
+- [x] 按设计声明响应。`columns` 为 `List<QueryColumn>`，`rows` 为 `List<List<JsonNode>>`，`resultTruncated` 为 `Boolean`。`QueryScope` 含 `environmentId/environmentName/buildId/businessTimezone`。平台扩展用对应层级的 `Map<String, JsonNode>` 与 `@JsonAnyGetter`，只装未建模、显式 null 或与既定形态不符的字段，相同键只输出一次。
+- [x] 在 `QueryResponseMapper` 实现 `static QuerySqlResponse sql(ObjectNode result)` 和 `static QueryMetricsResponse metrics(ObjectNode result, QueryScope scope)`。用原解析器保持精度，保留无时区时 `scope.businessTimezone` 的原有值，指标作用域覆盖同名平台字段。两个查询工具在原序列化点使用具名响应。
+- [x] 运行绿阶段并提交 `refactor: 声明查询回执并保留平台扩展字段`。
 
 ### Task 7 - 迁移查询入参并完成全部工具回归
 

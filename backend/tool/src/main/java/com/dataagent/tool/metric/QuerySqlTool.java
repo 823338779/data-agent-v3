@@ -53,7 +53,8 @@ public final class QuerySqlTool extends AbstractDeployedQueryTool {
                 target -> matchesRepository(target.path("repository").asString(), account.repositoryName()));
         ObjectNode body = JSON_MAPPER.createObjectNode().put("sql", sql.asString())
                 .put("limit", limit.isMissingNode() ? 1000 : limit.intValue());
-        return JSON_MAPPER.writeValueAsString(submit(asset, "/sql-queries", body, platformToken));
+        ObjectNode result = submit(asset, "/sql-queries", body, platformToken);
+        return JSON_MAPPER.writeValueAsString(QueryResponseMapper.sql(result));
     }
 
     private boolean matchesRepository(String repository, String configuredRepository) {

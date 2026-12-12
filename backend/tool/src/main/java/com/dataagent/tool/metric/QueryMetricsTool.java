@@ -1,6 +1,7 @@
 package com.dataagent.tool.metric;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.metric.QueryScope;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -44,9 +45,9 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool {
         resolveDimensionPaths(arguments, buildId);
         ObjectNode result = submit(deployedAsset, "/queries", arguments, platformToken);
         String environmentId = deployedAsset.at("/target/environmentId").asString();
-        result.putObject("scope").put("environmentId", environmentId).put("environmentName", deployedAsset.path("environmentName").asString())
-                .put("buildId", buildId).set("businessTimezone", result.path("businessTimezone"));
-        return JSON_MAPPER.writeValueAsString(result);
+        QueryScope scope = new QueryScope(environmentId, deployedAsset.path("environmentName").asString(),
+                buildId, result.path("businessTimezone"));
+        return JSON_MAPPER.writeValueAsString(QueryResponseMapper.metrics(result, scope));
     }
 
     private void resolveDimensionPaths(ObjectNode query, String buildId) {
