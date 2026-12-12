@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -103,6 +104,18 @@ class QueryResponseContractTest {
         assertTrue(explain.at("/scope/businessTimezone").isNull());
         assertFalse(explain.has("businessTimezone"));
         assertFalse(explain.has("rows"));
+    }
+
+    @Test
+    void validatesSqlBeforeConvertingContainerMode() {
+        for (String mode : new String[]{"{}", "[]"}) {
+            String input = "{\"sql\":\"select 1\",\"mode\":" + mode + "}";
+            assertThrows(JsonNodeException.class, () -> sql.call(input, context));
+            ToolExecutionException missingSql = assertThrows(ToolExecutionException.class,
+                    () -> sql.call("{\"mode\":" + mode + "}", context));
+            assertTrue(missingSql.getMessage().contains("sql 须为非空"));
+        }
+        assertNull(posted.get());
     }
 
     @Test

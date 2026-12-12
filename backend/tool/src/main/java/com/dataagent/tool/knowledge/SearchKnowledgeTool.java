@@ -70,38 +70,46 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
         if (extractUserId(context) == null) {
             return serialize(MISSING_ACCOUNT);
         }
-        SearchKnowledgeArguments arguments;
+        JsonNode root;
         try {
-            arguments = parse(input);
+            root = JSON_MAPPER.readTree(input);
         } catch (JacksonException ex) {
             return serialize(error("检索参数不是合法的 JSON：" + ex.getOriginalMessage()));
         }
+        String query = root.path("query").asString("");
+        String knowledgeBaseId = root.path("knowledgeBaseId").asString("");
+        JsonNode topK = root.path("topK");
+        // topK 超出 Integer 范围时，保留 query 和知识库 ID 的校验优先级。
+        if (topK.isIntegralNumber() && !topK.canConvertToInt()) {
+            SearchKnowledgeResponse failure = validateSearch(query, knowledgeBaseId);
+            if (failure != null) return serialize(failure);
+        }
+        SearchKnowledgeArguments arguments = new SearchKnowledgeArguments(query, knowledgeBaseId,
+                topK.isIntegralNumber() ? topK.asInt() : null);
         return serialize(execute(arguments, context));
     }
 
-    @Override
-    protected SearchKnowledgeArguments parse(String input) {
-        JsonNode root = JSON_MAPPER.readTree(input);
-        JsonNode topK = root.path("topK");
-        return new SearchKnowledgeArguments(root.path("query").asString(""),
-                root.path("knowledgeBaseId").asString(""), topK.isIntegralNumber() ? topK.asInt() : null);
+    private static SearchKnowledgeResponse validateSearch(String query, String knowledgeBaseId) {
+        if (!StringUtils.hasText(query)) {
+            return error("参数 query 不能为空");
+        }
+        if (StringUtils.hasText(knowledgeBaseId)) {
+            try {
+                UUID.fromString(knowledgeBaseId.trim());
+            } catch (IllegalArgumentException ex) {
+                return error("参数 knowledgeBaseId 不是合法的 UUID：" + knowledgeBaseId);
+            }
+        }
+        return null;
     }
 
     @Override
     public SearchKnowledgeResponse execute(SearchKnowledgeArguments input, ToolContext context) {
         UUID userId = extractUserId(context);
         if (userId == null) return MISSING_ACCOUNT;
-        if (!StringUtils.hasText(input.query())) {
-            return error("参数 query 不能为空");
-        }
-        UUID knowledgeBaseId = null;
-        if (StringUtils.hasText(input.knowledgeBaseId())) {
-            try {
-                knowledgeBaseId = UUID.fromString(input.knowledgeBaseId().trim());
-            } catch (IllegalArgumentException ex) {
-                return error("参数 knowledgeBaseId 不是合法的 UUID：" + input.knowledgeBaseId());
-            }
-        }
+        SearchKnowledgeResponse failure = validateSearch(input.query(), input.knowledgeBaseId());
+        if (failure != null) return failure;
+        UUID knowledgeBaseId = StringUtils.hasText(input.knowledgeBaseId()) ? UUID.fromString(input.knowledgeBaseId().trim()) : null;
         String query = input.query().trim();
         int topK = input.topK() == null ? defaultTopK : clampTopK(input.topK());
         try {

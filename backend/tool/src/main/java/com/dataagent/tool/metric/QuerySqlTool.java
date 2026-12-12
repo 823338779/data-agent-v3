@@ -10,6 +10,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -46,7 +47,9 @@ public final class QuerySqlTool extends AbstractDeployedQueryTool<QuerySqlArgume
         if (sql == null || sql.isBlank() || sql.codePointCount(0, sql.length()) > 65536) {
             throw error("sql 须为非空的只读 SQL，最多 65536 个字符。");
         }
-        if (input.unboundFields().containsKey("mode") || input.mode() != null && !"PREVIEW".equals(input.mode())) {
+        JsonNode rawMode = input.unboundFields().get("mode");
+        String mode = rawMode == null ? Objects.requireNonNullElse(input.mode(), "PREVIEW") : rawMode.asString();
+        if (!"PREVIEW".equals(mode)) {
             throw error("SQL 查询模式须为 PREVIEW。");
         }
         int limit = input.limit() == null ? 1000 : input.limit();

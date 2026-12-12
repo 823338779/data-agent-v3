@@ -14,9 +14,11 @@ import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -32,6 +34,21 @@ class SearchKnowledgeToolTest {
         assertEquals("缺少当前账号上下文，无法检索知识库",
                 search.execute(new SearchKnowledgeArguments("GMV", null, null), new ToolContext(Map.of())).error());
         assertEquals("{\"error\":\"缺少当前账号上下文，无法检索知识库\"}", search.call("{"));
+    }
+
+    @Test
+    void validatesQueryAndKnowledgeBaseBeforeTopKOverflow() {
+        SearchKnowledgeTool search = new SearchKnowledgeTool((uid, query, kb, topK) -> {
+            throw new AssertionError("参数错误时不能检索");
+        }, 5);
+        ToolContext context = new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY,
+                new AccountToolContext(UUID.randomUUID(), "repo", "tok", 1L, null)));
+        assertThrows(JsonNodeException.class, () -> search.call("{\"query\":\"GMV\",\"topK\":2147483648}", context));
+        assertEquals("参数 query 不能为空", JSON_MAPPER.readTree(
+                search.call("{\"topK\":2147483648}", context)).path("error").asString());
+        assertEquals("参数 knowledgeBaseId 不是合法的 UUID：bad", JSON_MAPPER.readTree(
+                search.call("{\"query\":\"GMV\",\"knowledgeBaseId\":\"bad\",\"topK\":2147483648}", context))
+                .path("error").asString());
     }
 
     @Test
