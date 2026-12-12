@@ -21,13 +21,17 @@ public final class ReadSkillTool extends AbstractTool<ReadSkillArguments, ReadSk
     private final FileSystemSkillRegistry skillRegistry;
 
     public ReadSkillTool(FileSystemSkillRegistry skillRegistry) {
-        super(ReadSkillArguments.class);
         this.skillRegistry = skillRegistry;
     }
 
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
+    }
+
+    @Override
+    protected ReadSkillArguments parse(String input) {
+        return JSON_HELPER.fromJson(input, ReadSkillArguments.class);
     }
 
     @Override

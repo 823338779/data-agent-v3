@@ -42,6 +42,46 @@ class QueryToolModeContractTest {
     }
 
     @Test
+    void querySchemasDescribeNestedConstraintsAndNumericDefaults() throws Exception {
+        String url = "http://127.0.0.1:1";
+        QuerySqlTool sql = new QuerySqlTool(url, id -> "token", new GiteaClient(url + "/api/v1"));
+        QueryMetricsTool metrics = new QueryMetricsTool(url, id -> "token");
+        JsonNode sqlFields = JSON_MAPPER.readTree(sql.getToolDefinition().inputSchema()).path("properties");
+        JsonNode fields = JSON_MAPPER.readTree(metrics.getToolDefinition().inputSchema()).path("properties");
+        for (JsonNode properties : new JsonNode[]{sqlFields, fields}) {
+            assertEquals("uuid", properties.at("/environmentId/format").asString());
+            assertEquals("uuid", properties.at("/expectedBuildId/format").asString());
+            assertEquals(1, properties.at("/limit/minimum").asInt());
+            assertEquals(1000, properties.at("/limit/default").intValue());
+        }
+        assertEquals(65536, sqlFields.at("/sql/maxLength").asInt());
+        assertEquals("\\S", sqlFields.at("/sql/pattern").asString());
+        assertEquals("QUERY", fields.at("/mode/default").asString());
+        assertEquals("date-time", fields.at("/startTime/format").asString());
+        assertEquals("date-time", fields.at("/endTime/format").asString());
+        for (String field : new String[]{"metrics", "groupBy", "filters", "orderBy"}) {
+            assertEquals(100, fields.path(field).path("maxItems").asInt());
+        }
+        assertEquals(1, fields.at("/metrics/minItems").asInt());
+        assertEquals("\\S", fields.at("/metrics/items/pattern").asString());
+        JsonNode groups = fields.at("/groupBy/items/oneOf");
+        assertEquals("dimension", groups.at("/0/required/0").asString());
+        JsonNode bindings = groups.at("/1/properties/bindings");
+        assertEquals(1, bindings.path("minProperties").asInt());
+        assertEquals(groups.get(0), bindings.path("additionalProperties"));
+        JsonNode filter = fields.at("/filters/items");
+        assertEquals("IN", filter.at("/if/properties/operator/const").asString());
+        JsonNode values = filter.at("/then/properties/value");
+        assertEquals("array", values.path("type").asString());
+        assertEquals(1, values.path("minItems").asInt());
+        assertEquals(100, values.path("maxItems").asInt());
+        assertEquals(JSON_MAPPER.readTree("[\"string\",\"number\",\"boolean\"]"), values.at("/items/type"));
+        assertEquals(values.at("/items/type"), filter.at("/else/properties/value/type"));
+        assertTrue(filter.at("/properties/value/description").asString().contains("IN"));
+        assertEquals(JSON_MAPPER.readTree("[\"ASC\",\"DESC\"]"), fields.at("/orderBy/items/properties/direction/enum"));
+    }
+
+    @Test
     void querySqlRejectsLargeLimitAndRetiredFullQueryMode() throws Exception {
         QuerySqlTool sqlTool = new QuerySqlTool("http://127.0.0.1:1", userId -> "token",
                 new GiteaClient("http://127.0.0.1:1/api/v1"));

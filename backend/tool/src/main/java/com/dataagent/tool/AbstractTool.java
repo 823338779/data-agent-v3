@@ -7,11 +7,6 @@ import org.springframework.ai.util.JsonHelper;
 /** 普通工具在 execute 中使用业务类型，在 call 中适配 Spring AI 的字符串协议。 */
 public abstract class AbstractTool<I, O> implements ToolCallback {
     protected static final JsonHelper JSON_HELPER = new JsonHelper();
-    protected final Class<I> inputType;
-
-    protected AbstractTool(Class<I> inputType) {
-        this.inputType = inputType;
-    }
 
     @Override
     public String call(String input) {
@@ -23,9 +18,7 @@ public abstract class AbstractTool<I, O> implements ToolCallback {
         return serialize(execute(parse(input), context));
     }
 
-    protected I parse(String input) {
-        return JSON_HELPER.fromJson(input, inputType);
-    }
+    protected abstract I parse(String input);
 
     public abstract O execute(I input, ToolContext context);
 

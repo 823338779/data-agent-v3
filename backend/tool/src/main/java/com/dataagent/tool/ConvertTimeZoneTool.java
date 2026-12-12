@@ -28,13 +28,14 @@ public final class ConvertTimeZoneTool extends AbstractTool<ConvertTimeZoneArgum
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(ConvertTimeZoneArguments.class))
             .build();
 
-    public ConvertTimeZoneTool() {
-        super(ConvertTimeZoneArguments.class);
-    }
-
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
+    }
+
+    @Override
+    protected ConvertTimeZoneArguments parse(String input) {
+        return JSON_HELPER.fromJson(input, ConvertTimeZoneArguments.class);
     }
 
     @Override

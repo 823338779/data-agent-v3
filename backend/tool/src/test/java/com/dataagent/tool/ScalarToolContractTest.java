@@ -8,6 +8,7 @@ import java.time.ZonedDateTime;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -16,6 +17,20 @@ class ScalarToolContractTest {
     private final CalculateTool calculator = new CalculateTool();
     private final DaysBetweenTool days = new DaysBetweenTool();
     private final ToolContext context = new ToolContext(Map.of());
+
+    @Test
+    void schemasDescribeDatesAndTimeZonesBeforeExecution() {
+        JsonMapper json = JsonMapper.builder().build();
+        JsonNode dates = json.readTree(days.getToolDefinition().inputSchema());
+        assertEquals("date", dates.at("/properties/startDate/format").asString());
+        assertEquals("date", dates.at("/properties/endDate/format").asString());
+        JsonNode conversion = json.readTree(new ConvertTimeZoneTool().getToolDefinition().inputSchema());
+        assertEquals("date-time", conversion.at("/properties/dateTime/format").asString());
+        assertTrue(conversion.at("/properties/dateTime/description").asString().contains("偏移"));
+        assertTrue(conversion.at("/properties/targetZone/description").asString().contains("IANA"));
+        JsonNode current = json.readTree(new CurrentTimeTool().getToolDefinition().inputSchema());
+        assertTrue(current.at("/properties/zone/description").asString().contains("IANA"));
+    }
 
     @Test
     void returnsTypedScalarValues() {

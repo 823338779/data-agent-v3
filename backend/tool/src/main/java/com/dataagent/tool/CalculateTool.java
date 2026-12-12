@@ -20,13 +20,14 @@ public final class CalculateTool extends AbstractTool<CalculateArguments, Calcul
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(CalculateArguments.class))
             .build();
 
-    public CalculateTool() {
-        super(CalculateArguments.class);
-    }
-
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
+    }
+
+    @Override
+    protected CalculateArguments parse(String input) {
+        return JSON_HELPER.fromJson(input, CalculateArguments.class);
     }
 
     @Override

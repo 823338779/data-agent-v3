@@ -30,6 +30,7 @@ import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
@@ -89,6 +90,23 @@ class ToolSchemaContractTest {
                 "filters", "startTime", "endTime", "orderBy", "limit"), Set.of("environmentId", "metrics"));
     }
 
+    @Test void pythonAndKnowledgeUseTheirDeclaredArgumentTypes() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        RunPythonTool python = new RunPythonTool((owner, script) -> fail());
+        JsonNode pythonSchema = json.readTree(python.getToolDefinition().inputSchema());
+        assertEquals(json.readTree(JsonSchemaGenerator.generateForType(RunPythonArguments.class)), pythonSchema);
+        assertEquals("\\S", pythonSchema.at("/properties/code/pattern").asText());
+        assertEquals(65536, pythonSchema.at("/properties/code/maxLength").asInt());
+        assertTrue(pythonSchema.at("/properties/code/description").asText().contains("UTF-8"));
+
+        SearchKnowledgeTool search = new SearchKnowledgeTool((id, query, kb, limit) -> List.of(), 5);
+        JsonNode knowledge = json.readTree(search.getToolDefinition().inputSchema());
+        assertEquals(json.readTree(JsonSchemaGenerator.generateForType(SearchKnowledgeArguments.class)), knowledge);
+        assertEquals("uuid", knowledge.at("/properties/knowledgeBaseId/format").asText());
+        assertEquals(1, knowledge.at("/properties/topK/minimum").asInt());
+        assertEquals(10, knowledge.at("/properties/topK/maximum").asInt());
+    }
+
     @Test void workflowSelectionReadsLegacyArguments() {
         WorkflowHandoffResult selection = new StartWorkflowTool(Map.of("dbt", "建模"))
                 .execute(new ToolCall("id", "function", StartWorkflowTool.NAME, "{\"workflow\":\"dbt\",\"request\":\"建模\"}"));
@@ -99,11 +117,26 @@ class ToolSchemaContractTest {
     private static void check(ToolCallback tool, String name, Set<String> properties, Set<String> required) throws Exception {
         assertEquals(name, tool.getToolDefinition().name());
         JsonNode schema = new ObjectMapper().readTree(tool.getToolDefinition().inputSchema());
+        assertTrue(schema.path("additionalProperties").isBoolean() && !schema.path("additionalProperties").booleanValue(), name);
+        checkDescriptions(schema, name);
         Set<String> actualProperties = new HashSet<>();
         schema.path("properties").fieldNames().forEachRemaining(actualProperties::add);
         Set<String> actualRequired = new HashSet<>();
         schema.path("required").forEach(field -> actualRequired.add(field.asText()));
         assertEquals(properties, actualProperties, name + " properties");
         assertEquals(required, actualRequired, name + " required");
+    }
+
+    private static void checkDescriptions(JsonNode schema, String path) {
+        if (schema.isArray()) {
+            schema.forEach(item -> checkDescriptions(item, path));
+            return;
+        }
+        if (!schema.isObject()) return;
+        if ("object".equals(schema.path("type").asText())) {
+            schema.path("properties").properties().forEach(field ->
+                    assertFalse(field.getValue().path("description").asText().isBlank(), path + "." + field.getKey()));
+        }
+        schema.properties().forEach(field -> checkDescriptions(field.getValue(), path + "." + field.getKey()));
     }
 }

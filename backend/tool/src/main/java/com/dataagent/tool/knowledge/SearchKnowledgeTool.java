@@ -10,12 +10,13 @@ import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import com.dataagent.model.knowledge.SearchKnowledgeResponse;
 import com.dataagent.tool.AbstractTool;
-import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.exc.JsonNodeException;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 
@@ -27,13 +28,7 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
     private static final int MIN_TOP_K = 1;
     private static final int MAX_TOP_K = 10;
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
-    private static final String INPUT_SCHEMA = """
-            {"type":"object","properties":{
-              "query":{"type":"string","description":"用于混合检索的关键词、指标名、业务术语或自然语言问题"},
-              "knowledgeBaseId":{"type":"string","description":"可选，限定检索的知识库 UUID；不传则检索当前账号全部知识库"},
-              "topK":{"type":"integer","minimum":1,"maximum":10,"description":"可选，返回最相关的片段数量，范围 1 到 10"}
-            },"required":["query"],"additionalProperties":false}
-            """;
+    private static final String INPUT_SCHEMA = JsonSchemaGenerator.generateForType(SearchKnowledgeArguments.class);
 
     private static final String DESCRIPTION = "检索用户知识库中的 Markdown 文档（结合关键词 BM25 与向量语义混合召回）。"
             + "需要查询业务口径、术语定义、字段说明或历史规范时调用。";
@@ -41,13 +36,17 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
 
     private final KnowledgeRetriever retriever;
     private final int defaultTopK;
-    @Getter
+
     private ToolDefinition toolDefinition = DEFAULT_DEFINITION;
 
     public SearchKnowledgeTool(KnowledgeRetriever retriever, int defaultTopK) {
-        super(SearchKnowledgeArguments.class);
         this.retriever = retriever;
         this.defaultTopK = clampTopK(defaultTopK);
+    }
+
+    @Override
+    public ToolDefinition getToolDefinition() {
+        return toolDefinition;
     }
 
     /** 每次 Agent 执行使用独立实例，目录只供模型选择检索范围，实际权限仍由检索服务校验。 */
@@ -70,23 +69,28 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
         if (extractUserId(context) == null) {
             return serialize(MISSING_ACCOUNT);
         }
-        JsonNode root;
+        SearchKnowledgeArguments arguments;
         try {
-            root = JSON_MAPPER.readTree(input);
+            arguments = parse(input);
         } catch (JacksonException ex) {
+            if (ex instanceof JsonNodeException) throw ex;
             return serialize(error("检索参数不是合法的 JSON：" + ex.getOriginalMessage()));
         }
+        return serialize(execute(arguments, context));
+    }
+
+    @Override
+    protected SearchKnowledgeArguments parse(String input) {
+        JsonNode root = JSON_MAPPER.readTree(input);
         String query = root.path("query").asString("");
         String knowledgeBaseId = root.path("knowledgeBaseId").asString("");
         JsonNode topK = root.path("topK");
         // topK 超出 Integer 范围时，保留 query 和知识库 ID 的校验优先级。
         if (topK.isIntegralNumber() && !topK.canConvertToInt()) {
             SearchKnowledgeResponse failure = validateSearch(query, knowledgeBaseId);
-            if (failure != null) return serialize(failure);
+            if (failure != null) return new SearchKnowledgeArguments(query, knowledgeBaseId, null);
         }
-        SearchKnowledgeArguments arguments = new SearchKnowledgeArguments(query, knowledgeBaseId,
-                topK.isIntegralNumber() ? topK.asInt() : null);
-        return serialize(execute(arguments, context));
+        return new SearchKnowledgeArguments(query, knowledgeBaseId, topK.isIntegralNumber() ? topK.asInt() : null);
     }
 
     private static SearchKnowledgeResponse validateSearch(String query, String knowledgeBaseId) {

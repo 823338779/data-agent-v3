@@ -27,13 +27,14 @@ public final class DaysBetweenTool extends AbstractTool<DaysBetweenArguments, Da
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(DaysBetweenArguments.class))
             .build();
 
-    public DaysBetweenTool() {
-        super(DaysBetweenArguments.class);
-    }
-
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
+    }
+
+    @Override
+    protected DaysBetweenArguments parse(String input) {
+        return JSON_HELPER.fromJson(input, DaysBetweenArguments.class);
     }
 
     @Override

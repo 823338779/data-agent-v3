@@ -59,6 +59,24 @@ class GitSnapshotToolTest {
     }
 
     @Test
+    void schemasDescribePaginationAndSearchConstraints() {
+        JsonNode branches = json.readTree(new GitBranchesTool(repositories).getToolDefinition().inputSchema());
+        assertEquals(1, branches.at("/properties/page/minimum").asInt());
+        assertTrue(branches.at("/properties/page/description").asString().contains("nextPage"));
+        JsonNode read = json.readTree(new GitReadTool(repositories).getToolDefinition().inputSchema());
+        assertEquals(1, read.at("/properties/startLine/minimum").asInt());
+        assertTrue(read.at("/properties/startLine/description").asString().contains("nextLine"));
+        assertTrue(read.at("/properties/endLine/description").asString().contains("startLine"));
+        JsonNode search = json.readTree(new GitSearchTool(repositories).getToolDefinition().inputSchema());
+        assertEquals(1, search.at("/properties/query/minLength").asInt());
+        assertEquals(256, search.at("/properties/query/maxLength").asInt());
+        assertEquals(json.readTree("[\"content\",\"path\"]"), search.at("/properties/target/enum"));
+        assertEquals("content", search.at("/properties/target/default").asString());
+        assertEquals(0, search.at("/properties/offset/minimum").asInt());
+        assertTrue(search.at("/properties/offset/description").asString().contains("nextOffset"));
+    }
+
+    @Test
     void gitFailuresKeepTheirOriginalCause() {
         GitBranchesTool branches = new GitBranchesTool(repositories);
         GitReadTool read = new GitReadTool(repositories);

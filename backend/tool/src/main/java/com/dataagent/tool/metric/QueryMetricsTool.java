@@ -7,11 +7,11 @@ import com.dataagent.model.metric.QueryMetricsArguments;
 import com.dataagent.model.metric.QueryMetricsResponse;
 import com.dataagent.model.metric.QueryScope;
 import org.springframework.ai.chat.model.ToolContext;
-import tools.jackson.core.JacksonException;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Collection;
@@ -26,36 +26,40 @@ import java.util.function.Function;
 
 /** 用当前用户的平台身份查询已部署的 dbt 指标。 */
 public final class QueryMetricsTool extends AbstractDeployedQueryTool<QueryMetricsArguments, QueryMetricsResponse> {
-    public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) throws IOException {
-        super(QueryMetricsArguments.class, "query_metrics", "通过指标平台查询目标环境已部署的 dbt 语义指标。使用 dbt 指标的查询名，"
-                + "分组和筛选传入从 Git 仓库 YAML 模型推导的 MetricFlow 维度路径，工具按生效构建转换。"
-                + "QUERY 返回行列，EXPLAIN 返回 SQL，不是查询结果。续查时把 scope.buildId 传入 expectedBuildId。"
-                + "权限拒绝或维度尚未核实时，不改用 query_sql 代替。",
-                "query-metrics.schema.json", platformUrl, platformTokenProvider);
+    private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("query_metrics")
+            .description("通过指标平台查询目标环境已部署的 dbt 语义指标。工具按生效构建转换维度路径。权限拒绝或维度尚未核实时，不改用 query_sql 代替。")
+            .inputSchema(inputSchema()).build();
+
+    public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) {
+        super(DEFINITION, platformUrl, platformTokenProvider);
+    }
+
+    private static String inputSchema() {
+        ObjectNode schema = JSON_MAPPER.readTree(JsonSchemaGenerator.generateForType(QueryMetricsArguments.class)).asObject();
+        schema.at("/properties/limit").asObject().put("default", DEFAULT_LIMIT);
+        // bindings 的键是指标查询名，值与共享维度采用同一结构。
+        JsonNode groups = schema.at("/properties/groupBy/items/oneOf");
+        groups.at("/1/properties/bindings").asObject().set("additionalProperties", groups.get(0));
+
+        // 筛选值的形状取决于同一条条件的 operator。
+        ObjectNode filter = schema.at("/properties/filters/items").asObject();
+        filter.putObject("if").putObject("properties").putObject("operator").put("const", "IN");
+        ObjectNode values = filter.putObject("then").putObject("properties").putObject("value");
+        values.put("type", "array").put("minItems", 1).put("maxItems", 100);
+        ObjectNode scalar = values.putObject("items");
+        scalar.putArray("type").add("string").add("number").add("boolean");
+        filter.putObject("else").putObject("properties").set("value", scalar);
+        return schema.toString();
     }
 
     @Override
-    QueryMetricsArguments parseArguments(ObjectNode input) {
-        return new QueryMetricsArguments(takeText(input, "environmentId"), takeText(input, "expectedBuildId"),
-                takeList(input, "metrics", String.class), takeText(input, "mode"),
-                takeList(input, "groupBy", MetricGroup.class), takeList(input, "filters", MetricFilter.class),
-                takeText(input, "startTime"), takeText(input, "endTime"), takeLimit(input),
-                takeList(input, "orderBy", MetricOrder.class), remainingFields(input));
-    }
-
-    // 平台扩展或类型不匹配的列表仍按原值转发，避免丢失字段或提前替平台拒绝请求。
-    private static <T> List<T> takeList(ObjectNode input, String field, Class<T> itemType) {
-        JsonNode items = input.path(field);
-        if (!items.isArray()) return null;
-        List<T> values;
-        try {
-            values = items.valueStream().map(item -> JSON_MAPPER.treeToValue(item, itemType)).toList();
-        } catch (JacksonException mismatch) {
-            return null;
-        }
-        if (!items.equals(JSON_MAPPER.valueToTree(values))) return null;
-        input.remove(field);
-        return values;
+    protected QueryMetricsArguments parse(String input) {
+        QueryArgumentReader args = new QueryArgumentReader(input, getToolDefinition());
+        return new QueryMetricsArguments(args.takeText("environmentId"), args.takeText("expectedBuildId"),
+                args.takeList("metrics", String.class), args.takeText("mode"),
+                args.takeList("groupBy", MetricGroup.class), args.takeList("filters", MetricFilter.class),
+                args.takeText("startTime"), args.takeText("endTime"), args.takeLimit(),
+                args.takeList("orderBy", MetricOrder.class), args.remainingFields());
     }
 
     @Override
@@ -67,7 +71,7 @@ public final class QueryMetricsTool extends AbstractDeployedQueryTool<QueryMetri
         arguments.remove("environmentId");
         arguments.remove("expectedBuildId");
         if (!arguments.has("mode")) arguments.put("mode", "QUERY");
-        if (!arguments.has("limit")) arguments.put("limit", 1000);
+        if (!arguments.has("limit")) arguments.put("limit", DEFAULT_LIMIT);
         if (!Set.of("QUERY", "EXPLAIN").contains(arguments.path("mode").asString())) {
             throw error("指标查询模式须为 QUERY 或 EXPLAIN。");
         }

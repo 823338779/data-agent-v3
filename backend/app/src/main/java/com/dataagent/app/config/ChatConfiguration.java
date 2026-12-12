@@ -18,7 +18,6 @@ import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
-import java.io.IOException;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -50,13 +49,13 @@ public class ChatConfiguration {
 
     @Bean
     QueryMetricsTool queryMetricsTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
-            AccountService accountService) throws IOException {
+            AccountService accountService) {
         return new QueryMetricsTool(platformUrl, accountService::platformToken);
     }
 
     @Bean
     QuerySqlTool querySqlTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
-            AccountService accountService, GiteaClient giteaClient) throws IOException {
+            AccountService accountService, GiteaClient giteaClient) {
         return new QuerySqlTool(platformUrl, accountService::platformToken, giteaClient);
     }
 

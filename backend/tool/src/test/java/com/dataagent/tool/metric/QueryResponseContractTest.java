@@ -1,6 +1,9 @@
 package com.dataagent.tool.metric;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.metric.MetricBinding;
+import com.dataagent.model.metric.MetricDimension;
+import com.dataagent.model.metric.QueryMetricsArguments;
 import com.dataagent.model.metric.QueryScope;
 import com.dataagent.model.metric.QuerySqlResponse;
 import com.dataagent.tool.git.GiteaClient;
@@ -147,6 +150,14 @@ class QueryResponseContractTest {
                  "orderBy":[{"fieldId":"metric_time__day","direction":"ASC"}],"extension":null}
                 """);
         query.put("environmentId", ENV).put("expectedBuildId", BUILD);
+        QueryMetricsArguments parsed = metrics.parse(query.toString());
+        assertEquals("month", assertInstanceOf(MetricDimension.class, parsed.groupBy().get(0)).grain());
+        MetricBinding binding = assertInstanceOf(MetricBinding.class, parsed.groupBy().get(1));
+        assertEquals("user__province", binding.bindings().get("sales_amount").dimension());
+        assertEquals(query.at("/filters/0/value"), parsed.filters().get(0).value());
+        assertEquals("metric_time__day", parsed.orderBy().get(0).fieldId());
+        assertEquals(Set.of("extension"), parsed.extensions().keySet());
+
         metrics.call(query.toString(), context);
         JsonNode body = posted.get();
         assertEquals("QUERY", body.path("mode").asString());

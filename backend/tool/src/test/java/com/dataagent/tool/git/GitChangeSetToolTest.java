@@ -48,6 +48,16 @@ class GitChangeSetToolTest {
     }
 
     @Test
+    void editSchemaDescribesTheTextRequiredByEachOperation() {
+        JsonNode schema = json.readTree(new GitEditTool(service, repositories).getToolDefinition().inputSchema());
+        assertEquals(json.readTree("[\"create\",\"replace\",\"delete\"]"), schema.at("/properties/operation/enum"));
+        assertEquals(1, schema.at("/properties/oldText/minLength").asInt());
+        assertTrue(schema.at("/properties/oldText/description").asString().contains("replace"));
+        String newText = schema.at("/properties/newText/description").asString();
+        assertTrue(newText.contains("create") && newText.contains("replace"));
+    }
+
+    @Test
     void preservesDraftAndCommitReceipts() {
         server.createContext("/api/v1/repos/org/repo/contents", exchange -> {
             posts.incrementAndGet();

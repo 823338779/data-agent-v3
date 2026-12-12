@@ -25,13 +25,14 @@ public final class CurrentTimeTool extends AbstractTool<CurrentTimeArguments, Cu
             .name(NAME).description(DESCRIPTION).inputSchema(JsonSchemaGenerator.generateForType(CurrentTimeArguments.class))
             .build();
 
-    public CurrentTimeTool() {
-        super(CurrentTimeArguments.class);
-    }
-
     @Override
     public ToolDefinition getToolDefinition() {
         return DEFINITION;
+    }
+
+    @Override
+    protected CurrentTimeArguments parse(String input) {
+        return JSON_HELPER.fromJson(input, CurrentTimeArguments.class);
     }
 
     @Override

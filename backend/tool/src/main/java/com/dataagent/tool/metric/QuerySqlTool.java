@@ -6,10 +6,11 @@ import com.dataagent.model.metric.QuerySqlArguments;
 import com.dataagent.model.metric.QuerySqlResponse;
 import com.dataagent.tool.git.GiteaClient;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.IOException;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -17,21 +18,31 @@ import java.util.function.Function;
 
 /** 通过绑定仓库在目标环境发布的数据集执行只读 SQL。 */
 public final class QuerySqlTool extends AbstractDeployedQueryTool<QuerySqlArguments, QuerySqlResponse> {
+    private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("query_sql")
+            .description("通过当前账号绑定的 dbt 模型查询数据集明细或执行自定义取数。先核对模型的物理关系和输出列。只查已部署数据，不验证草稿。")
+            .inputSchema(inputSchema()).build();
     private static final Set<String> ALLOWED_ARGUMENT_NAMES = Set.of("environmentId", "expectedBuildId", "sql", "mode", "limit");
     private final GiteaClient giteaClient;
 
-    public QuerySqlTool(String platformUrl, Function<UUID, String> platformTokenProvider, GiteaClient giteaClient) throws IOException {
-        super(QuerySqlArguments.class, "query_sql", "查询数据集明细或执行自定义取数。先核对绑定 Git 仓库的 dbt 模型，按其物理关系和输出列"
-                + "生成一条只读 StarRocks SELECT，可含 CTE、JOIN。只查已部署数据，不验证草稿。续查时把 buildId 传入 expectedBuildId。"
-                + "普通预览使用 mode=PREVIEW（默认，limit 上限 100000）。",
-                "query-sql.schema.json", platformUrl, platformTokenProvider);
+    public QuerySqlTool(String platformUrl, Function<UUID, String> platformTokenProvider, GiteaClient giteaClient) {
+        super(DEFINITION, platformUrl, platformTokenProvider);
         this.giteaClient = giteaClient;
     }
 
+    private static String inputSchema() {
+        ObjectNode schema = JSON_MAPPER.readTree(JsonSchemaGenerator.generateForType(QuerySqlArguments.class)).asObject();
+        schema.at("/properties/limit").asObject().put("default", DEFAULT_LIMIT);
+        // 生成器将单选枚举写为 const，保留调用方使用的 enum 形式。
+        ObjectNode mode = schema.at("/properties/mode").asObject();
+        mode.putArray("enum").add(mode.remove("const"));
+        return schema.toString();
+    }
+
     @Override
-    QuerySqlArguments parseArguments(ObjectNode input) {
-        return new QuerySqlArguments(takeText(input, "environmentId"), takeText(input, "expectedBuildId"),
-                takeText(input, "sql"), takeText(input, "mode"), takeLimit(input), remainingFields(input));
+    protected QuerySqlArguments parse(String input) {
+        QueryArgumentReader args = new QueryArgumentReader(input, getToolDefinition());
+        return new QuerySqlArguments(args.takeText("environmentId"), args.takeText("expectedBuildId"),
+                args.takeText("sql"), args.takeText("mode"), args.takeLimit(), args.remainingFields());
     }
 
     @Override
@@ -52,7 +63,7 @@ public final class QuerySqlTool extends AbstractDeployedQueryTool<QuerySqlArgume
         if (!"PREVIEW".equals(mode)) {
             throw error("SQL 查询模式须为 PREVIEW。");
         }
-        int limit = input.limit() == null ? 1000 : input.limit();
+        int limit = input.limit() == null ? DEFAULT_LIMIT : input.limit();
         if (input.unboundFields().containsKey("limit") || limit < 1 || limit > MAX_PREVIEW_LIMIT) {
             throw error("limit 须为 1 到 " + MAX_PREVIEW_LIMIT + " 的整数。");
         }

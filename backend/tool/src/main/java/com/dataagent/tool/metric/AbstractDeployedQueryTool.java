@@ -7,16 +7,10 @@ import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import org.springframework.core.io.ClassPathResource;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -25,6 +19,7 @@ import java.util.function.Predicate;
  * 用当前账号选择已部署的构建并提交查询，返回前再次核对部署指针。
  */
 abstract class AbstractDeployedQueryTool<I, O> extends AbstractTool<I, O> {
+    static final int DEFAULT_LIMIT = 1000;
     static final int MAX_PREVIEW_LIMIT = 100000;
     static final JsonMapper JSON_MAPPER = DeployedQueryClient.JSON_MAPPER;
 
@@ -33,14 +28,10 @@ abstract class AbstractDeployedQueryTool<I, O> extends AbstractTool<I, O> {
     private final DeployedQueryClient queryClient;
     private final Function<UUID, String> platformTokenProvider;
 
-    AbstractDeployedQueryTool(Class<I> inputType, String name, String description, String schemaResourceName, String platformUrl,
-            Function<UUID, String> platformTokenProvider) throws IOException {
-        super(inputType);
+    AbstractDeployedQueryTool(ToolDefinition toolDefinition, String platformUrl, Function<UUID, String> platformTokenProvider) {
+        this.toolDefinition = toolDefinition;
         this.queryClient = new DeployedQueryClient(platformUrl);
         this.platformTokenProvider = platformTokenProvider;
-        toolDefinition = ToolDefinition.builder().name(name).description(description)
-                .inputSchema(JSON_MAPPER.readTree(new ClassPathResource("metric-platform/" + schemaResourceName)
-                        .getContentAsString(StandardCharsets.UTF_8)).toString()).build();
     }
 
     @Override
@@ -57,22 +48,6 @@ abstract class AbstractDeployedQueryTool<I, O> extends AbstractTool<I, O> {
     }
 
     @Override
-    protected I parse(String toolInput) {
-        ObjectNode arguments;
-        try {
-            arguments = JSON_MAPPER.readValue(toolInput, ObjectNode.class);
-            if (arguments == null) {
-                throw error("查询参数须为 JSON 对象。");
-            }
-        } catch (JacksonException invalid) {
-            throw error("查询参数须为 JSON 对象。");
-        }
-        return parseArguments(arguments);
-    }
-
-    abstract I parseArguments(ObjectNode input);
-
-    @Override
     protected String serialize(O response) {
         return JSON_MAPPER.writeValueAsString(response);
     }
@@ -83,22 +58,6 @@ abstract class AbstractDeployedQueryTool<I, O> extends AbstractTool<I, O> {
         } catch (AccountException failure) {
             throw error(failure.code() + " " + failure.getMessage());
         }
-    }
-
-    // 只提取类型匹配的值，保留显式 null 和类型不符的原值，供原有校验或平台处理。
-    static String takeText(ObjectNode input, String name) {
-        return input.path(name).isString() ? input.remove(name).asString() : null;
-    }
-
-    static Integer takeLimit(ObjectNode input) {
-        JsonNode limit = input.path("limit");
-        return limit.isIntegralNumber() && limit.canConvertToInt() ? input.remove("limit").intValue() : null;
-    }
-
-    static Map<String, JsonNode> remainingFields(ObjectNode input) {
-        Map<String, JsonNode> fields = new LinkedHashMap<>();
-        input.properties().forEach(entry -> fields.put(entry.getKey(), entry.getValue()));
-        return fields;
     }
 
     JsonNode deployedAsset(String environment, String expected, String platformToken, String kind,

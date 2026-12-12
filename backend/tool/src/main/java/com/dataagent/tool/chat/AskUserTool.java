@@ -20,7 +20,6 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public final class AskUserTool implements BatchControlTool {
     public static final String NAME = "ask_user";
-    private static final String INPUT_SCHEMA = JsonSchemaGenerator.generateForType(AskUserArguments.class);
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     @Getter
     private final ToolDefinition toolDefinition;
@@ -29,7 +28,7 @@ public final class AskUserTool implements BatchControlTool {
         toolDefinition = ToolDefinition.builder()
             .name(NAME)
             .description("向用户提出问题，等待回答后继续聊天。")
-            .inputSchema(INPUT_SCHEMA)
+            .inputSchema(JsonSchemaGenerator.generateForType(AskUserArguments.class))
             .build();
     }
 

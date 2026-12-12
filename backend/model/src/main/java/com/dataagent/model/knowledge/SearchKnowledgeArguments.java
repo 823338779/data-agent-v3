@@ -1,13 +1,16 @@
 package com.dataagent.model.knowledge;
 
-import com.fasterxml.jackson.annotation.JsonPropertyDescription;
+import io.swagger.v3.oas.annotations.media.Schema;
+import org.springframework.ai.tool.annotation.ToolParam;
 
 /** search_knowledge 工具入参。 */
 public record SearchKnowledgeArguments(
-        @JsonPropertyDescription("要检索的问题或关键词，例如指标名称、业务术语、表名或规则描述。")
+        @ToolParam(description = "用于混合检索的非空问题或关键词，例如指标名、业务术语或规则描述。")
+        @Schema(pattern = "\\S")
         String query,
-        @JsonPropertyDescription("可选，限定只在指定知识库 ID 内检索；不填则检索当前账号下的全部知识库。")
+        @ToolParam(required = false, description = "要限定的知识库 UUID，从当前账号的知识库目录中选取。省略时检索账号下的全部知识库。")
+        @Schema(format = "uuid")
         String knowledgeBaseId,
-        @JsonPropertyDescription("可选，返回的最大片段数，默认 5，最大 10。")
-        Integer topK) {
-}
+        @ToolParam(required = false, description = "按相关性返回的最大片段数，范围 1 到 10。省略时使用服务配置的默认值。")
+        @Schema(minimum = "1", maximum = "10")
+        Integer topK) {}

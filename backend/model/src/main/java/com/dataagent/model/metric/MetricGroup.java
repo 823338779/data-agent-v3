@@ -1,7 +1,8 @@
 package com.dataagent.model.metric;
 
-import com.fasterxml.jackson.annotation.JsonInclude;
-import java.util.Map;
+import com.fasterxml.jackson.annotation.JsonSubTypes;
+import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
-@JsonInclude(JsonInclude.Include.NON_NULL)
-public record MetricGroup(String dimension, String grain, String name, Map<String, MetricDimension> bindings) {}
+@JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
+@JsonSubTypes({@JsonSubTypes.Type(MetricDimension.class), @JsonSubTypes.Type(MetricBinding.class)})
+public sealed interface MetricGroup permits MetricDimension, MetricBinding {}
