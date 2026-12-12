@@ -8,6 +8,8 @@ import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.knowledge.KnowledgeBaseSummary;
+import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -22,15 +24,18 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,19 +61,24 @@ class ChatRuntimeTest {
             new StartWorkflowTool(Map.of("demo", "演示")));
     private final RunStartContext first = new RunStartContext("r1", CheckpointState.empty(), false, null);
 
-    private final List<String> queries = new ArrayList<>();
+    private final List<String> knowledgeQueries = new ArrayList<>();
+    private final List<UUID> catalogLoads = new ArrayList<>();
     private final List<AgentRunContext> modelCalls = new ArrayList<>();
     private ReactAgent agent;
     private ChatRuntime runtime;
 
     @BeforeEach
     void setup(@TempDir Path skills) throws IOException {
-        KnowledgeContext knowledge = new KnowledgeContext((userId, query, kb, topK) -> {
+        KnowledgeRetriever retriever = (userId, query, kb, topK) -> {
             assertEquals(identity.userId(), userId);
-            queries.add(query);
+            knowledgeQueries.add(query);
             return List.of(new KnowledgeSearchHit("hit", UUID.randomUUID(), "知识库", UUID.randomUUID(),
                     "文件", "章节", "本次命中", 1, List.of()));
-        }, userId -> List.of(), 5);
+        };
+        KnowledgeContext knowledge = new KnowledgeContext(retriever, userId -> {
+            catalogLoads.add(userId);
+            return List.of(new KnowledgeBaseSummary(UUID.randomUUID(), "目录" + catalogLoads.size(), "说明", 2, Instant.EPOCH));
+        }, 5);
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
         AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge));
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
@@ -77,12 +87,12 @@ class ChatRuntimeTest {
             return next.apply(prompt);
         };
         agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of(catalog, knowledge, capture)),
-                hooks, executor, tools);
+                hooks, executor, () -> Stream.concat(tools.stream(), Stream.of(new SearchKnowledgeTool(retriever, 5))));
         runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
     }
 
-    private void chat(String input, QuestionReply reply, RunStartContext start) {
-        runtime.run(identity, "s", input, reply, new AdmittedRun(Map.of(), start), events::add);
+    private void chat(String userInput, QuestionReply reply, RunStartContext start) {
+        runtime.run(identity, "s", userInput, reply, new AdmittedRun(Map.of(), start), events::add);
     }
 
     @Test
@@ -102,7 +112,7 @@ class ChatRuntimeTest {
         assertEquals("继续", results.getResults().get(1).toToolResponse().responseData());
         assertNotNull(results.getMetadata().get("receivedAt"));
         assertNull(store.checkpoint.executionState().pendingQuestion());
-        assertEquals(List.of("开始"), queries);
+        assertEquals(List.of("开始"), knowledgeQueries);
         assertTrue(model.requests.get(0).getInstructions().get(0).getText().contains("本次命中"));
         assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
         assertEquals("规则", store.checkpoint.executionState().messages().get(0).getText());
@@ -115,7 +125,9 @@ class ChatRuntimeTest {
         model.reply(new AssistantMessage("答复"));
         chat("  查询  ", null, first);
 
-        assertEquals(List.of("查询"), queries);
+        assertEquals(List.of("查询"), knowledgeQueries);
+        assertEquals(List.of(identity.userId()), catalogLoads);
+        assertSame(modelCalls.get(0).tools().get(SearchKnowledgeTool.NAME), modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME));
         assertEquals(List.of("assistant/1/1", "a/2/1/r1/1", "b/3/1/r1/1", "finish/4/2"), store.writes);
         assertTrue(model.requests.stream().allMatch(prompt -> prompt.getInstructions().get(0).getText().contains("本次命中")));
         assertEquals(List.of(AgentEventType.STARTED, AgentEventType.MODEL_STARTED, AgentEventType.MODEL_COMPLETED,
@@ -213,11 +225,14 @@ class ChatRuntimeTest {
         assertNull(modelCalls.get(1).answer());
         AgentRunContext resumed = modelCalls.get(2);
         assertEquals(answer, resumed.answer());
+        assertEquals(3, catalogLoads.size());
+        assertTrue(modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME).getToolDefinition().description().contains("目录2"));
+        assertTrue(resumed.tools().get(SearchKnowledgeTool.NAME).getToolDefinition().description().contains("目录3"));
         assertEquals("需求\n已确认的对话上下文：确认需求", resumed.state().getBusinessData().get("request"));
         assertEquals("最终结果", resumed.state().getBusinessData().get("result"));
         assertTrue(resumed.attributes().isEmpty());
         assertTrue(store.checkpoint.businessData().isEmpty());
-        assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), queries);
+        assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), knowledgeQueries);
         assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TEXT_DELTA));
         assertEquals(1, events.stream().filter(event -> event.getEventType() == AgentEventType.MODEL_STARTED).count());
     }
@@ -239,18 +254,20 @@ class ChatRuntimeTest {
 
     @Test
     void nodeRestrictionsPreserveToolOrderAndLeaveTheParentUntouched() {
-        ReactAgent restricted = agent.forNode("reader", AskUserTool.NAME);
+        ReactAgent restricted = agent.forNode("reader", AskUserTool.NAME, SearchKnowledgeTool.NAME);
         runtime = new ChatRuntime(Optional.of(restricted), store, new WorkflowRunner(store, List.of()));
         model.reply(new AssistantMessage("好"));
         chat("范围", null, first);
         ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(0).getOptions();
+        assertTrue(catalogLoads.isEmpty());
         assertEquals(List.of("echo"), options.getToolCallbacks().stream().map(t -> t.getToolDefinition().name()).toList());
 
         runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
         model.reply(new AssistantMessage("好"));
         chat("范围", null, first);
         ToolCallingChatOptions parent = (ToolCallingChatOptions) model.requests.get(1).getOptions();
-        assertEquals(tools, parent.getToolCallbacks());
+        assertEquals(tools, parent.getToolCallbacks().subList(0, tools.size()));
+        assertInstanceOf(SearchKnowledgeTool.class, parent.getToolCallbacks().get(tools.size()));
     }
 
     private static AssistantMessage batch(ToolCall... calls) {

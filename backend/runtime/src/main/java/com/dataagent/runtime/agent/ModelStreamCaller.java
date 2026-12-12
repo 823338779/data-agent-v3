@@ -3,7 +3,6 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.prompt.ConversationSummarySupport;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,10 +49,10 @@ public final class ModelStreamCaller {
         }
     }
 
-    ToolCallingChatOptions options(AgentRunContext context, List<ToolCallback> tools) {
+    ToolCallingChatOptions options(AgentRunContext context) {
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
-        return builder.toolCallbacks(tools)
+        return builder.toolCallbacks(List.copyOf(context.tools().values()))
                 .toolContext(context.toolContextValues())
                 .toolContext(AgentRunContext.AGENT_NAME, context.agentName())
                 .toolContext(AgentRunContext.SESSION_ID, context.sessionId())
@@ -76,13 +75,13 @@ public final class ModelStreamCaller {
         }
     }
 
-    ModelCallResult call(AgentRunContext context, ToolCallingChatOptions options, Map<String, ToolCallback> tools,
+    ModelCallResult call(AgentRunContext context, ToolCallingChatOptions options,
             Consumer<String> onTextDelta) {
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
-            ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
+            ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, context.tools());
             effective.set(scoped);
-            return chatModel.stream(ConversationSummarySupport.forInference(new Prompt(prompt.getInstructions(), scoped)));
+            return chatModel.stream(new Prompt(prompt.getInstructions(), scoped));
         };
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);

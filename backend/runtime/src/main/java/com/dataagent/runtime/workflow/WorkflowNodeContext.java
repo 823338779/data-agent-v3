@@ -56,21 +56,22 @@ public final class WorkflowNodeContext {
         return result;
     }
 
-    public void runAgent(ReactAgent agent, String instruction, String outputKey) {
+    public void runAgent(ReactAgent agent, String instructionTemplate, String outputKey) {
         AgentState state;
         if (frame == null) {
-            Matcher matcher = FIELD.matcher(instruction);
+            Matcher matcher = FIELD.matcher(instructionTemplate);
             StringBuilder rendered = new StringBuilder();
-            String query = null;
+            String firstNonBlankFieldValue = null;
             while (matcher.find()) {
-                String value = Objects.toString(businessData.get(matcher.group(1)), "");
-                if (query == null && !value.isBlank()) query = value;
-                matcher.appendReplacement(rendered, Matcher.quoteReplacement(value));
+                String fieldValue = Objects.toString(businessData.get(matcher.group(1)), "");
+                if (firstNonBlankFieldValue == null && !fieldValue.isBlank()) firstNonBlankFieldValue = fieldValue;
+                matcher.appendReplacement(rendered, Matcher.quoteReplacement(fieldValue));
             }
             matcher.appendTail(rendered);
-            String input = rendered.toString();
-            state = new AgentState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(input)), businessData);
-            agent.run(run, state, query == null ? input : query, null);
+            String nodeInstruction = rendered.toString();
+            String agentInput = firstNonBlankFieldValue == null ? nodeInstruction : firstNonBlankFieldValue;
+            state = new AgentState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)), businessData);
+            agent.run(run, state, agentInput, null);
         } else {
             if (!frame.nodeVisitId().equals(snapshot.nodeVisitId()) || !frame.agentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");

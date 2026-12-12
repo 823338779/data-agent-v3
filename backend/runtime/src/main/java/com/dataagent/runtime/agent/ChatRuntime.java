@@ -37,13 +37,13 @@ public final class ChatRuntime {
         return chatAgent.isPresent();
     }
 
-    public void run(AccountIdentity identity, String sessionId, String input, QuestionReply reply,
+    public void run(AccountIdentity identity, String sessionId, String userInput, QuestionReply reply,
             AdmittedRun admitted, Consumer<AgentEvent> events) {
         RunStartContext start = admitted.runStartContext();
         RunExecution run = new RunExecution(identity, sessionId, start.getRunId(), admitted.toolContextValues(), events, store);
         events.accept(AgentEvent.started(sessionId));
         if (start.getWorkflowBinding() != null) {
-            workflows.resume(run, input, start.getWorkflowBinding(), start.getCheckpointState());
+            workflows.resume(run, userInput, start.getWorkflowBinding(), start.getCheckpointState());
             return;
         }
 
@@ -52,11 +52,11 @@ public final class ChatRuntime {
             ReactAgent agent = chatAgent.orElseThrow();
             if (!start.isCheckpointRestored()) state.appendMessage(new SystemMessage(agent.systemPrompt()));
             UserAnswer answer = null;
-            if (state.getPendingToolBatch() == null) state.appendMessage(new UserMessage(input));
-            else answer = new UserAnswer(reply, input, Instant.now().toString());
-            agent.run(run, state, input, answer);
+            if (state.getPendingToolBatch() == null) state.appendMessage(new UserMessage(userInput));
+            else answer = new UserAnswer(reply, userInput, Instant.now().toString());
+            agent.run(run, state, userInput, answer);
             if (state.getWorkflowHandoff() != null) {
-                workflows.start(run, input, state);
+                workflows.start(run, userInput, state);
                 return;
             }
             AssistantMessage visible = visibleReply(state);

@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -134,7 +135,7 @@ class AgentExtensionsTest {
             spring.registerBean(ToolExecutor.class);
             spring.refresh();
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
-                    spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), List.of(echo, new AskUserTool()));
+                    spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
             RunStartContext first = new RunStartContext("r", CheckpointState.empty(), false, null);
             runtime.run(new AccountIdentity(UUID.randomUUID()), "s", "开始", null, new AdmittedRun(Map.of(), first), event -> {});

@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeMatchSource;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
@@ -18,6 +19,7 @@ import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 /** 供所有 ReAct Agent 自主调用的混合知识检索工具（BM25 + 向量 + RRF）。 */
 public final class SearchKnowledgeTool implements ToolCallback {
@@ -34,19 +36,33 @@ public final class SearchKnowledgeTool implements ToolCallback {
             },"required":["query"],"additionalProperties":false}
             """;
 
+    private static final String DESCRIPTION = "检索用户知识库中的 Markdown 文档（结合关键词 BM25 与向量语义混合召回）。"
+            + "需要查询业务口径、术语定义、字段说明或历史规范时调用。";
+    private static final ToolDefinition DEFAULT_DEFINITION = definition(DESCRIPTION);
+
     private final KnowledgeRetriever retriever;
     private final int defaultTopK;
     @Getter
-    private final ToolDefinition toolDefinition;
+    private ToolDefinition toolDefinition = DEFAULT_DEFINITION;
 
     public SearchKnowledgeTool(KnowledgeRetriever retriever, int defaultTopK) {
         this.retriever = retriever;
         this.defaultTopK = clampTopK(defaultTopK);
-        this.toolDefinition = ToolDefinition.builder()
-                .name(NAME)
-                .description("检索用户知识库中的 Markdown 文档（结合关键词 BM25 与向量语义混合召回）。需要查询业务口径、术语定义、字段说明或历史规范时调用。")
-                .inputSchema(INPUT_SCHEMA)
-                .build();
+    }
+
+    /** 每次 Agent 执行使用独立实例，目录只供模型选择检索范围，实际权限仍由检索服务校验。 */
+    public void setCatalog(List<KnowledgeBaseSummary> catalog) {
+        ArrayNode entries = JSON_MAPPER.createArrayNode();
+        for (KnowledgeBaseSummary kb : catalog) {
+            entries.addObject().put("id", kb.id().toString()).put("name", kb.name())
+                    .put("description", kb.description()).put("documentCount", kb.documentCount());
+        }
+        toolDefinition = entries.isEmpty() ? DEFAULT_DEFINITION : definition(DESCRIPTION
+                + "\n可用知识库目录（可传 knowledgeBaseId 限定知识库）：\n" + entries);
+    }
+
+    private static ToolDefinition definition(String description) {
+        return ToolDefinition.builder().name(NAME).description(description).inputSchema(INPUT_SCHEMA).build();
     }
 
     @Override

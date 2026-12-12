@@ -11,10 +11,12 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
 import lombok.Getter;
+import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -22,6 +24,7 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.Assert;
 
 /** 聊天和工作流节点共用的 ReAct 循环。Agent 只持有可复用的依赖和工具范围。 */
+@RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class ReactAgent {
     private static final int MAX_MODEL_ITERATIONS = 100;
@@ -31,37 +34,32 @@ public final class ReactAgent {
     private final ModelStreamCaller model;
     private final AgentHooks hooks;
     private final ToolExecutor executor;
-    private final Map<String, ToolCallback> tools;
+    private final Supplier<Stream<ToolCallback>> toolProvider;
 
-    public ReactAgent(String agentName, String systemPrompt, ModelStreamCaller model, AgentHooks hooks,
-            ToolExecutor executor, List<ToolCallback> callbacks) {
-        this.agentName = agentName;
-        this.systemPrompt = systemPrompt;
-        this.model = model;
-        this.hooks = hooks;
-        this.executor = executor;
+    /** 每次访问从 Spring 获取工具，让多例工具的描述只属于本次执行。 */
+    private Map<String, ToolCallback> resolveTools() {
         Map<String, ToolCallback> byName = new LinkedHashMap<>();
-        for (ToolCallback tool : callbacks) {
+        toolProvider.get().forEach(tool -> {
             String name = tool.getToolDefinition().name();
             Assert.hasText(name, "工具名称不能为空");
             Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + name);
             Assert.isTrue(byName.put(name, tool) == null, "工具名称重复：" + name);
-        }
-        this.tools = Collections.unmodifiableMap(byName);
+        });
+        return Collections.unmodifiableMap(byName);
     }
 
     /** 节点只能缩小聊天工具范围，不能递归启动工作流。 */
     public ReactAgent forNode(String name, String... excludedTools) {
         Set<String> excluded = Set.of(excludedTools);
-        List<ToolCallback> available = tools.entrySet().stream()
-                .filter(entry -> !StartWorkflowTool.NAME.equals(entry.getKey()) && !excluded.contains(entry.getKey()))
-                .map(Map.Entry::getValue).toList();
-        return new ReactAgent(name, systemPrompt, model, hooks, executor, available);
+        return new ReactAgent(name, systemPrompt, model, hooks, executor, () -> toolProvider.get().filter(tool -> {
+            String toolName = tool.getToolDefinition().name();
+            return !StartWorkflowTool.NAME.equals(toolName) && !excluded.contains(toolName);
+        }));
     }
 
-    public void run(RunExecution run, AgentState state, String retrievalQuery, UserAnswer answer) {
+    public void run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
         AgentRunContext context = new AgentRunContext(run.identity(), run.sessionId(), run.runId(), agentName,
-                run.toolContext(), state, retrievalQuery, answer);
+                run.toolContext(), resolveTools(), state, agentInput, answer);
         try {
             hooks.before(hook -> hook.beforeAgent(context));
             react(run, context);
@@ -74,8 +72,8 @@ public final class ReactAgent {
 
     private void react(RunExecution run, AgentRunContext context) {
         AgentState state = context.state();
-        ToolCallingChatOptions options = model.options(context, List.copyOf(tools.values()));
-        ToolBatchExecutor batches = new ToolBatchExecutor(run, context, tools, executor);
+        ToolCallingChatOptions options = model.options(context);
+        ToolBatchExecutor batches = new ToolBatchExecutor(run, context, executor);
         if (state.getPendingToolBatch() != null) batches.resume(options);
 
         while (state.getPendingToolBatch() == null && state.getWorkflowHandoff() == null) {
@@ -83,7 +81,7 @@ public final class ReactAgent {
             state.setModelIteration(state.getModelIteration() + 1);
             hooks.before(hook -> hook.beforeModel(context, options));
             run.startModel();
-            ModelCallResult result = model.call(context, options, tools, run::textDelta);
+            ModelCallResult result = model.call(context, options, run::textDelta);
             state.appendMessage(result.reply());
             hooks.after(hook -> hook.afterModel(context));
 

@@ -27,7 +27,6 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.Assert;
 
 /** 按原调用顺序提交回执。提问暂停，工作流接管，其他工具执行完再交回模型。 */
@@ -35,7 +34,6 @@ import org.springframework.util.Assert;
 public final class ToolBatchExecutor {
     private final RunExecution run;
     private final AgentRunContext context;
-    private final Map<String, ToolCallback> tools;
     private final ToolExecutor executor;
 
     public void execute(AssistantMessage request, ToolCallingChatOptions options) {
@@ -67,7 +65,7 @@ public final class ToolBatchExecutor {
         List<String> allowed = pending.allowedToolNames();
         if (!remaining.isEmpty()) {
             if (allowed == null) throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
-            allowed = tools.keySet().stream().filter(allowed::contains).toList();
+            allowed = context.tools().keySet().stream().filter(allowed::contains).toList();
             for (ToolCall call : remaining) {
                 if (!allowed.contains(call.name())) {
                     throw new ToolScopeChangedException("待答批次的工具范围已变化：" + call.name());
@@ -100,7 +98,7 @@ public final class ToolBatchExecutor {
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
             run.toolStarted(call);
-            ToolExecutionResult result = executor.invoke(context, tools.get(call.name()), call, invocation);
+            ToolExecutionResult result = executor.invoke(context, call, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
                 context.state().setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
                         origin.originRunId(), origin.originAssistantMessageSequence()));

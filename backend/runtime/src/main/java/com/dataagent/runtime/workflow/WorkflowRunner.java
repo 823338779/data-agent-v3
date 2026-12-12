@@ -29,13 +29,13 @@ public final class WorkflowRunner {
     private final ConversationStore store;
     private final List<WorkflowGraph> graphs;
 
-    public void start(RunExecution run, String input, AgentState chat) {
+    public void start(RunExecution run, String userInput, AgentState chat) {
         WorkflowHandoff handoff = chat.getWorkflowHandoff();
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(handoff.request().workflowName()))
                 .reduce((previous, current) -> current)
                 .orElseThrow(() -> new IllegalStateException("请选择当前运行已注册的工作流"));
-        String request = input + "\n已确认的对话上下文：" + handoff.request().confirmedRequest();
+        String request = userInput + "\n已确认的对话上下文：" + handoff.request().confirmedRequest();
         WorkflowSnapshot initial = graph.start(Map.of("request", request));
         CheckpointState checkpoint = ConversationTranscript.checkpoint(chat);
         WorkflowBinding binding = store.startWorkflow(run.identity(), run.sessionId(), run.runId(), initial,
@@ -48,11 +48,11 @@ public final class WorkflowRunner {
         drive(run, binding, checkpoint);
     }
 
-    public void resume(RunExecution run, String input, WorkflowBinding binding, CheckpointState previous) {
+    public void resume(RunExecution run, String answerText, WorkflowBinding binding, CheckpointState previous) {
         // 直接提问的回执由存储层写在序号 1，Agent 提问则由工具批次自行提交。
         int nextSequence = binding.snapshot().activeReactState() == null ? 2 : 1;
         run.enterWorkflow(nextSequence, 1);
-        drive(run, binding, append(previous, new UserMessage(input)));
+        drive(run, binding, append(previous, new UserMessage(answerText)));
     }
 
     private void drive(RunExecution run, WorkflowBinding binding, CheckpointState checkpoint) {

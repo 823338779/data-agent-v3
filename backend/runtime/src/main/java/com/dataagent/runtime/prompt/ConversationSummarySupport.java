@@ -3,8 +3,6 @@ package com.dataagent.runtime.prompt;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
 import com.knuddels.jtokkit.api.EncodingType;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -61,23 +59,6 @@ public final class ConversationSummarySupport {
     /** 判断给定消息是否是由运行时生成的历史摘要系统消息。 */
     static boolean isSummary(Message message) {
         return Boolean.TRUE.equals(message.getMetadata().get(SUMMARY_MARKER));
-    }
-
-    /** 摘要只覆盖部分历史；在实际推理请求中说明证据边界，兼容已持久化的旧摘要。 */
-    public static Prompt forInference(Prompt prompt) {
-        List<Message> messages = prompt.getInstructions();
-        for (int i = 0; i < messages.size(); i++) {
-            if (isSummary(messages.get(i))) {
-                // 在历史摘要消息正后方临时插入证据边界说明，不修改持久化工作状态。
-                List<Message> input = new ArrayList<>(messages);
-                input.add(i + 1, new SystemMessage("本会话包括压缩之前的全部轮次，当前输入只覆盖部分历史。"
-                        + "回顾工具使用时，以工具调用、回执和摘要中明确记载的事件为依据。以前助手对自身记忆的推断不是执行记录。"
-                        + "遇到缺少执行依据的历史问题，该项只答“当前记录无法确认”，不要回答“没有”“从未”或推断历史不存在。"));
-                return new Prompt(input, prompt.getOptions());
-            }
-        }
-        // 未发生过历史压缩时原样返回 Prompt。
-        return prompt;
     }
 
     /** 估算消息正文、工具参数、回执以及本轮声明的工具占用的输入 token 数。 */

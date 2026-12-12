@@ -19,10 +19,12 @@ import com.dataagent.runtime.prompt.KnowledgeContext;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import org.apache.http.HttpHost;
 import org.elasticsearch.client.RestClient;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Scope;
 
 /** 装配 Elasticsearch、OpenRouter Embedding、混合检索及运行时 RAG 扩展点。 */
 @Configuration(proxyBeanMethods = false)
@@ -90,6 +92,7 @@ public class RagConfiguration {
     }
 
     @Bean
+    @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
     SearchKnowledgeTool searchKnowledgeTool(KnowledgeRetriever knowledgeRetriever, RagProperties properties) {
         return new SearchKnowledgeTool(knowledgeRetriever, properties.getRetrieval().getToolDefaultTopK());
     }

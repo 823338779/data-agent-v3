@@ -30,7 +30,7 @@ class ConversationSummarizerTest {
                 new UserMessage("latest question")
         ));
         AgentRunContext context = new AgentRunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", "assistant",
-                Map.of(), state, "latest question", null);
+                Map.of(), Map.of(), state, "latest question", null);
         summarizer.beforeModel(context, ToolCallingChatOptions.builder().build());
 
         List<Message> updated = state.messages();

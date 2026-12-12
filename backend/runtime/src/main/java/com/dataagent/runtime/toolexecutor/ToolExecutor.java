@@ -30,14 +30,15 @@ public final class ToolExecutor {
     private final AgentHooks hooks;
     private final List<ToolInterceptor> interceptors;
 
-    public ToolExecutionResult invoke(AgentRunContext context, ToolCallback tool, ToolCall call, ToolContext toolContext) {
+    public ToolExecutionResult invoke(AgentRunContext context, ToolCall call, ToolContext toolContext) {
         hooks.before(hook -> hook.beforeToolCall(context, call));
-        ToolExecutionResult result = intercept(context, tool, call, toolContext);
+        ToolExecutionResult result = intercept(context, call, toolContext);
         hooks.after(hook -> hook.afterToolCall(context, call, result));
         return result;
     }
 
-    private ToolExecutionResult intercept(AgentRunContext context, ToolCallback tool, ToolCall call, ToolContext toolContext) {
+    private ToolExecutionResult intercept(AgentRunContext context, ToolCall call, ToolContext toolContext) {
+        ToolCallback tool = context.tools().get(call.name());
         Function<ToolCall, ToolExecutionResult> chain = request -> {
             // 参数允许调整，实际执行的工具和回执关联始终以模型请求为准。
             ToolCall input = new ToolCall(call.id(), call.type(), call.name(), request.arguments());
