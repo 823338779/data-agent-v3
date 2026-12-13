@@ -6,7 +6,6 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -29,11 +28,9 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
-    public WorkflowBinding start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
-        // 启动生成独立工作流实例；工作流实例跨回复保持不变，拥有它的 Run 可以变化。
-        String instanceId = UUID.randomUUID().toString();
+    public WorkflowSnapshot start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
         WorkflowInstanceEntity instance = new WorkflowInstanceEntity();
-        instance.setWorkflowInstanceId(instanceId);
+        instance.setWorkflowInstanceId(initial.instanceId());
         instance.setUserId(identity.userId());
         instance.setSessionId(sessionId);
         instance.setOwnerRunId(runId);
@@ -42,12 +39,12 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         instance.setWorkflowStatus("RUNNING");
         instance.setWorkflowSnapshotJson(encodeSnapshot(initial));
         save(instance);
-        bind(identity.userId(), sessionId, runId, instanceId);
-        return new WorkflowBinding(instanceId, 0, initial);
+        bind(identity.userId(), sessionId, runId, initial.instanceId());
+        return initial;
     }
 
     // 受理事务用行锁领取等待实例，避免两个回复都拿到执行权。
-    public Optional<WorkflowBinding> waiting(UUID userId, String sessionId) {
+    public Optional<WorkflowSnapshot> waiting(UUID userId, String sessionId) {
         return lambdaQuery()
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
@@ -70,15 +67,15 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     }
 
     @Transactional
-    public WorkflowBinding claim(UUID userId, String sessionId, String runId, WorkflowBinding waiting, UserAnswer answer) {
+    public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting, UserAnswer answer) {
         // 领取保留原节点和访问；在同一写入里记录答复并切换拥有它的 Run。
-        WorkflowSnapshot claimed = waiting.snapshot().withAnswer(answer);
+        WorkflowSnapshot claimed = waiting.withAnswer(answer);
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
         update.setWorkflowStatus("RUNNING");
         update.setWorkflowSnapshotJson(encodeSnapshot(claimed));
         boolean changed = lambdaUpdate()
-                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, waiting.workflowInstanceId())
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, waiting.instanceId())
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
                 .eq(WorkflowInstanceEntity::getInstanceVersion, waiting.instanceVersion())
@@ -87,24 +84,24 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .update(update);
         requireOwnership(changed);
         // 新聊天 Run 指向同一个实例，而不是从图的入口新建工作流。
-        bind(userId, sessionId, runId, waiting.workflowInstanceId());
-        return new WorkflowBinding(waiting.workflowInstanceId(), waiting.instanceVersion() + 1, claimed);
+        bind(userId, sessionId, runId, waiting.instanceId());
+        return claimed.withVersion(waiting.instanceVersion() + 1);
     }
 
     private void bind(UUID userId, String sessionId, String runId, String instanceId) {
         requireOwnership(chatRunPersistenceService.bindWorkflowInstance(userId, sessionId, runId, instanceId));
     }
 
-    public WorkflowBinding advance(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
+    public WorkflowSnapshot advance(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
         return saveSnapshot(identity, runId, current, next, "RUNNING");
     }
 
-    public void finish(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
+    public void finish(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
         saveSnapshot(identity, runId, current, next, next.pendingQuestion() == null ? "COMPLETED" : "WAITING");
     }
 
     // 更新同时比对账号、拥有者、实例、定义和旧版本；过期运行不能覆盖新快照。
-    private WorkflowBinding saveSnapshot(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next, String status) {
+    private WorkflowSnapshot saveSnapshot(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next, String status) {
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setWorkflowSnapshotJson(encodeSnapshot(next));
         update.setWorkflowStatus(status);
@@ -112,7 +109,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .eq(WorkflowInstanceEntity::getUserId, identity.userId())
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
                 .eq(WorkflowInstanceEntity::getInstanceVersion, current.instanceVersion())
-                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, current.workflowInstanceId())
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, current.instanceId())
                 .eq(WorkflowInstanceEntity::getWorkflowName, next.workflowName())
                 .eq(WorkflowInstanceEntity::getDefinitionVersion, next.definitionVersion())
                 .eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
@@ -120,7 +117,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .update(update);
         requireOwnership(changed);
         // 后续推进必须使用提交后返回的新版本。
-        return new WorkflowBinding(current.workflowInstanceId(), current.instanceVersion() + 1, next);
+        return next.withVersion(current.instanceVersion() + 1);
     }
 
     public void finishIncomplete(UUID userId, String runId, ConversationRunStatus runStatus) {
@@ -157,13 +154,14 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 "answer", snapshot.answer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.answer())));
     }
 
-    private WorkflowBinding decode(WorkflowInstanceEntity row) {
+    private WorkflowSnapshot decode(WorkflowInstanceEntity row) {
         // 图定义和版本从实例列读取，节点位置与当前访问从 JSON 快照恢复。
-        WorkflowSnapshot snapshot = decodeSnapshot(row.getWorkflowName(), row.getDefinitionVersion(), row.getWorkflowSnapshotJson());
-        return new WorkflowBinding(row.getWorkflowInstanceId(), row.getInstanceVersion(), snapshot);
+        return decodeSnapshot(row.getWorkflowInstanceId(), row.getInstanceVersion(), row.getWorkflowName(),
+                row.getDefinitionVersion(), row.getWorkflowSnapshotJson());
     }
 
-    static WorkflowSnapshot decodeSnapshot(String workflowName, int definitionVersion, String workflowSnapshotJson) {
+    static WorkflowSnapshot decodeSnapshot(String instanceId, long instanceVersion, String workflowName,
+            int definitionVersion, String workflowSnapshotJson) {
         JSONObject value = CheckpointJsonCodec.readObject(workflowSnapshotJson);
         JSONObject react = value.getJSONObject("activeReact");
         PendingQuestion pending = value.get("pending") == null ? null : CheckpointJsonCodec.decodeQuestion(value.getJSONObject("pending"));
@@ -179,7 +177,8 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 CheckpointJsonCodec.restoreLegacyPending(state, pending);
             }
         }
-        return new WorkflowSnapshot(workflowName, definitionVersion, value.getString("node"), value.getString("visitId"),
+        return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
+                value.getString("node"), value.getString("visitId"),
                 state, react == null ? null : react.getString("agentName"), react == null ? null : react.getString("visitId"),
                 react == null ? pending : null, value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
     }

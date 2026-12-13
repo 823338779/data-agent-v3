@@ -1,7 +1,7 @@
 package com.dataagent.model.persistence;
 
 import com.dataagent.model.agent.AgentState;
-import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 
@@ -13,5 +13,5 @@ public class RunStartContext {
     private final String runId;
     /** 无历史快照时为空，已有快照即使消息为空也不再插入系统指令。 */
     private final AgentState chatState;
-    private final WorkflowBinding workflow;
+    private final WorkflowSnapshot workflow;
 }

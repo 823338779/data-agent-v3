@@ -15,7 +15,6 @@ import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -264,7 +263,7 @@ class ChatRuntimeTest {
 
     private void resumePlanner(WorkflowSnapshot snapshot) {
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
-        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, snapshot.withAnswer(answer));
+        WorkflowSnapshot claimed = snapshot.withAnswer(answer).withVersion(snapshot.instanceVersion() + 1);
         chat("继续", answer.questionReply(), new RunStartContext("r2", store.restoreChat(), claimed));
     }
 
@@ -287,8 +286,9 @@ class ChatRuntimeTest {
         pausePlanner();
         int requestsBeforeResume = model.requests.size();
         WorkflowSnapshot saved = store.workflow;
-        WorkflowSnapshot mismatch = new WorkflowSnapshot(saved.workflowName(), saved.definitionVersion(),
-                saved.nodeId(), saved.nodeVisitId(), saved.nodeState(), saved.activeAgentName(), "other", null, null);
+        WorkflowSnapshot mismatch = new WorkflowSnapshot(saved.instanceId(), saved.instanceVersion(),
+                saved.workflowName(), saved.definitionVersion(), saved.nodeId(), saved.nodeVisitId(),
+                saved.nodeState(), saved.activeAgentName(), "other", null, null);
 
         resumePlanner(mismatch);
 
@@ -320,6 +320,8 @@ class ChatRuntimeTest {
         assertNotNull(store.workflow);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         assertEquals(1, store.workflow.nodeState().getAgentIteration());
+        assertEquals(1L, store.workflow.instanceVersion());
+        assertNotSame(states.get(1), store.workflow.nodeState());
         assertTrue(events.stream().anyMatch(event -> event.getEventType() == AgentEventType.TOOL_SKIPPED
                 && event.getToolCall().getToolCallId().equals("last")));
         ToolCallingChatOptions nodeOptions = (ToolCallingChatOptions) model.requests.get(1).getOptions();
@@ -327,7 +329,7 @@ class ChatRuntimeTest {
         assertTrue(model.requests.get(1).getUserMessage().getText().contains("确认需求"));
 
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
-        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
+        WorkflowSnapshot claimed = store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("最终结果"));
         chat("继续", answer.questionReply(), new RunStartContext("r2", store.restoreChat(), claimed));
 

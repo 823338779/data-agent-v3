@@ -5,7 +5,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.List;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -18,22 +17,22 @@ public interface ConversationStore {
             PendingToolBatch pending, UserAnswer answer);
 
     /** 从聊天工具批次交接启动工作流，并在同一事务内提交启动回执及被跳过的剩余工具回执。 */
-    WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+    WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts);
 
     /** 在同一 Run 内推进工作流到下一个节点快照并返回更新后的绑定版本。 */
-    WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next);
+    WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
 
     /** 同时提交工作流等待或完成状态、用户可见的回复及 Run 终态。 */
-    void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+    void finishWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
             AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer);
 
     /** 工作流执行失败或超轮次时，保存已消费的用户回答并写入未完成终态。 */
-    void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+    void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowSnapshot current,
             ConversationRunStatus status, String note, int messageSequence, int modelIteration);
 
     /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
-    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note);
+    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message);

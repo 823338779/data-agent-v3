@@ -24,6 +24,8 @@ class WorkflowNodeContextTest {
 
         WorkflowSnapshot next = graph.step(previous, null);
 
+        assertEquals(previous.instanceId(), next.instanceId());
+        assertEquals(previous.instanceVersion(), next.instanceVersion());
         assertNotEquals(previous.nodeVisitId(), next.nodeVisitId());
         assertEquals(0, next.nodeState().getAgentIteration());
         assertTrue(next.nodeState().messages().isEmpty());

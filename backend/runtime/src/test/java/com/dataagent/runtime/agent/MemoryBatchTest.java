@@ -13,7 +13,7 @@ import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
-import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.prompt.MemoryContextHook;
@@ -181,7 +181,7 @@ class MemoryBatchTest {
                 new RunStartContext("r1", null, null)), event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
-        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
+        WorkflowSnapshot claimed = store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));

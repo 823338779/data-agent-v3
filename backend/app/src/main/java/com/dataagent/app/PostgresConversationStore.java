@@ -7,7 +7,6 @@ import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstanceStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -84,7 +83,7 @@ public class PostgresConversationStore implements ConversationStore {
         Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
         // 工作流待答从实例快照读取；没有等待实例才检查普通聊天的待答问题。
-        WorkflowBinding waiting = workflowStore.waiting(userId, sessionId).orElse(null);
+        WorkflowSnapshot waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         if (waiting == null) {
             PendingQuestion pending = state == null ? null : state.pendingQuestion();
             if (pending == null ? questionReply != null : !pending.accepts(questionReply, question.getText())) {
@@ -95,13 +94,12 @@ public class PostgresConversationStore implements ConversationStore {
                 checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question.getText()));
             }
         } else {
-            WorkflowSnapshot target = waiting.snapshot();
-            PendingQuestion pending = target.pendingQuestion();
+            PendingQuestion pending = waiting.pendingQuestion();
             if (!pending.accepts(questionReply, question.getText())) throw new StaleQuestionReplyException();
             // 节点内工具提问要校验原批次；节点自己发起的审阅不要求模型工具消息。
-            if (target.activeAgentName() != null) {
+            if (waiting.activeAgentName() != null) {
                 // 升级前的节点调用没有公开历史；领取时补齐原批次并校正公开消息序号。
-                AgentState node = target.nodeState();
+                AgentState node = waiting.nodeState();
                 AssistantMessage batch = node.lastAssistant();
                 PendingToolBatch pendingToolBatch = node.getPendingToolBatch();
                 pendingToolBatch.verifyAgainst(batch);
@@ -114,7 +112,7 @@ public class PostgresConversationStore implements ConversationStore {
         String runId = UUID.randomUUID().toString();
         chatRunPersistenceService.create(userId, runId, sessionId);
         // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
-        WorkflowBinding claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
+        WorkflowSnapshot claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
                 new UserAnswer(questionReply, question.getText(), Instant.now().toString()));
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
@@ -142,22 +140,22 @@ public class PostgresConversationStore implements ConversationStore {
 
     @Override
     @Transactional
-    public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts) {
         // 启动回执和尾部未执行状态只有在同一事务成功绑定工作流时才可见。
         if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
-        WorkflowBinding binding = workflowStore.start(identity, sessionId, runId, initial);
+        WorkflowSnapshot started = workflowStore.start(identity, sessionId, runId, initial);
         for (ToolResultPart receipt : receipts) {
             appendToolResult(identity, runId, messageSequence++, modelIteration, assistantMessageSequence, receipt, 0);
         }
-        return binding;
+        return started;
     }
 
     @Override
     @Transactional
-    public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
+    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
         lockActiveRunAndGetSessionId(identity.userId(), runId);
         appendWorkflowAnswer(identity, runId, current);
         return workflowStore.advance(identity, runId, current, next);
@@ -165,7 +163,7 @@ public class PostgresConversationStore implements ConversationStore {
 
     @Override
     @Transactional
-    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
             AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
         if (next.pendingQuestion() == null && !WorkflowGraph.END.equals(next.nodeId())) {
             throw new IllegalArgumentException("工作流尚未到达等待点或结束节点");
@@ -183,8 +181,7 @@ public class PostgresConversationStore implements ConversationStore {
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
-    private void appendWorkflowAnswer(AccountIdentity identity, String runId, WorkflowBinding current) {
-        WorkflowSnapshot snapshot = current.snapshot();
+    private void appendWorkflowAnswer(AccountIdentity identity, String runId, WorkflowSnapshot snapshot) {
         if (snapshot.answer() == null || snapshot.activeAgentName() != null) return;
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
@@ -200,7 +197,7 @@ public class PostgresConversationStore implements ConversationStore {
 
     /** 节点已接受回答后执行失败，用户回答仍作为原提问的回执保存。 */
     @Transactional
-    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowSnapshot current,
             ConversationRunStatus status, String note, int messageSequence, int modelIteration) {
         appendWorkflowAnswer(identity, runId, current);
         finishIncomplete(identity, runId, status, note, messageSequence, modelIteration, null);
@@ -301,10 +298,10 @@ public class PostgresConversationStore implements ConversationStore {
 
     /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
     @Transactional
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note) {
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
         // 归还的是原节点的等待快照，清掉这次领取的答复后可重新回答。
-        WorkflowSnapshot waiting = current.snapshot().withAnswer(null);
+        WorkflowSnapshot waiting = current.withAnswer(null);
         if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);

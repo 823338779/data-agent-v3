@@ -1,5 +1,6 @@
 package com.dataagent.app.persistence;
 
+import com.alibaba.fastjson2.JSON;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
@@ -49,7 +50,6 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -128,8 +128,8 @@ class PersistenceNamingIntegrationTest {
         bean(ChatCheckpointPersistenceService.class).put(userId, sessionId, runId, state);
 
         WorkflowSnapshot snapshot = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of("spec", "model"));
-        WorkflowBinding binding = bean(WorkflowInstanceStore.class).start(new AccountIdentity(userId), sessionId, runId, snapshot);
-        WorkflowInstanceEntity workflow = bean(WorkflowInstanceStore.class).getById(binding.workflowInstanceId());
+        WorkflowSnapshot binding = bean(WorkflowInstanceStore.class).start(new AccountIdentity(userId), sessionId, runId, snapshot);
+        WorkflowInstanceEntity workflow = bean(WorkflowInstanceStore.class).getById(binding.instanceId());
         assertEquals("test-workflow", workflow.getWorkflowName());
         assertEquals("RUNNING", workflow.getWorkflowStatus());
         assertTrue(workflow.getWorkflowSnapshotJson().contains("plan"));
@@ -203,6 +203,25 @@ class PersistenceNamingIntegrationTest {
         assertEquals("执行结果未确认，不自动重试", receipts.getResults().get(2).toToolResponse().responseData());
     }
 
+    @Test void staleWorkflowCannotOverwriteAdvancedNode() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        String runId = store.begin(owner, session, new UserMessage("开始"), null).getRunId();
+        WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
+        WorkflowSnapshot current = store.startWorkflow(owner, session, runId, initial, 1, 1, 1, List.of());
+
+        assertEquals(0L, current.instanceVersion());
+        WorkflowSnapshot saved = store.advanceWorkflow(owner, runId, current, current.nextNode("review", Map.of()));
+        assertEquals(1L, saved.instanceVersion());
+        assertThrows(IllegalStateException.class,
+                () -> store.advanceWorkflow(owner, runId, current, current.nextNode("draft", Map.of())));
+
+        WorkflowInstanceEntity row = bean(WorkflowInstanceStore.class).getById(current.instanceId());
+        assertEquals(1L, row.getInstanceVersion().longValue());
+        assertEquals("review", JSON.parseObject(row.getWorkflowSnapshotJson()).getString("node"));
+    }
+
     @Test void workflowRepliesKeepOriginalRunAndCorrectedSequenceAcrossTwoClaims() {
         UUID userId = createUser();
         AccountIdentity identity = new AccountIdentity(userId);
@@ -210,7 +229,7 @@ class PersistenceNamingIntegrationTest {
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
         RunStartContext firstRun = conversationStore.begin(identity, sessionId, new UserMessage("start"), null);
         WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
-        WorkflowBinding binding = conversationStore.startWorkflow(identity, sessionId, firstRun.getRunId(), initial, 1, 1, 1, List.of());
+        WorkflowSnapshot binding = conversationStore.startWorkflow(identity, sessionId, firstRun.getRunId(), initial, 1, 1, 1, List.of());
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("first", "function", "ask_user", "{}"),
                 new AssistantMessage.ToolCall("second", "function", "ask_user", "{}"))).build();
@@ -219,14 +238,16 @@ class PersistenceNamingIntegrationTest {
         AgentState firstState = new AgentState(List.of(batch, new SystemMessage("hook note")));
         firstState.setAgentIteration(1);
         firstState.setPendingToolBatch(firstPending);
-        WorkflowSnapshot firstWaiting = binding.snapshot().withAgent("planner", firstState);
+        WorkflowSnapshot firstWaiting = binding.withAgent("planner", firstState);
         conversationStore.finishWorkflow(identity, firstRun.getRunId(), binding, firstWaiting, new AgentState(List.of()), 5, 1, new AssistantMessage("First?"));
 
         RunStartContext secondRun = conversationStore.begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
-        PendingToolBatch claimedFirst = secondRun.getWorkflow().snapshot().nodeState().getPendingToolBatch();
+        WorkflowSnapshot second = secondRun.getWorkflow();
+        assertEquals(2L, second.instanceVersion());
+        PendingToolBatch claimedFirst = second.nodeState().getPendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedFirst.originRunId());
         assertEquals(5, claimedFirst.originAssistantMessageSequence());
-        assertFalse(secondRun.getWorkflow().snapshot().nodeState().messages().get(0).getMetadata()
+        assertFalse(second.nodeState().messages().get(0).getMetadata()
                 .containsKey("runtime.toolOriginSequence"));
         ToolResultPart firstReceipt = ConversationTranscript.toolResult(batch.getToolCalls().get(0), "one");
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
@@ -234,11 +255,13 @@ class PersistenceNamingIntegrationTest {
         AgentState secondState = new AgentState(List.of(batch));
         secondState.setAgentIteration(1);
         secondState.setPendingToolBatch(secondPending);
-        WorkflowSnapshot secondWaiting = secondRun.getWorkflow().snapshot().withAgent("planner", secondState);
-        conversationStore.finishWorkflow(identity, secondRun.getRunId(), secondRun.getWorkflow(), secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
+        WorkflowSnapshot secondWaiting = second.withAgent("planner", secondState);
+        conversationStore.finishWorkflow(identity, secondRun.getRunId(), second, secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
 
         RunStartContext thirdRun = conversationStore.begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
-        PendingToolBatch claimedSecond = thirdRun.getWorkflow().snapshot().nodeState().getPendingToolBatch();
+        WorkflowSnapshot third = thirdRun.getWorkflow();
+        assertEquals(4L, third.instanceVersion());
+        PendingToolBatch claimedSecond = third.nodeState().getPendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedSecond.originRunId());
         assertEquals(5, claimedSecond.originAssistantMessageSequence());
         assertEquals("first", claimedSecond.completedReceipts().get(0).id());

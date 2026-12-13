@@ -48,7 +48,7 @@ public final class WorkflowGraph {
         }
         // 返工即使回到同名节点，也要分配新的访问 ID。
         String next = next(snapshot.nodeId(), context);
-        return WorkflowSnapshot.start(workflowName, definitionVersion, next, context.businessData());
+        return snapshot.nextNode(next, context.businessData());
     }
 
     private String next(String id, WorkflowNodeContext context) {

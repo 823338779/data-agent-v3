@@ -6,7 +6,6 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -43,35 +42,36 @@ final class RecordingConversationStore implements ConversationStore {
     }
 
     @Override
-    public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
+    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts) {
         for (ToolResultPart receipt : receipts) {
             appendToolResult(identity, runId, messageSequence++, modelIteration, assistantMessageSequence, receipt, 0);
         }
-        return new WorkflowBinding("workflow", 1, initial);
+        return initial;
     }
 
     @Override
-    public WorkflowBinding advanceWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next) {
-        return new WorkflowBinding("workflow", current.instanceVersion() + 1, next);
+    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        return next.withVersion(current.instanceVersion() + 1);
     }
 
     @Override
-    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
+    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
             AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
-        workflow = next;
+        workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
+                .withVersion(current.instanceVersion() + 1);
         finishCompleted(identity, runId, messageSequence, modelIteration, publicState, publicAnswer);
     }
 
     @Override
-    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
+    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowSnapshot current,
             ConversationRunStatus status, String note, int messageSequence, int modelIteration) {
         this.status = status;
     }
 
     @Override
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowBinding current, String note) {
-        workflow = current.snapshot().withAnswer(null);
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
+        workflow = current.withAnswer(null).withVersion(current.instanceVersion() + 1);
         status = ConversationRunStatus.FAILED;
     }
 
