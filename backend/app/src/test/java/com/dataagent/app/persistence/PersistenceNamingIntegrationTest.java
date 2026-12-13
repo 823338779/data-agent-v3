@@ -4,6 +4,7 @@ import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowReactState;
@@ -216,6 +217,53 @@ class PersistenceNamingIntegrationTest {
         assertEquals(1, context.getBeansOfType(GitChangeSetRepository.class).size());
         assertNotNull(bean(com.dataagent.tool.git.GitChangeSetService.class));
         assertSame(bean(GitChangeSetPersistenceService.class), context.getBean("gitChangeSetPersistenceService"));
+    }
+
+    @Test void memorySearchIsOwnedAndDistinct() {
+        UUID a = createUser();
+        UUID b = createUser();
+        UserMemoryService memory = bean(UserMemoryService.class);
+        MemoryItem x = new MemoryItem(new UUID(0, 1), "单位是万元", List.of("金额", "展示偏好"));
+        MemoryItem y = new MemoryItem(new UUID(0, 2), "使用折线图", List.of("展示偏好"));
+        MemoryItem other = new MemoryItem(UUID.randomUUID(), "私有", List.of("金额", "仅 B"));
+        memory.insert(b, other);
+        memory.insert(a, y);
+        memory.insert(a, x);
+        assertEquals(List.of(x, y), memory.search(a, x.tags()));
+        assertTrue(memory.find(b, x.id()).isEmpty());
+        assertTrue(memory.search(a, List.of("未知")).isEmpty());
+        assertEquals(2, memory.listTags(a).size());
+        assertFalse(memory.listTags(a).contains("仅 B"));
+        assertEquals(List.of(other), memory.search(b, List.of("金额")));
+        jdbc.update("UPDATE user_memory SET content=content WHERE user_id=?", a);
+        assertEquals(List.of(x, y), memory.search(a, List.of("展示偏好")));
+    }
+
+    @Test void memoryChangesRequireOriginalVersion() {
+        UUID a = createUser();
+        UUID b = createUser();
+        UserMemoryService memory = bean(UserMemoryService.class);
+        MemoryItem x = new MemoryItem(UUID.randomUUID(), "万元", List.of("金额"));
+        MemoryItem y = new MemoryItem(UUID.randomUUID(), "折线图", List.of("图表"));
+        MemoryItem edited = new MemoryItem(x.id(), x.content(), List.of("单位"));
+        memory.insert(a, x);
+        memory.insert(a, y);
+        memory.insert(b, new MemoryItem(UUID.randomUUID(), "亿元", x.tags()));
+        assertFalse(memory.softDelete(b, x.id(), 1));
+        assertFalse(memory.replace(b, edited, 1));
+        assertTrue(memory.replace(a, edited, 1));
+        assertFalse(memory.listTags(a).contains("金额"));
+        assertTrue(memory.replace(a, x, 2));
+        assertEquals(3L, memory.find(a, x.id()).orElseThrow().version());
+        assertFalse(memory.replace(a, edited, 1));
+        assertFalse(memory.softDelete(a, x.id(), 1));
+        assertTrue(memory.softDelete(a, x.id(), 3));
+        assertTrue(memory.find(a, x.id()).isEmpty());
+        assertFalse(memory.replace(a, edited, 3));
+        assertFalse(memory.listTags(a).contains("金额"));
+        bean(UserAccountPersistenceService.class).removeById(a);
+        assertDeleted("user_memory", "id", y.id());
+        assertEquals(x.tags(), memory.listTags(b));
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }
