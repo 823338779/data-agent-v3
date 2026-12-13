@@ -80,7 +80,9 @@ public final class WorkflowNodeContext {
             throw new WorkflowPausedException();
         }
         businessData().put(outputKey, state.lastAssistant().getText());
-        snapshot = snapshot.withAgent(null, new AgentState(List.of(), businessData()));
+        AgentState next = new AgentState(List.of(), businessData());
+        // 只有恢复暂停的 Agent 才消费它的答复，直接提问的答复留给 askHuman。
+        snapshot = snapshot.activeAgentName() == null ? snapshot.withNodeState(next) : snapshot.withAgent(null, next);
     }
 
     WorkflowSnapshot waiting() {

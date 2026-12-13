@@ -129,6 +129,30 @@ class ChatRuntimeTest {
     }
 
     @Test
+    void independentAgentDoesNotConsumeDirectAnswer() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        ReactAgent reviewer = agent.forNode("reviewer", AskUserTool.NAME);
+        PendingQuestion question = new PendingQuestion("review", "继续吗？", List.of());
+        graph.addNode("review", context -> {
+            if (context.pendingQuestion() != null) context.runAgent(reviewer, "核对草稿", "note");
+            UserAnswer reply = context.askHuman(question);
+            context.businessData().put("result", reply.answerText() + context.businessData().get("note"));
+        });
+        graph.addEdge(WorkflowGraph.START, "review");
+        graph.addEdge("review", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        model.reply(batch(start()));
+        chat("开始");
+
+        UserAnswer answer = new UserAnswer(new QuestionReply("review", null), "继续", "2026-12-01T00:00:00Z");
+        model.reply(new AssistantMessage("核对完成"));
+        resume("继续", answer.questionReply(), store.workflow.withAnswer(answer).withVersion(2));
+
+        assertNull(store.workflow.pendingQuestion());
+        assertEquals("继续核对完成", store.answer.getText());
+    }
+
+    @Test
     void restoredEmptyChatDoesNotReinsertSystemPrompt() {
         model.reply(new AssistantMessage("完成"));
         store.checkpoint = new AgentState(List.of());
