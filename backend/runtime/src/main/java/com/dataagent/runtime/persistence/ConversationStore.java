@@ -1,6 +1,8 @@
 package com.dataagent.runtime.persistence;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
@@ -11,6 +13,10 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 已受理 Run 的消息、工作流进度和终态写入。会话受理与查询由应用层负责。 */
 public interface ConversationStore {
+    /** 同一事务内应用已领取的记忆答复并保存公开回执，返回给模型的回执无需重复写入。 */
+    ToolResultPart resolveMemory(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
+            PendingToolBatch pending, UserAnswer answer);
+
     /** 从聊天工具批次交接启动工作流，并在同一事务内提交启动回执及被跳过的剩余工具回执。 */
     WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
             int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts);

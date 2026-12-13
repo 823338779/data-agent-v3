@@ -1,13 +1,19 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.persistence.ConversationStore;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Queue;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
@@ -18,6 +24,18 @@ final class RecordingConversationStore implements ConversationStore {
     AssistantMessage answer;
     ConversationRunStatus status;
     boolean failOnReceipt;
+    final List<MemoryChange> decisions = new ArrayList<>();
+    final Queue<ToolResultPart> memoryReceipts = new ArrayDeque<>();
+
+    @Override
+    public ToolResultPart resolveMemory(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
+            PendingToolBatch pending, UserAnswer answer) {
+        ToolResultPart result = memoryReceipts.remove();
+        appendToolResult(identity, runId, messageSequence, modelIteration, pending.originAssistantMessageSequence(),
+                result.withAttributes(Map.of("runtime.toolOriginRun", pending.originRunId())), 0);
+        decisions.add(pending.memoryChange());
+        return result;
+    }
 
     @Override
     public WorkflowBinding startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,

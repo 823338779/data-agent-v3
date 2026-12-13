@@ -3,6 +3,9 @@ package com.dataagent.app;
 import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.memory.MemoryChange;
+import com.dataagent.model.memory.MemoryWriteResponse;
+import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowBinding;
@@ -21,6 +24,7 @@ import com.dataagent.persistence.service.ChatCheckpointPersistenceService;
 import com.dataagent.runtime.persistence.ConversationStore;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -45,7 +49,9 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,6 +60,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor(access = AccessLevel.PACKAGE)
 public class PostgresConversationStore implements ConversationStore {
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
     private final ChatSessionPersistenceService chatSessionPersistenceService;
@@ -64,6 +71,7 @@ public class PostgresConversationStore implements ConversationStore {
     private final WorkflowInstanceStore workflowStore;
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
+    private final UserMemoryService userMemoryService;
 
     @Transactional
     public RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
@@ -130,7 +138,8 @@ public class PostgresConversationStore implements ConversationStore {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         // 备用快照补齐模型协议：未确认的工具结果明确标未知，不能把它解释为回执成功。
         for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            receipts.add(ConversationTranscript.toolResult(call, call.id().equals(pending.pendingQuestion().toolCallId())
+            boolean answered = pending.memoryChange() == null && call.id().equals(pending.pendingQuestion().toolCallId());
+            receipts.add(ConversationTranscript.toolResult(call, answered
                     ? answer : "执行结果未确认，不自动重试"));
         }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
@@ -209,6 +218,46 @@ public class PostgresConversationStore implements ConversationStore {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, message, false);
+    }
+
+    @Override
+    @Transactional
+    public ToolResultPart resolveMemory(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
+            PendingToolBatch pending, UserAnswer answer) {
+        UUID userId = identity.userId();
+        lockActiveRunAndGetSessionId(userId, runId);
+        PendingQuestion question = pending.pendingQuestion();
+        if (!question.accepts(answer.questionReply(), answer.answerText())) throw new StaleQuestionReplyException();
+
+        MemoryChange change = pending.memoryChange();
+        UUID id = change.after() == null ? change.before().item().id() : change.after().id();
+        String status = "cancelMemory".equals(answer.questionReply().selectedAction())
+                ? "cancelled" : applyMemoryChange(userId, change);
+        boolean conflict = "conflict".equals(status);
+        Map<String, String> attributes = new LinkedHashMap<>();
+        if (conflict) attributes.put("memory.conflictId", id.toString());
+        if ("cancelled".equals(status)) attributes.put(ConversationTranscript.TOOL_SKIPPED, "true");
+        String text = JSON.writeValueAsString(new MemoryWriteResponse(status, id));
+        ToolResultPart result = new ToolResultPart(question.toolCallId(), "memory", List.of(TextPart.of(text)),
+                conflict, null, Map.copyOf(attributes));
+        attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, pending.originRunId());
+        appendToolResult(identity, runId, messageSequence, modelIteration, pending.originAssistantMessageSequence(),
+                result.withAttributes(attributes), 0);
+        return result;
+    }
+
+    private String applyMemoryChange(UUID userId, MemoryChange change) {
+        return switch (change.operation()) {
+            case "create" -> {
+                userMemoryService.insert(userId, change.after());
+                yield "created";
+            }
+            case "update" -> userMemoryService.replace(userId, change.after(), change.before().version())
+                    ? "updated" : "conflict";
+            case "delete" -> userMemoryService.softDelete(userId, change.before().item().id(), change.before().version())
+                    ? "deleted" : "conflict";
+            default -> throw new IllegalArgumentException("不支持的记忆变更");
+        };
     }
 
     @Override
