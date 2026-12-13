@@ -28,7 +28,9 @@ public final class MemoryContextHook implements Hook {
         List<String> tags = null;
         for (ToolCallback tool : options.getToolCallbacks()) {
             if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
-            if (tags == null) tags = userMemoryService.listTags(context.identity().userId());
+            if (tags == null) {
+                tags = userMemoryService.listTags(context.identity().userId());
+            }
             memory.refreshTags(tags);
         }
     }
