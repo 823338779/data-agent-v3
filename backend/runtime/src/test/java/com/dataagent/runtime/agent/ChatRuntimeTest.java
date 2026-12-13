@@ -3,7 +3,6 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.chat.AdmittedRun;
@@ -66,7 +65,10 @@ class ChatRuntimeTest {
 
     private final List<String> knowledgeQueries = new ArrayList<>();
     private final List<UUID> catalogLoads = new ArrayList<>();
-    private final List<AgentRunContext> modelCalls = new ArrayList<>();
+    private final RecordingHook recording = new RecordingHook(0, new ArrayList<>());
+    private final List<AgentState> states = new ArrayList<>();
+    private final List<AgentTool> searchTools = new ArrayList<>();
+    private final List<Map<String, Object>> visits = new ArrayList<>();
     private ReactAgent agent;
     private ChatRuntime runtime;
 
@@ -83,10 +85,12 @@ class ChatRuntimeTest {
             return List.of(new KnowledgeBaseSummary(UUID.randomUUID(), "目录" + catalogLoads.size(), "说明", 2, Instant.EPOCH));
         }, 5);
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge));
+        AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge, recording));
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
-        ModelInterceptor capture = (context, prompt, next) -> {
-            modelCalls.add(context);
+        ModelInterceptor capture = (account, state, resolved, attributes, prompt, next) -> {
+            states.add(state);
+            searchTools.add(resolved.get(SearchKnowledgeTool.NAME));
+            visits.add(attributes);
             return next.apply(prompt);
         };
         agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of(catalog, knowledge, capture)),
@@ -115,6 +119,9 @@ class ChatRuntimeTest {
         assertEquals("继续", results.getResults().get(1).toToolResponse().responseData());
         assertNotNull(results.getMetadata().get("receivedAt"));
         assertNull(store.checkpoint.executionState().pendingQuestion());
+        assertNotSame(searchTools.get(0), searchTools.get(1));
+        assertNotSame(visits.get(0), visits.get(1));
+        assertFalse(visits.get(1).containsKey("rag.initialHits"));
         assertEquals(List.of("开始"), knowledgeQueries);
         assertTrue(model.requests.get(0).getInstructions().get(0).getText().contains("本次命中"));
         assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
@@ -130,7 +137,7 @@ class ChatRuntimeTest {
 
         assertEquals(List.of("查询"), knowledgeQueries);
         assertEquals(List.of(identity.userId()), catalogLoads);
-        assertSame(modelCalls.get(0).tools().get(SearchKnowledgeTool.NAME), modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME));
+        assertSame(searchTools.get(0), searchTools.get(1));
         assertEquals(List.of("assistant/1/1", "a/2/1/r1/1", "b/3/1/r1/1", "finish/4/2"), store.writes);
         assertTrue(model.requests.stream().allMatch(prompt -> prompt.getInstructions().get(0).getText().contains("本次命中")));
         assertEquals(List.of(AgentEventType.STARTED, AgentEventType.MODEL_STARTED, AgentEventType.MODEL_COMPLETED,
@@ -260,15 +267,15 @@ class ChatRuntimeTest {
         assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "start/3/1/r1/1", "last/4/1/r1/1",
                 "assistant/5/2", "finish/6/2", "ask/1/1/r1/5", "tail/2/1/r1/5", "finish/3/2"), store.writes);
         assertEquals("最终结果", store.answer.getText());
-        assertNull(modelCalls.get(1).answer());
-        AgentRunContext resumed = modelCalls.get(2);
-        assertEquals(answer, resumed.answer());
+        assertNull(recording.answers.get(1));
+        AgentState resumed = states.get(2);
+        assertEquals(answer, recording.answers.get(2));
         assertEquals(3, catalogLoads.size());
-        assertTrue(modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME).getToolDefinition().inputSchema().contains("目录2"));
-        assertTrue(resumed.tools().get(SearchKnowledgeTool.NAME).getToolDefinition().inputSchema().contains("目录3"));
-        assertEquals("需求\n已确认的对话上下文：确认需求", resumed.state().getBusinessData().get("request"));
-        assertEquals("最终结果", resumed.state().getBusinessData().get("result"));
-        assertTrue(resumed.attributes().isEmpty());
+        assertTrue(searchTools.get(1).getToolDefinition().inputSchema().contains("目录2"));
+        assertTrue(searchTools.get(2).getToolDefinition().inputSchema().contains("目录3"));
+        assertEquals("需求\n已确认的对话上下文：确认需求", resumed.getBusinessData().get("request"));
+        assertEquals("最终结果", resumed.getBusinessData().get("result"));
+        assertFalse(visits.get(2).containsKey("rag.initialHits"));
         assertTrue(store.checkpoint.businessData().isEmpty());
         assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), knowledgeQueries);
         assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TEXT_DELTA));

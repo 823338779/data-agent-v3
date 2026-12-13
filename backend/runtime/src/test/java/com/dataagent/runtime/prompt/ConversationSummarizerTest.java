@@ -1,10 +1,8 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentState;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -29,9 +27,7 @@ class ConversationSummarizerTest {
                 new AssistantMessage("second answer"),
                 new UserMessage("latest question")
         ));
-        AgentRunContext context = new AgentRunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", "assistant",
-                Map.of(), Map.of(), state, "latest question", null, false);
-        summarizer.beforeModel(context, ToolCallingChatOptions.builder().build());
+        summarizer.beforeModel(new AccountIdentity(UUID.randomUUID()), state, ToolCallingChatOptions.builder().build());
 
         List<Message> updated = state.messages();
         assertTrue(updated.stream().anyMatch(ConversationSummarySupport::isSummary));

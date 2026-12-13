@@ -5,6 +5,7 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
+import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
@@ -44,7 +45,8 @@ class KnowledgeToolScopeTest {
             UUID second = UUID.randomUUID();
             Map<UUID, UUID> baseIds = Map.of(first, UUID.randomUUID(), second, UUID.randomUUID());
             spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "true")));
-            KnowledgeRetriever retriever = (id, query, kb, limit) -> List.of();
+            KnowledgeRetriever retriever = (id, query, kb, limit) -> List.of(new KnowledgeSearchHit("hit",
+                    baseIds.get(id), "知识库", UUID.randomUUID(), "文档", "章节", id.toString(), 1, List.of()));
             spring.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("knowledgeRetriever", retriever));
             spring.registerBean(KnowledgeCatalogProvider.class, () -> id -> List.of(
                     new KnowledgeBaseSummary(baseIds.get(id), "知识库-" + id, "口径", 3, Instant.EPOCH)));
@@ -52,12 +54,16 @@ class KnowledgeToolScopeTest {
             spring.refresh();
 
             Map<UUID, ToolCallback> seen = new ConcurrentHashMap<>();
-            ModelInterceptor capture = (context, prompt, next) -> {
+            ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
                 ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
                 ToolCallback tool = options.getToolCallbacks().get(0);
-                assertSame(context.tools().get(SearchKnowledgeTool.NAME), tool);
-                assertEquals("规则", prompt.getInstructions().get(0).getText());
-                seen.put(context.identity().userId(), tool);
+                assertSame(tools.get(SearchKnowledgeTool.NAME), tool);
+                String instructions = prompt.getInstructions().get(0).getText();
+                UUID other = identity.userId().equals(first) ? second : first;
+                assertTrue(instructions.startsWith("规则"));
+                assertTrue(instructions.contains(identity.userId().toString()));
+                assertFalse(instructions.contains(other.toString()));
+                seen.put(identity.userId(), tool);
                 return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
             };
             AgentHooks hooks = spring.getBean(AgentHooks.class);

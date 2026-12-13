@@ -1,6 +1,6 @@
 package com.dataagent.runtime.prompt;
 
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.runtime.hook.Hook;
 import java.util.ArrayList;
@@ -57,8 +57,7 @@ public final class ConversationSummarizer implements Hook {
     }
 
     @Override
-    public void beforeModel(AgentRunContext context, ToolCallingChatOptions options) {
-        AgentState state = context.state();
+    public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {
         Prompt prompt = new Prompt(state.messages(), options);
         List<Message> messages = prompt.getInstructions();
         if (messages.size() <= recentMessagesToKeep

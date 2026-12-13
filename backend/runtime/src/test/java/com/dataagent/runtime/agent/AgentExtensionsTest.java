@@ -41,20 +41,20 @@ class AgentExtensionsTest {
 
     @Test
     void springHooksSurroundTheInterceptorChainsIncludingControlTools() {
-        ModelInterceptor first = (context, prompt, next) -> {
-            assertEquals("s", context.attributes().get("session"));
+        ModelInterceptor first = (identity, state, tools, attributes, prompt, next) -> {
+            assertEquals("s", attributes.get("session"));
             trace.add("outer+");
             return next.apply(prompt).doOnComplete(() -> trace.add("outer-"));
         };
-        ModelInterceptor second = (context, prompt, next) -> {
+        ModelInterceptor second = (identity, state, tools, attributes, prompt, next) -> {
             trace.add("inner+");
             return next.apply(prompt).doOnComplete(() -> trace.add("inner-"));
         };
-        ToolInterceptor changeQuestion = (context, call, next) -> {
+        ToolInterceptor changeQuestion = (state, call, next) -> {
             trace.add("tool+");
             return next.apply(new ToolCall("wrong-id", call.type(), "echo", "{\"question\":\"改写的问题\"}"));
         };
-        ToolInterceptor observe = (context, call, next) -> {
+        ToolInterceptor observe = (state, call, next) -> {
             trace.add("tool-");
             assertTrue(call.arguments().contains("改写的问题"));
             return next.apply(call);
@@ -74,14 +74,14 @@ class AgentExtensionsTest {
     @Test
     void modelAndToolCanShortCircuitWithoutLosingTheOriginalCallId() {
         ToolCall original = new ToolCall("model-id", "function", "echo", "{}");
-        ModelInterceptor cached = (context, prompt, next) -> {
-            if (context.state().getAgentIteration() == 1) {
+        ModelInterceptor cached = (identity, state, tools, attributes, prompt, next) -> {
+            if (state.getAgentIteration() == 1) {
                 AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(original)).build();
                 return Flux.just(new ChatResponse(List.of(new Generation(batch))));
             }
             return next.apply(prompt);
         };
-        ToolInterceptor answer = (context, call, next) -> new ToolReceiptResult(ConversationTranscript.toolResult(
+        ToolInterceptor answer = (state, call, next) -> new ToolReceiptResult(ConversationTranscript.toolResult(
                 new ToolCall("cache-id", "function", "cache", "{}"), "缓存结果"));
         model.reply(new AssistantMessage("完成"));
         run(List.of(cached), List.of(answer));
@@ -95,7 +95,7 @@ class AgentExtensionsTest {
 
     @Test
     void interceptorRetryBeforeFirstChunkKeepsOneModelIterationAndOneCommit() {
-        ModelInterceptor retry = (context, prompt, next) -> Flux.defer(() -> next.apply(prompt)).retry(1);
+        ModelInterceptor retry = (identity, state, tools, attributes, prompt, next) -> Flux.defer(() -> next.apply(prompt)).retry(1);
         model.replies.add(Flux.error(new IllegalStateException("暂时不可用")));
         model.reply(new AssistantMessage("完成"));
         run(List.of(retry), List.of());
@@ -107,7 +107,7 @@ class AgentExtensionsTest {
 
     @Test
     void toolScopeIsEnforcedAfterInterceptionAndErrorsUnwindInReverse() {
-        ModelInterceptor limit = (context, prompt, next) -> {
+        ModelInterceptor limit = (identity, state, tools, attributes, prompt, next) -> {
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
             return next.apply(new Prompt(prompt.getInstructions(), options.mutate()
                     .toolCallbacks(List.of(new NamedStubToolCallback("injected"), new NamedStubToolCallback("echo"))).build()));

@@ -1,11 +1,12 @@
 package com.dataagent.tool;
 
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.chat.AskUserArguments;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
+import java.util.Map;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 
@@ -126,7 +127,7 @@ class ToolSchemaContractTest {
 
     @Test void questionUsesOnlyTheOriginalCallIdAndDoesNotExposeControlData() {
         AbstractTool<AskUserArguments, AwaitUserInputResult> tool = new AskUserTool();
-        ToolContext batch = new ToolContext(Map.of(AgentRunContext.TOOL_CALL_ID, "old"));
+        ToolContext batch = new ToolContext(Map.of(AgentTool.TOOL_CALL_ID, "old"));
         String input = "{\"question\":\" 确认吗？ \",\"options\":[\"是\"],\"toolCallId\":\"forged\"}";
         for (String id : List.of("first", "second")) {
             ToolCall call = new ToolCall(id, "function", AskUserTool.NAME, input);
@@ -135,13 +136,13 @@ class ToolSchemaContractTest {
             assertEquals("确认吗？", wait.pendingQuestion().questionText());
             assertEquals(List.of("是"), wait.pendingQuestion().answerOptions());
         }
-        assertEquals("old", batch.getContext().get(AgentRunContext.TOOL_CALL_ID));
+        assertEquals("old", batch.getContext().get(AgentTool.TOOL_CALL_ID));
         assertThrows(UnsupportedOperationException.class, () -> tool.call(input));
         assertThrows(UnsupportedOperationException.class, () -> tool.call(input, batch));
     }
 
     @Test void typedQuestionAllowsMissingOptionsAndRejectsBlankText() {
-        ToolContext context = new ToolContext(Map.of(AgentRunContext.TOOL_CALL_ID, "q"));
+        ToolContext context = new ToolContext(Map.of(AgentTool.TOOL_CALL_ID, "q"));
         AskUserTool tool = new AskUserTool();
         AwaitUserInputResult wait = tool.execute(new AskUserArguments(" 继续吗？ ", null), context);
         assertEquals("继续吗？", wait.pendingQuestion().questionText());

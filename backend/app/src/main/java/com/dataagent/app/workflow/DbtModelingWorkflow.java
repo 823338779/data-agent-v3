@@ -3,6 +3,7 @@ package com.dataagent.app.workflow;
 import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.git.GitChangeSetStatus;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.tool.AgentTool;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -12,7 +13,6 @@ import java.util.UUID;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.tool.chat.AskUserTool;
@@ -165,7 +165,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
 
     private Optional<GitChangeSet> currentChangeSet(Map<String, Object> toolContextValues) {
         AccountToolContext account = (AccountToolContext) toolContextValues.get(AccountToolContext.TOOL_CONTEXT_KEY);
-        return changeSetRepository.find(account.userId(), (String) toolContextValues.get(AgentRunContext.SESSION_ID));
+        return changeSetRepository.find(account.userId(), (String) toolContextValues.get(AgentTool.SESSION_ID));
     }
 
     private Optional<GitChangeSet> currentDraft(Map<String, Object> toolContextValues) {

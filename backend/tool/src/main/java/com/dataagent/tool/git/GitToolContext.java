@@ -2,7 +2,7 @@ package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.tool.AgentTool;
 import java.util.Map;
 import java.util.UUID;
 import lombok.AccessLevel;
@@ -25,14 +25,14 @@ public final class GitToolContext {
     }
 
     public static Map<String, Object> forTurn(AccountToolContext account, String sessionId) {
-        return Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentRunContext.SESSION_ID, sessionId,
+        return Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, sessionId,
                 KEY, new GitToolContext(account, sessionId));
     }
 
     static GitToolContext from(ToolContext context) {
         if (context != null && context.getContext().get(KEY) instanceof GitToolContext gitToolContext
                 && gitToolContext.account.equals(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY))
-                && gitToolContext.sessionId.equals(context.getContext().get(AgentRunContext.SESSION_ID))
+                && gitToolContext.sessionId.equals(context.getContext().get(AgentTool.SESSION_ID))
                 && !gitToolContext.sessionId.isBlank()) {
             return gitToolContext;
         }

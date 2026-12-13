@@ -1,6 +1,5 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.chat.UserAnswer;
@@ -13,6 +12,7 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.memory.MemoryTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -61,34 +61,33 @@ public final class ReactAgent {
     }
 
     public WorkflowHandoff run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
-        AgentRunContext context = new AgentRunContext(run.identity(), run.sessionId(), run.runId(), agentName,
-                run.toolContext(), resolveTools(run.inWorkflow()), state, agentInput, answer, run.inWorkflow());
-
+        Map<String, AgentTool> tools = resolveTools(run.inWorkflow());
+        Map<String, Object> attributes = new HashMap<>();
         try {
-            hooks.before(hook -> hook.beforeAgent(context));
-            WorkflowHandoff handoff = react(run, context);
+            hooks.before(hook -> hook.beforeAgent(run.identity(), run.sessionId(), tools, agentInput, answer, attributes));
+            WorkflowHandoff handoff = react(run, state, tools, attributes, answer);
             hooks.after(hook -> hook.afterAgent(state, handoff));
             return handoff;
         } catch (RuntimeException failure) {
-            hooks.onError(context, failure);
+            hooks.onError(state, failure);
             throw failure;
         }
     }
 
-    private WorkflowHandoff react(RunExecution run, AgentRunContext context) {
-        AgentState state = context.state();
-        ToolCallingChatOptions options = model.options(context);
-        ToolBatchExecutor batches = new ToolBatchExecutor(run, context, executor);
-        WorkflowHandoff handoff = state.getPendingToolBatch() == null ? null : batches.resume(options);
+    private WorkflowHandoff react(RunExecution run, AgentState state, Map<String, AgentTool> tools,
+            Map<String, Object> attributes, UserAnswer answer) {
+        ToolCallingChatOptions options = model.options(run, agentName, tools);
+        ToolBatchExecutor batches = new ToolBatchExecutor(run, state, tools, executor);
+        WorkflowHandoff handoff = state.getPendingToolBatch() == null ? null : batches.resume(options, answer);
 
         while (state.getPendingToolBatch() == null && handoff == null) {
             if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) throw new ReactIterationLimitException();
             state.setAgentIteration(state.getAgentIteration() + 1);
-            hooks.before(hook -> hook.beforeModel(context, options));
+            hooks.before(hook -> hook.beforeModel(run.identity(), state, options));
             run.startModel();
-            ModelCallResult result = model.call(context, options, run::textDelta);
+            ModelCallResult result = model.call(run, state, tools, attributes, options);
             state.appendMessage(result.reply());
-            hooks.after(hook -> hook.afterModel(context));
+            hooks.after(hook -> hook.afterModel(state));
 
             AssistantMessage reply = state.lastAssistant();
             if (!reply.hasToolCalls()) return null;

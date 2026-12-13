@@ -1,6 +1,5 @@
 package com.dataagent.tool;
 
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
@@ -19,7 +18,7 @@ public abstract class AbstractTool<I, O> implements AgentTool {
     @Override
     public final ToolExecutionResult invoke(ToolCall call, ToolContext batch) {
         Map<String, Object> values = new LinkedHashMap<>(batch.getContext());
-        values.put(AgentRunContext.TOOL_CALL_ID, call.id());
+        values.put(AgentTool.TOOL_CALL_ID, call.id());
         O response = executeInput(call.arguments(), new ToolContext(values));
         if (response instanceof ToolExecutionResult result) return result;
         return new ToolReceiptResult(ToolResultPart.of(
@@ -27,7 +26,7 @@ public abstract class AbstractTool<I, O> implements AgentTool {
     }
 
     protected static String toolCallId(ToolContext context) {
-        if (context == null || !(context.getContext().get(AgentRunContext.TOOL_CALL_ID) instanceof String id)) {
+        if (context == null || !(context.getContext().get(AgentTool.TOOL_CALL_ID) instanceof String id)) {
             throw new UnsupportedOperationException("待答工具必须由运行时调用");
         }
         return id;

@@ -85,8 +85,8 @@ class MemoryToolScopeTest {
                 .description("普通 Spring 回调").build());
         UUID id = UUID.randomUUID();
         userMemoryService.catalogs.put(id, List.of());
-        ReactAgent agent = agent((context, prompt, next) -> {
-            assertFalse(context.tools().containsKey("plain"));
+        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
+            assertFalse(tools.containsKey("plain"));
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
             assertTrue(options.getToolCallbacks().stream().noneMatch(tool -> tool.getToolDefinition().name().equals("plain")));
             return reply(new AssistantMessage("完成"));
@@ -102,13 +102,13 @@ class MemoryToolScopeTest {
         Map<UUID, List<List<String>>> captured = new ConcurrentHashMap<>();
         for (UUID id : List.of(first, second)) userMemoryService.catalogs.put(id, List.of("共享", "私有\n\"" + id));
         Map<UUID, List<String>> original = Map.copyOf(userMemoryService.catalogs);
-        ReactAgent agent = agent((context, prompt, next) -> {
-            UUID id = context.identity().userId();
+        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
+            UUID id = identity.userId();
             UUID other = first.equals(id) ? second : first;
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
             assertEquals(Set.of("memory_search", "memory_upsert", "memory_delete"), options.getToolCallbacks().stream()
                     .map(tool -> tool.getToolDefinition().name()).collect(Collectors.toSet()));
-            ToolCallback tool = context.tools().get(MemorySearchTool.NAME);
+            ToolCallback tool = tools.get(MemorySearchTool.NAME);
             assertEquals("规则", prompt.getInstructions().get(0).getText());
             JsonNode catalog = tagsParameter(tool).at("/items/enum");
             for (ToolCallback callback : options.getToolCallbacks()) {
@@ -152,8 +152,8 @@ class MemoryToolScopeTest {
 
     @Test
     void deleteOnlyDoesNotLoadTags() {
-        ReactAgent agent = agent((context, prompt, next) -> {
-            assertEquals(Set.of(MemoryDeleteTool.NAME), context.tools().keySet());
+        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
+            assertEquals(Set.of(MemoryDeleteTool.NAME), tools.keySet());
             return reply(new AssistantMessage("完成"));
         });
         run(agent.forNode("delete-only", MemorySearchTool.NAME, MemoryUpsertTool.NAME), UUID.randomUUID());
@@ -168,10 +168,10 @@ class MemoryToolScopeTest {
     void catalogFailureIsNotAnEmptyAccount() {
         UUID id = UUID.randomUUID();
         AtomicInteger modelCalls = new AtomicInteger();
-        ReactAgent agent = agent((context, prompt, next) -> {
+        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
             modelCalls.incrementAndGet();
-            if (context.tools().containsKey(MemorySearchTool.NAME)) {
-                JsonNode tags = tagsParameter(context.tools().get(MemorySearchTool.NAME));
+            if (tools.containsKey(MemorySearchTool.NAME)) {
+                JsonNode tags = tagsParameter(tools.get(MemorySearchTool.NAME));
                 assertTrue(tags.get("description").asString().contains("[]"));
                 assertFalse(tags.get("items").has("enum"));
             }

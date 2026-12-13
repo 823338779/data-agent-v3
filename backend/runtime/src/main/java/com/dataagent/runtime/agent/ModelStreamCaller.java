@@ -1,6 +1,6 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
@@ -50,13 +50,13 @@ public final class ModelStreamCaller {
         }
     }
 
-    ToolCallingChatOptions options(AgentRunContext context) {
+    ToolCallingChatOptions options(RunExecution run, String agentName, Map<String, AgentTool> tools) {
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
-        return builder.toolCallbacks(List.copyOf(context.tools().values()))
-                .toolContext(context.toolContextValues())
-                .toolContext(AgentRunContext.AGENT_NAME, context.agentName())
-                .toolContext(AgentRunContext.SESSION_ID, context.sessionId())
+        return builder.toolCallbacks(List.copyOf(tools.values()))
+                .toolContext(run.toolContext())
+                .toolContext(AgentTool.AGENT_NAME, agentName)
+                .toolContext(AgentTool.SESSION_ID, run.sessionId())
                 .build();
     }
 
@@ -76,21 +76,21 @@ public final class ModelStreamCaller {
         }
     }
 
-    ModelCallResult call(AgentRunContext context, ToolCallingChatOptions options,
-            Consumer<String> onTextDelta) {
+    ModelCallResult call(RunExecution run, AgentState state, Map<String, AgentTool> tools,
+            Map<String, Object> attributes, ToolCallingChatOptions options) {
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
-            ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, context.tools());
+            ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
             effective.set(scoped);
             return chatModel.stream(new Prompt(prompt.getInstructions(), scoped));
         };
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
             Function<Prompt, Flux<ChatResponse>> next = chain;
-            chain = prompt -> interceptor.interceptModel(context, prompt, next);
+            chain = prompt -> interceptor.interceptModel(run.identity(), state, tools, attributes, prompt, next);
         }
-        Prompt prompt = new Prompt(context.state().messages(), options);
-        ChatResponse response = aggregateStream(chain.apply(prompt), onTextDelta);
+        Prompt prompt = new Prompt(state.messages(), options);
+        ChatResponse response = aggregateStream(chain.apply(prompt), run::textDelta);
         return new ModelCallResult(requireAssistant(response), effective.get());
     }
 

@@ -1,6 +1,6 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
@@ -29,15 +29,14 @@ public final class ToolExecutor {
     private final AgentHooks hooks;
     private final List<ToolInterceptor> interceptors;
 
-    public ToolExecutionResult invoke(AgentRunContext context, ToolCall call, ToolContext toolContext) {
-        hooks.before(hook -> hook.beforeToolCall(context, call));
-        ToolExecutionResult result = intercept(context, call, toolContext);
-        hooks.after(hook -> hook.afterToolCall(context, call, result));
+    public ToolExecutionResult invoke(AgentState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
+        hooks.before(hook -> hook.beforeToolCall(state, call));
+        ToolExecutionResult result = intercept(state, tool, call, toolContext);
+        hooks.after(hook -> hook.afterToolCall(state, call, result));
         return result;
     }
 
-    private ToolExecutionResult intercept(AgentRunContext context, ToolCall call, ToolContext toolContext) {
-        AgentTool tool = context.tools().get(call.name());
+    private ToolExecutionResult intercept(AgentState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
         Function<ToolCall, ToolExecutionResult> chain = request -> {
             // 参数允许调整，实际执行的工具和回执关联始终以模型请求为准。
             String arguments = StringUtils.hasText(request.arguments()) ? request.arguments() : "{}";
@@ -47,7 +46,7 @@ public final class ToolExecutor {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ToolInterceptor interceptor = interceptors.get(i);
             Function<ToolCall, ToolExecutionResult> next = chain;
-            chain = request -> interceptor.interceptToolCall(context, request, next);
+            chain = request -> interceptor.interceptToolCall(state, request, next);
         }
         try {
             ToolExecutionResult result = chain.apply(call);

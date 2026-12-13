@@ -1,13 +1,17 @@
 package com.dataagent.runtime.prompt;
 
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -28,29 +32,30 @@ public final class KnowledgeContext implements Hook, ModelInterceptor {
     private final int initialTopK;
 
     @Override
-    public void beforeAgent(AgentRunContext context) {
-        if (context.tools().get(SearchKnowledgeTool.NAME) instanceof SearchKnowledgeTool search) {
+    public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
+            String agentInput, UserAnswer answer, Map<String, Object> attributes) {
+        if (tools.get(SearchKnowledgeTool.NAME) instanceof SearchKnowledgeTool search) {
             try {
-                search.setCatalog(catalogProvider.listCatalog(context.identity().userId()));
+                search.setCatalog(catalogProvider.listCatalog(identity.userId()));
             } catch (RuntimeException failure) {
                 log.warn("加载知识库目录失败，沿用基础参数定义：{}", failure.getMessage());
             }
         }
 
-        String initialKnowledgeQuery = context.agentInput();
-        if (context.answer() != null || !StringUtils.hasText(initialKnowledgeQuery)) return;
+        if (answer != null || !StringUtils.hasText(agentInput)) return;
         try {
-            List<KnowledgeSearchHit> hits = retriever.search(context.identity().userId(),
-                    initialKnowledgeQuery.trim(), null, initialTopK);
-            if (!hits.isEmpty()) context.attributes().put(INITIAL_HITS, formatHits(hits));
+            List<KnowledgeSearchHit> hits = retriever.search(identity.userId(),
+                    agentInput.trim(), null, initialTopK);
+            if (!hits.isEmpty()) attributes.put(INITIAL_HITS, formatHits(hits));
         } catch (RuntimeException failure) {
             log.warn("知识检索失败，已跳过：{}", failure.getMessage());
         }
     }
 
     @Override
-    public Flux<ChatResponse> interceptModel(AgentRunContext context, Prompt prompt, Function<Prompt, Flux<ChatResponse>> next) {
-        String hits = (String) context.attributes().get(INITIAL_HITS);
+    public Flux<ChatResponse> interceptModel(AccountIdentity identity, AgentState state, Map<String, AgentTool> tools,
+            Map<String, Object> attributes, Prompt prompt, Function<Prompt, Flux<ChatResponse>> next) {
+        String hits = (String) attributes.get(INITIAL_HITS);
         return next.apply(hits == null ? prompt : AgentPrompt.appendInstructions(prompt, hits));
     }
 

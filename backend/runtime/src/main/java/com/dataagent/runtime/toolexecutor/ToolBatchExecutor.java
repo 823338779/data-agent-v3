@@ -1,6 +1,6 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
@@ -8,6 +8,7 @@ import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemoryUpsertArguments;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -43,7 +44,8 @@ public final class ToolBatchExecutor {
     private static final String LEGACY_MEMORY_DECISION = "memory.legacyDecision";
 
     private final RunExecution run;
-    private final AgentRunContext context;
+    private final AgentState state;
+    private final Map<String, AgentTool> tools;
     private final ToolExecutor executor;
 
     public WorkflowHandoff execute(AssistantMessage request, ToolCallingChatOptions options) {
@@ -57,17 +59,16 @@ public final class ToolBatchExecutor {
             Assert.isTrue(allowed.contains(call.name()) || deniedWorkflowWrite(call),
                     () -> "工具批次包含未提供的工具：" + call.name());
         }
-        ToolBatchOrigin origin = new ToolBatchOrigin(context.runId(), run.saveToolRequest(request));
+        ToolBatchOrigin origin = new ToolBatchOrigin(run.runId(), run.saveToolRequest(request));
         return executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
-    public WorkflowHandoff resume(ToolCallingChatOptions options) {
-        UserAnswer answer = context.answer();
-        PendingToolBatch pending = context.state().getPendingToolBatch();
+    public WorkflowHandoff resume(ToolCallingChatOptions options, UserAnswer answer) {
+        PendingToolBatch pending = state.getPendingToolBatch();
         if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
         }
-        AssistantMessage request = context.state().lastAssistant();
+        AssistantMessage request = state.lastAssistant();
         pending.verifyAgainst(request);
         List<ToolCall> calls = request.getToolCalls();
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
@@ -78,7 +79,7 @@ public final class ToolBatchExecutor {
         boolean legacyMemory = pending.memoryChange() != null;
         if (legacyMemory || !remaining.isEmpty()) {
             if (allowed == null) throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
-            allowed = context.tools().keySet().stream().filter(allowed::contains).toList();
+            allowed = tools.keySet().stream().filter(allowed::contains).toList();
             for (ToolCall call : legacyMemory ? calls.subList(receipts.size(), calls.size()) : remaining) {
                 if (!allowed.contains(call.name()) && !deniedWorkflowWrite(call)) {
                     throw new ToolScopeChangedException("待答批次的工具范围已变化：" + call.name());
@@ -99,21 +100,21 @@ public final class ToolBatchExecutor {
             reply = ConversationTranscript.toolResult(question, answer.answerText());
         }
         receipts.add(reply);
-        context.state().setPendingToolBatch(null);
+        state.setPendingToolBatch(null);
         ToolBatchOrigin origin = new ToolBatchOrigin(pending.originRunId(), pending.originAssistantMessageSequence());
         if (!legacyMemory && pending.originRunId() != null) {
             run.appendTool(origin, reply, 0);
         } else if (!legacyMemory && !remaining.isEmpty()) {
             // 老快照没有可关联的公开助手消息，只为尚未执行的调用补写一条。
             int sequence = run.appendAssistant(AssistantMessage.builder().toolCalls(remaining).build());
-            origin = new ToolBatchOrigin(context.runId(), sequence);
+            origin = new ToolBatchOrigin(run.runId(), sequence);
         }
         return executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
     }
 
     private void verifyMemoryChange(ToolCall question, MemoryChange change) {
         boolean matches;
-        ToolCallback tool = context.tools().get(question.name());
+        ToolCallback tool = tools.get(question.name());
         if (tool instanceof MemoryDeleteTool delete) {
             matches = change.after() == null && change.before().item().id().equals(delete.parse(question.arguments()).id());
         } else if (tool instanceof MemoryUpsertTool upsert) {
@@ -131,11 +132,11 @@ public final class ToolBatchExecutor {
 
     private WorkflowHandoff executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
-        List<ToolCall> calls = context.state().lastAssistant().getToolCalls();
+        List<ToolCall> calls = state.lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
-        values.put(AgentRunContext.RUN_ID, context.runId());
-        values.put(AgentRunContext.MODEL_ITERATION, context.state().getAgentIteration());
-        values.put(AgentRunContext.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
+        values.put(AgentTool.RUN_ID, run.runId());
+        values.put(AgentTool.MODEL_ITERATION, state.getAgentIteration());
+        values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
         ToolContext invocation = new ToolContext(values);
         boolean legacyMemory = receipts.stream().anyMatch(receipt -> receipt.attributes().containsKey(LEGACY_MEMORY_DECISION));
         WorkflowHandoff handoff = null;
@@ -144,7 +145,7 @@ public final class ToolBatchExecutor {
             run.toolStarted(call);
             ToolExecutionResult result = invoke(call, invocation, legacyMemory);
             if (result instanceof AwaitUserInputResult waiting) {
-                context.state().setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
+                state.setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
                         origin.originRunId(), origin.originAssistantMessageSequence()));
                 return null;
             }
@@ -163,7 +164,7 @@ public final class ToolBatchExecutor {
             run.toolCommitted(call, receipt, duration);
             receipts.add(receipt);
         }
-        context.state().insertToolResponse(ToolResponseMessage.builder().results(receipts)
+        state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
         return handoff;
     }
@@ -183,7 +184,7 @@ public final class ToolBatchExecutor {
             return new ToolReceiptResult(ConversationTranscript.toolResult(call, "旧批次中的后续记忆变更未执行，请重新询问用户")
                     .withAttributes(Map.of(ConversationTranscript.TOOL_SKIPPED, "true")));
         }
-        return executor.invoke(context, call, invocation);
+        return executor.invoke(state, tools.get(call.name()), call, invocation);
     }
 
     private List<ToolResultPart> handoffReceipts(List<ToolCall> calls) {

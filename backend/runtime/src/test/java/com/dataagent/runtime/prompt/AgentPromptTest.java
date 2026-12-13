@@ -1,9 +1,9 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.NamedStubToolCallback;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -33,8 +34,10 @@ class AgentPromptTest {
     private final List<Message> history = List.of(new SystemMessage("规则"), new UserMessage("问题"));
 
     private final SearchKnowledgeTool search = new SearchKnowledgeTool((id, query, kb, k) -> List.of(), 5);
-    private final AgentRunContext context = new AgentRunContext(new AccountIdentity(userId), "s", "r", "assistant",
-            Map.of(), Map.of(SearchKnowledgeTool.NAME, search), new AgentState(history), "问题", null, false);
+    private final AccountIdentity identity = new AccountIdentity(userId);
+    private final AgentState state = new AgentState(history);
+    private final Map<String, AgentTool> tools = Map.of(SearchKnowledgeTool.NAME, search);
+    private final Map<String, Object> attributes = new HashMap<>();
 
     @Test
     void onlyAdvertisesAvailableToolsAndLeavesHistoryUnchanged(@TempDir Path skills) throws IOException {
@@ -52,7 +55,7 @@ class AgentPromptTest {
             return List.of(new KnowledgeBaseSummary(baseId, "财务口径", "收入指标说明", 2, Instant.now()));
         }, 5);
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        knowledge.beforeAgent(context);
+        knowledge.beforeAgent(identity, "s", tools, "问题", null, attributes);
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(new NamedStubToolCallback("read_skill"), search).build();
         Prompt request = intercept(new Prompt(history, options), catalog, knowledge);
@@ -88,8 +91,8 @@ class AgentPromptTest {
         }, 5);
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
         String original = search.getToolDefinition().inputSchema();
-        knowledge.beforeAgent(context);
-        assertTrue(context.attributes().isEmpty());
+        knowledge.beforeAgent(identity, "s", tools, "问题", null, attributes);
+        assertTrue(attributes.isEmpty());
         assertEquals(original, search.getToolDefinition().inputSchema());
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(search).build();
@@ -98,10 +101,11 @@ class AgentPromptTest {
 
     private Prompt intercept(Prompt prompt, SkillCatalogInterceptor catalog, KnowledgeContext knowledge) {
         AtomicReference<Prompt> captured = new AtomicReference<>();
-        catalog.interceptModel(context, prompt, withSkills -> knowledge.interceptModel(context, withSkills, result -> {
-            captured.set(result);
-            return Flux.empty();
-        })).blockLast();
+        catalog.interceptModel(identity, state, tools, attributes, prompt, withSkills ->
+                knowledge.interceptModel(identity, state, tools, attributes, withSkills, result -> {
+                    captured.set(result);
+                    return Flux.empty();
+                })).blockLast();
         return captured.get();
     }
 }

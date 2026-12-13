@@ -488,7 +488,7 @@ class PersistenceNamingIntegrationTest {
         store.finishCompleted(owner, run, 3, 1, new CheckpointState(new AgentExecutionState(
                 List.of(new SystemMessage("规则"), new UserMessage("记住金额单位"), batch), pending), Map.of()), new AssistantMessage(""));
 
-        ModelInterceptor capture = (context, prompt, next) -> {
+        ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
             ToolResponseMessage response = prompt.getInstructions().stream().filter(ToolResponseMessage.class::isInstance)
                     .map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
             List<ToolResultPart> results = response.getResults();
@@ -527,7 +527,7 @@ class PersistenceNamingIntegrationTest {
                 "s", "function", "memory_search", "{\"tags\":[\"金额\"]}"))).build();
         Queue<AssistantMessage> script = new ArrayDeque<>(List.of(askToSaveMemory("ask1"), new AssistantMessage("已取消"),
                 askToSaveMemory("ask2"), create, new AssistantMessage("已保存"), search, new AssistantMessage("万元")));
-        ModelInterceptor capture = (context, prompt, next) -> {
+        ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
             String schema = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition())
                     .filter(tool -> "memory_search".equals(tool.name())).findFirst().orElseThrow().inputSchema();
