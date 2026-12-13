@@ -50,15 +50,15 @@ class AgentPromptTest {
                 这里是技能正文
                 """);
         UUID baseId = UUID.randomUUID();
-        KnowledgeContext knowledge = new KnowledgeContext((id, query, kb, k) -> List.of(), id -> {
+        KnowledgeContext knowledge = new KnowledgeContext(id -> {
             assertEquals(userId, id);
             return List.of(new KnowledgeBaseSummary(baseId, "财务口径", "收入指标说明", 2, Instant.now()));
-        }, 5);
+        });
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        knowledge.beforeAgent(identity, "s", tools, "问题", null, attributes);
+        knowledge.beforeAgent(identity, "s", tools, null, attributes);
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(new NamedStubToolCallback("read_skill"), search).build();
-        Prompt request = intercept(new Prompt(history, options), catalog, knowledge);
+        Prompt request = intercept(new Prompt(history, options), catalog);
         String system = request.getInstructions().get(0).getText();
         assertTrue(system.startsWith("规则"));
         assertTrue(system.contains("demo-skill"));
@@ -78,34 +78,27 @@ class AgentPromptTest {
         assertEquals("规则", history.get(0).getText());
         assertEquals("问题", request.getUserMessage().getText());
 
-        Prompt restricted = intercept(new Prompt(history, ToolCallingChatOptions.builder().build()), catalog, knowledge);
+        Prompt restricted = intercept(new Prompt(history, ToolCallingChatOptions.builder().build()), catalog);
         assertEquals(history, restricted.getInstructions());
     }
 
     @Test
-    void retrievalAndCatalogFailuresLeaveTheOriginalPromptUsable(@TempDir Path skills) throws IOException {
-        KnowledgeContext knowledge = new KnowledgeContext((id, query, kb, k) -> {
-            throw new IllegalStateException("检索超时");
-        }, id -> {
+    void catalogFailureLeavesTheOriginalToolSchemaUsable() {
+        KnowledgeContext knowledge = new KnowledgeContext(id -> {
             throw new IllegalStateException("目录不可用");
-        }, 5);
-        SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
+        });
         String original = search.getToolDefinition().inputSchema();
-        knowledge.beforeAgent(identity, "s", tools, "问题", null, attributes);
+        knowledge.beforeAgent(identity, "s", tools, null, attributes);
         assertTrue(attributes.isEmpty());
         assertEquals(original, search.getToolDefinition().inputSchema());
-        ToolCallingChatOptions options = ToolCallingChatOptions.builder()
-                .toolCallbacks(search).build();
-        assertEquals(history, intercept(new Prompt(history, options), catalog, knowledge).getInstructions());
     }
 
-    private Prompt intercept(Prompt prompt, SkillCatalogInterceptor catalog, KnowledgeContext knowledge) {
+    private Prompt intercept(Prompt prompt, SkillCatalogInterceptor catalog) {
         AtomicReference<Prompt> captured = new AtomicReference<>();
-        catalog.interceptModel(identity, state, tools, attributes, prompt, withSkills ->
-                knowledge.interceptModel(identity, state, tools, attributes, withSkills, result -> {
-                    captured.set(result);
-                    return Flux.empty();
-                })).blockLast();
+        catalog.interceptModel(identity, state, tools, attributes, prompt, result -> {
+            captured.set(result);
+            return Flux.empty();
+        }).blockLast();
         return captured.get();
     }
 }

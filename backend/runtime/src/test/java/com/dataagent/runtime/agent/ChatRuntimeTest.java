@@ -1,6 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
@@ -78,10 +79,10 @@ class ChatRuntimeTest {
             return List.of(new KnowledgeSearchHit("hit", UUID.randomUUID(), "知识库", UUID.randomUUID(),
                     "文件", "章节", "本次命中", 1, List.of()));
         };
-        KnowledgeContext knowledge = new KnowledgeContext(retriever, userId -> {
+        KnowledgeContext knowledge = new KnowledgeContext(userId -> {
             catalogLoads.add(userId);
             return List.of(new KnowledgeBaseSummary(UUID.randomUUID(), "目录" + catalogLoads.size(), "说明", 2, Instant.EPOCH));
-        }, 5);
+        });
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
         AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge, recording));
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
@@ -91,7 +92,7 @@ class ChatRuntimeTest {
             visits.add(attributes);
             return next.apply(prompt);
         };
-        agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of(catalog, knowledge, capture)),
+        agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of(catalog, capture)),
                 hooks, executor, () -> Stream.concat(tools.stream(), Stream.of(new SearchKnowledgeTool(retriever, 5))));
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
     }
@@ -179,30 +180,46 @@ class ChatRuntimeTest {
         assertNull(store.checkpoint.pendingQuestion());
         assertNotSame(searchTools.get(0), searchTools.get(1));
         assertNotSame(visits.get(0), visits.get(1));
-        assertFalse(visits.get(1).containsKey("rag.initialHits"));
-        assertEquals(List.of("开始"), knowledgeQueries);
-        assertTrue(model.requests.get(0).getInstructions().get(0).getText().contains("本次命中"));
+        assertTrue(knowledgeQueries.isEmpty());
+        assertEquals("规则", model.requests.get(0).getInstructions().get(0).getText());
         assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
         assertEquals("规则", store.checkpoint.messages().get(0).getText());
         assertTrue(store.checkpoint.getBusinessData().isEmpty());
     }
 
     @Test
-    void oneRetrievalCoversAllModelCallsWithinTheSameTurn() {
+    void loadsCatalogOnceWithoutSearchingAcrossModelCalls() {
         model.reply(batch(echo("a"), echo("b")));
         model.reply(new AssistantMessage("答复"));
         chat("  查询  ");
 
-        assertEquals(List.of("查询"), knowledgeQueries);
+        assertTrue(knowledgeQueries.isEmpty());
         assertEquals(List.of(identity.userId()), catalogLoads);
         assertSame(searchTools.get(0), searchTools.get(1));
         assertEquals(List.of("assistant/1/1", "a/2/1/r1/1", "b/3/1/r1/1", "finish/4/2"), store.writes);
-        assertTrue(model.requests.stream().allMatch(prompt -> prompt.getInstructions().get(0).getText().contains("本次命中")));
+        assertEquals(List.of("规则", "规则"), model.requests.stream()
+                .map(prompt -> prompt.getInstructions().get(0).getText()).toList());
         assertEquals(List.of(AgentEventType.STARTED, AgentEventType.MODEL_STARTED, AgentEventType.MODEL_COMPLETED,
                 AgentEventType.TOOL_STARTED, AgentEventType.TOOL_COMPLETED, AgentEventType.TOOL_STARTED,
                 AgentEventType.TOOL_COMPLETED, AgentEventType.MODEL_STARTED, AgentEventType.TEXT_DELTA,
                 AgentEventType.MODEL_COMPLETED, AgentEventType.COMPLETED),
                 events.stream().map(AgentEvent::getEventType).toList());
+    }
+
+    @Test
+    void onlySearchesForTheQueryRequestedByTheKnowledgeTool() {
+        AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
+                events::add, store);
+        model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"退款口径\"}")));
+        model.reply(new AssistantMessage("答复"));
+
+        runtime.run(run, "怎么计算退款？", null);
+
+        assertEquals(List.of("退款口径"), knowledgeQueries);
+        ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertTrue(results.getResults().get(0).toToolResponse().responseData().contains("本次命中"));
+        assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
     }
 
     @Test
@@ -289,7 +306,7 @@ class ChatRuntimeTest {
         RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store);
         AgentState state = new AgentState(List.of(new UserMessage("开始")));
 
-        WorkflowHandoff handoff = agent.run(run, state, "开始", null);
+        WorkflowHandoff handoff = agent.run(run, state, null);
 
         assertEquals("demo", handoff.request().workflowName());
         assertEquals(2, ((ToolResponseMessage) state.messages().get(state.messages().size() - 1)).getResults().size());
@@ -394,9 +411,8 @@ class ChatRuntimeTest {
         assertTrue(searchTools.get(2).getToolDefinition().inputSchema().contains("目录3"));
         assertEquals("需求\n已确认的对话上下文：确认需求", resumed.getBusinessData().get("request"));
         assertEquals("最终结果", resumed.getBusinessData().get("result"));
-        assertFalse(visits.get(2).containsKey("rag.initialHits"));
         assertTrue(store.checkpoint.getBusinessData().isEmpty());
-        assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), knowledgeQueries);
+        assertTrue(knowledgeQueries.isEmpty());
         assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TEXT_DELTA));
         assertEquals(1, events.stream().filter(event -> event.getEventType() == AgentEventType.MODEL_STARTED).count());
     }
@@ -424,6 +440,7 @@ class ChatRuntimeTest {
         chat("范围");
         ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(0).getOptions();
         assertTrue(catalogLoads.isEmpty());
+        assertTrue(knowledgeQueries.isEmpty());
         assertEquals(List.of("echo"), options.getToolCallbacks().stream().map(t -> t.getToolDefinition().name()).toList());
 
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));

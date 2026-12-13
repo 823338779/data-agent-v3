@@ -51,17 +51,6 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
             // 绑定待统计的知识库 ID 集合，供 foreach 遍历。
             @Param("kbIds") Collection<UUID> kbIds);
 
-    @Select({
-        "<script>",
-        "SELECT id FROM knowledge_documents",
-        "WHERE user_id = #{userId} AND is_deleted = false AND id IN",
-        "<foreach collection='docIds' item='docId' open='(' separator=',' close=')'>#{docId}</foreach>",
-        "</script>"
-    })
-    List<UUID> findActiveIds(
-            @Param("userId") UUID userId,
-            @Param("docIds") Collection<UUID> docIds);
-
     @Update("UPDATE knowledge_documents SET title = #{title}, content = #{content}, content_hash = #{contentHash}, "
             + "index_status = #{indexStatus}, chunk_count = #{chunkCount}, index_error = #{indexError} "
             + "WHERE id = #{id} AND knowledge_base_id = #{knowledgeBaseId} AND user_id = #{userId} AND is_deleted = false")

@@ -17,7 +17,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
  */
 public interface Hook {
     default void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
-            String agentInput, UserAnswer answer, Map<String, Object> attributes) {}
+            UserAnswer answer, Map<String, Object> attributes) {}
     default void afterAgent(AgentState state, WorkflowHandoff handoff) {}
 
     default void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {}

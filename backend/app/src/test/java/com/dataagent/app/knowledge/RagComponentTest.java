@@ -2,7 +2,10 @@ package com.dataagent.app.knowledge;
 
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.dataagent.app.config.RagConfiguration;
+import com.dataagent.model.account.AccountPrincipal;
 import com.dataagent.model.knowledge.KnowledgeChunk;
+import com.dataagent.model.knowledge.KnowledgeRetrievalReport;
+import com.dataagent.model.knowledge.KnowledgeRetrievalTestRequest;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
 import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
@@ -30,12 +33,15 @@ class RagComponentTest {
             spring.registerBean(KnowledgeBasePersistenceService.class, () -> new StubKnowledgeBasePersistenceService(List.of()));
             spring.registerBean(KnowledgeDocumentPersistenceService.class, () -> new StubKnowledgeDocumentPersistenceService(Set.of()));
             scan(spring, Map.of("app.rag.chunk.max-chars", "4", "app.rag.chunk.overlap-chars", "1",
-                    "app.rag.retrieval.bm25-top-k", "7"));
+                    "app.rag.retrieval.bm25-top-k", "7", "app.rag.retrieval.preview-top-k", "3"));
 
             HybridKnowledgeRetriever retriever = spring.getBean(HybridKnowledgeRetriever.class);
             assertSame(retriever, spring.getBean(KnowledgeRetriever.class));
             UUID userId = UUID.randomUUID();
-            assertEquals(7, retriever.preview(userId, "口径", null, 1).bm25TopK());
+            KnowledgeRetrievalReport report = spring.getBean(KnowledgeRetrievalTestController.class).test(
+                    new AccountPrincipal(userId, "tester", "hash"), new KnowledgeRetrievalTestRequest("口径", null));
+            assertEquals(7, report.bm25TopK());
+            assertEquals(3, report.topK());
             MarkdownDocumentChunker chunker = spring.getBean(MarkdownDocumentChunker.class);
             List<KnowledgeChunk> chunks = chunker.chunk(userId, UUID.randomUUID(), "库", UUID.randomUUID(), "文档", "abcdefg");
             assertEquals(List.of("abcd", "defg"), chunks.stream().map(KnowledgeChunk::content).toList());

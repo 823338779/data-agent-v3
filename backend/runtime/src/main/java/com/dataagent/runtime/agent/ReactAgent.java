@@ -60,11 +60,11 @@ public final class ReactAgent {
         }));
     }
 
-    public WorkflowHandoff run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
+    public WorkflowHandoff run(RunExecution run, AgentState state, UserAnswer answer) {
         Map<String, AgentTool> tools = resolveTools(run.inWorkflow());
         Map<String, Object> attributes = new HashMap<>();
         try {
-            hooks.before(hook -> hook.beforeAgent(run.identity(), run.sessionId(), tools, agentInput, answer, attributes));
+            hooks.before(hook -> hook.beforeAgent(run.identity(), run.sessionId(), tools, answer, attributes));
             WorkflowHandoff handoff = react(run, state, tools, attributes, answer);
             hooks.after(hook -> hook.afterAgent(state, handoff));
             return handoff;

@@ -56,23 +56,20 @@ public final class WorkflowNodeContext {
         if (snapshot.activeAgentName() == null) {
             Matcher matcher = FIELD.matcher(instructionTemplate);
             StringBuilder rendered = new StringBuilder();
-            String firstNonBlankFieldValue = null;
             while (matcher.find()) {
                 String fieldValue = Objects.toString(businessData().get(matcher.group(1)), "");
-                if (firstNonBlankFieldValue == null && !fieldValue.isBlank()) firstNonBlankFieldValue = fieldValue;
                 matcher.appendReplacement(rendered, Matcher.quoteReplacement(fieldValue));
             }
             matcher.appendTail(rendered);
             String nodeInstruction = rendered.toString();
-            String agentInput = firstNonBlankFieldValue == null ? nodeInstruction : firstNonBlankFieldValue;
             state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)));
-            agent.run(run, state, agentInput, null);
+            agent.run(run, state, null);
         } else {
             if (!snapshot.nodeVisitId().equals(snapshot.activeVisitId()) || !snapshot.activeAgentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
             }
             if (snapshot.answer() == null) throw new WorkflowPausedException();
-            agent.run(run, state, null, snapshot.answer());
+            agent.run(run, state, snapshot.answer());
         }
 
         if (state.getPendingToolBatch() != null) {

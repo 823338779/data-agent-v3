@@ -3,7 +3,6 @@ package com.dataagent.persistence.service;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 import com.dataagent.model.knowledge.KnowledgeIndexStatus;
@@ -45,7 +44,7 @@ class KnowledgePersistenceServiceTest {
     }
 
     @Test
-    void documentLifecycleAndActiveIdFiltering() {
+    void documentLifecycleAndSoftDeletion() {
         InMemoryKnowledgeStore store = new InMemoryKnowledgeStore();
         KnowledgeDocumentPersistenceService docService = new KnowledgeDocumentPersistenceService(store.knowledgeDocumentMapper());
 
@@ -86,7 +85,7 @@ class KnowledgePersistenceServiceTest {
         assertEquals(2L, counts.get(kbId));
 
         assertTrue(docService.softDelete(doc2.getId(), kbId, userId));
-        Set<UUID> activeIds = docService.findActiveDocumentIds(userId, List.of(doc1.getId(), doc2.getId()));
-        assertEquals(Set.of(doc1.getId()), activeIds);
+        assertTrue(docService.findByIdAndUser(doc2.getId(), kbId, userId).isEmpty());
+        assertEquals(1L, docService.countByKnowledgeBaseIds(userId, List.of(kbId)).get(kbId));
     }
 }

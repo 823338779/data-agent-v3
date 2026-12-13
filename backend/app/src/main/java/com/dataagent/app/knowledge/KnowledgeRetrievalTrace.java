@@ -4,8 +4,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.UUID;
 
 import com.dataagent.model.knowledge.KnowledgeRetrievalCandidate;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
@@ -40,18 +38,13 @@ final class KnowledgeRetrievalTrace {
         vectorScores.putIfAbsent(hit.chunkId(), hit.rawScore());
     }
 
-    List<UUID> documentIds() {
-        return chunks.values().stream().map(RankedKnowledgeHit::documentId).distinct().toList();
-    }
-
-    List<KnowledgeRetrievalCandidate> candidates(List<KnowledgeSearchHit> fused, Set<UUID> activeDocIds) {
+    List<KnowledgeRetrievalCandidate> candidates(List<KnowledgeSearchHit> fused) {
         Map<String, Double> scores = new LinkedHashMap<>();
         fused.forEach(hit -> scores.put(hit.chunkId(), hit.score()));
         chunks.keySet().forEach(id -> scores.putIfAbsent(id, null));
         List<KnowledgeRetrievalCandidate> results = new ArrayList<>();
         scores.forEach((id, rrfScore) -> {
             RankedKnowledgeHit hit = chunks.get(id);
-            if (!activeDocIds.contains(hit.documentId())) return;
             Double vectorScore = vectorScores.get(id);
             results.add(new KnowledgeRetrievalCandidate(id, hit.knowledgeBaseName(), hit.documentTitle(),
                     hit.headingPath(), hit.content(), bm25Scores.get(id), bm25Ranks.get(id), vectorScore,

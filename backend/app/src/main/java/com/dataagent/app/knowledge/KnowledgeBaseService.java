@@ -177,7 +177,7 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
         try {
             indexStore.deleteByDocument(userId, docId);
         } catch (RuntimeException ex) {
-            log.warn("删除文档 {} 的 ES 分块失败，已通过 PG 软删除兜底：{}", docId, ex.getMessage());
+            log.warn("删除文档 {} 的 ES 分块失败，该文档仍可能被检索到：{}", docId, ex.getMessage());
         }
     }
 

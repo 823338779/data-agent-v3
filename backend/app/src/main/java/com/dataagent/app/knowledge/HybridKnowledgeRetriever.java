@@ -2,7 +2,6 @@ package com.dataagent.app.knowledge;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 import com.dataagent.app.config.RagProperties;
@@ -12,20 +11,18 @@ import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.knowledge.RankedKnowledgeHit;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
-import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-/** 执行“权限域过滤 -> BM25 + kNN 双路召回 -> RRF 融合 -> PG 活跃文档校验”的混合检索器。 */
+/** 在当前账号可用的知识库中执行 BM25 和 kNN 检索，按 RRF 融合排名返回分块。 */
 @Service("knowledgeRetriever")
 @ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class HybridKnowledgeRetriever implements KnowledgeRetriever {
 
     private final KnowledgeBasePersistenceService knowledgeBaseService;
-    private final KnowledgeDocumentPersistenceService documentService;
     private final KnowledgeIndexStore indexStore;
     private final EmbeddingClient embeddingClient;
     private final int bm25TopK;
@@ -36,11 +33,10 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
 
     @Autowired
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
-            KnowledgeDocumentPersistenceService documentService,
             KnowledgeIndexStore indexStore,
             EmbeddingClient embeddingClient,
             RagProperties properties) {
-        this(knowledgeBaseService, documentService, indexStore, embeddingClient,
+        this(knowledgeBaseService, indexStore, embeddingClient,
                 properties.getRetrieval().getBm25TopK(),
                 properties.getRetrieval().getBm25MinScore(),
                 properties.getRetrieval().getVectorTopK(),
@@ -49,7 +45,6 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
     }
 
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
-            KnowledgeDocumentPersistenceService documentService,
             KnowledgeIndexStore indexStore,
             EmbeddingClient embeddingClient,
             int bm25TopK,
@@ -58,7 +53,6 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
             float vectorMinSimilarity,
             int rrfK) {
         this.knowledgeBaseService = knowledgeBaseService;
-        this.documentService = documentService;
         this.indexStore = indexStore;
         this.embeddingClient = embeddingClient;
         this.bm25TopK = bm25TopK;
@@ -106,12 +100,12 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         List<RankedKnowledgeHit> vectorHits = vectors.isEmpty() ? List.of()
                 : indexStore.searchKnn(userId, allowedIds, vectors.get(0), vectorTopK, vectorMinSimilarity);
 
-        int candidateLimit = Math.max(topK * 2, topK);
-        List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(bm25Hits, vectorHits, rrfK,
-                preview == null ? candidateLimit : bm25Hits.size() + vectorHits.size());
-        KnowledgeRetrievalTrace trace = preview == null ? null : new KnowledgeRetrievalTrace(bm25Hits, vectorHits);
-        if (trace != null) {
-            // 仅测试页补查未过阈值的分块，复用查询向量，补查结果不参与融合。
+        int fusionLimit = preview == null ? topK : bm25Hits.size() + vectorHits.size();
+        List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(bm25Hits, vectorHits, rrfK, fusionLimit);
+        if (preview == null) {
+            return fused;
+        } else {// 仅测试页补查未过阈值的分块，复用查询向量，补查结果不参与融合。
+            KnowledgeRetrievalTrace trace = new KnowledgeRetrievalTrace(bm25Hits, vectorHits);
             if (bm25Hits.size() < bm25TopK) {
                 indexStore.searchBm25(userId, allowedIds, trimmedQuery, bm25TopK, 0).stream()
                         .filter(hit -> hit.rawScore() < bm25MinScore)
@@ -123,16 +117,8 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
                         .filter(hit -> hit.rawScore() < (1 + vectorMinSimilarity) / 2)
                         .forEach(trace::recordVector);
             }
+            preview.addAll(trace.candidates(fused));
+            return fused.subList(0, Math.min(topK, fused.size()));
         }
-        List<UUID> candidateDocIds = trace == null
-                ? fused.stream().map(KnowledgeSearchHit::documentId).distinct().toList() : trace.documentIds();
-        Set<UUID> activeDocIds = documentService.findActiveDocumentIds(userId, candidateDocIds);
-        if (trace != null) preview.addAll(trace.candidates(fused, activeDocIds));
-        // 业务先截取融合候选，再校验文档。测试页展示的靠后分块不能补入最终结果。
-        return fused.stream()
-                .limit(candidateLimit)
-                .filter(hit -> activeDocIds.contains(hit.documentId()))
-                .limit(topK)
-                .toList();
     }
 }

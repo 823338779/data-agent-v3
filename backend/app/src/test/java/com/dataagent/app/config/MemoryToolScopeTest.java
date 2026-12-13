@@ -72,7 +72,7 @@ class MemoryToolScopeTest {
                     return null;
                 });
         RunExecution run = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, store);
-        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), "金额", null);
+        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), null);
     }
 
     private Flux<ChatResponse> reply(AssistantMessage message) {

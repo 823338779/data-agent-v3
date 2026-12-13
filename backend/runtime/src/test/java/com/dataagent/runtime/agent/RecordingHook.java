@@ -24,7 +24,7 @@ final class RecordingHook implements Hook, Ordered {
 
     @Override
     public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
-            String agentInput, UserAnswer answer, Map<String, Object> attributes) {
+            UserAnswer answer, Map<String, Object> attributes) {
         trace.add(order + "+agent");
         answers.add(answer);
         attributes.put("session", sessionId);

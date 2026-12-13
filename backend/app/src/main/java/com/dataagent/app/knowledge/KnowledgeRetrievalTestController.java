@@ -27,7 +27,7 @@ public class KnowledgeRetrievalTestController {
             @Valid @RequestBody KnowledgeRetrievalTestRequest request) {
         try {
             return retriever.preview(principal.userId(), request.query(), request.knowledgeBaseId(),
-                    properties.getRetrieval().getBeforeAgentTopK());
+                    properties.getRetrieval().getPreviewTopK());
         } catch (IllegalStateException failure) {
             String message = failure.getCause() instanceof OpenAIIoException
                     ? "Embedding 服务连接失败或超时，请稍后重试。"

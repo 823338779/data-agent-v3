@@ -51,7 +51,7 @@ public final class ChatRuntime {
             } else {
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());
             }
-            WorkflowHandoff handoff = agent.run(run, state, userInput, answer);
+            WorkflowHandoff handoff = agent.run(run, state, answer);
             if (handoff != null) {
                 workflows.start(run, userInput, handoff);
                 return;

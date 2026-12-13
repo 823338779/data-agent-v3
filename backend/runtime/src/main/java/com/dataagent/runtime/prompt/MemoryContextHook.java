@@ -22,7 +22,7 @@ public final class MemoryContextHook implements Hook {
 
     @Override
     public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
-            String agentInput, UserAnswer answer, Map<String, Object> attributes) {
+            UserAnswer answer, Map<String, Object> attributes) {
         for (ToolCallback tool : tools.values()) {
             if (tool instanceof MemoryTool<?, ?> memory) memory.bind(identity.userId());
         }

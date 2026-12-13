@@ -149,15 +149,6 @@ final class InMemoryKnowledgeStore {
                             return row;
                         }).toList();
                     }
-                    case "findActiveIds" -> {
-                        UUID userId = (UUID) args[0];
-                        Collection<UUID> docIds = (Collection<UUID>) args[1];
-                        yield documents.values().stream()
-                                .filter(doc -> userId.equals(doc.getUserId()) && !Boolean.TRUE.equals(doc.getDeleted()))
-                                .map(KnowledgeDocumentEntity::getId)
-                                .filter(docIds::contains)
-                                .toList();
-                    }
                     case "updateContentAndStatus" -> {
                         UUID id = (UUID) args[0];
                         UUID kbId = (UUID) args[1];

@@ -6,7 +6,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
-import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -46,7 +45,7 @@ class KnowledgeToolScopeTest {
     void toolUsesItsOwnConfiguredLimitWhenTopKIsOmitted() {
         try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
             spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "app.rag.retrieval.before-agent-top-k", "3", "app.rag.retrieval.tool-default-top-k", "7")));
+                    "app.rag.retrieval.preview-top-k", "3", "app.rag.retrieval.tool-default-top-k", "7")));
             AtomicInteger requestedLimit = new AtomicInteger();
             spring.registerBean(KnowledgeRetriever.class, () -> (id, query, kb, limit) -> {
                 requestedLimit.set(limit);
@@ -68,13 +67,8 @@ class KnowledgeToolScopeTest {
             UUID first = UUID.randomUUID();
             UUID second = UUID.randomUUID();
             Map<UUID, UUID> baseIds = Map.of(first, UUID.randomUUID(), second, UUID.randomUUID());
-            spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
-                    "app.rag.enabled", "true", "app.rag.retrieval.before-agent-top-k", "3")));
-            spring.registerBean(KnowledgeRetriever.class, () -> (id, query, kb, limit) -> {
-                assertEquals(3, limit);
-                return List.of(new KnowledgeSearchHit("hit", baseIds.get(id), "知识库",
-                        UUID.randomUUID(), "文档", "章节", id.toString(), 1, List.of()));
-            });
+            spring.registerBean(KnowledgeRetriever.class, () -> (id, query, kb, limit) ->
+                    fail("加载工具目录时不应检索知识库正文"));
             spring.registerBean(KnowledgeCatalogProvider.class, () -> id -> List.of(
                     new KnowledgeBaseSummary(baseIds.get(id), "知识库-" + id, "口径", 3, Instant.EPOCH)));
             spring.register(AgentHooks.class, KnowledgeContext.class, SearchKnowledgeTool.class);
@@ -85,18 +79,14 @@ class KnowledgeToolScopeTest {
                 ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
                 ToolCallback tool = options.getToolCallbacks().get(0);
                 assertSame(tools.get(SearchKnowledgeTool.NAME), tool);
-                String instructions = prompt.getInstructions().get(0).getText();
-                UUID other = identity.userId().equals(first) ? second : first;
-                assertTrue(instructions.startsWith("规则"));
-                assertTrue(instructions.contains(identity.userId().toString()));
-                assertFalse(instructions.contains(other.toString()));
+                assertEquals("规则", prompt.getInstructions().get(0).getText());
                 seen.put(identity.userId(), tool);
                 return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
             };
             AgentHooks hooks = spring.getBean(AgentHooks.class);
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
             ReactAgent agent = new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
-                    List.of(spring.getBean(KnowledgeContext.class), capture), executor, spring.getBeanProvider(AgentTool.class));
+                    List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
             CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
                     CompletableFuture.runAsync(() -> run(agent, second))).join();
 
@@ -117,6 +107,6 @@ class KnowledgeToolScopeTest {
 
     private void run(ReactAgent agent, UUID userId) {
         RunExecution run = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, null);
-        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), "问题", null);
+        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), null);
     }
 }

@@ -7,11 +7,9 @@ import com.dataagent.persistence.mapper.KnowledgeDocumentMapper;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -51,13 +49,6 @@ public class KnowledgeDocumentPersistenceService {
 
     public Optional<KnowledgeDocumentEntity> findByIdAndUser(UUID id, UUID knowledgeBaseId, UUID userId) {
         return Optional.ofNullable(mapper.findByIdAndUser(id, knowledgeBaseId, userId));
-    }
-
-    public Set<UUID> findActiveDocumentIds(UUID userId, Collection<UUID> candidateIds) {
-        if (candidateIds == null || candidateIds.isEmpty()) {
-            return Set.of();
-        }
-        return new HashSet<>(mapper.findActiveIds(userId, candidateIds));
     }
 
     public void insert(KnowledgeDocumentEntity entity) {
