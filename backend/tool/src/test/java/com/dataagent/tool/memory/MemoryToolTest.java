@@ -49,12 +49,43 @@ class MemoryToolTest {
         schema(search, "memory_search", Set.of("tags"), List.of("tags"));
         schema(upsert, "memory_upsert", Set.of("id", "content", "tags"), List.of("content", "tags"));
         schema(delete, "memory_delete", Set.of("id"), List.of("id"));
-        for (MemoryTool<?, ?> tool : List.of(search, upsert, delete)) {
-            assertTrue(tool.getToolDefinition().description().contains("[]"));
-            tool.refreshTags(List.of("偏好", "单位"));
-            assertTrue(tool.getToolDefinition().description().contains("[\"偏好\",\"单位\"]"));
+        assertEquals("uuid", json.readTree(upsert.getToolDefinition().inputSchema()).at("/properties/id/format").asString());
+        assertEquals("uuid", json.readTree(delete.getToolDefinition().inputSchema()).at("/properties/id/format").asString());
+        assertEquals("\\S", json.readTree(upsert.getToolDefinition().inputSchema()).at("/properties/content/pattern").asString());
+        List<String> tags = List.of("偏好", "金额\n\"单位\"", "A\\B");
+        for (MemoryTool<?, ?> tool : List.of(search, upsert)) {
+            String description = tool.getToolDefinition().description();
+            checkTags(tool, List.of());
+            tool.refreshTags(tags);
+            assertEquals(description, tool.getToolDefinition().description());
+            checkTags(tool, tags);
             tool.refreshTags(List.of("已换"));
-            assertFalse(tool.getToolDefinition().description().contains("[\"偏好\",\"单位\"]"));
+            checkTags(tool, List.of("已换"));
+            assertFalse(tool.getToolDefinition().inputSchema().contains("偏好"));
+            tool.refreshTags(List.of());
+            checkTags(tool, List.of());
+            assertFalse(tool.getToolDefinition().inputSchema().contains("已换"));
+        }
+        String deleteSchema = delete.getToolDefinition().inputSchema();
+        delete.refreshTags(tags);
+        assertEquals(deleteSchema, delete.getToolDefinition().inputSchema());
+        assertFalse(delete.getToolDefinition().description().contains("偏好"));
+    }
+
+    private void checkTags(MemoryTool<?, ?> tool, List<String> expected) {
+        JsonNode tags = json.readTree(tool.getToolDefinition().inputSchema()).at("/properties/tags");
+        assertEquals(1, tags.get("minItems").asInt());
+        assertEquals("\\S", tags.at("/items/pattern").asString());
+        assertTrue(tags.path("description").asString("").contains(json.writeValueAsString(expected)));
+        JsonNode items = tags.get("items");
+        if (expected.isEmpty()) {
+            assertFalse(items.has("enum"));
+            assertFalse(items.has("examples"));
+        } else if (tool == search) {
+            assertEquals(json.valueToTree(expected), items.get("enum"));
+        } else {
+            assertFalse(items.has("enum"));
+            assertEquals(json.valueToTree(expected), items.get("examples"));
         }
     }
 
@@ -62,6 +93,9 @@ class MemoryToolTest {
         assertEquals(name, tool.getToolDefinition().name());
         JsonNode schema = json.readTree(tool.getToolDefinition().inputSchema());
         assertEquals(fields, schema.get("properties").propertyNames());
+        for (String field : fields) {
+            assertFalse(schema.get("properties").get(field).path("description").asString("").isBlank(), field);
+        }
         assertEquals(required, List.of(json.treeToValue(schema.get("required"), String[].class)));
         assertFalse(schema.get("additionalProperties").asBoolean());
     }

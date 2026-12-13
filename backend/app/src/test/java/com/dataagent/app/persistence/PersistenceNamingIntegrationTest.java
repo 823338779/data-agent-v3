@@ -19,6 +19,7 @@ import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryUpsertTool;
 import org.springframework.dao.DataAccessException;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -528,11 +529,11 @@ class PersistenceNamingIntegrationTest {
                 askToSaveMemory("ask2"), create, new AssistantMessage("已保存"), search, new AssistantMessage("万元")));
         ModelInterceptor capture = (context, prompt, next) -> {
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
-            String description = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition())
-                    .filter(tool -> "memory_search".equals(tool.name())).findFirst().orElseThrow().description();
-            String tags = description.split("当前用户已有的全部标签\n")[1].split("\n")[0];
-            catalogs.add(List.of(json.readValue(tags, String[].class)));
-            assertFalse(description.contains("万元"));
+            String schema = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition())
+                    .filter(tool -> "memory_search".equals(tool.name())).findFirst().orElseThrow().inputSchema();
+            JsonNode tags = json.readTree(schema).at("/properties/tags/items/enum");
+            catalogs.add(tags.isMissingNode() ? List.of() : List.of(json.treeToValue(tags, String[].class)));
+            assertFalse(schema.contains("万元"));
             return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
         };
         ChatRuntime runtime = memoryRuntime(store, capture);

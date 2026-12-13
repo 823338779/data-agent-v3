@@ -27,7 +27,7 @@ public final class MemoryContextHook implements Hook {
     public void beforeModel(AgentRunContext context, ToolCallingChatOptions options) {
         List<String> tags = null;
         for (ToolCallback tool : options.getToolCallbacks()) {
-            if (!(tool instanceof MemoryTool<?, ?> memory)) continue;
+            if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
             if (tags == null) tags = userMemoryService.listTags(context.identity().userId());
             memory.refreshTags(tags);
         }

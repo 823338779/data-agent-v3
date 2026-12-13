@@ -8,18 +8,15 @@ import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import tools.jackson.databind.JsonNode;
 
 public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> {
     public static final String NAME = "memory_upsert";
     private static final String DESCRIPTION = """
-            新增或修改当前用户的一条长期记忆。省略 id 新增，指定已有 id 时完整替换正文和标签。
-            content 为非空正文，tags 至少包含一个标签。返回状态和记忆 ID。
+            新增或修改当前用户的一条长期记忆，返回状态和记忆 ID。
             """;
-    private static final String SCHEMA = """
-            {"type":"object","additionalProperties":false,"required":["content","tags"],
-             "properties":{"id":{"type":"string","format":"uuid"},"content":{"type":"string","pattern":"\\\\S"},"tags":%s}}
-            """.formatted(TAGS);
+    private static final String SCHEMA = JsonSchemaGenerator.generateForType(MemoryUpsertArguments.class);
 
     public MemoryUpsertTool(UserMemoryService userMemoryService) {
         super(userMemoryService, NAME, DESCRIPTION, SCHEMA);

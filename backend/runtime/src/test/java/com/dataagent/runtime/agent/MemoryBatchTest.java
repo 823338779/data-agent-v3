@@ -41,6 +41,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -212,8 +213,11 @@ class MemoryBatchTest {
     private List<String> memoryTools(int index) {
         ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(index).getOptions();
         List<ToolCallback> tools = options.getToolCallbacks().stream().filter(MemoryTool.class::isInstance).toList();
+        JsonMapper json = JsonMapper.builder().build();
         for (ToolCallback tool : tools) {
-            assertTrue(tool.getToolDefinition().description().contains("[\"偏好\"]"));
+            if (tool instanceof MemoryDeleteTool) continue;
+            String description = json.readTree(tool.getToolDefinition().inputSchema()).at("/properties/tags/description").asString();
+            assertTrue(description.contains("[\"偏好\"]"));
         }
         return tools.stream().map(tool -> tool.getToolDefinition().name()).toList();
     }
