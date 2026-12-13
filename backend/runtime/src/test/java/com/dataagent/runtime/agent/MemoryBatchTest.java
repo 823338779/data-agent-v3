@@ -16,7 +16,10 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.memory.MemoryDeleteTool;
+import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.memory.MemoryUpsertTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +35,6 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
-import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -43,23 +45,24 @@ class MemoryBatchTest {
     private final FixedMemoryReader reader = new FixedMemoryReader();
     private final UUID x = UUID.randomUUID();
     private final UUID y = UUID.randomUUID();
-    private final ToolCall search = new ToolCall("search", "function", "memory", "{\"action\":\"search\",\"tags\":[\"偏好\"]}");
+    private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
-    private final ToolCall delete = new ToolCall("delete", "function", "memory", "{\"action\":\"delete\",\"id\":\"" + x + "\"}");
-    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext()));
+    private final ToolCall delete = new ToolCall("delete", "function", "memory_delete", "{\"id\":\"" + x + "\"}");
+    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext(reader)));
     private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()),
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
     private String excluded;
 
     private Stream<ToolCallback> tools() {
-        return Stream.<ToolCallback>of(new MemoryTool(reader), new NamedStubToolCallback("echo"), new AskUserTool(),
+        return Stream.<ToolCallback>of(new MemorySearchTool(reader), new MemoryUpsertTool(reader),
+                        new MemoryDeleteTool(reader), new NamedStubToolCallback("echo"), new AskUserTool(),
                         new StartWorkflowTool(Map.of("demo", "演示")))
                 .filter(tool -> !tool.getToolDefinition().name().equals(excluded));
     }
 
     private ToolCall update(String callId, UUID id) {
-        return new ToolCall(callId, "function", "memory",
-                "{\"action\":\"upsert\",\"id\":\"" + id + "\",\"content\":\"新内容\",\"tags\":[\"偏好\"]}");
+        return new ToolCall(callId, "function", "memory_upsert",
+                "{\"id\":\"" + id + "\",\"content\":\"新内容\",\"tags\":[\"偏好\"]}");
     }
 
     private void chat(String runId, QuestionReply reply) {
@@ -103,6 +106,8 @@ class MemoryBatchTest {
         decide("r3", "cancelMemory", ConversationTranscript.toolResult(delete, "cancelled"));
         assertEquals(1, reader.searchCount);
         assertEquals(List.of("search", "update", "delete"), results().stream().map(ToolResultPart::id).toList());
+        assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"),
+                results().stream().map(ToolResultPart::name).toList());
         assertEquals("updated", results().get(1).toToolResponse().responseData());
         assertEquals("cancelled", results().get(2).toToolResponse().responseData());
         assertEquals(List.of("assistant/1/1", "search/2/1/r1/1", "finish/3/1", "update/1/0/r1/1",
@@ -130,7 +135,7 @@ class MemoryBatchTest {
     @Test
     void checksScopeBeforeResolving() {
         start(update);
-        excluded = "memory";
+        excluded = "memory_upsert";
         decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "updated"));
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertTrue(store.decisions.isEmpty());
@@ -185,7 +190,7 @@ class MemoryBatchTest {
         assertEquals(2, reader.searchCount);
         assertTrue(store.decisions.isEmpty());
         for (int index = 1; index <= 4; index++) {
-            assertEquals(List.of("search"), actions(index));
+            assertEquals(List.of("memory_search"), memoryTools(index));
         }
         for (int index : List.of(2, 4)) {
             ToolResponseMessage response = model.requests.get(index).getInstructions().stream()
@@ -195,17 +200,16 @@ class MemoryBatchTest {
         }
         model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
         chat("r3", null);
-        assertEquals(List.of("search", "upsert", "delete"), actions(5));
+        assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(5));
         assertEquals("update", pending().toolCallId());
     }
 
-    private List<String> actions(int index) {
+    private List<String> memoryTools(int index) {
         ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(index).getOptions();
-        MemoryTool memory = options.getToolCallbacks().stream().filter(MemoryTool.class::isInstance)
-                .map(MemoryTool.class::cast).findFirst().orElseThrow();
-        assertTrue(memory.getToolDefinition().description().contains("[\"偏好\"]"));
-        JsonMapper json = JsonMapper.builder().build();
-        return List.of(json.treeToValue(json.readTree(memory.getToolDefinition().inputSchema())
-                .path("properties").path("action").path("enum"), String[].class));
+        List<ToolCallback> tools = options.getToolCallbacks().stream().filter(MemoryTool.class::isInstance).toList();
+        for (ToolCallback tool : tools) {
+            assertTrue(tool.getToolDefinition().description().contains("[\"偏好\"]"));
+        }
+        return tools.stream().map(tool -> tool.getToolDefinition().name()).toList();
     }
 }

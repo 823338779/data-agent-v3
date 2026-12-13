@@ -8,12 +8,17 @@ import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.tool.memory.MemoryDeleteTool;
+import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.memory.MemoryUpsertTool;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -82,18 +87,25 @@ class MemoryToolScopeTest {
             UUID id = context.identity().userId();
             UUID other = first.equals(id) ? second : first;
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
-            ToolCallback tool = options.getToolCallbacks().get(0);
-            assertSame(context.tools().get(MemoryTool.NAME), tool);
+            assertEquals(Set.of("memory_search", "memory_upsert", "memory_delete"), options.getToolCallbacks().stream()
+                    .map(tool -> tool.getToolDefinition().name()).collect(Collectors.toSet()));
+            ToolCallback tool = context.tools().get(MemorySearchTool.NAME);
             assertEquals("规则", prompt.getInstructions().get(0).getText());
             String description = tool.getToolDefinition().description();
             assertFalse(description.contains(other.toString()));
             assertFalse(description.contains("正文-"));
             String catalog = description.split("当前用户已有的全部标签\n")[1].split("\n")[0];
+            for (ToolCallback callback : options.getToolCallbacks()) {
+                assertInstanceOf(MemoryTool.class, callback);
+                String promptText = callback.getToolDefinition().description();
+                assertTrue(promptText.contains(catalog));
+                assertFalse(promptText.contains(other.toString()));
+            }
             captured.computeIfAbsent(id, key -> new ArrayList<>()).add(List.of(json.readValue(catalog, String[].class)));
             if (seen.putIfAbsent(id, tool) == null) {
                 reader.catalogs.put(id, List.of("新标签-" + id));
-                AssistantMessage.ToolCall search = new AssistantMessage.ToolCall("c", "function", "memory",
-                        "{\"action\":\"search\",\"tags\":[\"共享\"]}");
+                AssistantMessage.ToolCall search = new AssistantMessage.ToolCall("c", "function", "memory_search",
+                        "{\"tags\":[\"共享\"]}");
                 return reply(AssistantMessage.builder().toolCalls(List.of(search)).build());
             }
             ToolResponseMessage response = (ToolResponseMessage) prompt.getInstructions().get(2);
@@ -105,6 +117,7 @@ class MemoryToolScopeTest {
         CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
                 CompletableFuture.runAsync(() -> run(agent, second))).join();
         assertNotSame(seen.get(first), seen.get(second));
+        assertEquals(4, reader.catalogCalls.get());
         for (UUID id : List.of(first, second)) {
             assertEquals(List.of(original.get(id), List.of("新标签-" + id)), captured.get(id));
         }
@@ -116,15 +129,15 @@ class MemoryToolScopeTest {
         AtomicInteger modelCalls = new AtomicInteger();
         ReactAgent agent = agent((context, prompt, next) -> {
             modelCalls.incrementAndGet();
-            if (context.tools().containsKey(MemoryTool.NAME)) {
-                assertTrue(context.tools().get(MemoryTool.NAME).getToolDefinition().description().contains("[]"));
+            if (context.tools().containsKey(MemorySearchTool.NAME)) {
+                assertTrue(context.tools().get(MemorySearchTool.NAME).getToolDefinition().description().contains("[]"));
             }
             return reply(new AssistantMessage("完成"));
         });
         assertThrows(IllegalStateException.class, () -> run(agent, id));
         assertEquals(0, modelCalls.get());
         reader.catalogCalls.set(0);
-        run(agent.forNode("excluded", MemoryTool.NAME), id);
+        run(agent.forNode("excluded", MemorySearchTool.NAME, MemoryUpsertTool.NAME, MemoryDeleteTool.NAME), id);
         assertEquals(0, reader.catalogCalls.get());
         reader.catalogs.put(id, List.of());
         run(agent, id);

@@ -5,13 +5,17 @@ import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.memory.MemoryItem;
+import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemorySearchResponse;
 import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.tool.memory.MemoryDeleteTool;
+import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.memory.MemoryUpsertTool;
 import org.springframework.dao.DataAccessException;
 import tools.jackson.databind.json.JsonMapper;
 import com.dataagent.model.persistence.AgentExecutionState;
@@ -291,15 +295,15 @@ class PersistenceNamingIntegrationTest {
         assertEquals(x.tags(), memory.listTags(b));
     }
 
-    private PendingToolBatch proposeMemory(AccountIdentity owner, String session, String input) {
+    private PendingToolBatch proposeMemory(AccountIdentity owner, String session, MemoryTool tool, String input) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         String run = store.begin(owner, session, new UserMessage("记忆变更"), null).getRunId();
-        MemoryTool tool = new MemoryTool(bean(UserMemoryService.class));
-        tool.bind(owner.userId(), false);
-        AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("m", "function", "memory", input);
+        tool.bind(owner.userId());
+        String name = tool.getToolDefinition().name();
+        AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("m", "function", name, input);
         AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(call)).build();
         AwaitUserInputResult result = (AwaitUserInputResult) tool.execute(call);
-        PendingToolBatch pending = new PendingToolBatch(result.pendingQuestion(), List.of(), List.of("memory"),
+        PendingToolBatch pending = new PendingToolBatch(result.pendingQuestion(), List.of(), List.of(name),
                 run, 1, result.memoryChange());
         store.appendAssistant(owner, run, 1, 1, message);
         store.finishCompleted(owner, run, 2, 1,
@@ -317,7 +321,7 @@ class PersistenceNamingIntegrationTest {
         String session = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         UserMemoryService memory = bean(UserMemoryService.class);
-        PendingToolBatch batch = proposeMemory(owner, session, "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}");
+        PendingToolBatch batch = proposeMemory(owner, session, bean(MemoryUpsertTool.class), "{\"content\":\"万元\",\"tags\":[\"金额\"]}");
         UUID id = batch.memoryChange().after().id();
         UserAnswer answer = decision(batch, "confirmMemoryCreate", "确认新增");
         UserMessage message = new UserMessage(answer.answerText());
@@ -352,24 +356,26 @@ class PersistenceNamingIntegrationTest {
         MemoryItem original = new MemoryItem(UUID.randomUUID(), "万元", List.of("金额"));
         memory.insert(owner.userId(), original);
         String edit = """
-                {"action":"upsert","id":"%s","content":"亿元","tags":["单位"]}
+                {"id":"%s","content":"亿元","tags":["单位"]}
                 """.formatted(original.id());
-        String delete = "{\"action\":\"delete\",\"id\":\"" + original.id() + "\"}";
+        String delete = "{\"id\":\"" + original.id() + "\"}";
         String session = UUID.randomUUID().toString();
         String concurrent = UUID.randomUUID().toString();
-        PendingToolBatch stale = proposeMemory(owner, concurrent, delete);
-        PendingToolBatch update = proposeMemory(owner, session, edit);
+        PendingToolBatch stale = proposeMemory(owner, concurrent, bean(MemoryDeleteTool.class), delete);
+        PendingToolBatch update = proposeMemory(owner, session, bean(MemoryUpsertTool.class), edit);
         ToolResultPart updated = resolve(owner, session, decision(update, "confirmMemoryUpdate", "确认修改"));
         assertEquals(update.memoryChange().after(), memory.find(owner.userId(), original.id()).orElseThrow().item());
         ToolResultPart conflict = resolve(owner, concurrent, decision(stale, "confirmMemoryDelete", "确认删除"));
         assertTrue(conflict.isError());
         assertEquals(original.id().toString(), conflict.attributes().get("memory.conflictId"));
-        PendingToolBatch cancel = proposeMemory(owner, session, delete);
+        PendingToolBatch cancel = proposeMemory(owner, session, bean(MemoryDeleteTool.class), delete);
         ToolResultPart cancelled = resolve(owner, session, decision(cancel, "cancelMemory", "取消"));
         assertEquals("true", cancelled.attributes().get(ConversationTranscript.TOOL_SKIPPED));
         assertEquals(2, memory.find(owner.userId(), original.id()).orElseThrow().version());
-        PendingToolBatch removal = proposeMemory(owner, session, delete);
+        PendingToolBatch removal = proposeMemory(owner, session, bean(MemoryDeleteTool.class), delete);
         ToolResultPart deleted = resolve(owner, session, decision(removal, "confirmMemoryDelete", "确认删除"));
+        assertEquals(List.of("memory_upsert", "memory_delete", "memory_delete", "memory_delete"),
+                List.of(updated, deleted, cancelled, conflict).stream().map(ToolResultPart::name).toList());
         assertEquals(List.of("updated", "deleted", "cancelled", "conflict"),
                 List.of(updated, deleted, cancelled, conflict).stream().map(result -> response(result).status()).toList());
         assertTrue(memory.find(owner.userId(), original.id()).isEmpty());
@@ -396,7 +402,7 @@ class PersistenceNamingIntegrationTest {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        PendingToolBatch batch = proposeMemory(owner, session, "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}");
+        PendingToolBatch batch = proposeMemory(owner, session, bean(MemoryUpsertTool.class), "{\"content\":\"万元\",\"tags\":[\"金额\"]}");
         UserAnswer answer = decision(batch, "confirmMemoryCreate", "确认新增");
         String run = store.begin(owner, session, new UserMessage(answer.answerText()), answer.questionReply()).getRunId();
         store.appendAssistant(owner, run, 1, 0, new AssistantMessage("占用回执序号"));
@@ -410,6 +416,47 @@ class PersistenceNamingIntegrationTest {
         assertEquals("执行结果未确认，不自动重试", receipt.getResults().get(0).toToolResponse().responseData());
     }
 
+    @Test void legacyApprovalResumesOnceAndSearchesWithNewTool() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        String run = store.begin(owner, session, new UserMessage("记住金额单位"), null).getRunId();
+        MemoryItem item = new MemoryItem(UUID.randomUUID(), "万元", List.of("金额"));
+        PendingQuestion question = new PendingQuestion("m", "保存万元？", List.of(), "memory",
+                List.of("confirmMemoryCreate", "cancelMemory"), false, "old-confirmation");
+        AssistantMessage.ToolCall first = new AssistantMessage.ToolCall("first", "function", "memory",
+                "{\"action\":\"search\",\"tags\":[\"金额\"]}");
+        AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(first,
+                new AssistantMessage.ToolCall("m", "function", "memory",
+                        "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}"),
+                new AssistantMessage.ToolCall("last", "function", "memory", first.arguments()))).build();
+        ToolResultPart prefix = ConversationTranscript.toolResult(first, "{\"items\":[]}");
+        PendingToolBatch pending = new PendingToolBatch(question, List.of(prefix), List.of("memory"), run, 1,
+                new MemoryChange("create", null, item));
+        store.appendAssistant(owner, run, 1, 1, batch);
+        store.appendToolResult(owner, run, 2, 1, 1, prefix, 0);
+        store.finishCompleted(owner, run, 3, 1, new CheckpointState(new AgentExecutionState(
+                List.of(new SystemMessage("规则"), new UserMessage("记住金额单位"), batch), pending), Map.of()), new AssistantMessage(""));
+
+        ModelInterceptor capture = (context, prompt, next) -> {
+            ToolResponseMessage response = prompt.getInstructions().stream().filter(ToolResponseMessage.class::isInstance)
+                    .map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
+            List<ToolResultPart> results = response.getResults();
+            assertEquals(List.of("memory", "memory_upsert", "memory_search"), results.stream().map(ToolResultPart::name).toList());
+            assertEquals("{\"items\":[]}", results.get(0).toToolResponse().responseData());
+            assertEquals("created", response(results.get(1)).status());
+            assertTrue(results.get(2).toToolResponse().responseData().contains(item.id().toString()));
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
+        };
+        ChatRuntime runtime = memoryRuntime(store, capture);
+        QuestionReply reply = new QuestionReply("m", "confirmMemoryCreate", "old-confirmation");
+        runMemoryChat(runtime, owner, session, "确认新增", reply);
+        assertEquals(List.of(item), bean(UserMemoryService.class).search(owner.userId(), item.tags()));
+        assertNull(latestState(owner, session).pendingQuestion());
+        assertEquals("完成", latestState(owner, session).messages().get(4).getText());
+        assertThrows(StaleQuestionReplyException.class, () -> store.begin(owner, session, new UserMessage("确认新增"), reply));
+    }
+
     @Test void approvedTagsAreVisibleOnNextModelCall() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
@@ -417,9 +464,9 @@ class PersistenceNamingIntegrationTest {
         JsonMapper json = JsonMapper.builder().build();
         List<List<String>> catalogs = new ArrayList<>();
         AssistantMessage create = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
-                "m", "function", "memory", "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}"))).build();
+                "m", "function", "memory_upsert", "{\"content\":\"万元\",\"tags\":[\"金额\"]}"))).build();
         AssistantMessage search = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
-                "s", "function", "memory", "{\"action\":\"search\",\"tags\":[\"金额\"]}"))).build();
+                "s", "function", "memory_search", "{\"tags\":[\"金额\"]}"))).build();
         Queue<AssistantMessage> script = new ArrayDeque<>(List.of(create, new AssistantMessage("取消"),
                 create, new AssistantMessage("已保存"), search, new AssistantMessage("万元")));
         ModelInterceptor capture = (context, prompt, next) -> {
@@ -430,10 +477,7 @@ class PersistenceNamingIntegrationTest {
             assertFalse(description.contains("万元"));
             return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
         };
-        ReactAgent agent = new ReactAgent("chat", "规则",
-                new ModelStreamCaller(prompt -> fail("不应访问外部模型"), List.of(capture)),
-                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(bean(MemoryTool.class)));
-        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
+        ChatRuntime runtime = memoryRuntime(store, capture);
         runMemoryChat(runtime, owner, session, "记住我的金额单位", null);
         PendingToolBatch first = latestState(owner, session).pendingToolBatch();
         assertTrue(bean(UserMemoryService.class).listTags(owner.userId()).isEmpty());
@@ -455,6 +499,14 @@ class PersistenceNamingIntegrationTest {
         assertEquals(createdId, hits.get(0).id());
         assertEquals("万元", hits.get(0).content());
         assertTrue(script.isEmpty());
+    }
+
+    private ChatRuntime memoryRuntime(PostgresConversationStore store, ModelInterceptor capture) {
+        ReactAgent agent = new ReactAgent("chat", "规则",
+                new ModelStreamCaller(prompt -> fail("不应访问外部模型"), List.of(capture)),
+                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
+                        bean(MemorySearchTool.class), bean(MemoryUpsertTool.class), bean(MemoryDeleteTool.class)));
+        return new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
     }
 
     private void runMemoryChat(ChatRuntime runtime, AccountIdentity owner, String session, String text, QuestionReply reply) {

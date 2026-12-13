@@ -238,7 +238,7 @@ public class PostgresConversationStore implements ConversationStore {
         if (conflict) attributes.put("memory.conflictId", id.toString());
         if ("cancelled".equals(status)) attributes.put(ConversationTranscript.TOOL_SKIPPED, "true");
         String text = JSON.writeValueAsString(new MemoryWriteResponse(status, id));
-        ToolResultPart result = new ToolResultPart(question.toolCallId(), "memory", List.of(TextPart.of(text)),
+        ToolResultPart result = new ToolResultPart(question.toolCallId(), pending.questionToolName(), List.of(TextPart.of(text)),
                 conflict, null, Map.copyOf(attributes));
         attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, pending.originRunId());
         appendToolResult(identity, runId, messageSequence, modelIteration, pending.originAssistantMessageSequence(),

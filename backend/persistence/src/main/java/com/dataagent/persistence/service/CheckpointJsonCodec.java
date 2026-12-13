@@ -63,13 +63,46 @@ final class CheckpointJsonCodec {
             List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                     .map(part -> (ToolResultPart) decodePart(part)).toList();
             JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
+            List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
+            if (allowed != null && allowed.remove("memory")) {
+                allowed.addAll(List.of("memory_search", "memory_upsert", "memory_delete"));
+                messages = restoreMemoryCalls(messages, completedReceipts);
+            }
             PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
-                    allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class),
+                    allowed,
                     stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
                     stored.getObject("memoryChange", MemoryChange.class));
             return new RestoredToolBatch(messages, batch);
         }
         return restoreLegacyPending(decodeQuestion(stored), messages);
+    }
+
+    /** 旧版 memory 仅在恢复断点时拆分，已完成的调用与回执继续使用原名配对。 */
+    private static List<Message> restoreMemoryCalls(List<Message> messages, List<ToolResultPart> completed) {
+        List<Message> restored = new ArrayList<>(messages);
+        for (int index = restored.size() - 1; index >= 0; index--) {
+            if (!(restored.get(index) instanceof AssistantMessage batch)) continue;
+            List<MessagePart> parts = new ArrayList<>(batch.getParts());
+            for (int position = 0; position < parts.size(); position++) {
+                if (!(parts.get(position) instanceof ToolCallPart part)) continue;
+                AssistantMessage.ToolCall call = part.toolCall();
+                if (!"memory".equals(call.name()) || completed.stream().anyMatch(done -> done.id().equals(call.id()))) continue;
+                if (!JSON.isValidObject(call.arguments())) continue;
+                JSONObject input = JSON.parseObject(call.arguments(), JSONReader.Feature.DisableReferenceDetect);
+                String name = switch (String.valueOf(input.remove("action"))) {
+                    case "search" -> "memory_search";
+                    case "upsert" -> "memory_upsert";
+                    case "delete" -> "memory_delete";
+                    default -> null;
+                };
+                if (name == null) continue;
+                AssistantMessage.ToolCall updated = new AssistantMessage.ToolCall(call.id(), call.type(), name, write(input));
+                parts.set(position, new ToolCallPart(updated, part.payload(), part.attributes()));
+            }
+            restored.set(index, AssistantMessage.builder().parts(parts).properties(batch.getMetadata()).build());
+            break;
+        }
+        return restored;
     }
 
     static JSONObject encodeQuestion(PendingQuestion question) {

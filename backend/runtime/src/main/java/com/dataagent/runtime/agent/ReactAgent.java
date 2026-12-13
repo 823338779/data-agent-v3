@@ -8,6 +8,7 @@ import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.tool.memory.MemoryTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -37,10 +38,11 @@ public final class ReactAgent {
     private final Supplier<Stream<ToolCallback>> toolProvider;
 
     /** 每次访问从 Spring 获取工具，让多例工具的描述只属于本次执行。 */
-    private Map<String, ToolCallback> resolveTools() {
+    private Map<String, ToolCallback> resolveTools(boolean inWorkflow) {
         Map<String, ToolCallback> byName = new LinkedHashMap<>();
         toolProvider.get().forEach(tool -> {
             String name = tool.getToolDefinition().name();
+            if (inWorkflow && MemoryTool.isWrite(name)) return;
             Assert.hasText(name, "工具名称不能为空");
             Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + name);
             Assert.isTrue(byName.put(name, tool) == null, "工具名称重复：" + name);
@@ -59,7 +61,7 @@ public final class ReactAgent {
 
     public void run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
         AgentRunContext context = new AgentRunContext(run.identity(), run.sessionId(), run.runId(), agentName,
-                run.toolContext(), resolveTools(), state, agentInput, answer, run.inWorkflow());
+                run.toolContext(), resolveTools(run.inWorkflow()), state, agentInput, answer, run.inWorkflow());
         try {
             hooks.before(hook -> hook.beforeAgent(context));
             react(run, context);

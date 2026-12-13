@@ -47,14 +47,18 @@ function memoryConflict(result: string): boolean {
 
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
+  const memoryWrite = tool.name === 'memory_upsert' || tool.name === 'memory_delete' || tool.name === 'memory';
   const name = tool.name === 'calculate' ? '计算'
     : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
     : tool.name === 'run_python' ? '执行 Python'
     : tool.name === 'search_knowledge' ? '检索知识库'
+    : tool.name === 'memory_search' ? '查询长期记忆'
+    : tool.name === 'memory_upsert' ? '保存长期记忆'
+    : tool.name === 'memory_delete' ? '删除长期记忆'
     : tool.name === 'memory' ? '长期记忆'
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
-    : tool.name === 'memory' && state === 'pending' ? '等待确认'
+    : memoryWrite && state === 'pending' ? '等待确认'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
   return <>
     <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
@@ -72,7 +76,7 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
         {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
       </div>
     </details>
-    {tool.name === 'memory' && tool.error && tool.result && memoryConflict(tool.result)
+    {memoryWrite && tool.error && tool.result && memoryConflict(tool.result)
       ? <p className="response-note note-failed" role="status">记忆已变化，请重新查询后再申请</p> : null}
     {tool.name === 'run_python' && state === 'success' && !tool.error && tool.result
       ? <SandboxFiles result={tool.result} /> : null}

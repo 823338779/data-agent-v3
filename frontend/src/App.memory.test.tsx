@@ -9,18 +9,18 @@ vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof impor
 const question = '是否修改记忆？\n**金额** <img src=x>\n标签    偏好';
 const pending = { toolCallId: 'm1', confirmationId: 'p1', question, options: [], kind: 'memory',
   actions: ['confirmMemoryUpdate', 'cancelMemory'], allowFreeText: false };
-const tool = { id: 'm1', name: 'memory', arguments: '{}', result: null, error: false, durationMs: null };
+const tool = { id: 'm1', name: 'memory_upsert', arguments: '{}', result: null, error: false, durationMs: null };
 
-function history(pendingQuestion: object | null = pending, state = 'pending', result: string | null = null) {
+function history(pendingQuestion: object | null = pending, state = 'pending', result: string | null = null, name = tool.name) {
   return { id: 's', title: '历史会话', pendingQuestion, messages: [
     { id: 'a', role: 'assistant', state: 'completed', phase: 'tool', note: null,
-      parts: [{ kind: 'tool', iteration: 1, state, tool: { ...tool, result, error: state === 'error' } }] },
+      parts: [{ kind: 'tool', iteration: 1, state, tool: { ...tool, name, result, error: state === 'error' } }] },
   ] };
 }
 
 function stream(sessionId: string, previousCall = false) {
   const events = [
-    ...(previousCall ? [{ type: 'TOOL_COMPLETED', iteration: 1, status: null, tool: { ...tool, result: '{"items":[]}' } }] : []),
+    ...(previousCall ? [{ type: 'TOOL_COMPLETED', iteration: 1, status: null, tool: { ...tool, name: 'memory_search', result: '{"items":[]}' } }] : []),
     { type: 'TOOL_STARTED', iteration: previousCall ? 2 : 1, status: null, tool },
     { type: 'COMPLETED', iteration: previousCall ? 2 : 1, status: 'COMPLETED', pendingQuestion: pending, tool: null },
   ];
@@ -69,6 +69,8 @@ it('keeps earlier receipts completed when a later memory proposal reuses the cal
   fireEvent.change(screen.getByRole('textbox'), { target: { value: '修改记忆' } });
   fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
   await screen.findByRole('button', { name: '确认修改' });
+  expect(screen.getByText('查询长期记忆')).toBeTruthy();
+  expect(screen.getByText('保存长期记忆')).toBeTruthy();
   expect(screen.getAllByText('等待确认')).toHaveLength(1);
   expect(screen.getByText('已完成')).toBeTruthy();
 });
@@ -118,7 +120,9 @@ it('keeps the workflow feedback format', async () => {
   expect(JSON.parse(apiFetch.mock.calls[0][1].body).feedback).toEqual({ toolCallId: 'w1', action: 'commit' });
 });
 
-it('showsMemoryConflict', async () => {
-  await open(history(null, 'error', '{"status":"conflict","id":"x"}'));
-  expect(await screen.findByText('记忆已变化，请重新查询后再申请')).toBeTruthy();
-});
+it.each([['memory_upsert', '保存长期记忆'], ['memory_delete', '删除长期记忆'], ['memory', '长期记忆']])(
+  'showsMemoryConflict for %s', async (name, label) => {
+    await open(history(null, 'error', '{"status":"conflict","id":"x"}', name));
+    expect(await screen.findByText(label)).toBeTruthy();
+    expect(await screen.findByText('记忆已变化，请重新查询后再申请')).toBeTruthy();
+  });

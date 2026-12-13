@@ -178,7 +178,9 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         PendingToolBatch batch = null;
         JSONObject storedBatch = react.getJSONObject("pendingBatch");
         if (storedBatch != null) {
-            batch = CheckpointJsonCodec.decodePendingBatch(storedBatch, messages).batch();
+            RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(storedBatch, messages);
+            messages = restored.messages();
+            batch = restored.batch();
         } else if (pending != null) {
             // 旧快照把节点内断点写在末尾批次的 metadata 里。
             RestoredToolBatch restored = CheckpointJsonCodec.restoreLegacyPending(pending, messages);

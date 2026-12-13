@@ -28,6 +28,15 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         allowedToolNames = allowedToolNames == null ? null : List.copyOf(allowedToolNames);
     }
 
+    public String questionToolName() {
+        if (memoryChange == null) return "ask_user";
+        return switch (memoryChange.operation()) {
+            case "create", "update" -> "memory_upsert";
+            case "delete" -> "memory_delete";
+            default -> throw new IllegalStateException("不支持的记忆变更");
+        };
+    }
+
     /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次提问。 */
     public void verifyAgainst(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
@@ -38,9 +47,8 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         }
         int questionIndex = completedReceipts.size();
         boolean memory = "memory".equals(pendingQuestion.questionKind());
-        String expectedTool = memory ? "memory" : "ask_user";
         if (questionIndex >= calls.size() || !calls.get(questionIndex).id().equals(pendingQuestion.toolCallId())
-                || memory != (memoryChange != null) || !expectedTool.equals(calls.get(questionIndex).name())) {
+                || memory != (memoryChange != null) || !questionToolName().equals(calls.get(questionIndex).name())) {
             throw new IllegalStateException("待答断点与原调用不匹配");
         }
     }

@@ -5,9 +5,9 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.model.exception.ToolScopeChangedException;
-import com.dataagent.model.memory.MemoryArguments;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
+import com.dataagent.model.memory.MemoryUpsertArguments;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -16,18 +16,22 @@ import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.memory.MemoryUpsertTool;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -48,7 +52,8 @@ public final class ToolBatchExecutor {
             Assert.hasText(call.id(), "工具调用 ID 不能为空");
             Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
             Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
-            Assert.isTrue(allowed.contains(call.name()), () -> "工具批次包含未提供的工具：" + call.name());
+            Assert.isTrue(allowed.contains(call.name()) || deniedWorkflowWrite(call),
+                    () -> "工具批次包含未提供的工具：" + call.name());
         }
         ToolBatchOrigin origin = new ToolBatchOrigin(context.runId(), run.saveToolRequest(request));
         executeRemaining(origin, options, allowed, new ArrayList<>(), null);
@@ -72,7 +77,7 @@ public final class ToolBatchExecutor {
             if (allowed == null) throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
             allowed = context.tools().keySet().stream().filter(allowed::contains).toList();
             for (ToolCall call : memory ? calls.subList(receipts.size(), calls.size()) : remaining) {
-                if (!allowed.contains(call.name())) {
+                if (!allowed.contains(call.name()) && !deniedWorkflowWrite(call)) {
                     throw new ToolScopeChangedException("待答批次的工具范围已变化：" + call.name());
                 }
             }
@@ -98,18 +103,16 @@ public final class ToolBatchExecutor {
     }
 
     private void verifyMemoryChange(ToolCall question, MemoryChange change) {
-        MemoryArguments input = MemoryTool.parse(question.arguments());
-        MemoryItem after = change.after();
-        boolean matches = switch (change.operation()) {
-            case "create" -> change.before() == null && input.id() == null && "upsert".equals(input.action());
-            case "update" -> "upsert".equals(input.action()) && change.before().item().id().equals(input.id())
-                    && after.id().equals(input.id());
-            case "delete" -> "delete".equals(input.action()) && change.before().item().id().equals(input.id())
-                    && after == null;
-            default -> false;
-        };
-        if ("upsert".equals(input.action())) {
-            matches = matches && after.content().equals(input.content()) && after.tags().equals(input.tags());
+        boolean matches;
+        if (MemoryDeleteTool.NAME.equals(question.name())) {
+            matches = change.after() == null && change.before().item().id().equals(MemoryDeleteTool.parse(question.arguments()));
+        } else {
+            MemoryUpsertArguments input = MemoryUpsertTool.parse(question.arguments());
+            MemoryItem after = change.after();
+            boolean sameTarget = "create".equals(change.operation())
+                    ? change.before() == null && input.id() == null
+                    : change.before().item().id().equals(input.id()) && after.id().equals(input.id());
+            matches = sameTarget && after.content().equals(input.content()) && after.tags().equals(input.tags());
         }
         if (!matches) throw new IllegalStateException("记忆变更与原始申请不一致");
     }
@@ -130,10 +133,7 @@ public final class ToolBatchExecutor {
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
             run.toolStarted(call);
-            ToolExecutionResult result = conflictsWithPrefix(call, conflicts)
-                    ? new ToolReceiptResult(ConversationTranscript.toolResult(call, "记忆已变化，请重新查询后再申请")
-                            .withAttributes(Map.of(ConversationTranscript.TOOL_SKIPPED, "true")))
-                    : executor.invoke(context, call, invocation);
+            ToolExecutionResult result = invoke(call, invocation, conflicts);
             if (result instanceof AwaitUserInputResult waiting) {
                 context.state().setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
                         origin.originRunId(), origin.originAssistantMessageSequence(), waiting.memoryChange()));
@@ -158,11 +158,29 @@ public final class ToolBatchExecutor {
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
     }
 
+    private boolean deniedWorkflowWrite(ToolCall call) {
+        return run.inWorkflow() && MemoryTool.isWrite(call.name());
+    }
+
+    private ToolExecutionResult invoke(ToolCall call, ToolContext invocation, Set<String> conflicts) {
+        // 工作流不提供写工具。模型强行发起写调用时只生成拒绝回执，不进入工具执行器。
+        if (deniedWorkflowWrite(call)) {
+            return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
+                    List.of(TextPart.of("Error: 工作流只能查询长期记忆")), true, null, Map.of()));
+        }
+        if (conflictsWithPrefix(call, conflicts)) {
+            return new ToolReceiptResult(ConversationTranscript.toolResult(call, "记忆已变化，请重新查询后再申请")
+                    .withAttributes(Map.of(ConversationTranscript.TOOL_SKIPPED, "true")));
+        }
+        return executor.invoke(context, call, invocation);
+    }
+
     private boolean conflictsWithPrefix(ToolCall call, Set<String> conflicts) {
-        if (conflicts.isEmpty() || !MemoryTool.NAME.equals(call.name())) return false;
+        if (conflicts.isEmpty() || !MemoryTool.isWrite(call.name())) return false;
         try {
-            MemoryArguments input = MemoryTool.parse(call.arguments());
-            return input.id() != null && conflicts.contains(input.id().toString());
+            UUID id = MemoryDeleteTool.NAME.equals(call.name())
+                    ? MemoryDeleteTool.parse(call.arguments()) : MemoryUpsertTool.parse(call.arguments()).id();
+            return id != null && conflicts.contains(id.toString());
         } catch (IllegalArgumentException invalidInput) {
             return false; // 保留工具对非法参数的错误回执。
         }
