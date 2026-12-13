@@ -30,5 +30,6 @@ public final class AgentRunContext {
     /** 供扩展使用的输入。聊天取用户原文，节点取首个非空模板字段值或完整指令，节点恢复时为 null。 */
     private final String agentInput;
     private final UserAnswer answer;
+    private final boolean inWorkflow;
     private final Map<String, Object> attributes = new HashMap<>();
 }

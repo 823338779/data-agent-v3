@@ -59,7 +59,7 @@ public final class ReactAgent {
 
     public void run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
         AgentRunContext context = new AgentRunContext(run.identity(), run.sessionId(), run.runId(), agentName,
-                run.toolContext(), resolveTools(), state, agentInput, answer);
+                run.toolContext(), resolveTools(), state, agentInput, answer, run.inWorkflow());
         try {
             hooks.before(hook -> hook.beforeAgent(context));
             react(run, context);

@@ -71,7 +71,7 @@ class SandboxServiceTest {
         ToolContext context = new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account));
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("c", "function", "run_python", "{\"code\":\"pass\"}");
         AgentRunContext run = new AgentRunContext(new AccountIdentity(owner), "s", "r", "agent", context.getContext(),
-                Map.of(call.name(), tool), new AgentState(List.of()), "run", null);
+                Map.of(call.name(), tool), new AgentState(List.of()), "run", null, false);
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false),
                 new AgentHooks(List.of()), List.of());
         ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class, executor.invoke(run, call, context));

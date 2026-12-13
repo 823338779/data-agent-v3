@@ -32,7 +32,7 @@ class AgentPromptTest {
 
     private final SearchKnowledgeTool search = new SearchKnowledgeTool((id, query, kb, k) -> List.of(), 5);
     private final AgentRunContext context = new AgentRunContext(new AccountIdentity(userId), "s", "r", "assistant",
-            Map.of(), Map.of(SearchKnowledgeTool.NAME, search), new AgentState(history), "问题", null);
+            Map.of(), Map.of(SearchKnowledgeTool.NAME, search), new AgentState(history), "问题", null, false);
 
     @Test
     void onlyAdvertisesAvailableToolsAndLeavesHistoryUnchanged(@TempDir Path skills) throws IOException {

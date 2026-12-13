@@ -5,7 +5,9 @@ import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.memory.MemoryItem;
+import com.dataagent.model.memory.MemorySearchResponse;
 import com.dataagent.model.memory.MemoryWriteResponse;
+import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.model.tool.AwaitUserInputResult;
@@ -23,6 +25,17 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.runtime.agent.ChatRuntime;
+import com.dataagent.runtime.agent.ModelStreamCaller;
+import com.dataagent.runtime.agent.ReactAgent;
+import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.runtime.workflow.WorkflowRunner;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import reactor.core.publisher.Flux;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
@@ -37,9 +50,14 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Queue;
 import java.util.UUID;
+import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -390,6 +408,63 @@ class PersistenceNamingIntegrationTest {
         assertNull(fallback.pendingQuestion());
         ToolResponseMessage receipt = (ToolResponseMessage) fallback.messages().get(1);
         assertEquals("执行结果未确认，不自动重试", receipt.getResults().get(0).toToolResponse().responseData());
+    }
+
+    @Test void approvedTagsAreVisibleOnNextModelCall() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        JsonMapper json = JsonMapper.builder().build();
+        List<List<String>> catalogs = new ArrayList<>();
+        AssistantMessage create = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
+                "m", "function", "memory", "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}"))).build();
+        AssistantMessage search = AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
+                "s", "function", "memory", "{\"action\":\"search\",\"tags\":[\"金额\"]}"))).build();
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(create, new AssistantMessage("取消"),
+                create, new AssistantMessage("已保存"), search, new AssistantMessage("万元")));
+        ModelInterceptor capture = (context, prompt, next) -> {
+            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+            String description = options.getToolCallbacks().get(0).getToolDefinition().description();
+            String tags = description.split("当前用户已有的全部标签\n")[1].split("\n")[0];
+            catalogs.add(List.of(json.readValue(tags, String[].class)));
+            assertFalse(description.contains("万元"));
+            return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
+        };
+        ReactAgent agent = new ReactAgent("chat", "规则",
+                new ModelStreamCaller(prompt -> fail("不应访问外部模型"), List.of(capture)),
+                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(bean(MemoryTool.class)));
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
+        runMemoryChat(runtime, owner, session, "记住我的金额单位", null);
+        PendingToolBatch first = latestState(owner, session).pendingToolBatch();
+        assertTrue(bean(UserMemoryService.class).listTags(owner.userId()).isEmpty());
+        runMemoryChat(runtime, owner, session, "取消", decision(first, "cancelMemory", "取消").questionReply());
+        runMemoryChat(runtime, owner, session, "重新申请", null);
+        PendingToolBatch second = latestState(owner, session).pendingToolBatch();
+        UUID createdId = second.memoryChange().after().id();
+        assertThrows(StaleQuestionReplyException.class, () -> store.begin(owner, session, new UserMessage("确认新增"),
+                decision(first, "confirmMemoryCreate", "确认新增").questionReply()));
+        runMemoryChat(runtime, owner, session, "确认新增", decision(second, "confirmMemoryCreate", "确认新增").questionReply());
+        assertEquals(List.of(List.of(), List.of(), List.of(), List.of("金额")), catalogs);
+        String other = UUID.randomUUID().toString();
+        runMemoryChat(runtime, owner, other, "金额单位", null);
+        ToolResponseMessage receipt = latestState(owner, other).messages().stream()
+                .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
+        String text = receipt.getResults().get(0).toToolResponse().responseData();
+        List<MemoryItem> hits = json.readValue(text, MemorySearchResponse.class).items();
+        assertEquals(1, hits.size());
+        assertEquals(createdId, hits.get(0).id());
+        assertEquals("万元", hits.get(0).content());
+        assertTrue(script.isEmpty());
+    }
+
+    private void runMemoryChat(ChatRuntime runtime, AccountIdentity owner, String session, String text, QuestionReply reply) {
+        RunStartContext start = bean(PostgresConversationStore.class).begin(owner, session, new UserMessage(text), reply);
+        runtime.run(owner, session, text, reply, new AdmittedRun(Map.of(), start), event -> {});
+    }
+
+    private AgentExecutionState latestState(AccountIdentity owner, String session) {
+        return bean(ChatCheckpointPersistenceService.class).getLatestCompleted(owner.userId(), session)
+                .orElseThrow().state().executionState();
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

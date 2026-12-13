@@ -1,0 +1,134 @@
+package com.dataagent.app.config;
+
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.runtime.agent.ReactAgent;
+import com.dataagent.runtime.agent.RunExecution;
+import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.tool.memory.MemoryTool;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class MemoryToolScopeTest {
+    private final CatalogMemoryReader reader = new CatalogMemoryReader();
+    private final AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext();
+
+    @AfterEach
+    void close() {
+        spring.close();
+    }
+
+    private ReactAgent agent(ModelInterceptor capture) {
+        spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "false")));
+        spring.registerBean(CatalogMemoryReader.class, () -> reader);
+        spring.register(MemoryConfiguration.class, AgentHooks.class);
+        spring.refresh();
+        AgentHooks hooks = spring.getBean(AgentHooks.class);
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
+        return new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
+                List.of(capture), executor, spring.getBeanProvider(ToolCallback.class));
+    }
+
+    private void run(ReactAgent agent, UUID userId) {
+        ConversationStore store = (ConversationStore) Proxy.newProxyInstance(ConversationStore.class.getClassLoader(),
+                new Class<?>[]{ConversationStore.class}, (proxy, method, args) -> {
+                    assertTrue(List.of("appendAssistant", "appendToolResult").contains(method.getName()));
+                    return null;
+                });
+        RunExecution run = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, store);
+        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), "金额", null);
+    }
+
+    private Flux<ChatResponse> reply(AssistantMessage message) {
+        return Flux.just(new ChatResponse(List.of(new Generation(message))));
+    }
+
+    @Test
+    void catalogIsScopedAndRefreshed() {
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        Map<UUID, ToolCallback> seen = new ConcurrentHashMap<>();
+        Map<UUID, List<List<String>>> captured = new ConcurrentHashMap<>();
+        for (UUID id : List.of(first, second)) reader.catalogs.put(id, List.of("共享", "私有\n\"" + id));
+        Map<UUID, List<String>> original = Map.copyOf(reader.catalogs);
+        JsonMapper json = JsonMapper.builder().build();
+        ReactAgent agent = agent((context, prompt, next) -> {
+            UUID id = context.identity().userId();
+            UUID other = first.equals(id) ? second : first;
+            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+            ToolCallback tool = options.getToolCallbacks().get(0);
+            assertSame(context.tools().get(MemoryTool.NAME), tool);
+            assertEquals("规则", prompt.getInstructions().get(0).getText());
+            String description = tool.getToolDefinition().description();
+            assertFalse(description.contains(other.toString()));
+            assertFalse(description.contains("正文-"));
+            String catalog = description.split("当前用户已有的全部标签\n")[1].split("\n")[0];
+            captured.computeIfAbsent(id, key -> new ArrayList<>()).add(List.of(json.readValue(catalog, String[].class)));
+            if (seen.putIfAbsent(id, tool) == null) {
+                reader.catalogs.put(id, List.of("新标签-" + id));
+                AssistantMessage.ToolCall search = new AssistantMessage.ToolCall("c", "function", "memory",
+                        "{\"action\":\"search\",\"tags\":[\"共享\"]}");
+                return reply(AssistantMessage.builder().toolCalls(List.of(search)).build());
+            }
+            ToolResponseMessage response = (ToolResponseMessage) prompt.getInstructions().get(2);
+            String text = response.getResults().get(0).toToolResponse().responseData();
+            assertTrue(text.contains("正文-" + id));
+            assertFalse(text.contains(other.toString()));
+            return reply(new AssistantMessage("完成"));
+        });
+        CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
+                CompletableFuture.runAsync(() -> run(agent, second))).join();
+        assertNotSame(seen.get(first), seen.get(second));
+        for (UUID id : List.of(first, second)) {
+            assertEquals(List.of(original.get(id), List.of("新标签-" + id)), captured.get(id));
+        }
+    }
+
+    @Test
+    void catalogFailureIsNotAnEmptyAccount() {
+        UUID id = UUID.randomUUID();
+        AtomicInteger modelCalls = new AtomicInteger();
+        ReactAgent agent = agent((context, prompt, next) -> {
+            modelCalls.incrementAndGet();
+            if (context.tools().containsKey(MemoryTool.NAME)) {
+                assertTrue(context.tools().get(MemoryTool.NAME).getToolDefinition().description().contains("[]"));
+            }
+            return reply(new AssistantMessage("完成"));
+        });
+        assertThrows(IllegalStateException.class, () -> run(agent, id));
+        assertEquals(0, modelCalls.get());
+        reader.catalogCalls.set(0);
+        run(agent.forNode("excluded", MemoryTool.NAME), id);
+        assertEquals(0, reader.catalogCalls.get());
+        reader.catalogs.put(id, List.of());
+        run(agent, id);
+        assertEquals(1, reader.catalogCalls.get());
+        assertEquals(2, modelCalls.get());
+    }
+}

@@ -4,14 +4,20 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.prompt.MemoryContext;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
+import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -22,9 +28,11 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -38,15 +46,14 @@ class MemoryBatchTest {
     private final ToolCall search = new ToolCall("search", "function", "memory", "{\"action\":\"search\",\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
     private final ToolCall delete = new ToolCall("delete", "function", "memory", "{\"action\":\"delete\",\"id\":\"" + x + "\"}");
-    private final AgentHooks hooks = new AgentHooks(List.of());
+    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext()));
     private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()),
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
     private String excluded;
 
     private Stream<ToolCallback> tools() {
-        MemoryTool memory = new MemoryTool(reader);
-        memory.bind(identity.userId(), false);
-        return Stream.<ToolCallback>of(memory, new NamedStubToolCallback("echo"))
+        return Stream.<ToolCallback>of(new MemoryTool(reader), new NamedStubToolCallback("echo"), new AskUserTool(),
+                        new StartWorkflowTool(Map.of("demo", "演示")))
                 .filter(tool -> !tool.getToolDefinition().name().equals(excluded));
     }
 
@@ -146,5 +153,59 @@ class MemoryBatchTest {
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals(1, store.decisions.size());
         assertEquals(1, store.writes.stream().filter(write -> write.startsWith("delete/")).count());
+    }
+
+    @Test
+    void allNodesStayReadOnlyAfterResume() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        ReactAgent planner = agent.forNode("planner");
+        ReactAgent developer = agent.forNode("developer", AskUserTool.NAME);
+        graph.addNode("plan", context -> context.runAgent(planner, "规划 {request}", "plan"));
+        graph.addNode("develop", context -> context.runAgent(developer, "开发 {plan}", "result"));
+        graph.addEdge(WorkflowGraph.START, "plan");
+        graph.addEdge("plan", "develop");
+        graph.addEdge("develop", WorkflowGraph.END);
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
+        ToolCall handoff = new ToolCall("start", "function", StartWorkflowTool.NAME,
+                "{\"workflow\":\"demo\",\"request\":\"开发\"}");
+        ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
+        model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
+        model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
+        runtime.run(identity, "s", "开发", null, new AdmittedRun(Map.of(),
+                new RunStartContext("r1", CheckpointState.empty(), false, null)), event -> {});
+        assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
+        UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
+        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
+        model.reply(new AssistantMessage("计划"));
+        model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
+        model.reply(new AssistantMessage("完成"));
+        runtime.run(identity, "s", "继续", answer.questionReply(), new AdmittedRun(Map.of(),
+                new RunStartContext("r2", store.checkpoint, true, claimed)), event -> {});
+        assertEquals("完成", store.answer.getText());
+        assertEquals(2, reader.searchCount);
+        assertTrue(store.decisions.isEmpty());
+        for (int index = 1; index <= 4; index++) {
+            assertEquals(List.of("search"), actions(index));
+        }
+        for (int index : List.of(2, 4)) {
+            ToolResponseMessage response = model.requests.get(index).getInstructions().stream()
+                    .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
+            assertTrue(response.getResults().stream().anyMatch(receipt -> receipt.isError()
+                    && receipt.toToolResponse().responseData().contains("工作流只能查询长期记忆")));
+        }
+        model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
+        chat("r3", null);
+        assertEquals(List.of("search", "upsert", "delete"), actions(5));
+        assertEquals("update", pending().toolCallId());
+    }
+
+    private List<String> actions(int index) {
+        ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(index).getOptions();
+        MemoryTool memory = options.getToolCallbacks().stream().filter(MemoryTool.class::isInstance)
+                .map(MemoryTool.class::cast).findFirst().orElseThrow();
+        assertTrue(memory.getToolDefinition().description().contains("[\"偏好\"]"));
+        JsonMapper json = JsonMapper.builder().build();
+        return List.of(json.treeToValue(json.readTree(memory.getToolDefinition().inputSchema())
+                .path("properties").path("action").path("enum"), String[].class));
     }
 }
