@@ -1,0 +1,13 @@
+2026-12-13T21:10:33.1001915+08:00 python -B evaluate.py tune 20261213-01
+dev 78 production Top5 matched
+runs\20261213-01\selection.json verified
+selected {'shared': [1, 1], 'dual': [1, 40]}
+BM25 0.68056 0.63125 0.61213 identical 72
+Vector 0.10417 0.08194 0.08239 identical 0
+RRF60 0.54861 0.42616 0.42512 identical 0
+RRF3 0.5625 0.50579 0.48314 identical 0
+Dual3_79 0.68056 0.63125 0.61213 identical 62
+Weighted0.1 0.68056 0.63125 0.61213 identical 58
+Shared 0.56944 0.54398 0.51184 identical 0
+Dual 0.68056 0.63125 0.61213 identical 61
+2026-12-13T21:10:33.7216058+08:00 exit=0

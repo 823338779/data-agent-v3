@@ -1,0 +1,198 @@
+2026-12-13T21:24:01.8341758+08:00 mvn.cmd -pl backend/app -am '-Dsurefire.failIfNoSpecifiedTests=false' '-Dtest=RetrievalCaptureTest' test
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] agent                                                              [pom]
+[INFO] model                                                              [jar]
+[INFO] sandbox                                                            [jar]
+[INFO] persistence                                                        [jar]
+[INFO] tool                                                               [jar]
+[INFO] runtime                                                            [jar]
+[INFO] app                                                                [jar]
+[INFO] 
+[INFO] ------------------------< com.data-agent:agent >------------------------
+[INFO] Building agent 0.0.1-SNAPSHOT                                      [1/7]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ------------------------< com.data-agent:model >------------------------
+[INFO] Building model 0.0.1-SNAPSHOT                                      [2/7]
+[INFO]   from backend\model\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ model ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:sandbox >-----------------------
+[INFO] Building sandbox 0.0.1-SNAPSHOT                                    [3/7]
+[INFO]   from backend\sandbox\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sandbox ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 3 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sandbox ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 2 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sandbox ---
+[INFO] 
+[INFO] ---------------------< com.data-agent:persistence >---------------------
+[INFO] Building persistence 0.0.1-SNAPSHOT                                [4/7]
+[INFO]   from backend\persistence\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ persistence ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 31 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ persistence ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 43 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ persistence ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\persistence\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ persistence ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 3 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ persistence ---
+[INFO] 
+[INFO] ------------------------< com.data-agent:tool >-------------------------
+[INFO] Building tool 0.0.1-SNAPSHOT                                       [5/7]
+[INFO]   from backend\tool\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ tool ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ tool ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 48 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ tool ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\tool\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ tool ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 19 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ tool ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:runtime >-----------------------
+[INFO] Building runtime 0.0.1-SNAPSHOT                                    [6/7]
+[INFO]   from backend\runtime\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ runtime ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 22 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ runtime ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 13 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ runtime ---
+[INFO] 
+[INFO] -------------------------< com.data-agent:app >-------------------------
+[INFO] Building app 0.0.1-SNAPSHOT                                        [7/7]
+[INFO]   from backend\app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ app ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 49 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ app ---
+[INFO] Copying 4 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 42 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.app.knowledge.RetrievalCaptureTest
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.285 s <<< FAILURE! -- in com.dataagent.app.knowledge.RetrievalCaptureTest
+[ERROR] com.dataagent.app.knowledge.RetrievalCaptureTest.everyExperimentChunkMatchesItsSearchableDocumentVersion -- Time elapsed: 0.268 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <[KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000002, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=c44a0c7d605e7175b4400c3f0074b556fc91745c145dcf18fc86cae9307455ce], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1ffc66029211d7d713cac19a5dfd559fb1306037d19364209e74493d1811cfe3], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=4aef15c2068d2b051f85233a5b3c6535587a5a84cd70e8e23b57f8ba8aca8884], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000011, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=c40b2596f6b4139ba5e33631ab4ecbac92185e4aa3ad22566fc1e2662467974d], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000004, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=95fb51f6b2c5f4539809e08a016ed33a6cdb75dd48a066f8cb2b7879aecce6bf], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=33217d533d037964c050c34101bd38ae20bbe62d81b25229aa3189741faab088], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000022, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1b97c562abc58488cc943dff15aeb5888b1bbcc056b3c1ff3019800d5ee337a2], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000021, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0db87e156c313d8b2528dd29a2681f09dcba675692aa0769e52a3d456550d339], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000005, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=25424701e968a7eb32fbc80238ca9488843f357a257a3393edcb8eb5f0b87278], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=844abdd9ab8d5cdc0a78628303da5eb83cc757c5991083a1510e6dc8873e5089], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000003, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f2a64d391f227620c8da3b4627383174dfe40657755f99f1440937c221a816e8], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=3138b20f556237979c001815e297b0845f8f9b3e3bd3ee61b8111054d9f801ed], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000017, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=29bbc10c158847e98d46befbae566606b40d4cc7f74ec4542bc691d621dc9732], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000018, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=d775606d0fbc718ce7cd847e7cd766791576f7f12307d64ee47e2c4ee312ef5a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000001, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=3c6b50e3b9a4773af7464f20de410427f244bb8c3c4375c198b8a51c1f856e71], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000010, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0a6b418d4665a04182e6144c8240ee395d3fe3a1b27c41be5705e52969dd26b8], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000012, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=803e6b41245415c0691d92a1394bc28509772d23a905a0172f1389baa90f31c4], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000020, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=dfd28979382ae55085059a2f91af9dcc06b4bcef659525c67685e8e74b95d67e], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=66315a61ab1b8e962b44706cae446f28bc245ac9105afdbe0db2f34885f90986], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000027, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=5e8534e5af96f1e44862b0d69930be218a7eca4d9318bbb6bd134d3b6397316a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000015, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=35b624f7805397db85e31c4eb349151acb1e0da38c9206edf45e32edeb2ba582], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000013, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=520a6d809518e093896e430a81017bb2d394df643b2cd8813401adff0b6b43fc], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000008, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0d8840e3350ddbdace4e2ec47dfe3816a66ddfb82776da562ad11f02a06c27b0], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=649d5db8fd0625d531f68c547484ec826965a5fe9104deaeca7d7f9b9b2b884e], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=418701d5b868e8e7a5aa45fc5796a6865ad544de0f810837c12aa0f52a471077], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000006, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=954bc065d9cc4a945f49b1ebe47040c003a2ce4da859b040bdcf2665df990001], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000014, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=9c4d6afccc9706c5105d78ea2d48d2ddda08232e38994aaf7667c621582ef878], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f30de3e36795eddc8a7eb21b1e7b28c387f1a3a1a3b3f2101c25b271be4a8ce6], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000016, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=5043f2563b3abaec72550cc981b234a678c04672b0b2fa43cf3bc5dc1123b0dc], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000019, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=2bc9a0ac137b1eff6d8a1abb23a3f72be11eae0c75d8bbb43e1e38ff4590015b], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000025, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=787a2fb16eac0c50ccb41b03ba848108b9426c9b6b0c1854d41554d3423bdbeb], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=a09d9ef453136f75b7dde92bc2e5b32d0f8c5d1f3e1e8e4eb3bf2c58d8f06e5a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f4da1f42d751a837574505e7788a774516d339865e79feb4ba4606dc14d87834], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000009, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=044b1dad192091a851a877bad60ef5ca39d1fda0aaf6a765eaa0aca4b02ac920], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000023, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=df00b14fd78ea16cef59bbb32f47136fffa28165fcec9fc1668f429669bf3bd3], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=814469f68c0078449c77585e79f26fdead0b7544a7b861ce3ba54eda09f10c26], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000026, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=fa4d83f3c15d56a0d4ae514fc091480fb1d3b8edd6695712283feb0863125299], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000024, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1596089eea3622bbb4a3dc5bd7e3e18fff8bb7617cd25d7d4b63bfa24370acf4], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000007, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=7ea890801abe110b481444ca9e0c2097fbd0a8ff932c020c45c01436a9d1283e]]> but was: <[KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000027, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000002, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000001, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000006, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000005, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000004, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000003, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000013, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000011, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000014, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000010, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000015, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000016, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000012, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000009, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000008, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000007, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000023, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000024, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000025, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000026, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000020, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000021, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000022, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000017, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000018, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000019, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current]]>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+	at com.dataagent.app.knowledge.RetrievalCaptureTest.everyExperimentChunkMatchesItsSearchableDocumentVersion(RetrievalCaptureTest.java:28)
+
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   RetrievalCaptureTest.everyExperimentChunkMatchesItsSearchableDocumentVersion:28 expected: <[KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000002, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=c44a0c7d605e7175b4400c3f0074b556fc91745c145dcf18fc86cae9307455ce], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1ffc66029211d7d713cac19a5dfd559fb1306037d19364209e74493d1811cfe3], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=4aef15c2068d2b051f85233a5b3c6535587a5a84cd70e8e23b57f8ba8aca8884], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000011, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=c40b2596f6b4139ba5e33631ab4ecbac92185e4aa3ad22566fc1e2662467974d], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000004, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=95fb51f6b2c5f4539809e08a016ed33a6cdb75dd48a066f8cb2b7879aecce6bf], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=33217d533d037964c050c34101bd38ae20bbe62d81b25229aa3189741faab088], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000022, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1b97c562abc58488cc943dff15aeb5888b1bbcc056b3c1ff3019800d5ee337a2], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000021, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0db87e156c313d8b2528dd29a2681f09dcba675692aa0769e52a3d456550d339], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000005, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=25424701e968a7eb32fbc80238ca9488843f357a257a3393edcb8eb5f0b87278], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=844abdd9ab8d5cdc0a78628303da5eb83cc757c5991083a1510e6dc8873e5089], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000003, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f2a64d391f227620c8da3b4627383174dfe40657755f99f1440937c221a816e8], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=3138b20f556237979c001815e297b0845f8f9b3e3bd3ee61b8111054d9f801ed], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000017, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=29bbc10c158847e98d46befbae566606b40d4cc7f74ec4542bc691d621dc9732], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000018, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=d775606d0fbc718ce7cd847e7cd766791576f7f12307d64ee47e2c4ee312ef5a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000001, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=3c6b50e3b9a4773af7464f20de410427f244bb8c3c4375c198b8a51c1f856e71], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000010, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0a6b418d4665a04182e6144c8240ee395d3fe3a1b27c41be5705e52969dd26b8], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000012, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=803e6b41245415c0691d92a1394bc28509772d23a905a0172f1389baa90f31c4], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000020, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=dfd28979382ae55085059a2f91af9dcc06b4bcef659525c67685e8e74b95d67e], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=66315a61ab1b8e962b44706cae446f28bc245ac9105afdbe0db2f34885f90986], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000027, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=5e8534e5af96f1e44862b0d69930be218a7eca4d9318bbb6bd134d3b6397316a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000015, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=35b624f7805397db85e31c4eb349151acb1e0da38c9206edf45e32edeb2ba582], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000013, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=520a6d809518e093896e430a81017bb2d394df643b2cd8813401adff0b6b43fc], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000008, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=0d8840e3350ddbdace4e2ec47dfe3816a66ddfb82776da562ad11f02a06c27b0], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=649d5db8fd0625d531f68c547484ec826965a5fe9104deaeca7d7f9b9b2b884e], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=418701d5b868e8e7a5aa45fc5796a6865ad544de0f810837c12aa0f52a471077], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000006, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=954bc065d9cc4a945f49b1ebe47040c003a2ce4da859b040bdcf2665df990001], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000014, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=9c4d6afccc9706c5105d78ea2d48d2ddda08232e38994aaf7667c621582ef878], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f30de3e36795eddc8a7eb21b1e7b28c387f1a3a1a3b3f2101c25b271be4a8ce6], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000016, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=5043f2563b3abaec72550cc981b234a678c04672b0b2fa43cf3bc5dc1123b0dc], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000019, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=2bc9a0ac137b1eff6d8a1abb23a3f72be11eae0c75d8bbb43e1e38ff4590015b], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000025, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=787a2fb16eac0c50ccb41b03ba848108b9426c9b6b0c1854d41554d3423bdbeb], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=a09d9ef453136f75b7dde92bc2e5b32d0f8c5d1f3e1e8e4eb3bf2c58d8f06e5a], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=f4da1f42d751a837574505e7788a774516d339865e79feb4ba4606dc14d87834], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000009, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=044b1dad192091a851a877bad60ef5ca39d1fda0aaf6a765eaa0aca4b02ac920], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000023, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=df00b14fd78ea16cef59bbb32f47136fffa28165fcec9fc1668f429669bf3bd3], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=814469f68c0078449c77585e79f26fdead0b7544a7b861ce3ba54eda09f10c26], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000026, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=fa4d83f3c15d56a0d4ae514fc091480fb1d3b8edd6695712283feb0863125299], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000024, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=1596089eea3622bbb4a3dc5bd7e3e18fff8bb7617cd25d7d4b63bfa24370acf4], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000007, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=7ea890801abe110b481444ca9e0c2097fbd0a8ff932c020c45c01436a9d1283e]]> but was: <[KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000027, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000002, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000001, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000006, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000005, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000004, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000003, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000013, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000011, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000014, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000010, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000015, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000016, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000012, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000009, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000008, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000007, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000000b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000023, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000024, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000025, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000026, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001f, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000020, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000021, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000022, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001b, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001c, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001d, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001e, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000017, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000018, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-000000000019, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current], KnowledgeDocumentVersion[documentId=00000000-0000-0000-0000-00000000001a, knowledgeBaseId=00000000-0000-0002-0000-000000000002, contentHash=current]]>
+[INFO] 
+[ERROR] Tests run: 1, Failures: 1, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for agent 0.0.1-SNAPSHOT:
+[INFO] 
+[INFO] agent .............................................. SUCCESS [  0.005 s]
+[INFO] model .............................................. SUCCESS [  1.092 s]
+[INFO] sandbox ............................................ SUCCESS [  3.445 s]
+[INFO] persistence ........................................ SUCCESS [  2.972 s]
+[INFO] tool ............................................... SUCCESS [  2.657 s]
+[INFO] runtime ............................................ SUCCESS [  2.918 s]
+[INFO] app ................................................ FAILURE [  6.678 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  20.261 s
+[INFO] Finished at: 2026-12-13T21:24:23+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) on project app: There are test failures.
+[ERROR] 
+[ERROR] See E:\IdeaProjects\agent-root\agent\backend\app\target\surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :app
+2026-12-13T21:24:23.9191384+08:00 exit=1

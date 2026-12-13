@@ -1,0 +1,14 @@
+{
+  "shared": [
+    3,
+    3
+  ],
+  "dual": [
+    30,
+    160
+  ],
+  "inputs": {
+    "../../backend/app/src/test/resources/retrieval/queries.tsv": "49eeb87e6418ba2049ccb33bfe4c0a8adc7575992bbd5c7aba572f515982b4f2",
+    "../../backend/app/src/test/resources/retrieval/rankings.json": "28aa70420c4e62563abd1f222cf4b68a640c8214d762480ffa3360f5217abdd9"
+  }
+}

@@ -1,0 +1,408 @@
+2026-12-13T21:19:50.1116318+08:00 mvn.cmd -pl backend/app -am '-Dsurefire.failIfNoSpecifiedTests=false' '-Dtest=InputComparisonIT#compareTest' '-Ddual.run=20261213-02' test
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] agent                                                              [pom]
+[INFO] model                                                              [jar]
+[INFO] sandbox                                                            [jar]
+[INFO] persistence                                                        [jar]
+[INFO] tool                                                               [jar]
+[INFO] runtime                                                            [jar]
+[INFO] app                                                                [jar]
+[INFO] 
+[INFO] ------------------------< com.data-agent:agent >------------------------
+[INFO] Building agent 0.0.1-SNAPSHOT                                      [1/7]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ------------------------< com.data-agent:model >------------------------
+[INFO] Building model 0.0.1-SNAPSHOT                                      [2/7]
+[INFO]   from backend\model\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ model ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:sandbox >-----------------------
+[INFO] Building sandbox 0.0.1-SNAPSHOT                                    [3/7]
+[INFO]   from backend\sandbox\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sandbox ---
+[INFO] 
+[INFO] ---------------------< com.data-agent:persistence >---------------------
+[INFO] Building persistence 0.0.1-SNAPSHOT                                [4/7]
+[INFO]   from backend\persistence\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ persistence ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 31 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ persistence ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\persistence\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ persistence ---
+[INFO] 
+[INFO] ------------------------< com.data-agent:tool >-------------------------
+[INFO] Building tool 0.0.1-SNAPSHOT                                       [5/7]
+[INFO]   from backend\tool\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ tool ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ tool ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\tool\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ tool ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:runtime >-----------------------
+[INFO] Building runtime 0.0.1-SNAPSHOT                                    [6/7]
+[INFO]   from backend\runtime\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ runtime ---
+[INFO] 
+[INFO] -------------------------< com.data-agent:app >-------------------------
+[INFO] Building app 0.0.1-SNAPSHOT                                        [7/7]
+[INFO]   from backend\app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ app ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ app ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ app ---
+[INFO] Copying 4 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ app ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.app.knowledge.InputComparisonIT
+21:19:57.028 [main] INFO org.springframework.boot.devtools.restart.RestartApplicationListener -- Restart disabled due to context in which it is running
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.2.0)
+
+2026-12-13T21:19:57.389+08:00  INFO 31480 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.6.1 using Java 21.0.11 with PID 31480 (started by 82333 in E:\IdeaProjects\agent-root\agent\backend\app)
+2026-12-13T21:19:57.392+08:00  INFO 31480 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-13T21:19:57.961+08:00  INFO 31480 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.942 seconds (process running for 3.27)
+plain test 1/114 D40-1
+plain test 2/114 D40-2
+plain test 3/114 D40-3
+plain test 4/114 D40-4
+plain test 5/114 D40-5
+plain test 6/114 D40-6
+plain test 7/114 D41-1
+plain test 8/114 D41-2
+plain test 9/114 D41-3
+plain test 10/114 D41-4
+plain test 11/114 D41-5
+plain test 12/114 D41-6
+plain test 13/114 D42-1
+plain test 14/114 D42-2
+plain test 15/114 D42-3
+plain test 16/114 D42-4
+plain test 17/114 D42-5
+plain test 18/114 D42-6
+plain test 19/114 D43-1
+plain test 20/114 D43-2
+plain test 21/114 D43-3
+plain test 22/114 D43-4
+plain test 23/114 D43-5
+plain test 24/114 D43-6
+plain test 25/114 D44-1
+plain test 26/114 D44-2
+plain test 27/114 D44-3
+plain test 28/114 D44-4
+plain test 29/114 D44-5
+plain test 30/114 D44-6
+plain test 31/114 D45-1
+plain test 32/114 D45-2
+plain test 33/114 D45-3
+plain test 34/114 D45-4
+plain test 35/114 D45-5
+plain test 36/114 D45-6
+plain test 37/114 D46-1
+plain test 38/114 D46-2
+plain test 39/114 D46-3
+plain test 40/114 D46-4
+plain test 41/114 D46-5
+plain test 42/114 D46-6
+plain test 43/114 D47-1
+plain test 44/114 D47-2
+plain test 45/114 D47-3
+plain test 46/114 D47-4
+plain test 47/114 D47-5
+plain test 48/114 D47-6
+plain test 49/114 D48-1
+plain test 50/114 D48-2
+plain test 51/114 D48-3
+plain test 52/114 D48-4
+plain test 53/114 D48-5
+plain test 54/114 D48-6
+plain test 55/114 D49-1
+plain test 56/114 D49-2
+plain test 57/114 D49-3
+plain test 58/114 D49-4
+plain test 59/114 D49-5
+plain test 60/114 D49-6
+plain test 61/114 D50-1
+plain test 62/114 D50-2
+plain test 63/114 D50-3
+plain test 64/114 D50-4
+plain test 65/114 D50-5
+plain test 66/114 D50-6
+plain test 67/114 D51-1
+plain test 68/114 D51-2
+plain test 69/114 D51-3
+plain test 70/114 D51-4
+plain test 71/114 D51-5
+plain test 72/114 D51-6
+plain test 73/114 D52-1
+plain test 74/114 D52-2
+plain test 75/114 D52-3
+plain test 76/114 D52-4
+plain test 77/114 D52-5
+plain test 78/114 D52-6
+plain test 79/114 D53-1
+plain test 80/114 D53-2
+plain test 81/114 D53-3
+plain test 82/114 D53-4
+plain test 83/114 D53-5
+plain test 84/114 D53-6
+plain test 85/114 D54-1
+plain test 86/114 D54-2
+plain test 87/114 D54-3
+plain test 88/114 D54-4
+plain test 89/114 D54-5
+plain test 90/114 D54-6
+plain test 91/114 D55-1
+plain test 92/114 D55-2
+plain test 93/114 D55-3
+plain test 94/114 D55-4
+plain test 95/114 D55-5
+plain test 96/114 D55-6
+plain test 97/114 D56-1
+plain test 98/114 D56-2
+plain test 99/114 D56-3
+plain test 100/114 D56-4
+plain test 101/114 D56-5
+plain test 102/114 D56-6
+plain test 103/114 D57-1
+plain test 104/114 D57-2
+plain test 105/114 D57-3
+plain test 106/114 D57-4
+plain test 107/114 D57-5
+plain test 108/114 D57-6
+plain test 109/114 NF-1
+plain test 110/114 NF-2
+plain test 111/114 NF-3
+plain test 112/114 NF-4
+plain test 113/114 NF-5
+plain test 114/114 NF-6
+prefix test 1/114 D40-1
+prefix test 2/114 D40-2
+prefix test 3/114 D40-3
+prefix test 4/114 D40-4
+prefix test 5/114 D40-5
+prefix test 6/114 D40-6
+prefix test 7/114 D41-1
+prefix test 8/114 D41-2
+prefix test 9/114 D41-3
+prefix test 10/114 D41-4
+prefix test 11/114 D41-5
+prefix test 12/114 D41-6
+prefix test 13/114 D42-1
+prefix test 14/114 D42-2
+prefix test 15/114 D42-3
+prefix test 16/114 D42-4
+prefix test 17/114 D42-5
+prefix test 18/114 D42-6
+prefix test 19/114 D43-1
+prefix test 20/114 D43-2
+prefix test 21/114 D43-3
+prefix test 22/114 D43-4
+prefix test 23/114 D43-5
+prefix test 24/114 D43-6
+prefix test 25/114 D44-1
+prefix test 26/114 D44-2
+prefix test 27/114 D44-3
+prefix test 28/114 D44-4
+prefix test 29/114 D44-5
+prefix test 30/114 D44-6
+prefix test 31/114 D45-1
+prefix test 32/114 D45-2
+prefix test 33/114 D45-3
+prefix test 34/114 D45-4
+prefix test 35/114 D45-5
+prefix test 36/114 D45-6
+prefix test 37/114 D46-1
+prefix test 38/114 D46-2
+prefix test 39/114 D46-3
+prefix test 40/114 D46-4
+prefix test 41/114 D46-5
+prefix test 42/114 D46-6
+prefix test 43/114 D47-1
+prefix test 44/114 D47-2
+prefix test 45/114 D47-3
+prefix test 46/114 D47-4
+prefix test 47/114 D47-5
+prefix test 48/114 D47-6
+prefix test 49/114 D48-1
+prefix test 50/114 D48-2
+prefix test 51/114 D48-3
+prefix test 52/114 D48-4
+prefix test 53/114 D48-5
+prefix test 54/114 D48-6
+prefix test 55/114 D49-1
+prefix test 56/114 D49-2
+prefix test 57/114 D49-3
+prefix test 58/114 D49-4
+prefix test 59/114 D49-5
+prefix test 60/114 D49-6
+prefix test 61/114 D50-1
+prefix test 62/114 D50-2
+prefix test 63/114 D50-3
+prefix test 64/114 D50-4
+prefix test 65/114 D50-5
+prefix test 66/114 D50-6
+prefix test 67/114 D51-1
+prefix test 68/114 D51-2
+prefix test 69/114 D51-3
+prefix test 70/114 D51-4
+prefix test 71/114 D51-5
+prefix test 72/114 D51-6
+prefix test 73/114 D52-1
+prefix test 74/114 D52-2
+prefix test 75/114 D52-3
+prefix test 76/114 D52-4
+prefix test 77/114 D52-5
+prefix test 78/114 D52-6
+prefix test 79/114 D53-1
+prefix test 80/114 D53-2
+prefix test 81/114 D53-3
+prefix test 82/114 D53-4
+prefix test 83/114 D53-5
+prefix test 84/114 D53-6
+prefix test 85/114 D54-1
+prefix test 86/114 D54-2
+prefix test 87/114 D54-3
+prefix test 88/114 D54-4
+prefix test 89/114 D54-5
+prefix test 90/114 D54-6
+prefix test 91/114 D55-1
+prefix test 92/114 D55-2
+prefix test 93/114 D55-3
+prefix test 94/114 D55-4
+prefix test 95/114 D55-5
+prefix test 96/114 D55-6
+prefix test 97/114 D56-1
+prefix test 98/114 D56-2
+prefix test 99/114 D56-3
+prefix test 100/114 D56-4
+prefix test 101/114 D56-5
+prefix test 102/114 D56-6
+prefix test 103/114 D57-1
+prefix test 104/114 D57-2
+prefix test 105/114 D57-3
+prefix test 106/114 D57-4
+prefix test 107/114 D57-5
+prefix test 108/114 D57-6
+prefix test 109/114 NF-1
+prefix test 110/114 NF-2
+prefix test 111/114 NF-3
+prefix test 112/114 NF-4
+prefix test 113/114 NF-5
+prefix test 114/114 NF-6
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 32.71 s -- in com.dataagent.app.knowledge.InputComparisonIT
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for agent 0.0.1-SNAPSHOT:
+[INFO] 
+[INFO] agent .............................................. SUCCESS [  0.003 s]
+[INFO] model .............................................. SUCCESS [  1.024 s]
+[INFO] sandbox ............................................ SUCCESS [  0.284 s]
+[INFO] persistence ........................................ SUCCESS [  0.330 s]
+[INFO] tool ............................................... SUCCESS [  0.203 s]
+[INFO] runtime ............................................ SUCCESS [  0.266 s]
+[INFO] app ................................................ SUCCESS [ 35.793 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  38.336 s
+[INFO] Finished at: 2026-12-13T21:20:29+08:00
+[INFO] ------------------------------------------------------------------------
+2026-12-13T21:20:29.8115416+08:00 exit=0

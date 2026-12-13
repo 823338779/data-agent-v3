@@ -1,0 +1,1072 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 870" width="1200" height="870">
+<title>双 k 调参集 Recall@5，横轴向量 k，纵轴 BM25 k</title>
+<rect width="1200" height="870" fill="#ffffff"/>
+<g font-family="Arial, Microsoft YaHei, sans-serif" style="font-variant-numeric:tabular-nums">
+<text x="36" y="44" text-anchor="start" font-size="26" fill="#1a3041">双 k 调参集   /   Recall@5 (%)</text>
+<text x="36" y="78" text-anchor="start" font-size="17" fill="#496274">每格为宏平均召回率  ·  最低 71.53%  ·  最高 97.92%  ·  33 组并列最高</text>
+<text x="1162" y="78" text-anchor="end" font-size="17" fill="#212444">深色框  共享 k 入选</text>
+<text x="966" y="78" text-anchor="end" font-size="17" fill="#ab4907">橙框  双 k 入选</text>
+<text x="627" y="115" text-anchor="middle" font-size="18" fill="#1a3041">向量 k</text>
+<g transform="translate(27 493) rotate(-90)">
+<text x="0" y="0" text-anchor="middle" font-size="18" fill="#1a3041">BM25 k</text>
+</g>
+<text x="125" y="146" text-anchor="middle" font-size="16" fill="#1a3041">1</text>
+<text x="64" y="182" text-anchor="middle" font-size="16" fill="#1a3041">1</text>
+<text x="192" y="146" text-anchor="middle" font-size="16" fill="#1a3041">2</text>
+<text x="64" y="224" text-anchor="middle" font-size="16" fill="#1a3041">2</text>
+<text x="259" y="146" text-anchor="middle" font-size="16" fill="#1a3041">3</text>
+<text x="64" y="266" text-anchor="middle" font-size="16" fill="#1a3041">3</text>
+<text x="326" y="146" text-anchor="middle" font-size="16" fill="#1a3041">4</text>
+<text x="64" y="308" text-anchor="middle" font-size="16" fill="#1a3041">4</text>
+<text x="393" y="146" text-anchor="middle" font-size="16" fill="#1a3041">5</text>
+<text x="64" y="350" text-anchor="middle" font-size="16" fill="#1a3041">5</text>
+<text x="460" y="146" text-anchor="middle" font-size="16" fill="#1a3041">7</text>
+<text x="64" y="392" text-anchor="middle" font-size="16" fill="#1a3041">7</text>
+<text x="527" y="146" text-anchor="middle" font-size="16" fill="#1a3041">10</text>
+<text x="64" y="434" text-anchor="middle" font-size="16" fill="#1a3041">10</text>
+<text x="594" y="146" text-anchor="middle" font-size="16" fill="#1a3041">15</text>
+<text x="64" y="476" text-anchor="middle" font-size="16" fill="#1a3041">15</text>
+<text x="661" y="146" text-anchor="middle" font-size="16" fill="#1a3041">20</text>
+<text x="64" y="518" text-anchor="middle" font-size="16" fill="#1a3041">20</text>
+<text x="728" y="146" text-anchor="middle" font-size="16" fill="#1a3041">30</text>
+<text x="64" y="560" text-anchor="middle" font-size="16" fill="#1a3041">30</text>
+<text x="795" y="146" text-anchor="middle" font-size="16" fill="#1a3041">40</text>
+<text x="64" y="602" text-anchor="middle" font-size="16" fill="#1a3041">40</text>
+<text x="862" y="146" text-anchor="middle" font-size="16" fill="#1a3041">60</text>
+<text x="64" y="644" text-anchor="middle" font-size="16" fill="#1a3041">60</text>
+<text x="929" y="146" text-anchor="middle" font-size="16" fill="#1a3041">79</text>
+<text x="64" y="686" text-anchor="middle" font-size="16" fill="#1a3041">79</text>
+<text x="996" y="146" text-anchor="middle" font-size="16" fill="#1a3041">100</text>
+<text x="64" y="728" text-anchor="middle" font-size="16" fill="#1a3041">100</text>
+<text x="1063" y="146" text-anchor="middle" font-size="16" fill="#1a3041">160</text>
+<text x="64" y="770" text-anchor="middle" font-size="16" fill="#1a3041">160</text>
+<text x="1130" y="146" text-anchor="middle" font-size="16" fill="#1a3041">300</text>
+<text x="64" y="812" text-anchor="middle" font-size="16" fill="#1a3041">300</text>
+<g><title>BM25 k=1 · 向量 k=1 · 97.92%</title>
+<rect x="93" y="157" width="65" height="40" fill="#005b5d"/>
+<text x="125.5" y="182" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="157" width="65" height="40" fill="#005b5d"/>
+<text x="192.5" y="182" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=3 · 92.36%</title>
+<rect x="227" y="157" width="65" height="40" fill="#337c7e"/>
+<text x="259.5" y="182" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=4 · 87.50%</title>
+<rect x="294" y="157" width="65" height="40" fill="#5f999b"/>
+<text x="326.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">87.5</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=5 · 82.64%</title>
+<rect x="361" y="157" width="65" height="40" fill="#8cb5b7"/>
+<text x="393.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">82.6</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=7 · 79.17%</title>
+<rect x="428" y="157" width="65" height="40" fill="#abcacc"/>
+<text x="460.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">79.2</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=10 · 77.08%</title>
+<rect x="495" y="157" width="65" height="40" fill="#bed6d8"/>
+<text x="527.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=15 · 76.39%</title>
+<rect x="562" y="157" width="65" height="40" fill="#c5dadc"/>
+<text x="594.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=20 · 74.31%</title>
+<rect x="629" y="157" width="65" height="40" fill="#d8e7e9"/>
+<text x="661.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">74.3</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=30 · 72.92%</title>
+<rect x="696" y="157" width="65" height="40" fill="#e4eff1"/>
+<text x="728.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=40 · 72.92%</title>
+<rect x="763" y="157" width="65" height="40" fill="#e4eff1"/>
+<text x="795.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=60 · 71.53%</title>
+<rect x="830" y="157" width="65" height="40" fill="#f1f7f9"/>
+<text x="862.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=79 · 71.53%</title>
+<rect x="897" y="157" width="65" height="40" fill="#f1f7f9"/>
+<text x="929.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=100 · 71.53%</title>
+<rect x="964" y="157" width="65" height="40" fill="#f1f7f9"/>
+<text x="996.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="157" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=1 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="157" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="182" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="199" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="224" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="199" width="65" height="40" fill="#005b5d"/>
+<rect x="162" y="201" width="61" height="36" fill="none" stroke="#212444" stroke-width="4"/>
+<text x="192.5" y="224" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="199" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="224" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=4 · 90.97%</title>
+<rect x="294" y="199" width="65" height="40" fill="#3f8486"/>
+<text x="326.5" y="224" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=5 · 87.50%</title>
+<rect x="361" y="199" width="65" height="40" fill="#5f999b"/>
+<text x="393.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">87.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=7 · 82.64%</title>
+<rect x="428" y="199" width="65" height="40" fill="#8cb5b7"/>
+<text x="460.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">82.6</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=10 · 77.78%</title>
+<rect x="495" y="199" width="65" height="40" fill="#b8d2d4"/>
+<text x="527.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">77.8</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=15 · 77.08%</title>
+<rect x="562" y="199" width="65" height="40" fill="#bed6d8"/>
+<text x="594.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=20 · 76.39%</title>
+<rect x="629" y="199" width="65" height="40" fill="#c5dadc"/>
+<text x="661.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=30 · 72.92%</title>
+<rect x="696" y="199" width="65" height="40" fill="#e4eff1"/>
+<text x="728.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=40 · 72.92%</title>
+<rect x="763" y="199" width="65" height="40" fill="#e4eff1"/>
+<text x="795.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=60 · 71.53%</title>
+<rect x="830" y="199" width="65" height="40" fill="#f1f7f9"/>
+<text x="862.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=79 · 71.53%</title>
+<rect x="897" y="199" width="65" height="40" fill="#f1f7f9"/>
+<text x="929.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=100 · 71.53%</title>
+<rect x="964" y="199" width="65" height="40" fill="#f1f7f9"/>
+<text x="996.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="199" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=2 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="199" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="224" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="241" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="266" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="241" width="65" height="40" fill="#005b5d"/>
+<rect x="162" y="243" width="61" height="36" fill="none" stroke="#fb8622" stroke-width="4"/>
+<text x="192.5" y="266" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="241" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="266" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="241" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="266" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=5 · 89.58%</title>
+<rect x="361" y="241" width="65" height="40" fill="#4c8c8e"/>
+<text x="393.5" y="266" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=7 · 83.33%</title>
+<rect x="428" y="241" width="65" height="40" fill="#85b1b3"/>
+<text x="460.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=10 · 80.56%</title>
+<rect x="495" y="241" width="65" height="40" fill="#9fc2c4"/>
+<text x="527.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">80.6</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=15 · 77.08%</title>
+<rect x="562" y="241" width="65" height="40" fill="#bed6d8"/>
+<text x="594.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=20 · 77.08%</title>
+<rect x="629" y="241" width="65" height="40" fill="#bed6d8"/>
+<text x="661.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=30 · 74.31%</title>
+<rect x="696" y="241" width="65" height="40" fill="#d8e7e9"/>
+<text x="728.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">74.3</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=40 · 72.92%</title>
+<rect x="763" y="241" width="65" height="40" fill="#e4eff1"/>
+<text x="795.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=60 · 72.92%</title>
+<rect x="830" y="241" width="65" height="40" fill="#e4eff1"/>
+<text x="862.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=79 · 71.53%</title>
+<rect x="897" y="241" width="65" height="40" fill="#f1f7f9"/>
+<text x="929.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=100 · 71.53%</title>
+<rect x="964" y="241" width="65" height="40" fill="#f1f7f9"/>
+<text x="996.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="241" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=3 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="241" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="266" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=1 · 97.92%</title>
+<rect x="93" y="283" width="65" height="40" fill="#005b5d"/>
+<text x="125.5" y="308" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="283" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="308" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="283" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="308" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=4 · 97.92%</title>
+<rect x="294" y="283" width="65" height="40" fill="#005b5d"/>
+<text x="326.5" y="308" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=5 · 90.97%</title>
+<rect x="361" y="283" width="65" height="40" fill="#3f8486"/>
+<text x="393.5" y="308" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=7 · 87.50%</title>
+<rect x="428" y="283" width="65" height="40" fill="#5f999b"/>
+<text x="460.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">87.5</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=10 · 83.33%</title>
+<rect x="495" y="283" width="65" height="40" fill="#85b1b3"/>
+<text x="527.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=15 · 77.78%</title>
+<rect x="562" y="283" width="65" height="40" fill="#b8d2d4"/>
+<text x="594.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">77.8</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=20 · 77.08%</title>
+<rect x="629" y="283" width="65" height="40" fill="#bed6d8"/>
+<text x="661.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=30 · 76.39%</title>
+<rect x="696" y="283" width="65" height="40" fill="#c5dadc"/>
+<text x="728.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=40 · 74.31%</title>
+<rect x="763" y="283" width="65" height="40" fill="#d8e7e9"/>
+<text x="795.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">74.3</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=60 · 72.92%</title>
+<rect x="830" y="283" width="65" height="40" fill="#e4eff1"/>
+<text x="862.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=79 · 72.92%</title>
+<rect x="897" y="283" width="65" height="40" fill="#e4eff1"/>
+<text x="929.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=100 · 71.53%</title>
+<rect x="964" y="283" width="65" height="40" fill="#f1f7f9"/>
+<text x="996.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="283" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=4 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="283" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="308" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=1 · 97.92%</title>
+<rect x="93" y="325" width="65" height="40" fill="#005b5d"/>
+<text x="125.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="325" width="65" height="40" fill="#005b5d"/>
+<text x="192.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="325" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=4 · 97.92%</title>
+<rect x="294" y="325" width="65" height="40" fill="#005b5d"/>
+<text x="326.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=5 · 96.53%</title>
+<rect x="361" y="325" width="65" height="40" fill="#0d6365"/>
+<text x="393.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=7 · 89.58%</title>
+<rect x="428" y="325" width="65" height="40" fill="#4c8c8e"/>
+<text x="460.5" y="350" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=10 · 83.33%</title>
+<rect x="495" y="325" width="65" height="40" fill="#85b1b3"/>
+<text x="527.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=15 · 78.47%</title>
+<rect x="562" y="325" width="65" height="40" fill="#b2ced0"/>
+<text x="594.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">78.5</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=20 · 77.08%</title>
+<rect x="629" y="325" width="65" height="40" fill="#bed6d8"/>
+<text x="661.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=30 · 77.08%</title>
+<rect x="696" y="325" width="65" height="40" fill="#bed6d8"/>
+<text x="728.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=40 · 76.39%</title>
+<rect x="763" y="325" width="65" height="40" fill="#c5dadc"/>
+<text x="795.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=60 · 72.92%</title>
+<rect x="830" y="325" width="65" height="40" fill="#e4eff1"/>
+<text x="862.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=79 · 72.92%</title>
+<rect x="897" y="325" width="65" height="40" fill="#e4eff1"/>
+<text x="929.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=100 · 72.92%</title>
+<rect x="964" y="325" width="65" height="40" fill="#e4eff1"/>
+<text x="996.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="325" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=5 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="325" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="350" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=1 · 97.92%</title>
+<rect x="93" y="367" width="65" height="40" fill="#005b5d"/>
+<text x="125.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="367" width="65" height="40" fill="#005b5d"/>
+<text x="192.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="367" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=4 · 97.92%</title>
+<rect x="294" y="367" width="65" height="40" fill="#005b5d"/>
+<text x="326.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=5 · 97.92%</title>
+<rect x="361" y="367" width="65" height="40" fill="#005b5d"/>
+<text x="393.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=7 · 92.36%</title>
+<rect x="428" y="367" width="65" height="40" fill="#337c7e"/>
+<text x="460.5" y="392" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=10 · 87.50%</title>
+<rect x="495" y="367" width="65" height="40" fill="#5f999b"/>
+<text x="527.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">87.5</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=15 · 83.33%</title>
+<rect x="562" y="367" width="65" height="40" fill="#85b1b3"/>
+<text x="594.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=20 · 80.56%</title>
+<rect x="629" y="367" width="65" height="40" fill="#9fc2c4"/>
+<text x="661.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">80.6</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=30 · 77.08%</title>
+<rect x="696" y="367" width="65" height="40" fill="#bed6d8"/>
+<text x="728.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=40 · 77.08%</title>
+<rect x="763" y="367" width="65" height="40" fill="#bed6d8"/>
+<text x="795.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=60 · 75.00%</title>
+<rect x="830" y="367" width="65" height="40" fill="#d1e2e4"/>
+<text x="862.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">75.0</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=79 · 74.31%</title>
+<rect x="897" y="367" width="65" height="40" fill="#d8e7e9"/>
+<text x="929.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">74.3</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=100 · 72.92%</title>
+<rect x="964" y="367" width="65" height="40" fill="#e4eff1"/>
+<text x="996.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=160 · 71.53%</title>
+<rect x="1031" y="367" width="65" height="40" fill="#f1f7f9"/>
+<text x="1063.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=7 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="367" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="392" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="409" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=2 · 97.92%</title>
+<rect x="160" y="409" width="65" height="40" fill="#005b5d"/>
+<text x="192.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=3 · 97.92%</title>
+<rect x="227" y="409" width="65" height="40" fill="#005b5d"/>
+<text x="259.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=4 · 97.92%</title>
+<rect x="294" y="409" width="65" height="40" fill="#005b5d"/>
+<text x="326.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=5 · 97.92%</title>
+<rect x="361" y="409" width="65" height="40" fill="#005b5d"/>
+<text x="393.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=7 · 95.14%</title>
+<rect x="428" y="409" width="65" height="40" fill="#196b6d"/>
+<text x="460.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">95.1</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=10 · 90.97%</title>
+<rect x="495" y="409" width="65" height="40" fill="#3f8486"/>
+<text x="527.5" y="434" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=15 · 83.33%</title>
+<rect x="562" y="409" width="65" height="40" fill="#85b1b3"/>
+<text x="594.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=20 · 83.33%</title>
+<rect x="629" y="409" width="65" height="40" fill="#85b1b3"/>
+<text x="661.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=30 · 78.47%</title>
+<rect x="696" y="409" width="65" height="40" fill="#b2ced0"/>
+<text x="728.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">78.5</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=40 · 77.08%</title>
+<rect x="763" y="409" width="65" height="40" fill="#bed6d8"/>
+<text x="795.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">77.1</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=60 · 75.69%</title>
+<rect x="830" y="409" width="65" height="40" fill="#cbdee0"/>
+<text x="862.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">75.7</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=79 · 75.00%</title>
+<rect x="897" y="409" width="65" height="40" fill="#d1e2e4"/>
+<text x="929.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">75.0</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=100 · 75.00%</title>
+<rect x="964" y="409" width="65" height="40" fill="#d1e2e4"/>
+<text x="996.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">75.0</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=160 · 72.92%</title>
+<rect x="1031" y="409" width="65" height="40" fill="#e4eff1"/>
+<text x="1063.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=10 · 向量 k=300 · 71.53%</title>
+<rect x="1098" y="409" width="65" height="40" fill="#f1f7f9"/>
+<text x="1130.5" y="434" text-anchor="middle" font-size="16" fill="#0c2536">71.5</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="451" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="451" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="451" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=4 · 97.92%</title>
+<rect x="294" y="451" width="65" height="40" fill="#005b5d"/>
+<text x="326.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=5 · 97.92%</title>
+<rect x="361" y="451" width="65" height="40" fill="#005b5d"/>
+<text x="393.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=7 · 97.22%</title>
+<rect x="428" y="451" width="65" height="40" fill="#065f61"/>
+<text x="460.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=10 · 90.97%</title>
+<rect x="495" y="451" width="65" height="40" fill="#3f8486"/>
+<text x="527.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=15 · 89.58%</title>
+<rect x="562" y="451" width="65" height="40" fill="#4c8c8e"/>
+<text x="594.5" y="476" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=20 · 83.33%</title>
+<rect x="629" y="451" width="65" height="40" fill="#85b1b3"/>
+<text x="661.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=30 · 83.33%</title>
+<rect x="696" y="451" width="65" height="40" fill="#85b1b3"/>
+<text x="728.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=40 · 81.94%</title>
+<rect x="763" y="451" width="65" height="40" fill="#92b9bb"/>
+<text x="795.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=60 · 77.78%</title>
+<rect x="830" y="451" width="65" height="40" fill="#b8d2d4"/>
+<text x="862.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">77.8</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=79 · 75.69%</title>
+<rect x="897" y="451" width="65" height="40" fill="#cbdee0"/>
+<text x="929.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">75.7</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=100 · 75.69%</title>
+<rect x="964" y="451" width="65" height="40" fill="#cbdee0"/>
+<text x="996.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">75.7</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=160 · 75.00%</title>
+<rect x="1031" y="451" width="65" height="40" fill="#d1e2e4"/>
+<text x="1063.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">75.0</text>
+</g>
+<g><title>BM25 k=15 · 向量 k=300 · 72.92%</title>
+<rect x="1098" y="451" width="65" height="40" fill="#e4eff1"/>
+<text x="1130.5" y="476" text-anchor="middle" font-size="16" fill="#0c2536">72.9</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=1 · 96.53%</title>
+<rect x="93" y="493" width="65" height="40" fill="#0d6365"/>
+<text x="125.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="493" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="493" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="493" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=5 · 97.92%</title>
+<rect x="361" y="493" width="65" height="40" fill="#005b5d"/>
+<text x="393.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=7 · 97.92%</title>
+<rect x="428" y="493" width="65" height="40" fill="#005b5d"/>
+<text x="460.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=10 · 96.53%</title>
+<rect x="495" y="493" width="65" height="40" fill="#0d6365"/>
+<text x="527.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=15 · 90.97%</title>
+<rect x="562" y="493" width="65" height="40" fill="#3f8486"/>
+<text x="594.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=20 · 89.58%</title>
+<rect x="629" y="493" width="65" height="40" fill="#4c8c8e"/>
+<text x="661.5" y="518" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=30 · 83.33%</title>
+<rect x="696" y="493" width="65" height="40" fill="#85b1b3"/>
+<text x="728.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=40 · 83.33%</title>
+<rect x="763" y="493" width="65" height="40" fill="#85b1b3"/>
+<text x="795.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=60 · 81.94%</title>
+<rect x="830" y="493" width="65" height="40" fill="#92b9bb"/>
+<text x="862.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=79 · 77.78%</title>
+<rect x="897" y="493" width="65" height="40" fill="#b8d2d4"/>
+<text x="929.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">77.8</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=100 · 76.39%</title>
+<rect x="964" y="493" width="65" height="40" fill="#c5dadc"/>
+<text x="996.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=160 · 75.69%</title>
+<rect x="1031" y="493" width="65" height="40" fill="#cbdee0"/>
+<text x="1063.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">75.7</text>
+</g>
+<g><title>BM25 k=20 · 向量 k=300 · 75.00%</title>
+<rect x="1098" y="493" width="65" height="40" fill="#d1e2e4"/>
+<text x="1130.5" y="518" text-anchor="middle" font-size="16" fill="#0c2536">75.0</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=1 · 96.53%</title>
+<rect x="93" y="535" width="65" height="40" fill="#0d6365"/>
+<text x="125.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=2 · 96.53%</title>
+<rect x="160" y="535" width="65" height="40" fill="#0d6365"/>
+<text x="192.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="535" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="535" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=5 · 97.22%</title>
+<rect x="361" y="535" width="65" height="40" fill="#065f61"/>
+<text x="393.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=7 · 97.92%</title>
+<rect x="428" y="535" width="65" height="40" fill="#005b5d"/>
+<text x="460.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=10 · 97.92%</title>
+<rect x="495" y="535" width="65" height="40" fill="#005b5d"/>
+<text x="527.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=15 · 92.36%</title>
+<rect x="562" y="535" width="65" height="40" fill="#337c7e"/>
+<text x="594.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=20 · 90.97%</title>
+<rect x="629" y="535" width="65" height="40" fill="#3f8486"/>
+<text x="661.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=30 · 89.58%</title>
+<rect x="696" y="535" width="65" height="40" fill="#4c8c8e"/>
+<text x="728.5" y="560" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=40 · 83.33%</title>
+<rect x="763" y="535" width="65" height="40" fill="#85b1b3"/>
+<text x="795.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=60 · 81.94%</title>
+<rect x="830" y="535" width="65" height="40" fill="#92b9bb"/>
+<text x="862.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=79 · 81.94%</title>
+<rect x="897" y="535" width="65" height="40" fill="#92b9bb"/>
+<text x="929.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=100 · 81.94%</title>
+<rect x="964" y="535" width="65" height="40" fill="#92b9bb"/>
+<text x="996.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=160 · 76.39%</title>
+<rect x="1031" y="535" width="65" height="40" fill="#c5dadc"/>
+<text x="1063.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=30 · 向量 k=300 · 75.69%</title>
+<rect x="1098" y="535" width="65" height="40" fill="#cbdee0"/>
+<text x="1130.5" y="560" text-anchor="middle" font-size="16" fill="#0c2536">75.7</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=1 · 96.53%</title>
+<rect x="93" y="577" width="65" height="40" fill="#0d6365"/>
+<text x="125.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=2 · 96.53%</title>
+<rect x="160" y="577" width="65" height="40" fill="#0d6365"/>
+<text x="192.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=3 · 96.53%</title>
+<rect x="227" y="577" width="65" height="40" fill="#0d6365"/>
+<text x="259.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=4 · 96.53%</title>
+<rect x="294" y="577" width="65" height="40" fill="#0d6365"/>
+<text x="326.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=5 · 97.22%</title>
+<rect x="361" y="577" width="65" height="40" fill="#065f61"/>
+<text x="393.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=7 · 97.22%</title>
+<rect x="428" y="577" width="65" height="40" fill="#065f61"/>
+<text x="460.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=10 · 97.92%</title>
+<rect x="495" y="577" width="65" height="40" fill="#005b5d"/>
+<text x="527.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=15 · 93.75%</title>
+<rect x="562" y="577" width="65" height="40" fill="#267476"/>
+<text x="594.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">93.8</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=20 · 90.97%</title>
+<rect x="629" y="577" width="65" height="40" fill="#3f8486"/>
+<text x="661.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=30 · 90.97%</title>
+<rect x="696" y="577" width="65" height="40" fill="#3f8486"/>
+<text x="728.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=40 · 89.58%</title>
+<rect x="763" y="577" width="65" height="40" fill="#4c8c8e"/>
+<text x="795.5" y="602" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=60 · 83.33%</title>
+<rect x="830" y="577" width="65" height="40" fill="#85b1b3"/>
+<text x="862.5" y="602" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=79 · 81.94%</title>
+<rect x="897" y="577" width="65" height="40" fill="#92b9bb"/>
+<text x="929.5" y="602" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=100 · 81.94%</title>
+<rect x="964" y="577" width="65" height="40" fill="#92b9bb"/>
+<text x="996.5" y="602" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=160 · 81.94%</title>
+<rect x="1031" y="577" width="65" height="40" fill="#92b9bb"/>
+<text x="1063.5" y="602" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=40 · 向量 k=300 · 76.39%</title>
+<rect x="1098" y="577" width="65" height="40" fill="#c5dadc"/>
+<text x="1130.5" y="602" text-anchor="middle" font-size="16" fill="#0c2536">76.4</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="619" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="619" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=3 · 96.53%</title>
+<rect x="227" y="619" width="65" height="40" fill="#0d6365"/>
+<text x="259.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=4 · 96.53%</title>
+<rect x="294" y="619" width="65" height="40" fill="#0d6365"/>
+<text x="326.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=5 · 96.53%</title>
+<rect x="361" y="619" width="65" height="40" fill="#0d6365"/>
+<text x="393.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=7 · 97.22%</title>
+<rect x="428" y="619" width="65" height="40" fill="#065f61"/>
+<text x="460.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=10 · 97.22%</title>
+<rect x="495" y="619" width="65" height="40" fill="#065f61"/>
+<text x="527.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=15 · 97.92%</title>
+<rect x="562" y="619" width="65" height="40" fill="#005b5d"/>
+<text x="594.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=20 · 92.36%</title>
+<rect x="629" y="619" width="65" height="40" fill="#337c7e"/>
+<text x="661.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=30 · 90.97%</title>
+<rect x="696" y="619" width="65" height="40" fill="#3f8486"/>
+<text x="728.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=40 · 90.97%</title>
+<rect x="763" y="619" width="65" height="40" fill="#3f8486"/>
+<text x="795.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=60 · 89.58%</title>
+<rect x="830" y="619" width="65" height="40" fill="#4c8c8e"/>
+<text x="862.5" y="644" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=79 · 83.33%</title>
+<rect x="897" y="619" width="65" height="40" fill="#85b1b3"/>
+<text x="929.5" y="644" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=100 · 83.33%</title>
+<rect x="964" y="619" width="65" height="40" fill="#85b1b3"/>
+<text x="996.5" y="644" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=160 · 81.94%</title>
+<rect x="1031" y="619" width="65" height="40" fill="#92b9bb"/>
+<text x="1063.5" y="644" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=60 · 向量 k=300 · 79.86%</title>
+<rect x="1098" y="619" width="65" height="40" fill="#a5c6c8"/>
+<text x="1130.5" y="644" text-anchor="middle" font-size="16" fill="#0c2536">79.9</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="661" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="661" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="661" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=4 · 96.53%</title>
+<rect x="294" y="661" width="65" height="40" fill="#0d6365"/>
+<text x="326.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=5 · 96.53%</title>
+<rect x="361" y="661" width="65" height="40" fill="#0d6365"/>
+<text x="393.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=7 · 96.53%</title>
+<rect x="428" y="661" width="65" height="40" fill="#0d6365"/>
+<text x="460.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=10 · 97.22%</title>
+<rect x="495" y="661" width="65" height="40" fill="#065f61"/>
+<text x="527.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=15 · 97.92%</title>
+<rect x="562" y="661" width="65" height="40" fill="#005b5d"/>
+<text x="594.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=20 · 97.22%</title>
+<rect x="629" y="661" width="65" height="40" fill="#065f61"/>
+<text x="661.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=30 · 90.97%</title>
+<rect x="696" y="661" width="65" height="40" fill="#3f8486"/>
+<text x="728.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=40 · 90.97%</title>
+<rect x="763" y="661" width="65" height="40" fill="#3f8486"/>
+<text x="795.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=60 · 90.97%</title>
+<rect x="830" y="661" width="65" height="40" fill="#3f8486"/>
+<text x="862.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=79 · 89.58%</title>
+<rect x="897" y="661" width="65" height="40" fill="#4c8c8e"/>
+<text x="929.5" y="686" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=100 · 83.33%</title>
+<rect x="964" y="661" width="65" height="40" fill="#85b1b3"/>
+<text x="996.5" y="686" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=160 · 81.94%</title>
+<rect x="1031" y="661" width="65" height="40" fill="#92b9bb"/>
+<text x="1063.5" y="686" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=79 · 向量 k=300 · 81.94%</title>
+<rect x="1098" y="661" width="65" height="40" fill="#92b9bb"/>
+<text x="1130.5" y="686" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="703" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="703" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="703" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="703" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=5 · 96.53%</title>
+<rect x="361" y="703" width="65" height="40" fill="#0d6365"/>
+<text x="393.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=7 · 96.53%</title>
+<rect x="428" y="703" width="65" height="40" fill="#0d6365"/>
+<text x="460.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=10 · 97.22%</title>
+<rect x="495" y="703" width="65" height="40" fill="#065f61"/>
+<text x="527.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=15 · 97.22%</title>
+<rect x="562" y="703" width="65" height="40" fill="#065f61"/>
+<text x="594.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=20 · 97.92%</title>
+<rect x="629" y="703" width="65" height="40" fill="#005b5d"/>
+<text x="661.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=30 · 92.36%</title>
+<rect x="696" y="703" width="65" height="40" fill="#337c7e"/>
+<text x="728.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=40 · 90.97%</title>
+<rect x="763" y="703" width="65" height="40" fill="#3f8486"/>
+<text x="795.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=60 · 90.97%</title>
+<rect x="830" y="703" width="65" height="40" fill="#3f8486"/>
+<text x="862.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=79 · 90.97%</title>
+<rect x="897" y="703" width="65" height="40" fill="#3f8486"/>
+<text x="929.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=100 · 89.58%</title>
+<rect x="964" y="703" width="65" height="40" fill="#4c8c8e"/>
+<text x="996.5" y="728" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=160 · 83.33%</title>
+<rect x="1031" y="703" width="65" height="40" fill="#85b1b3"/>
+<text x="1063.5" y="728" text-anchor="middle" font-size="16" fill="#0c2536">83.3</text>
+</g>
+<g><title>BM25 k=100 · 向量 k=300 · 81.94%</title>
+<rect x="1098" y="703" width="65" height="40" fill="#92b9bb"/>
+<text x="1130.5" y="728" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="745" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="745" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="745" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="745" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=5 · 97.22%</title>
+<rect x="361" y="745" width="65" height="40" fill="#065f61"/>
+<text x="393.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=7 · 97.22%</title>
+<rect x="428" y="745" width="65" height="40" fill="#065f61"/>
+<text x="460.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=10 · 96.53%</title>
+<rect x="495" y="745" width="65" height="40" fill="#0d6365"/>
+<text x="527.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=15 · 97.22%</title>
+<rect x="562" y="745" width="65" height="40" fill="#065f61"/>
+<text x="594.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=20 · 97.22%</title>
+<rect x="629" y="745" width="65" height="40" fill="#065f61"/>
+<text x="661.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=30 · 95.83%</title>
+<rect x="696" y="745" width="65" height="40" fill="#136769"/>
+<text x="728.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">95.8</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=40 · 92.36%</title>
+<rect x="763" y="745" width="65" height="40" fill="#337c7e"/>
+<text x="795.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">92.4</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=60 · 90.97%</title>
+<rect x="830" y="745" width="65" height="40" fill="#3f8486"/>
+<text x="862.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=79 · 90.97%</title>
+<rect x="897" y="745" width="65" height="40" fill="#3f8486"/>
+<text x="929.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=100 · 90.97%</title>
+<rect x="964" y="745" width="65" height="40" fill="#3f8486"/>
+<text x="996.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=160 · 89.58%</title>
+<rect x="1031" y="745" width="65" height="40" fill="#4c8c8e"/>
+<text x="1063.5" y="770" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<g><title>BM25 k=160 · 向量 k=300 · 81.94%</title>
+<rect x="1098" y="745" width="65" height="40" fill="#92b9bb"/>
+<text x="1130.5" y="770" text-anchor="middle" font-size="16" fill="#0c2536">81.9</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=1 · 97.22%</title>
+<rect x="93" y="787" width="65" height="40" fill="#065f61"/>
+<text x="125.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=2 · 97.22%</title>
+<rect x="160" y="787" width="65" height="40" fill="#065f61"/>
+<text x="192.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=3 · 97.22%</title>
+<rect x="227" y="787" width="65" height="40" fill="#065f61"/>
+<text x="259.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=4 · 97.22%</title>
+<rect x="294" y="787" width="65" height="40" fill="#065f61"/>
+<text x="326.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=5 · 97.22%</title>
+<rect x="361" y="787" width="65" height="40" fill="#065f61"/>
+<text x="393.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=7 · 97.22%</title>
+<rect x="428" y="787" width="65" height="40" fill="#065f61"/>
+<text x="460.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=10 · 97.22%</title>
+<rect x="495" y="787" width="65" height="40" fill="#065f61"/>
+<text x="527.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=15 · 96.53%</title>
+<rect x="562" y="787" width="65" height="40" fill="#0d6365"/>
+<text x="594.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">96.5</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=20 · 97.22%</title>
+<rect x="629" y="787" width="65" height="40" fill="#065f61"/>
+<text x="661.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=30 · 97.92%</title>
+<rect x="696" y="787" width="65" height="40" fill="#005b5d"/>
+<text x="728.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.9</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=40 · 97.22%</title>
+<rect x="763" y="787" width="65" height="40" fill="#065f61"/>
+<text x="795.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">97.2</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=60 · 90.97%</title>
+<rect x="830" y="787" width="65" height="40" fill="#3f8486"/>
+<text x="862.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=79 · 90.97%</title>
+<rect x="897" y="787" width="65" height="40" fill="#3f8486"/>
+<text x="929.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=100 · 90.97%</title>
+<rect x="964" y="787" width="65" height="40" fill="#3f8486"/>
+<text x="996.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=160 · 90.97%</title>
+<rect x="1031" y="787" width="65" height="40" fill="#3f8486"/>
+<text x="1063.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">91.0</text>
+</g>
+<g><title>BM25 k=300 · 向量 k=300 · 89.58%</title>
+<rect x="1098" y="787" width="65" height="40" fill="#4c8c8e"/>
+<text x="1130.5" y="812" text-anchor="middle" font-size="16" fill="#ffffff">89.6</text>
+</g>
+<text x="93" y="854" text-anchor="start" font-size="15" fill="#496274">相同 k 位于左上至右下的对角线。各行列等距显示离散候选值。</text>
+</g></svg>

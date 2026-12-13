@@ -1,0 +1,7 @@
+{
+  "PROTOCOL.md": "215971dcbab97d2cc819aed50256a995ed982c2378224587cd0012031ed6dc5e",
+  "data/documents.md": "35615559c24e26c33aba90120082dd24af917237000da76972ba3c8a130105c5",
+  "data/dev.tsv": "a9641302c2670ce7f4ed02f0ecdd761fa34b672fa909b5757ef6befb7055c18e",
+  "data/test.tsv": "52726d13382f577581cfa7ff4586fdc15de1888975036f14271abb32aa0d421a",
+  "../../backend/app/src/test/resources/retrieval/corpus.md": "5e8534e5af96f1e44862b0d69930be218a7eca4d9318bbb6bd134d3b6397316a"
+}

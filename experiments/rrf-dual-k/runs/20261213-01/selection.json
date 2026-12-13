@@ -1,0 +1,20 @@
+{
+  "shared": [
+    1,
+    1
+  ],
+  "dual": [
+    1,
+    40
+  ],
+  "frozen": {
+    "runs/20261213-01/inputs.json": "7f6015034543cba4ea746b84429cd34fe380247d316d9bfeee2661878054ea5d",
+    "runs/20261213-01/dev.jsonl": "c95476e981a1e409bda31c78395463b585b7b73f0ea3ba844d8b4c7581de25fa",
+    "runs/20261213-01/settings.json": "9fb2bff1f8db5525bb9546ff86bb0cfc5496f725ad00eca5330cbef650ed3d10",
+    "runs/20261213-01/chunks.json": "39fac6e3096f9a79bbafc30a6ce88384db0b21d0798f8688c2539ba0861d4654",
+    "runs/20261213-01/E.f32": "9e22614705f8d8cdedbdc7165ad4423b56be52bab1952986b272450099984dc7",
+    "SENSITIVITY.md": "c849a8f7c0157a7200e453dad65bde9fde0f434b3215d85909301e2740705754",
+    "evaluate.py": "1516d7bf9bc9f84ed2bb5dd4f1045f0446da7e5452c2a8285115cc0d559b79e8",
+    "../../backend/app/src/test/java/com/dataagent/app/knowledge/DualKCaptureIT.java": "c2aad31aa07a682934199c616448aab6fe43af931bd1fe071aa7c080ce19d83e"
+  }
+}

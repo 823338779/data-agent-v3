@@ -1,0 +1,12 @@
+{
+  "shared": [
+    2,
+    2
+  ],
+  "threshold": 0.2,
+  "inputs": {
+    "runs/20261213-02/selection.json": "291f84092cfc502a2157f8b3a1e2ef103d876770440ca1e7e6cc2b06899e5bcd",
+    "runs/20261213-02/prefix/dev.jsonl": "c11778dc94feb0b027a9768cbd1c6acbe179b63b69b5f32b03005fe21b7c33d2",
+    "data/dev.tsv": "a9641302c2670ce7f4ed02f0ecdd761fa34b672fa909b5757ef6befb7055c18e"
+  }
+}

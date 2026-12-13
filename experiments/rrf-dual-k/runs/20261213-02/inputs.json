@@ -1,0 +1,15 @@
+{
+  "PROTOCOL.md": "215971dcbab97d2cc819aed50256a995ed982c2378224587cd0012031ed6dc5e",
+  "data/documents.md": "35615559c24e26c33aba90120082dd24af917237000da76972ba3c8a130105c5",
+  "data/dev.tsv": "a9641302c2670ce7f4ed02f0ecdd761fa34b672fa909b5757ef6befb7055c18e",
+  "data/test.tsv": "52726d13382f577581cfa7ff4586fdc15de1888975036f14271abb32aa0d421a",
+  "../../backend/app/src/test/resources/retrieval/corpus.md": "5e8534e5af96f1e44862b0d69930be218a7eca4d9318bbb6bd134d3b6397316a",
+  "FOLLOWUP.md": "12b4c38c7acab4660a7d63555e72685317f3cd2aa9a544415474c777c4d352cd",
+  "data/followup.md": "c77948cc3b12b24e5cbb2daa7ff78722d2e46211eade83a8a419d520bf904264",
+  "data/holdout.tsv": "e8455f12b399c8bbdffadd5083bca46990b361ec7800d9f7dbaf880d46667bc7",
+  "runs/20261213-01/chunks.json": "39fac6e3096f9a79bbafc30a6ce88384db0b21d0798f8688c2539ba0861d4654",
+  "runs/20261213-01/E.f32": "9e22614705f8d8cdedbdc7165ad4423b56be52bab1952986b272450099984dc7",
+  "runs/20261213-01/passage.f32": "88c359bc17f18be8d6c59b4354ac2958d20fe2d702f88a4c91e72f14c49c85e6",
+  "evaluate.py": "1516d7bf9bc9f84ed2bb5dd4f1045f0446da7e5452c2a8285115cc0d559b79e8",
+  "../../backend/app/src/test/java/com/dataagent/app/knowledge/InputComparisonIT.java": "b0024009d3f37ed65967b385246672a1eacd4228a9e4f9a2d3cc74e5216c3845"
+}

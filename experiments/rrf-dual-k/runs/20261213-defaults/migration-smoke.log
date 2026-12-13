@@ -1,0 +1,183 @@
+2026-12-13T21:39:22.625824 Local embedding replay only ['mvn.cmd', '-pl', 'backend/app', '-am', '-Dsurefire.failIfNoSpecifiedTests=false', '-Dtest=NemotronIndexMigrationIT', '-Dnemotron.source=agent_rrf_dualk_20261213-02_plain', '-Dnemotron.target=agent_rrf_dualk_20261213-03_role', '-Dapp.rag.embedding.api-key=rrf-local', '-Dapp.rag.embedding.base-url=http://127.0.0.1:59010/api/v1/', '-Dapp.rag.elasticsearch.url=http://127.0.0.1:9200', 'test']
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] agent                                                              [pom]
+[INFO] model                                                              [jar]
+[INFO] sandbox                                                            [jar]
+[INFO] persistence                                                        [jar]
+[INFO] tool                                                               [jar]
+[INFO] runtime                                                            [jar]
+[INFO] app                                                                [jar]
+[INFO] 
+[INFO] ------------------------< com.data-agent:agent >------------------------
+[INFO] Building agent 0.0.1-SNAPSHOT                                      [1/7]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ------------------------< com.data-agent:model >------------------------
+[INFO] Building model 0.0.1-SNAPSHOT                                      [2/7]
+[INFO]   from backend\model\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ model ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:sandbox >-----------------------
+[INFO] Building sandbox 0.0.1-SNAPSHOT                                    [3/7]
+[INFO]   from backend\sandbox\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sandbox ---
+[INFO] 
+[INFO] ---------------------< com.data-agent:persistence >---------------------
+[INFO] Building persistence 0.0.1-SNAPSHOT                                [4/7]
+[INFO]   from backend\persistence\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ persistence ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 31 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ persistence ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\persistence\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ persistence ---
+[INFO] 
+[INFO] ------------------------< com.data-agent:tool >-------------------------
+[INFO] Building tool 0.0.1-SNAPSHOT                                       [5/7]
+[INFO]   from backend\tool\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ tool ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ tool ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\tool\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ tool ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:runtime >-----------------------
+[INFO] Building runtime 0.0.1-SNAPSHOT                                    [6/7]
+[INFO]   from backend\runtime\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ runtime ---
+[INFO] 
+[INFO] -------------------------< com.data-agent:app >-------------------------
+[INFO] Building app 0.0.1-SNAPSHOT                                        [7/7]
+[INFO]   from backend\app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ app ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ app ---
+[INFO] Recompiling the module because of changed source code.
+[INFO] Compiling 49 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ app ---
+[INFO] Copying 4 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 43 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.app.knowledge.NemotronIndexMigrationIT
+21:39:33.853 [main] INFO org.springframework.boot.devtools.restart.RestartApplicationListener -- Restart disabled due to context in which it is running
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.2.0)
+
+2026-12-13T21:39:34.149+08:00  INFO 4860 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.6.1 using Java 21.0.11 with PID 4860 (started by 82333 in E:\IdeaProjects\agent-root\agent\backend\app)
+2026-12-13T21:39:34.150+08:00  INFO 4860 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-13T21:39:34.708+08:00  INFO 4860 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.864 seconds (process running for 2.985)
+Verified 352 chunks: agent_rrf_dualk_20261213-02_plain -> agent_rrf_dualk_20261213-03_role
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.857 s -- in com.dataagent.app.knowledge.NemotronIndexMigrationIT
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for agent 0.0.1-SNAPSHOT:
+[INFO] 
+[INFO] agent .............................................. SUCCESS [  0.002 s]
+[INFO] model .............................................. SUCCESS [  0.686 s]
+[INFO] sandbox ............................................ SUCCESS [  0.208 s]
+[INFO] persistence ........................................ SUCCESS [  0.249 s]
+[INFO] tool ............................................... SUCCESS [  0.131 s]
+[INFO] runtime ............................................ SUCCESS [  0.184 s]
+[INFO] app ................................................ SUCCESS [ 11.101 s]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  12.870 s
+[INFO] Finished at: 2026-12-13T21:39:36+08:00
+[INFO] ------------------------------------------------------------------------
+PASS 352/352 original documents unchanged, prefixed requests verified, target IDs, vectors and metadata matched.

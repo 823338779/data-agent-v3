@@ -1,0 +1,628 @@
+2026-12-13T21:20:30.9929689+08:00 mvn.cmd test
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] agent                                                              [pom]
+[INFO] model                                                              [jar]
+[INFO] sandbox                                                            [jar]
+[INFO] persistence                                                        [jar]
+[INFO] tool                                                               [jar]
+[INFO] runtime                                                            [jar]
+[INFO] app                                                                [jar]
+[INFO] runtime-impl                                                       [pom]
+[INFO] 
+[INFO] ------------------------< com.data-agent:agent >------------------------
+[INFO] Building agent 0.0.1-SNAPSHOT                                      [1/8]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ------------------------< com.data-agent:model >------------------------
+[INFO] Building model 0.0.1-SNAPSHOT                                      [2/8]
+[INFO]   from backend\model\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ model ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.model.knowledge.KnowledgeModelTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.055 s -- in com.dataagent.model.knowledge.KnowledgeModelTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] -----------------------< com.data-agent:sandbox >-----------------------
+[INFO] Building sandbox 0.0.1-SNAPSHOT                                    [3/8]
+[INFO]   from backend\sandbox\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sandbox ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sandbox ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.sandbox.KubernetesPythonJobRunnerTest
+SLF4J(W): No SLF4J providers were found.
+SLF4J(W): Defaulting to no-operation (NOP) logger implementation
+SLF4J(W): See https://www.slf4j.org/codes.html#noProviders for further details.
+[INFO] Tests run: 11, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 4.329 s -- in com.dataagent.sandbox.KubernetesPythonJobRunnerTest
+[INFO] Running com.dataagent.sandbox.SandboxConfigurationTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.497 s -- in com.dataagent.sandbox.SandboxConfigurationTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 13, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] ---------------------< com.data-agent:persistence >---------------------
+[INFO] Building persistence 0.0.1-SNAPSHOT                                [4/8]
+[INFO]   from backend\persistence\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ persistence ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 31 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ persistence ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\persistence\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ persistence ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ persistence ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.persistence.service.KnowledgePersistenceServiceTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.092 s -- in com.dataagent.persistence.service.KnowledgePersistenceServiceTest
+[INFO] Running com.dataagent.persistence.service.PendingToolBatchCodecTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.193 s -- in com.dataagent.persistence.service.PendingToolBatchCodecTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 12, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] ------------------------< com.data-agent:tool >-------------------------
+[INFO] Building tool 0.0.1-SNAPSHOT                                       [5/8]
+[INFO]   from backend\tool\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ tool ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ tool ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\tool\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ tool ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ tool ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.tool.DaysBetweenToolTest
+{
+  "$schema" : "https://json-schema.org/draft/2020-12/schema",
+  "type" : "object",
+  "properties" : {
+    "endDate" : {
+      "type" : "string",
+      "description" : "�������ڣ���ʽΪ YYYY-MM-DD��������ʼ����ʱ���ظ�����",
+      "format" : "date"
+    },
+    "startDate" : {
+      "type" : "string",
+      "description" : "��ʼ���ڣ�ʹ�� ISO ���ڸ�ʽ YYYY-MM-DD������ 2024-02-29��",
+      "format" : "date"
+    }
+  },
+  "required" : [ "endDate", "startDate" ],
+  "additionalProperties" : false
+}
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.372 s -- in com.dataagent.tool.DaysBetweenToolTest
+[INFO] Running com.dataagent.tool.git.GitChangeSetNamingContractTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.348 s -- in com.dataagent.tool.git.GitChangeSetNamingContractTest
+[INFO] Running com.dataagent.tool.git.GitChangeSetToolTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.185 s -- in com.dataagent.tool.git.GitChangeSetToolTest
+[INFO] Running com.dataagent.tool.git.GitSnapshotToolTest
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.122 s -- in com.dataagent.tool.git.GitSnapshotToolTest
+[INFO] Running com.dataagent.tool.git.GitTextContractTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.007 s -- in com.dataagent.tool.git.GitTextContractTest
+[INFO] Running com.dataagent.tool.knowledge.SearchKnowledgeToolTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.041 s -- in com.dataagent.tool.knowledge.SearchKnowledgeToolTest
+[INFO] Running com.dataagent.tool.memory.MemoryToolTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.063 s -- in com.dataagent.tool.memory.MemoryToolTest
+[INFO] Running com.dataagent.tool.metric.QueryResponseContractTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.169 s -- in com.dataagent.tool.metric.QueryResponseContractTest
+[INFO] Running com.dataagent.tool.metric.QueryToolModeContractTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.022 s -- in com.dataagent.tool.metric.QueryToolModeContractTest
+[INFO] Running com.dataagent.tool.sandbox.RunPythonToolTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.014 s -- in com.dataagent.tool.sandbox.RunPythonToolTest
+[INFO] Running com.dataagent.tool.ScalarToolContractTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.030 s -- in com.dataagent.tool.ScalarToolContractTest
+[INFO] Running com.dataagent.tool.skills.FileSystemSkillRegistryTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.132 s -- in com.dataagent.tool.skills.FileSystemSkillRegistryTest
+[INFO] Running com.dataagent.tool.ToolSchemaContractTest
+[INFO] Tests run: 9, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.062 s -- in com.dataagent.tool.ToolSchemaContractTest
+[INFO] Running com.dataagent.tool.ToolSchemaGeneratorTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in com.dataagent.tool.ToolSchemaGeneratorTest
+[INFO] Running com.dataagent.tool.workflow.StartWorkflowToolTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.001 s -- in com.dataagent.tool.workflow.StartWorkflowToolTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 68, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] -----------------------< com.data-agent:runtime >-----------------------
+[INFO] Building runtime 0.0.1-SNAPSHOT                                    [6/8]
+[INFO]   from backend\runtime\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ runtime ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ runtime ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.runtime.agent.AgentExtensionsTest
+21:20:53.913 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��IllegalArgumentException
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.768 s -- in com.dataagent.runtime.agent.AgentExtensionsTest
+[INFO] Running com.dataagent.runtime.agent.ChatRuntimeTest
+21:20:54.022 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��IllegalStateException
+21:20:54.032 [main] WARN com.dataagent.runtime.workflow.WorkflowRunner -- ������ִ���쳣��IllegalStateException
+21:20:54.087 [main] ERROR org.springframework.ai.chat.model.MessageAggregator -- Aggregation Error
+java.lang.IllegalStateException: �����ж�
+	at com.dataagent.runtime.agent.ChatRuntimeTest.streamFailurePersistsOnlyVisibleText(ChatRuntimeTest.java:278)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:700)
+	at org.junit.platform.commons.support.ReflectionSupport.invokeMethod(ReflectionSupport.java:528)
+	at org.junit.jupiter.engine.support.MethodReflectionUtils.invoke(MethodReflectionUtils.java:53)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:61)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:124)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:163)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:148)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:86)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:124)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:105)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:99)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:66)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:47)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:39)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:104)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:98)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invokeVoid(InterceptingExecutableInvoker.java:71)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$0(TestMethodTestDescriptor.java:219)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:215)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:157)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:70)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:176)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:42)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:180)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:42)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:180)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:36)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:52)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:58)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.executeEngine(EngineExecutionOrchestrator.java:256)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.failOrExecuteEngine(EngineExecutionOrchestrator.java:228)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:189)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:109)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:66)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:168)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:65)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:137)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:126)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:71)
+	at org.junit.platform.launcher.core.InterceptingLauncher.lambda$execute$2(InterceptingLauncher.java:66)
+	at org.junit.platform.launcher.core.ClasspathAlignmentCheckingLauncherInterceptor.intercept(ClasspathAlignmentCheckingLauncherInterceptor.java:25)
+	at org.junit.platform.launcher.core.InterceptingLauncher.execute(InterceptingLauncher.java:65)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:71)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodWithArray(ReflectionUtils.java:125)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.executeWithCancellationToken(LauncherAdapter.java:68)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.execute(LauncherAdapter.java:54)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:334)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:304)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:251)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:409)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:190)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:547)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:535)
+21:20:54.091 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��IllegalStateException
+21:20:54.121 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��IllegalArgumentException
+21:20:54.320 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��ToolScopeChangedException
+[INFO] Tests run: 20, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.396 s -- in com.dataagent.runtime.agent.ChatRuntimeTest
+[INFO] Running com.dataagent.runtime.agent.MemoryBatchTest
+21:20:54.365 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��ToolScopeChangedException
+21:20:54.407 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��ToolScopeChangedException
+21:20:54.410 [main] ERROR org.springframework.ai.chat.model.MessageAggregator -- Aggregation Error
+java.lang.IllegalStateException: ģ��ʧ��
+	at com.dataagent.runtime.agent.MemoryBatchTest.modelFailureDoesNotRepeatDelete(MemoryBatchTest.java:156)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.platform.commons.util.ReflectionUtils.invokeMethod(ReflectionUtils.java:700)
+	at org.junit.platform.commons.support.ReflectionSupport.invokeMethod(ReflectionSupport.java:528)
+	at org.junit.jupiter.engine.support.MethodReflectionUtils.invoke(MethodReflectionUtils.java:53)
+	at org.junit.jupiter.engine.execution.MethodInvocation.proceed(MethodInvocation.java:61)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$ValidatingInvocation.proceed(InvocationInterceptorChain.java:124)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.intercept(TimeoutExtension.java:163)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestableMethod(TimeoutExtension.java:148)
+	at org.junit.jupiter.engine.extension.TimeoutExtension.interceptTestMethod(TimeoutExtension.java:86)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker$ReflectiveInterceptorCall.lambda$ofVoidMethod$0(InterceptingExecutableInvoker.java:124)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.lambda$invoke$0(InterceptingExecutableInvoker.java:105)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain$InterceptedInvocation.proceed(InvocationInterceptorChain.java:99)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.proceed(InvocationInterceptorChain.java:66)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.chainAndInvoke(InvocationInterceptorChain.java:47)
+	at org.junit.jupiter.engine.execution.InvocationInterceptorChain.invoke(InvocationInterceptorChain.java:39)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:104)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invoke(InterceptingExecutableInvoker.java:98)
+	at org.junit.jupiter.engine.execution.InterceptingExecutableInvoker.invokeVoid(InterceptingExecutableInvoker.java:71)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.lambda$invokeTestMethod$0(TestMethodTestDescriptor.java:219)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.invokeTestMethod(TestMethodTestDescriptor.java:215)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:157)
+	at org.junit.jupiter.engine.descriptor.TestMethodTestDescriptor.execute(TestMethodTestDescriptor.java:70)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:176)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:42)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:180)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1596)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.invokeAll(SameThreadHierarchicalTestExecutorService.java:42)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$2(NodeTestTask.java:180)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$1(NodeTestTask.java:166)
+	at org.junit.platform.engine.support.hierarchical.Node.around(Node.java:139)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.lambda$executeRecursively$0(NodeTestTask.java:164)
+	at org.junit.platform.engine.support.hierarchical.ThrowableCollector.execute(ThrowableCollector.java:74)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.executeRecursively(NodeTestTask.java:163)
+	at org.junit.platform.engine.support.hierarchical.NodeTestTask.execute(NodeTestTask.java:116)
+	at org.junit.platform.engine.support.hierarchical.SameThreadHierarchicalTestExecutorService.submit(SameThreadHierarchicalTestExecutorService.java:36)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestExecutor.execute(HierarchicalTestExecutor.java:52)
+	at org.junit.platform.engine.support.hierarchical.HierarchicalTestEngine.execute(HierarchicalTestEngine.java:58)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.executeEngine(EngineExecutionOrchestrator.java:256)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.failOrExecuteEngine(EngineExecutionOrchestrator.java:228)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:189)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:109)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.lambda$execute$0(EngineExecutionOrchestrator.java:66)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.withInterceptedStreams(EngineExecutionOrchestrator.java:168)
+	at org.junit.platform.launcher.core.EngineExecutionOrchestrator.execute(EngineExecutionOrchestrator.java:65)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:137)
+	at org.junit.platform.launcher.core.DefaultLauncher.execute(DefaultLauncher.java:126)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:71)
+	at org.junit.platform.launcher.core.InterceptingLauncher.lambda$execute$2(InterceptingLauncher.java:66)
+	at org.junit.platform.launcher.core.ClasspathAlignmentCheckingLauncherInterceptor.intercept(ClasspathAlignmentCheckingLauncherInterceptor.java:25)
+	at org.junit.platform.launcher.core.InterceptingLauncher.execute(InterceptingLauncher.java:65)
+	at org.junit.platform.launcher.core.DelegatingLauncher.execute(DelegatingLauncher.java:71)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.apache.maven.surefire.api.util.ReflectionUtils.invokeMethodWithArray(ReflectionUtils.java:125)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.executeWithCancellationToken(LauncherAdapter.java:68)
+	at org.apache.maven.surefire.junitplatform.LauncherAdapter.execute(LauncherAdapter.java:54)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.execute(JUnitPlatformProvider.java:334)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invokeAllTests(JUnitPlatformProvider.java:304)
+	at org.apache.maven.surefire.junitplatform.JUnitPlatformProvider.invoke(JUnitPlatformProvider.java:251)
+	at org.apache.maven.surefire.booter.ForkedBooter.runSuitesInProcess(ForkedBooter.java:409)
+	at org.apache.maven.surefire.booter.ForkedBooter.execute(ForkedBooter.java:190)
+	at org.apache.maven.surefire.booter.ForkedBooter.run(ForkedBooter.java:547)
+	at org.apache.maven.surefire.booter.ForkedBooter.main(ForkedBooter.java:535)
+21:20:54.411 [main] WARN com.dataagent.runtime.agent.ChatRuntime -- �Ի������쳣��IllegalStateException
+[INFO] Tests run: 6, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.076 s -- in com.dataagent.runtime.agent.MemoryBatchTest
+[INFO] Running com.dataagent.runtime.helper.ConversationTranscriptStateTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.020 s -- in com.dataagent.runtime.helper.ConversationTranscriptStateTest
+[INFO] Running com.dataagent.runtime.prompt.AgentPromptTest
+21:20:54.518 [main] WARN com.dataagent.runtime.prompt.KnowledgeContext -- ����֪ʶ��Ŀ¼ʧ�ܣ����û����������壺Ŀ¼������
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.086 s -- in com.dataagent.runtime.prompt.AgentPromptTest
+[INFO] Running com.dataagent.runtime.prompt.ConversationSummarizerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.004 s -- in com.dataagent.runtime.prompt.ConversationSummarizerTest
+[INFO] Running com.dataagent.runtime.workflow.WorkflowNodeContextTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.011 s -- in com.dataagent.runtime.workflow.WorkflowNodeContextTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 39, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] 
+[INFO] -------------------------< com.data-agent:app >-------------------------
+[INFO] Building app 0.0.1-SNAPSHOT                                        [7/8]
+[INFO]   from backend\app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ app ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ app ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ app ---
+[INFO] Copying 4 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ app ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.app.api.ChatApiNamingContractTest
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.465 s -- in com.dataagent.app.api.ChatApiNamingContractTest
+[INFO] Running com.dataagent.app.api.ConversationViewMapperTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.027 s -- in com.dataagent.app.api.ConversationViewMapperTest
+[INFO] Running com.dataagent.app.api.SandboxFileControllerTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.214 s -- in com.dataagent.app.api.SandboxFileControllerTest
+[INFO] Running com.dataagent.app.config.ChatConfigurationBindingTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.117 s -- in com.dataagent.app.config.ChatConfigurationBindingTest
+[INFO] Running com.dataagent.app.config.KnowledgeToolScopeTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.429 s -- in com.dataagent.app.config.KnowledgeToolScopeTest
+[INFO] Running com.dataagent.app.config.MemoryToolScopeTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.087 s -- in com.dataagent.app.config.MemoryToolScopeTest
+[INFO] Running com.dataagent.app.knowledge.ElasticsearchKnowledgeIndexTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.264 s -- in com.dataagent.app.knowledge.ElasticsearchKnowledgeIndexTest
+[INFO] Running com.dataagent.app.knowledge.FeishuDocumentClientTest
+[INFO] Tests run: 10, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.819 s -- in com.dataagent.app.knowledge.FeishuDocumentClientTest
+[INFO] Running com.dataagent.app.knowledge.FeishuKnowledgeControllerTest
+21:20:59.544 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- �ĵ� 78a134ef-8222-4ca2-8ced-5b10461bed15 ͬ���� Elasticsearch ʧ�ܣ���������� Elasticsearch ����ʧ�ܣ������ԡ�
+21:20:59.548 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- �ĵ� 78a134ef-8222-4ca2-8ced-5b10461bed15 ͬ���� Elasticsearch ʧ�ܣ���������� Elasticsearch ����ʧ�ܣ������ԡ�
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.026 s -- in com.dataagent.app.knowledge.FeishuKnowledgeControllerTest
+[INFO] Running com.dataagent.app.knowledge.FeishuKnowledgeServiceTest
+21:20:59.558 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- �ĵ� 88e011ae-e304-4279-bb33-b99622c6b44e ͬ���� Elasticsearch ʧ�ܣ���������� Elasticsearch ����ʧ�ܣ������ԡ�
+21:20:59.559 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- �ĵ� 88e011ae-e304-4279-bb33-b99622c6b44e ͬ���� Elasticsearch ʧ�ܣ���������� Elasticsearch ����ʧ�ܣ������ԡ�
+[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.018 s -- in com.dataagent.app.knowledge.FeishuKnowledgeServiceTest
+[INFO] Running com.dataagent.app.knowledge.FeishuSyncSchedulerTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.012 s -- in com.dataagent.app.knowledge.FeishuSyncSchedulerTest
+[INFO] Running com.dataagent.app.knowledge.HybridKnowledgeRetrieverTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.006 s -- in com.dataagent.app.knowledge.HybridKnowledgeRetrieverTest
+[INFO] Running com.dataagent.app.knowledge.KnowledgeBaseControllerTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.001 s -- in com.dataagent.app.knowledge.KnowledgeBaseControllerTest
+[INFO] Running com.dataagent.app.knowledge.KnowledgeBaseServiceTest
+21:20:59.603 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- �ĵ� f49641a8-230e-4e80-b5e2-3291c007a0ce ͬ���� Elasticsearch ʧ�ܣ�OpenRouter HTTP 429
+21:20:59.605 [main] WARN com.dataagent.app.knowledge.KnowledgeBaseService -- ɾ���ĵ� 71cf9706-866e-4b5f-8b41-4df4e9ff1a97 �� ES �ֿ�ʧ�ܣ�����ʱ���ų����ĵ���ES unavailable
+[ERROR] Tests run: 5, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.010 s <<< FAILURE! -- in com.dataagent.app.knowledge.KnowledgeBaseServiceTest
+[ERROR] com.dataagent.app.knowledge.KnowledgeBaseServiceTest.storesTheWholeDocumentHashOnEveryManualChunkAfterCreateAndEdit -- Time elapsed: 0.004 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <[227dbf7c87623b46b9e6cb36303d7f5601a8163cfc94066f3b9d0f646bad9088, 227dbf7c87623b46b9e6cb36303d7f5601a8163cfc94066f3b9d0f646bad9088]> but was: <[null, null]>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+	at com.dataagent.app.knowledge.KnowledgeBaseServiceTest.storesTheWholeDocumentHashOnEveryManualChunkAfterCreateAndEdit(KnowledgeBaseServiceTest.java:98)
+
+[INFO] Running com.dataagent.app.knowledge.KnowledgeRetrievalPreviewTest
+[ERROR] Tests run: 8, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.009 s <<< FAILURE! -- in com.dataagent.app.knowledge.KnowledgeRetrievalPreviewTest
+[ERROR] com.dataagent.app.knowledge.KnowledgeRetrievalPreviewTest.excludesStaleAndUnversionedManualChunksFromSearchAndPreview -- Time elapsed: 0.001 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <[094eb20c-d9fe-4500-92a6-dcb76b52f426#1]> but was: <[]>
+	at org.junit.jupiter.api.Assertions.assertEquals(Assertions.java:1199)
+	at com.dataagent.app.knowledge.KnowledgeRetrievalPreviewTest.excludesStaleAndUnversionedManualChunksFromSearchAndPreview(KnowledgeRetrievalPreviewTest.java:114)
+
+[INFO] Running com.dataagent.app.knowledge.MarkdownDocumentChunkerTest
+[ERROR] Tests run: 4, Failures: 1, Errors: 0, Skipped: 0, Time elapsed: 0.004 s <<< FAILURE! -- in com.dataagent.app.knowledge.MarkdownDocumentChunkerTest
+[ERROR] com.dataagent.app.knowledge.MarkdownDocumentChunkerTest.splitsByMarkdownHeadingsAndTracksHeadingPath -- Time elapsed: 0.001 s <<< FAILURE!
+org.opentest4j.AssertionFailedError: expected: <true> but was: <false>
+	at org.junit.jupiter.api.Assertions.assertTrue(Assertions.java:190)
+	at com.dataagent.app.knowledge.MarkdownDocumentChunkerTest.splitsByMarkdownHeadingsAndTracksHeadingPath(MarkdownDocumentChunkerTest.java:37)
+
+[INFO] Running com.dataagent.app.knowledge.OpenRouterEmbeddingClientTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.692 s -- in com.dataagent.app.knowledge.OpenRouterEmbeddingClientTest
+[INFO] Running com.dataagent.app.knowledge.RagComponentTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.170 s -- in com.dataagent.app.knowledge.RagComponentTest
+[INFO] Running com.dataagent.app.knowledge.ReciprocalRankFusionTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.001 s -- in com.dataagent.app.knowledge.ReciprocalRankFusionTest
+[INFO] Running com.dataagent.app.knowledge.RetrievalExperimentTest
+# RRF �ٻ�ʵ��
+
+## ���μ�
+
+| ���� | ���� | Recall@5 | MRR@5 | nDCG@5 |
+|---|---:|---:|---:|---:|
+| RRF k=1 | 30 | 0.7667 | 0.7050 | 0.6867 |
+| RRF k=3 | 30 | 0.7667 | 0.7078 | 0.6890 |
+| RRF k=5 | 30 | 0.7500 | 0.7150 | 0.6843 |
+| RRF k=10 | 30 | 0.7500 | 0.7011 | 0.6750 |
+| RRF k=20 | 30 | 0.7500 | 0.7222 | 0.6904 |
+| RRF k=40 | 30 | 0.7500 | 0.7222 | 0.6904 |
+| RRF k=60 | 30 | 0.7500 | 0.7222 | 0.6904 |
+| RRF k=80 | 30 | 0.7500 | 0.7222 | 0.6904 |
+| RRF k=100 | 30 | 0.7500 | 0.7222 | 0.6904 |
+
+## ������Ȩ���μ����̶� BM25 k=3��
+
+| ���� | ���� | Recall@5 | MRR@5 | nDCG@5 |
+|---|---:|---:|---:|---:|
+| ˫ k������ k=3 | 30 | 0.7667 | 0.7078 | 0.6890 |
+| ��Ȩ������Ȩ��=1.0 | 30 | 0.7667 | 0.7078 | 0.6890 |
+| ˫ k������ k=4 | 30 | 0.7833 | 0.7233 | 0.7078 |
+| ��Ȩ������Ȩ��=0.8 | 30 | 0.7833 | 0.7233 | 0.7078 |
+| ˫ k������ k=7 | 30 | 0.7833 | 0.7306 | 0.7183 |
+| ��Ȩ������Ȩ��=0.5 | 30 | 0.7833 | 0.7306 | 0.7197 |
+| ˫ k������ k=9 | 30 | 0.7833 | 0.7306 | 0.7197 |
+| ��Ȩ������Ȩ��=0.4 | 30 | 0.7833 | 0.7250 | 0.7151 |
+| ˫ k������ k=15 | 30 | 0.7833 | 0.7333 | 0.7211 |
+| ��Ȩ������Ȩ��=0.25 | 30 | 0.7833 | 0.7278 | 0.7165 |
+| ˫ k������ k=19 | 30 | 0.7833 | 0.7306 | 0.7188 |
+| ��Ȩ������Ȩ��=0.2 | 30 | 0.7833 | 0.7278 | 0.7165 |
+| ˫ k������ k=39 | 30 | 0.7833 | 0.7278 | 0.7138 |
+| ��Ȩ������Ȩ��=0.1 | 30 | 0.8000 | 0.7261 | 0.7203 |
+| ˫ k������ k=79 | 30 | 0.8000 | 0.7261 | 0.7203 |
+| ��Ȩ������Ȩ��=0.05 | 30 | 0.8000 | 0.7261 | 0.7203 |
+
+�ȱȽ� Recall@5���ٱȽ� nDCG@5����ͬ��ʱ���� k ȡ�ӽ� 60 ��ֵ����Ȩʵ��ȡ������С��ֵ��
+
+ѡ�й��� k=3��˫ k=(3, 79)������ k=3 ʱ����Ȩ��=0.1��
+
+## ���Լ��ط�
+
+��Ȩʵ�鸴�õ�һ�ֲ����⣬�������̽����
+
+| ���� | ���� | Recall@5 | MRR@5 | nDCG@5 |
+|---|---:|---:|---:|---:|
+| BM25 | 60 | 0.8500 | 0.7686 | 0.7811 |
+| ���� | 60 | 0.3000 | 0.2950 | 0.2688 |
+| RRF k=60 | 60 | 0.7167 | 0.5925 | 0.5849 |
+| RRF k=3 | 60 | 0.8167 | 0.6769 | 0.6913 |
+| ˫ k������ k=79 | 60 | 0.8500 | 0.7686 | 0.7811 |
+| ��Ȩ������Ȩ��=0.1 | 60 | 0.8500 | 0.7694 | 0.7819 |
+
+## ���Լ� Recall@5 ��ֵ
+
+| RRF ���� | ���� | ʤ / ƽ / �� | ��ֵ | ��� bootstrap 95% ���� |
+|---|---|---:|---:|---:|
+| k=60 | BM25 | 1 / 47 / 12 | -0.1333 | [-0.2250, -0.0500] |
+| k=60 | ���� | 29 / 31 / 0 | +0.4167 | [+0.3000, +0.5333] |
+| k=3 | BM25 | 1 / 55 / 4 | -0.0333 | [-0.1000, +0.0250] |
+| k=3 | ���� | 36 / 24 / 0 | +0.5167 | [+0.4000, +0.6333] |
+| k=3 | k=60 | 8 / 52 / 0 | +0.1000 | [+0.0417, +0.1750] |
+| ˫ k������ k=79 | BM25 | 0 / 60 / 0 | +0.0000 | [+0.0000, +0.0000] |
+| ˫ k������ k=79 | ���� | 40 / 19 / 1 | +0.5500 | [+0.4250, +0.6750] |
+| ˫ k������ k=79 | k=3 | 4 / 55 / 1 | +0.0333 | [-0.0250, +0.1000] |
+| ��Ȩ������Ȩ��=0.1 | BM25 | 0 / 60 / 0 | +0.0000 | [+0.0000, +0.0000] |
+| ��Ȩ������Ȩ��=0.1 | ���� | 40 / 19 / 1 | +0.5500 | [+0.4250, +0.6750] |
+| ��Ȩ������Ȩ��=0.1 | k=3 | 4 / 55 / 1 | +0.0333 | [-0.0250, +0.1000] |
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.124 s -- in com.dataagent.app.knowledge.RetrievalExperimentTest
+[INFO] Running com.dataagent.app.knowledge.RetrievalMetricsTest
+[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.008 s -- in com.dataagent.app.knowledge.RetrievalMetricsTest
+[INFO] Running com.dataagent.app.persistence.PersistenceNamingIntegrationTest
+[WARNING] Tests run: 24, Failures: 0, Errors: 0, Skipped: 24, Time elapsed: 0.002 s -- in com.dataagent.app.persistence.PersistenceNamingIntegrationTest
+[INFO] Running com.dataagent.app.sandbox.PythonSandboxConfigurationTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.483 s -- in com.dataagent.app.sandbox.PythonSandboxConfigurationTest
+[INFO] Running com.dataagent.app.sandbox.SandboxFileStoreTest
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.010 s -- in com.dataagent.app.sandbox.SandboxFileStoreTest
+[INFO] Running com.dataagent.app.sandbox.SandboxServiceTest
+[INFO] Tests run: 2, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.015 s -- in com.dataagent.app.sandbox.SandboxServiceTest
+[INFO] 
+[INFO] Results:
+[INFO] 
+[ERROR] Failures: 
+[ERROR]   KnowledgeBaseServiceTest.storesTheWholeDocumentHashOnEveryManualChunkAfterCreateAndEdit:98 expected: <[227dbf7c87623b46b9e6cb36303d7f5601a8163cfc94066f3b9d0f646bad9088, 227dbf7c87623b46b9e6cb36303d7f5601a8163cfc94066f3b9d0f646bad9088]> but was: <[null, null]>
+[ERROR]   KnowledgeRetrievalPreviewTest.excludesStaleAndUnversionedManualChunksFromSearchAndPreview:114 expected: <[094eb20c-d9fe-4500-92a6-dcb76b52f426#1]> but was: <[]>
+[ERROR]   MarkdownDocumentChunkerTest.splitsByMarkdownHeadingsAndTracksHeadingPath:37 expected: <true> but was: <false>
+[INFO] 
+[ERROR] Tests run: 104, Failures: 3, Errors: 0, Skipped: 24
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for agent 0.0.1-SNAPSHOT:
+[INFO] 
+[INFO] agent .............................................. SUCCESS [  0.004 s]
+[INFO] model .............................................. SUCCESS [  3.407 s]
+[INFO] sandbox ............................................ SUCCESS [  7.771 s]
+[INFO] persistence ........................................ SUCCESS [  2.537 s]
+[INFO] tool ............................................... SUCCESS [  4.274 s]
+[INFO] runtime ............................................ SUCCESS [  3.635 s]
+[INFO] app ................................................ FAILURE [  6.912 s]
+[INFO] runtime-impl ....................................... SKIPPED
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  28.947 s
+[INFO] Finished at: 2026-12-13T21:21:01+08:00
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-surefire-plugin:3.6.1:test (default-test) on project app: There are test failures.
+[ERROR] 
+[ERROR] See E:\IdeaProjects\agent-root\agent\backend\app\target\surefire-reports for the individual test results.
+[ERROR] See dump files (if any exist) [date].dump, [date]-jvmRun[N].dump and [date].dumpstream.
+[ERROR] -> [Help 1]
+[ERROR] 
+[ERROR] To see the full stack trace of the errors, re-run Maven with the -e switch.
+[ERROR] Re-run Maven using the -X switch to enable full debug logging.
+[ERROR] 
+[ERROR] For more information about the errors and possible solutions, please read the following articles:
+[ERROR] [Help 1] http://cwiki.apache.org/confluence/display/MAVEN/MojoFailureException
+[ERROR] 
+[ERROR] After correcting the problems, you can resume the build with the command
+[ERROR]   mvn <args> -rf :app
+2026-12-13T21:21:01.5256034+08:00 exit=1

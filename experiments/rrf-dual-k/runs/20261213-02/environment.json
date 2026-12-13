@@ -1,0 +1,170 @@
+{
+  "time": "2026-12-13T21:19:48.7218571+08:00",
+  "commit": "007cc78da13951a985506063c51d9d71ff27d588",
+  "indexes": [
+    {
+      "health": "yellow",
+      "status": "open",
+      "index": "agent_rrf_dualk_20261213-02_prefix",
+      "uuid": "4pvWDsyUQoOF2wreq94uJA",
+      "pri": "1",
+      "rep": "1",
+      "docs.count": "352",
+      "docs.deleted": "0",
+      "store.size": "4.9mb",
+      "pri.store.size": "4.9mb",
+      "dataset.size": "4.9mb"
+    },
+    {
+      "health": "yellow",
+      "status": "open",
+      "index": "agent_rrf_eval_corpus",
+      "uuid": "Wzx7dHFRRa2jeTUCGChGxw",
+      "pri": "1",
+      "rep": "1",
+      "docs.count": "132",
+      "docs.deleted": "0",
+      "store.size": "1.8mb",
+      "pri.store.size": "1.8mb",
+      "dataset.size": "1.8mb"
+    },
+    {
+      "health": "yellow",
+      "status": "open",
+      "index": "agent_rrf_dualk_20261213-01",
+      "uuid": "NaO1z67HSPOPwuagXbC2bA",
+      "pri": "1",
+      "rep": "1",
+      "docs.count": "280",
+      "docs.deleted": "0",
+      "store.size": "3.9mb",
+      "pri.store.size": "3.9mb",
+      "dataset.size": "3.9mb"
+    },
+    {
+      "health": "yellow",
+      "status": "open",
+      "index": "agent_rrf_dualk_20261213-02_plain",
+      "uuid": "X0Wk2CDqSmGpCu-g7tR1Tw",
+      "pri": "1",
+      "rep": "1",
+      "docs.count": "352",
+      "docs.deleted": "0",
+      "store.size": "4.9mb",
+      "pri.store.size": "4.9mb",
+      "dataset.size": "4.9mb"
+    }
+  ],
+  "mapping": {
+    "agent_rrf_dualk_20261213-02_plain": {
+      "mappings": {
+        "properties": {
+          "chunk_index": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "text",
+            "analyzer": "cjk"
+          },
+          "content_hash": {
+            "type": "keyword"
+          },
+          "document_id": {
+            "type": "keyword"
+          },
+          "document_title": {
+            "type": "text",
+            "fields": {
+              "keyword": {
+                "type": "keyword"
+              }
+            },
+            "analyzer": "cjk"
+          },
+          "embedding": {
+            "type": "dense_vector",
+            "dims": 1024,
+            "index": true,
+            "similarity": "cosine",
+            "index_options": {
+              "type": "int8_hnsw",
+              "m": 16,
+              "ef_construction": 100
+            }
+          },
+          "heading_path": {
+            "type": "text",
+            "analyzer": "cjk"
+          },
+          "knowledge_base_id": {
+            "type": "keyword"
+          },
+          "knowledge_base_name": {
+            "type": "keyword"
+          },
+          "updated_at": {
+            "type": "date"
+          },
+          "user_id": {
+            "type": "keyword"
+          }
+        }
+      }
+    },
+    "agent_rrf_dualk_20261213-02_prefix": {
+      "mappings": {
+        "properties": {
+          "chunk_index": {
+            "type": "integer"
+          },
+          "content": {
+            "type": "text",
+            "analyzer": "cjk"
+          },
+          "content_hash": {
+            "type": "keyword"
+          },
+          "document_id": {
+            "type": "keyword"
+          },
+          "document_title": {
+            "type": "text",
+            "fields": {
+              "keyword": {
+                "type": "keyword"
+              }
+            },
+            "analyzer": "cjk"
+          },
+          "embedding": {
+            "type": "dense_vector",
+            "dims": 1024,
+            "index": true,
+            "similarity": "cosine",
+            "index_options": {
+              "type": "int8_hnsw",
+              "m": 16,
+              "ef_construction": 100
+            }
+          },
+          "heading_path": {
+            "type": "text",
+            "analyzer": "cjk"
+          },
+          "knowledge_base_id": {
+            "type": "keyword"
+          },
+          "knowledge_base_name": {
+            "type": "keyword"
+          },
+          "updated_at": {
+            "type": "date"
+          },
+          "user_id": {
+            "type": "keyword"
+          }
+        }
+      }
+    }
+  }
+}

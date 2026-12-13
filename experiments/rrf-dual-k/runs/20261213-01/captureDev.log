@@ -1,0 +1,286 @@
+2026-12-13T21:07:47.1822484+08:00 mvn.cmd -pl backend/app -am '-Dsurefire.failIfNoSpecifiedTests=false' '-Dtest=DualKCaptureIT#captureDev' '-Ddual.run=20261213-01' test
+[INFO] Scanning for projects...
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Build Order:
+[INFO] 
+[INFO] agent                                                              [pom]
+[INFO] model                                                              [jar]
+[INFO] sandbox                                                            [jar]
+[INFO] persistence                                                        [jar]
+[INFO] tool                                                               [jar]
+[INFO] runtime                                                            [jar]
+[INFO] app                                                                [jar]
+[INFO] 
+[INFO] ------------------------< com.data-agent:agent >------------------------
+[INFO] Building agent 0.0.1-SNAPSHOT                                      [1/7]
+[INFO]   from pom.xml
+[INFO] --------------------------------[ pom ]---------------------------------
+[INFO] 
+[INFO] ------------------------< com.data-agent:model >------------------------
+[INFO] Building model 0.0.1-SNAPSHOT                                      [2/7]
+[INFO]   from backend\model\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ model ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\model\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ model ---
+[INFO] Nothing to compile - all classes are up to date.
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ model ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:sandbox >-----------------------
+[INFO] Building sandbox 0.0.1-SNAPSHOT                                    [3/7]
+[INFO]   from backend\sandbox\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ sandbox ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 3 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ sandbox ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\sandbox\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ sandbox ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 2 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ sandbox ---
+[INFO] 
+[INFO] ---------------------< com.data-agent:persistence >---------------------
+[INFO] Building persistence 0.0.1-SNAPSHOT                                [4/7]
+[INFO]   from backend\persistence\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ persistence ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 31 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ persistence ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 43 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ persistence ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\persistence\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ persistence ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 3 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ persistence ---
+[INFO] 
+[INFO] ------------------------< com.data-agent:tool >-------------------------
+[INFO] Building tool 0.0.1-SNAPSHOT                                       [5/7]
+[INFO]   from backend\tool\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ tool ---
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] Copying 0 resource from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ tool ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 48 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ tool ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\tool\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ tool ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 19 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ tool ---
+[INFO] 
+[INFO] -----------------------< com.data-agent:runtime >-----------------------
+[INFO] Building runtime 0.0.1-SNAPSHOT                                    [6/7]
+[INFO]   from backend\runtime\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\main\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ runtime ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 22 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ runtime ---
+[INFO] skip non existing resourceDirectory E:\IdeaProjects\agent-root\agent\backend\runtime\src\test\resources
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ runtime ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 13 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ runtime ---
+[INFO] 
+[INFO] -------------------------< com.data-agent:app >-------------------------
+[INFO] Building app 0.0.1-SNAPSHOT                                        [7/7]
+[INFO]   from backend\app\pom.xml
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- resources:3.5.0:resources (default-resources) @ app ---
+[INFO] Copying 1 resource from src\main\resources to target\classes
+[INFO] Copying 3 resources from src\main\resources to target\classes
+[INFO] 
+[INFO] --- compiler:3.16.0:compile (default-compile) @ app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 49 source files with javac [debug parameters release 17] to target\classes
+[INFO] 
+[INFO] --- resources:3.5.0:testResources (default-testResources) @ app ---
+[INFO] Copying 4 resources from src\test\resources to target\test-classes
+[INFO] 
+[INFO] --- compiler:3.16.0:testCompile (default-testCompile) @ app ---
+[INFO] Recompiling the module because of changed dependency.
+[INFO] Compiling 39 source files with javac [debug parameters release 17] to target\test-classes
+[INFO] 
+[INFO] --- surefire:3.6.1:test (default-test) @ app ---
+[INFO] Using auto detected provider org.apache.maven.surefire.junitplatform.JUnitPlatformProvider
+[INFO] 
+[INFO] -------------------------------------------------------
+[INFO]  T E S T S
+[INFO] -------------------------------------------------------
+[INFO] Running com.dataagent.app.knowledge.DualKCaptureIT
+21:08:06.668 [main] INFO org.springframework.boot.devtools.restart.RestartApplicationListener -- Restart disabled due to context in which it is running
+
+  .   ____          _            __ _ _
+ /\\ / ___'_ __ _ _(_)_ __  __ _ \ \ \ \
+( ( )\___ | '_ | '_| | '_ \/ _` | \ \ \ \
+ \\/  ___)| |_)| | | | | || (_| |  ) ) ) )
+  '  |____| .__|_| |_|_| |_\__, | / / / /
+ =========|_|==============|___/=/_/_/_/
+
+ :: Spring Boot ::                (v4.2.0)
+
+2026-12-13T21:08:06.986+08:00  INFO 21984 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Starting ForkedBooter v3.6.1 using Java 21.0.11 with PID 21984 (started by 82333 in E:\IdeaProjects\agent-root\agent\backend\app)
+2026-12-13T21:08:06.989+08:00  INFO 21984 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : No active profile set, falling back to 1 default profile: "default"
+2026-12-13T21:08:07.623+08:00  INFO 21984 --- [runtime-impl] [           main] o.a.maven.surefire.booter.ForkedBooter   : Started ForkedBooter in 0.965 seconds (process running for 3.439)
+embedding E 16/280
+embedding E 32/280
+embedding E 48/280
+embedding E 64/280
+embedding E 80/280
+embedding E 96/280
+embedding E 112/280
+embedding E 128/280
+embedding E 144/280
+embedding E 160/280
+embedding E 176/280
+embedding E 192/280
+embedding E 208/280
+embedding E 224/280
+embedding E 240/280
+embedding E 256/280
+embedding E 272/280
+embedding E 280/280
+dev 1/78 D01-1
+dev 2/78 D01-2
+dev 3/78 D01-3
+dev 4/78 D01-4
+dev 5/78 D01-5
+dev 6/78 D01-6
+dev 7/78 D04-1
+dev 8/78 D04-2
+dev 9/78 D04-3
+dev 10/78 D04-4
+dev 11/78 D04-5
+dev 12/78 D04-6
+dev 13/78 D07-1
+dev 14/78 D07-2
+dev 15/78 D07-3
+dev 16/78 D07-4
+dev 17/78 D07-5
+dev 18/78 D07-6
+dev 19/78 D10-1
+dev 20/78 D10-2
+dev 21/78 D10-3
+dev 22/78 D10-4
+dev 23/78 D10-5
+dev 24/78 D10-6
+dev 25/78 D13-1
+dev 26/78 D13-2
+dev 27/78 D13-3
+dev 28/78 D13-4
+dev 29/78 D13-5
+dev 30/78 D13-6
+dev 31/78 D16-1
+dev 32/78 D16-2
+dev 33/78 D16-3
+dev 34/78 D16-4
+dev 35/78 D16-5
+dev 36/78 D16-6
+dev 37/78 D19-1
+dev 38/78 D19-2
+dev 39/78 D19-3
+dev 40/78 D19-4
+dev 41/78 D19-5
+dev 42/78 D19-6
+dev 43/78 D22-1
+dev 44/78 D22-2
+dev 45/78 D22-3
+dev 46/78 D22-4
+dev 47/78 D22-5
+dev 48/78 D22-6
+dev 49/78 D25-1
+dev 50/78 D25-2
+dev 51/78 D25-3
+dev 52/78 D25-4
+dev 53/78 D25-5
+dev 54/78 D25-6
+dev 55/78 D28-1
+dev 56/78 D28-2
+dev 57/78 D28-3
+dev 58/78 D28-4
+dev 59/78 D28-5
+dev 60/78 D28-6
+dev 61/78 D31-1
+dev 62/78 D31-2
+dev 63/78 D31-3
+dev 64/78 D31-4
+dev 65/78 D31-5
+dev 66/78 D31-6
+dev 67/78 D34-1
+dev 68/78 D34-2
+dev 69/78 D34-3
+dev 70/78 D34-4
+dev 71/78 D34-5
+dev 72/78 D34-6
+dev 73/78 ND-1
+dev 74/78 ND-2
+dev 75/78 ND-3
+dev 76/78 ND-4
+dev 77/78 ND-5
+dev 78/78 ND-6
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 146.0 s -- in com.dataagent.app.knowledge.DualKCaptureIT
+[INFO] 
+[INFO] Results:
+[INFO] 
+[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
+[INFO] 
+[INFO] ------------------------------------------------------------------------
+[INFO] Reactor Summary for agent 0.0.1-SNAPSHOT:
+[INFO] 
+[INFO] agent .............................................. SUCCESS [  0.002 s]
+[INFO] model .............................................. SUCCESS [  0.781 s]
+[INFO] sandbox ............................................ SUCCESS [  2.710 s]
+[INFO] persistence ........................................ SUCCESS [  2.630 s]
+[INFO] tool ............................................... SUCCESS [  2.416 s]
+[INFO] runtime ............................................ SUCCESS [  2.341 s]
+[INFO] app ................................................ SUCCESS [02:33 min]
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  02:44 min
+[INFO] Finished at: 2026-12-13T21:10:32+08:00
+[INFO] ------------------------------------------------------------------------
+2026-12-13T21:10:32.7809121+08:00 exit=0

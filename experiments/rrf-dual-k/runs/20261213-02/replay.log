@@ -1,0 +1,136 @@
+2026-12-13T21:25:35.5174450+08:00
+python -B -m unittest -v
+test_no_preview_only_hits (test_evaluate.ExperimentTest.test_no_preview_only_hits) ... ok
+test_partial_and_empty (test_evaluate.ExperimentTest.test_partial_and_empty) ... ok
+test_sampling_unit_is_document (test_evaluate.ExperimentTest.test_sampling_unit_is_document) ... ok
+test_selection (test_evaluate.ExperimentTest.test_selection) ... ok
+test_single_route_missing_contributes_zero (test_evaluate.ExperimentTest.test_single_route_missing_contributes_zero) ... ok
+test_stable_tie_and_top_five (test_evaluate.ExperimentTest.test_stable_tie_and_top_five) ... ok
+test_grid_and_selection (test_snapshots.SnapshotTest.test_grid_and_selection) ... ok
+test_production_scores (test_snapshots.SnapshotTest.test_production_scores) ... ok
+test_query_results_from_saved_ids (test_snapshots.SnapshotTest.test_query_results_from_saved_ids) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.382s
+
+OK
+python -B evaluate.py historic
+baseline\selection.json verified
+historic {'shared': [3, 3], 'dual': [30, 160]}
+BM25 0.8 0.72611 0.72029 identical 30
+Vector 0.4 0.40778 0.36069 identical 0
+RRF60 0.75 0.72222 0.6904 identical 0
+RRF3 0.76667 0.70778 0.68904 identical 0
+Dual3_79 0.8 0.72611 0.72029 identical 24
+Weighted0.1 0.8 0.72611 0.72029 identical 23
+Shared 0.76667 0.70778 0.68904 identical 0
+Dual 0.8 0.73611 0.72198 identical 1
+BM25 0.85 0.76861 0.78114 identical 60
+Vector 0.3 0.295 0.26881 identical 0
+RRF60 0.71667 0.5925 0.58491 identical 0
+RRF3 0.81667 0.67694 0.6913 identical 0
+Dual3_79 0.85 0.76861 0.78114 identical 56
+Weighted0.1 0.85 0.76944 0.78187 identical 51
+Shared 0.81667 0.67694 0.6913 identical 0
+Dual 0.84167 0.66278 0.69292 identical 7
+python -B evaluate.py prepare 20261213-01
+dev 12 documents, 72 answerable, 6 negative
+test 24 documents, 144 answerable, 6 negative
+runs\20261213-01\inputs.json verified
+python -B evaluate.py tune 20261213-01
+dev 78 production Top5 matched
+runs\20261213-01\selection.json verified
+selected {'shared': [1, 1], 'dual': [1, 40]}
+BM25 0.68056 0.63125 0.61213 identical 72
+Vector 0.10417 0.08194 0.08239 identical 0
+RRF60 0.54861 0.42616 0.42512 identical 0
+RRF3 0.5625 0.50579 0.48314 identical 0
+Dual3_79 0.68056 0.63125 0.61213 identical 62
+Weighted0.1 0.68056 0.63125 0.61213 identical 58
+Shared 0.56944 0.54398 0.51184 identical 0
+Dual 0.68056 0.63125 0.61213 identical 61
+python -B evaluate.py test 20261213-01
+test 150 production Top5 matched
+runs\20261213-01\holdout.json verified
+BM25 0.72222 0.6044 0.61114 identical 144
+Vector 0.08333 0.06528 0.06562 identical 0
+RRF60 0.53819 0.39109 0.40743 identical 0
+RRF3 0.60417 0.49421 0.49597 identical 0
+Dual3_79 0.72222 0.6044 0.61114 identical 120
+Weighted0.1 0.72222 0.6044 0.61132 identical 114
+Shared 0.60069 0.51377 0.50732 identical 0
+Dual 0.72222 0.6044 0.61114 identical 119
+('E', 144, 0.10416666666666667, 0.07962962962962963, 0.07968590918388553, 0.21180555555555555, 0.9086805555555555)
+python -B evaluate.py variants 20261213-01
+dev 78 production Top5 matched
+('A', 72, 0.14583333333333334, 0.0912037037037037, 0.10379261766064146, 0.2152777777777778, 0.49027777777777776)
+('B', 72, 0.1527777777777778, 0.10347222222222223, 0.11268781513481087, 0.22916666666666666, 0.23819444444444443)
+('C', 72, 0.2222222222222222, 0.1685185185185185, 0.17755091891138436, 0.2916666666666667, 0.3923611111111111)
+('D', 72, 0.2152777777777778, 0.1886574074074074, 0.1861830120414672, 0.3888888888888889, 0.5263888888888889)
+('E', 72, 0.08333333333333333, 0.07569444444444445, 0.07334752032789094, 0.25, 0.9090277777777778)
+python -B prefix_check.py 20261213-01
+dev 78 production Top5 matched
+query	doc	n	recall5	recall20	unfiltered5	median_max	negative_rate
+single	E	72	0.08333333333333333	0.25	0.08333333333333333	0.8628673878613509	1.0
+single	passage	72	0.0	0.0	0.125	0.2540835641588954	0.0
+batch	E	72	0.08333333333333333	0.2569444444444444	0.08333333333333333	0.8628302781692888	1.0
+batch	passage	72	0.0	0.0	0.125	0.25427525453916855	0.0
+query	E	72	0.0	0.0	0.4722222222222222	0.21916643719977208	0.0
+query	passage	72	0.0	0.0	0.9722222222222222	0.38200364699412387	0.0
+
+python -B plot_grid.py 20261213-01
+python -B followup.py prepare 20261213-02
+runs\20261213-02\inputs.json verified
+python -B followup.py tune 20261213-02
+dev plain 78 production Top5 matched
+dev prefix 78 production Top5 matched
+runs\20261213-02\selection.json verified
+selected {'shared': [2, 2], 'dual': [3, 2]}
+BM25 0.6875 0.63009 0.61274 identical 72
+Vector 0.97222 0.91944 0.92001 identical 0
+RRF60 0.89583 0.82986 0.82893 identical 0
+RRF3 0.97917 0.86968 0.88087 identical 0
+Dual3_79 0.71528 0.65093 0.63539 identical 63
+Weighted0.1 0.73611 0.65648 0.64524 identical 54
+Shared 0.97917 0.87662 0.88841 identical 0
+Dual 0.97917 0.93519 0.93546 identical 0
+different BM25 rankings 5
+method	n	recall5	mrr5	ndcg5	negative_rate
+BM25	72	0.6875	0.6300925925925926	0.6127388773138698	0.8333333333333334
+raw_vec	72	0.0763888888888889	0.07291666666666667	0.0700531076505396	1.0
+raw_vec_open	72	0.0763888888888889	0.07291666666666667	0.0700531076505396	1.0
+prefix_vec_cut	72	0.0	0.0	0.0	0.0
+prefix_vec	72	0.9722222222222222	0.9194444444444445	0.9200105566917345	1.0
+raw_RRF60	72	0.5763888888888888	0.4618055555555556	0.455868987008641	1.0
+raw_dual_1_40	72	0.6875	0.6300925925925926	0.6127388773138698	1.0
+prefix_RRF60	72	0.8958333333333334	0.8298611111111112	0.8289326811267684	1.0
+prefix_shared	72	0.9791666666666666	0.8766203703703703	0.8884149503147112	1.0
+prefix_dual	72	0.9791666666666666	0.9351851851851851	0.9354624515700086	1.0
+
+python -B followup.py test 20261213-02
+runs\20261213-02\holdout.json verified
+test plain 114 production Top5 matched
+test prefix 114 production Top5 matched
+BM25 0.75463 0.68858 0.68241 identical 108
+Vector 0.99074 0.94599 0.95182 identical 0
+RRF60 0.98148 0.82901 0.86191 identical 0
+RRF3 0.99074 0.8429 0.87657 identical 1
+Dual3_79 0.83796 0.71744 0.72474 identical 85
+Weighted0.1 0.84722 0.71744 0.72952 identical 80
+Shared 0.98611 0.83333 0.87155 identical 1
+Dual 0.99074 0.90818 0.92342 identical 0
+different BM25 rankings 10
+method	n	recall5	mrr5	ndcg5	negative_rate
+BM25	108	0.7546296296296297	0.6885802469135802	0.682405480335683	1.0
+raw_vec	108	0.125	0.08935185185185185	0.09276120832809027	1.0
+raw_vec_open	108	0.125	0.08935185185185185	0.09276120832809027	1.0
+prefix_vec_cut	108	0.009259259259259259	0.009259259259259259	0.009259259259259259	0.0
+prefix_vec	108	0.9907407407407407	0.9459876543209877	0.9518182298272164	1.0
+raw_RRF60	108	0.6527777777777778	0.5007716049382717	0.5117998049074228	1.0
+raw_dual_1_40	108	0.7546296296296297	0.6885802469135802	0.682405480335683	1.0
+prefix_RRF60	108	0.9814814814814815	0.8290123456790123	0.8619088477882672	1.0
+prefix_shared	108	0.9861111111111112	0.8333333333333334	0.8715515668329692	1.0
+prefix_dual	108	0.9907407407407407	0.908179012345679	0.9234162753631652	1.0
+
+python -B plot_grid.py 20261213-02
+2026-12-13T21:25:40.2926706+08:00 PASS: all 90 TSV, JSON, JSONL and f32 files have identical SHA-256 hashes before and after replay.
