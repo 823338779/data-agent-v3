@@ -131,6 +131,7 @@ export type KnowledgeDocumentSummary = {
   chunkCount: number;
   indexError: string | null;
   indexedAt: string | null;
+  source: { type: 'FEISHU'; url: string; readError: string | null } | null;
   updatedAt: string;
 };
 
@@ -165,6 +166,23 @@ export const listKnowledgeDocuments = (kbId: string, signal?: AbortSignal) =>
 
 export const getKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
   apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { signal });
+
+export type KnowledgeSyncResult = {
+  outcome: 'UPDATED' | 'UNCHANGED' | 'REINDEXED' | 'INDEX_FAILED';
+  document: KnowledgeDocumentDetail;
+};
+
+export const bindFeishuDocument = (kbId: string, url: string, signal?: AbortSignal) =>
+  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/feishu`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+
+export const syncKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
+  apiJson<KnowledgeSyncResult>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/sync`,
+    { method: 'POST', signal });
 
 export const createKnowledgeDocument = (kbId: string, payload: { title: string; content: string }, signal?: AbortSignal) =>
   apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents`, {

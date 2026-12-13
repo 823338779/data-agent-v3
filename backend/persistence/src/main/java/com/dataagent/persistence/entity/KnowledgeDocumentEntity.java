@@ -30,4 +30,11 @@ public class KnowledgeDocumentEntity extends BaseEntity {
     private Integer chunkCount;
     private String indexError;
     private Instant indexedAt;
+
+    @TableField(exist = false)
+    private String sourceType;
+    @TableField(exist = false)
+    private String sourceUrl;
+    @TableField(exist = false)
+    private String readError;
 }

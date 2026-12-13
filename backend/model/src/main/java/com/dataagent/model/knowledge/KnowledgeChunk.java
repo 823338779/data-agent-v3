@@ -12,7 +12,8 @@ public record KnowledgeChunk(
         String documentTitle,
         String headingPath,
         int chunkIndex,
-        String content) {
+        String content,
+        String contentHash) {
 
     public static String buildChunkId(UUID documentId, int chunkIndex) {
         return documentId + "#" + chunkIndex;

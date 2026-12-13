@@ -42,6 +42,12 @@ public class MarkdownDocumentChunker {
         if (!StringUtils.hasText(markdownContent)) {
             return List.of();
         }
+        return chunk(userId, knowledgeBaseId, knowledgeBaseName, documentId, documentTitle, markdownContent,
+                KnowledgeBaseService.sha256Hex(markdownContent));
+    }
+
+    List<KnowledgeChunk> chunk(UUID userId, UUID knowledgeBaseId, String knowledgeBaseName,
+            UUID documentId, String documentTitle, String markdownContent, String contentHash) {
         List<MarkdownSection> sections = parseSections(markdownContent);
         List<KnowledgeChunk> chunks = new ArrayList<>();
         int chunkIndex = 0;
@@ -60,7 +66,8 @@ public class MarkdownDocumentChunker {
                         documentTitle,
                         section.headingPath(),
                         chunkIndex,
-                        piece));
+                        piece,
+                        contentHash));
                 chunkIndex++;
             }
         }

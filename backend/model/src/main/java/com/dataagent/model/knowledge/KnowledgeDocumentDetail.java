@@ -13,5 +13,6 @@ public record KnowledgeDocumentDetail(
         int chunkCount,
         String indexError,
         Instant indexedAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        KnowledgeDocumentSource source) {
 }

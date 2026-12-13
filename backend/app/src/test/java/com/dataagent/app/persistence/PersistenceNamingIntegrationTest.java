@@ -1,6 +1,33 @@
 package com.dataagent.app.persistence;
 
 import com.alibaba.fastjson2.JSON;
+import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
+import com.dataagent.model.knowledge.KnowledgeSyncTarget;
+import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
+import com.dataagent.app.workflow.DbtModelingWorkflow;
+import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.tool.AgentTool;
+import com.dataagent.tool.git.GitCommitTool;
+import com.dataagent.tool.git.GitDiscardTool;
+import com.dataagent.tool.git.GitEditTool;
+import com.dataagent.tool.knowledge.SearchKnowledgeTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
+import com.dataagent.app.knowledge.FeishuKnowledgeService;
+import com.dataagent.app.knowledge.FeishuReadException;
+import com.dataagent.app.knowledge.FeishuSyncTransactions;
+import com.dataagent.app.knowledge.FeishuSyncScheduler;
+import com.dataagent.app.knowledge.KnowledgeBaseService;
+import com.dataagent.app.knowledge.KnowledgeConflictException;
+import com.dataagent.app.knowledge.KnowledgeNotFoundException;
+import com.dataagent.app.knowledge.MarkdownDocumentChunker;
+import com.dataagent.app.knowledge.RecordingIndexStore;
+import com.dataagent.app.knowledge.TestFeishuDocumentClient;
+import com.dataagent.model.knowledge.KnowledgeDocumentDetail;
+import com.dataagent.model.knowledge.KnowledgeSyncOutcome;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.springframework.dao.DuplicateKeyException;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.agent.AgentEvent;
@@ -70,12 +97,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.boot.SpringApplication;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -641,6 +670,109 @@ class PersistenceNamingIntegrationTest {
         assertEquals(1, calls.get());
     }
 
+    private AssistantMessage toolCall(String id, String name, String arguments) {
+        return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(id, "function", name, arguments))).build();
+    }
+
+    private WorkflowSnapshot runDbt(ChatRuntime runtime, AccountIdentity owner, String session, String input,
+            QuestionReply reply, AtomicInteger edits) {
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
+        RunExecution run = new RunExecution(owner, session, UUID.randomUUID().toString(),
+                Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, session), event -> {
+                    if (event.getEventType() == AgentEventType.TOOL_STARTED
+                            && "git_edit".equals(event.getToolCall().getToolName())) {
+                        edits.incrementAndGet();
+                    }
+                }, store);
+        store.begin(run, new UserMessage(input), reply);
+        WorkflowSnapshot claimed = run.workflow();
+        runtime.run(run, input, reply);
+        return claimed;
+    }
+
+    @Test void draftPausesOnConflictingKnowledgeAndKeepsDecisionAcrossRevisions() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
+        AtomicInteger edits = new AtomicInteger();
+        List<Set<String>> toolNames = new ArrayList<>();
+        List<String> instructions = new ArrayList<>();
+        List<String> receipts = new ArrayList<>();
+        AssistantMessage start = toolCall("start", StartWorkflowTool.NAME,
+                "{\"workflow\":\"dbt-modeling\",\"request\":\"新增 GMV\"}");
+        String decision = "用户已选财务库《财务指标规范》扣除退款";
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(start, new AssistantMessage("新增 GMV"),
+                new AssistantMessage("财务库《财务指标规范》扣除退款"),
+                toolCall("search", SearchKnowledgeTool.NAME, "{\"query\":\"GMV\"}"),
+                toolCall("metric", AskUserTool.NAME,
+                        "{\"question\":\"财务库《财务指标规范》扣除退款，运营库《运营指标规范》包含退款，本次采用哪种？\"}"),
+                new AssistantMessage(decision), new AssistantMessage("已返工。" + decision),
+                new AssistantMessage("改为包含退款"), new AssistantMessage("按新需求包含退款"),
+                new AssistantMessage("使用运营口径包含退款"), start, new AssistantMessage("独立会话需求"),
+                new AssistantMessage("独立计划"), new AssistantMessage("独立草稿")));
+        ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
+            toolNames.add(Set.copyOf(tools.keySet()));
+            instructions.add(prompt.getInstructions().get(1).getText());
+            for (Message message : prompt.getInstructions()) {
+                if (message instanceof ToolResponseMessage response) {
+                    for (ToolResultPart result : response.getResults()) {
+                        receipts.add(result.toToolResponse().responseData());
+                    }
+                }
+            }
+            return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
+        };
+        SearchKnowledgeTool search = new SearchKnowledgeTool((userId, query, kb, limit) -> List.of(
+                new KnowledgeSearchHit("ops", UUID.randomUUID(), "运营库", UUID.randomUUID(), "运营指标规范",
+                        "交易额", "GMV 包含退款", 1, List.of())), 5);
+        ReactAgent agent = new ReactAgent("chat", "规则",
+                new ModelStreamCaller(prompt -> fail("不能请求外部服务"), List.of(capture)),
+                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
+                        new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")), search, bean(AskUserTool.class),
+                        bean(GitEditTool.class), bean(GitCommitTool.class), bean(GitDiscardTool.class),
+                        bean(MemoryUpsertTool.class), bean(MemoryDeleteTool.class)));
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(bean(PostgresConversationStore.class),
+                List.of(bean(DbtModelingWorkflow.class).build(agent))));
+
+        runDbt(runtime, owner, session, "新增 GMV", null, edits);
+        WorkflowSnapshot waiting = workflows.waiting(owner.userId(), session).orElseThrow();
+        assertEquals("draft", waiting.nodeId());
+        assertEquals("developer", waiting.activeAgentName());
+        assertEquals("metric", waiting.pendingQuestion().toolCallId());
+        assertEquals(0, edits.get());
+        assertEquals(5, instructions.size());
+        assertTrue(instructions.get(3).contains("财务指标规范"));
+        assertTrue(receipts.stream().anyMatch(result -> result.contains("运营指标规范")));
+        assertTrue(toolNames.get(3).containsAll(Set.of("ask_user", "search_knowledge", "git_edit")));
+        for (String tool : List.of("git_commit", "git_discard", "memory_upsert", "memory_delete")) {
+            assertFalse(toolNames.get(3).contains(tool), tool);
+        }
+
+        WorkflowSnapshot claimed = runDbt(runtime, owner, session, "扣除退款", new QuestionReply("metric", null), edits);
+        assertEquals(waiting.nodeVisitId(), claimed.nodeVisitId());
+        assertTrue(receipts.contains("扣除退款"));
+        WorkflowSnapshot review = workflows.waiting(owner.userId(), session).orElseThrow();
+        assertEquals("review", review.nodeId());
+        assertEquals(decision, review.businessData().get("draftSummary"));
+        runDbt(runtime, owner, session, "补注释", new QuestionReply(review.pendingQuestion().toolCallId(), "revise"), edits);
+        assertTrue(instructions.get(6).contains(decision));
+        WorkflowSnapshot revised = workflows.waiting(owner.userId(), session).orElseThrow();
+        runDbt(runtime, owner, session, "改为包含退款",
+                new QuestionReply(revised.pendingQuestion().toolCallId(), "changeSpec"), edits);
+        assertTrue(instructions.get(7).contains(decision));
+        assertTrue(instructions.get(7).contains("改为包含退款"));
+        assertTrue(instructions.get(8).contains("改为包含退款"));
+        assertTrue(instructions.get(9).contains("按新需求包含退款"));
+        for (int node : List.of(1, 2, 3)) {
+            assertTrue(instructions.get(node).contains("立即单独调用 ask_user"));
+            assertTrue(instructions.get(node).contains("出处"));
+        }
+        runDbt(runtime, owner, UUID.randomUUID().toString(), "新增 GMV", null, edits);
+        assertFalse(instructions.get(11).contains("包含退款"));
+        assertFalse(instructions.get(11).contains(decision));
+    }
+
     private ChatRuntime memoryRuntime(PostgresConversationStore store, ModelInterceptor capture) {
         ReactAgent agent = new ReactAgent("chat", "规则",
                 new ModelStreamCaller(prompt -> fail("不应访问外部模型"), List.of(capture)),
@@ -664,6 +796,240 @@ class PersistenceNamingIntegrationTest {
     private AgentState latestState(AccountIdentity owner, String session) {
         ChatCheckpointPersistenceService checkpoints = bean(ChatCheckpointPersistenceService.class);
         return checkpoints.decode(checkpoints.getLatestCompleted(owner.userId(), session).orElseThrow());
+    }
+
+    private UUID createKnowledgeBase(UUID user) {
+        UUID kb = UUID.randomUUID();
+        jdbc.update("insert into knowledge_bases(id,user_id,name) values (?,?,?)", kb, user, kb.toString());
+        return kb;
+    }
+
+    private KnowledgeSyncTarget createBoundDocument(UUID user, UUID kb, String externalId) {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into knowledge_documents(id,user_id,knowledge_base_id,title,content,content_hash,index_status)"
+                + " values (?,?,?,'标题','正文','hash','INDEXED')", id, user, kb);
+        bean(KnowledgeDocumentPersistenceService.class).insertSource(new KnowledgeDocumentSourceEntity(
+                id, kb, "FEISHU", externalId, "https://test.feishu.cn/docx/" + externalId, null));
+        return new KnowledgeSyncTarget(user, kb, id);
+    }
+
+    private final TestFeishuDocumentClient feishu = new TestFeishuDocumentClient();
+    private final RecordingIndexStore index = new RecordingIndexStore();
+
+    private KnowledgeBaseService library() {
+        return new KnowledgeBaseService(bean(KnowledgeBasePersistenceService.class),
+                bean(KnowledgeDocumentPersistenceService.class), new MarkdownDocumentChunker(800, 150),
+                inputs -> List.of(new float[]{1}), index);
+    }
+
+    private FeishuSyncTransactions syncTransactions() {
+        FeishuSyncTransactions transactions = new FeishuSyncTransactions(bean(KnowledgeBasePersistenceService.class),
+                bean(KnowledgeDocumentPersistenceService.class), library(), feishu);
+        return (FeishuSyncTransactions) context.getAutowireCapableBeanFactory()
+                .initializeBean(transactions, "testSyncTransactions");
+    }
+
+    private FeishuKnowledgeService syncService() {
+        return new FeishuKnowledgeService(library(), feishu, syncTransactions());
+    }
+
+    private FeishuSyncScheduler scheduler() {
+        return new FeishuSyncScheduler(bean(DataSource.class), bean(KnowledgeDocumentPersistenceService.class),
+                syncService(), feishu);
+    }
+
+    @Test void continuesAfterOneFailureAndSkipsBusyDocument() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        KnowledgeSyncTarget denied = createBoundDocument(owner, kb, "denied");
+        KnowledgeSyncTarget busy = createBoundDocument(owner, kb, "busy");
+        KnowledgeSyncTarget ready = createBoundDocument(owner, kb, "ready");
+        feishu.deniedId = "denied";
+        KnowledgeDocumentPersistenceService docs = bean(KnowledgeDocumentPersistenceService.class);
+        FeishuSyncScheduler scheduler = scheduler();
+        FeishuKnowledgeService service = syncService();
+        bean(TransactionTemplate.class).executeWithoutResult(status -> {
+            assertTrue(docs.lockSource(busy, false).isPresent());
+            CompletableFuture.runAsync(() -> {
+                assertThrows(KnowledgeConflictException.class, () -> service.sync(busy));
+                scheduler.syncDaily();
+            }).orTimeout(8, TimeUnit.SECONDS).join();
+        });
+        assertEquals("无权限", library().getDocument(owner, kb, denied.documentId()).source().readError());
+        assertEquals("正文", library().getDocument(owner, kb, busy.documentId()).content());
+        assertEquals(feishu.content, library().getDocument(owner, kb, ready.documentId()).content());
+        int writes = index.replacedCount;
+        assertEquals(KnowledgeSyncOutcome.UPDATED, service.sync(busy).outcome());
+        assertEquals(writes + 1, index.replacedCount);
+    }
+
+    @Test void onlyOneBatchAndReleasesLockAfterFailure() throws Exception {
+        assertNotNull(bean(FeishuSyncScheduler.class));
+        UUID owner = createUser();
+        createBoundDocument(owner, createKnowledgeBase(owner), "docA");
+        FeishuSyncScheduler scheduler = scheduler();
+        try (Connection other = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword);
+                Statement statement = other.createStatement()) {
+            statement.execute("select pg_advisory_lock(742013, 3)");
+            scheduler.syncDaily();
+            assertEquals(0, feishu.reads.get());
+            statement.execute("select pg_advisory_unlock(742013, 3)");
+            feishu.failure = new FeishuReadException("FEISHU_FORBIDDEN", "无权限");
+            scheduler.syncDaily();
+            assertTrue(feishu.reads.get() > 0);
+            try (java.sql.ResultSet result = statement.executeQuery("select pg_try_advisory_lock(742013, 3)")) {
+                assertTrue(result.next());
+                assertTrue(result.getBoolean(1));
+            }
+        }
+    }
+
+    private Map<String, Object> versions(UUID doc) {
+        return jdbc.queryForMap("""
+                select d.xmin::text doc, s.xmin::text source, b.xmin::text base, d.content_hash hash
+                from knowledge_documents d join knowledge_document_sources s on s.document_id=d.id
+                join knowledge_bases b on d.knowledge_base_id=b.id where d.id=?
+                """, doc);
+    }
+
+    @Test void skipsHealthyCopyAndCommitsOnlyReadErrors() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        FeishuKnowledgeService sync = syncService();
+        String link = "https://test.feishu.cn/docx/docA";
+        feishu.failure = new FeishuReadException("FEISHU_FORBIDDEN", "无权限");
+        assertThrows(FeishuReadException.class, () -> sync.bind(owner, kb, link));
+        assertTrue(library().listDocuments(owner, kb).isEmpty());
+        feishu.failure = null;
+        KnowledgeDocumentDetail doc = sync.bind(owner, kb, link);
+        KnowledgeSyncTarget target = new KnowledgeSyncTarget(owner, kb, doc.id());
+        Map<String, Object> before = versions(doc.id());
+        assertEquals(KnowledgeSyncOutcome.UNCHANGED, sync.sync(target).outcome());
+        assertEquals(before, versions(doc.id()));
+        feishu.failure = new FeishuReadException("FEISHU_FORBIDDEN", "无权限");
+        assertThrows(FeishuReadException.class, () -> sync.sync(target));
+        assertEquals("无权限", library().getDocument(owner, kb, doc.id()).source().readError());
+        assertEquals(before.get("hash"), versions(doc.id()).get("hash"));
+        feishu.failure = null;
+        assertEquals(doc, sync.sync(target).document());
+        assertEquals(before.get("doc"), versions(doc.id()).get("doc"));
+        assertEquals(1, index.replacedCount);
+    }
+
+    @Test void concurrentAliasesCreateOneDocument() throws Exception {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        FeishuKnowledgeService sync = syncService();
+        List<CompletableFuture<Boolean>> binds = Stream.of("docx/docA", "wiki/nodeA")
+                .map(path -> CompletableFuture.supplyAsync(() -> {
+                    try {
+                        sync.bind(owner, kb, "https://test.feishu.cn/" + path);
+                        return true;
+                    } catch (KnowledgeConflictException duplicate) {
+                        return false;
+                    }
+                })).toList();
+        assertNotEquals(binds.get(0).get(10, TimeUnit.SECONDS), binds.get(1).get(10, TimeUnit.SECONDS));
+        assertEquals(1, library().listDocuments(owner, kb).size());
+        assertEquals(1, index.replacedCount);
+    }
+
+    @Test void deletionBetweenTransactionsStopsIndexing() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        KnowledgeSyncTarget target = createBoundDocument(owner, kb, "docA");
+        FeishuSyncTransactions tx = syncTransactions();
+        assertEquals(KnowledgeSyncOutcome.UPDATED, tx.refresh(target));
+        KnowledgeDocumentDetail pending = library().getDocument(owner, kb, target.documentId());
+        assertEquals("PENDING", pending.indexStatus().name());
+        assertEquals(feishu.content, pending.content());
+        library().deleteDocument(owner, kb, target.documentId());
+        assertThrows(KnowledgeNotFoundException.class, () -> tx.indexCurrent(target));
+        assertEquals(0, index.replacedCount);
+    }
+
+    @Test void onlySearchesIndexedVersionsRegardlessOfDocumentSource() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        KnowledgeDocumentPersistenceService docs = bean(KnowledgeDocumentPersistenceService.class);
+        KnowledgeSyncTarget ready = createBoundDocument(owner, kb, "ready");
+        docs.updateReadError(ready, "无权限");
+        UUID pending = createBoundDocument(owner, kb, "pending").documentId();
+        UUID failed = createBoundDocument(owner, kb, "failed").documentId();
+        UUID deleted = createBoundDocument(owner, kb, "deleted").documentId();
+        UUID manual = UUID.randomUUID();
+        jdbc.update("insert into knowledge_documents(id,user_id,knowledge_base_id,title,content,content_hash,index_status)"
+                + " values (?,?,?,'手写','正文','manual-hash','INDEXED')", manual, owner, kb);
+        jdbc.update("update knowledge_documents set index_status='PENDING' where id=?", pending);
+        jdbc.update("update knowledge_documents set index_status='FAILED' where id=?", failed);
+        docs.softDelete(deleted, kb, owner);
+        List<UUID> ids = List.of(ready.documentId(), pending, failed, deleted, manual, UUID.randomUUID());
+        assertEquals(Set.of(ready.documentId(), manual), docs.findActiveDocumentIds(owner, ids));
+        assertEquals(Set.of(new KnowledgeDocumentVersion(ready.documentId(), kb, "hash"),
+                new KnowledgeDocumentVersion(manual, kb, "manual-hash")), docs.findSearchableVersions(owner, ids));
+        for (String status : List.of("PENDING", "FAILED")) {
+            jdbc.update("update knowledge_documents set index_status=? where id=?", status, manual);
+            assertEquals(Set.of(ready.documentId()), docs.findActiveDocumentIds(owner, ids));
+        }
+        assertTrue(docs.findSearchableVersions(createUser(), ids).isEmpty());
+        jdbc.update("update knowledge_bases set is_deleted=true, deleted_at=now() where id=?", kb);
+        assertTrue(docs.findSearchableVersions(owner, ids).isEmpty());
+    }
+
+    @Test void bindingIsScopedAndUnique() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        KnowledgeSyncTarget target = createBoundDocument(owner, kb, "docA");
+        KnowledgeDocumentPersistenceService docs = bean(KnowledgeDocumentPersistenceService.class);
+        assertThrows(DuplicateKeyException.class, () -> bean(TransactionTemplate.class).executeWithoutResult(
+                transaction -> createBoundDocument(owner, kb, "docA")));
+        assertEquals(1, docs.listByKnowledgeBase(owner, kb).size());
+        assertTrue(docs.lockSource(new KnowledgeSyncTarget(createUser(), kb, target.documentId()), false).isEmpty());
+        assertTrue(docs.lockSource(new KnowledgeSyncTarget(owner, UUID.randomUUID(), target.documentId()), false).isEmpty());
+        assertFalse(docs.softDelete(target.documentId(), kb, createUser()));
+        docs.updateReadError(target, "权限不足");
+        KnowledgeBaseService library = bean(KnowledgeBaseService.class);
+        assertEquals("权限不足", library.listDocuments(owner, kb).get(0).source().readError());
+        assertEquals("https://test.feishu.cn/docx/docA", library.getDocument(owner, kb, target.documentId()).source().url());
+        assertNotNull(createBoundDocument(owner, createKnowledgeBase(owner), "docA"));
+    }
+
+    @Test void deletingOwnerRemovesOnlyItsBindings() {
+        UUID owner = createUser();
+        UUID kb = createKnowledgeBase(owner);
+        KnowledgeSyncTarget target = createBoundDocument(owner, kb, "docA");
+        UUID other = createUser();
+        KnowledgeSyncTarget otherTarget = createBoundDocument(other, createKnowledgeBase(other), "docA");
+        KnowledgeDocumentPersistenceService documents = bean(KnowledgeDocumentPersistenceService.class);
+        KnowledgeBasePersistenceService bases = bean(KnowledgeBasePersistenceService.class);
+        bean(TransactionTemplate.class).executeWithoutResult(status -> {
+            assertTrue(bases.softDelete(kb, owner));
+            assertTrue(documents.lockSource(target, false).isEmpty());
+            status.setRollbackOnly();
+        });
+        assertTrue(documents.lockSource(target, false).isPresent());
+        assertTrue(bases.softDelete(kb, owner));
+        assertEquals(0, jdbc.queryForObject("select count(*) from knowledge_document_sources where knowledge_base_id=?", Integer.class, kb));
+        assertEquals(List.of(otherTarget), documents.listSyncTargets().stream()
+                .filter(t -> t.userId().equals(owner) || t.userId().equals(other)).toList());
+        jdbc.update("update user_account set is_deleted=true where user_id=?", other);
+        assertFalse(documents.listSyncTargets().contains(otherTarget));
+    }
+
+    @Test void lockedSourceIsNotResurrected() throws Exception {
+        UUID user = createUser();
+        UUID kb = createKnowledgeBase(user);
+        KnowledgeSyncTarget target = createBoundDocument(user, kb, "docA");
+        KnowledgeDocumentPersistenceService documents = bean(KnowledgeDocumentPersistenceService.class);
+        CompletableFuture<Boolean> deletion = bean(TransactionTemplate.class).execute(status -> {
+            assertTrue(documents.lockSource(target, false).isPresent());
+            CompletableFuture.runAsync(() -> assertThrows(DataAccessException.class,
+                    () -> documents.lockSource(target, true))).orTimeout(3, TimeUnit.SECONDS).join();
+            return CompletableFuture.supplyAsync(() -> documents.softDelete(target.documentId(), kb, user));
+        });
+        assertTrue(deletion.get(3, TimeUnit.SECONDS));
+        assertTrue(documents.lockSource(target, false).isEmpty());
+        assertNotEquals(target.documentId(), createBoundDocument(user, kb, "docA").documentId());
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

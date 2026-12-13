@@ -2,15 +2,21 @@ package com.dataagent.app.knowledge;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import com.dataagent.app.config.RagProperties;
+import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeRetrievalCandidate;
 import com.dataagent.model.knowledge.KnowledgeRetrievalReport;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.knowledge.RankedKnowledgeHit;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
+import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -23,6 +29,7 @@ import org.springframework.util.StringUtils;
 public class HybridKnowledgeRetriever implements KnowledgeRetriever {
 
     private final KnowledgeBasePersistenceService knowledgeBaseService;
+    private final KnowledgeDocumentPersistenceService documents;
     private final KnowledgeIndexStore indexStore;
     private final EmbeddingClient embeddingClient;
     private final int bm25TopK;
@@ -33,10 +40,11 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
 
     @Autowired
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
+            KnowledgeDocumentPersistenceService documents,
             KnowledgeIndexStore indexStore,
             EmbeddingClient embeddingClient,
             RagProperties properties) {
-        this(knowledgeBaseService, indexStore, embeddingClient,
+        this(knowledgeBaseService, documents, indexStore, embeddingClient,
                 properties.getRetrieval().getBm25TopK(),
                 properties.getRetrieval().getBm25MinScore(),
                 properties.getRetrieval().getVectorTopK(),
@@ -45,6 +53,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
     }
 
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
+            KnowledgeDocumentPersistenceService documents,
             KnowledgeIndexStore indexStore,
             EmbeddingClient embeddingClient,
             int bm25TopK,
@@ -53,6 +62,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
             float vectorMinSimilarity,
             int rrfK) {
         this.knowledgeBaseService = knowledgeBaseService;
+        this.documents = documents;
         this.indexStore = indexStore;
         this.embeddingClient = embeddingClient;
         this.bm25TopK = bm25TopK;
@@ -100,25 +110,35 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         List<RankedKnowledgeHit> vectorHits = vectors.isEmpty() ? List.of()
                 : indexStore.searchKnn(userId, allowedIds, vectors.get(0), vectorTopK, vectorMinSimilarity);
 
+        // 预览的补查也参与文档有效性校验，但不参与融合。
+        List<RankedKnowledgeHit> lowBm25 = preview != null && bm25Hits.size() < bm25TopK
+                ? indexStore.searchBm25(userId, allowedIds, trimmedQuery, bm25TopK, 0).stream()
+                        .filter(hit -> hit.rawScore() < bm25MinScore).toList() : List.of();
+        // ES 的 cosine 检索返回 _score = (1 + 余弦相似度) / 2。
+        List<RankedKnowledgeHit> lowVector = preview != null && !vectors.isEmpty() && vectorHits.size() < vectorTopK
+                ? indexStore.searchKnn(userId, allowedIds, vectors.get(0), vectorTopK, -1).stream()
+                        .filter(hit -> hit.rawScore() < (1 + vectorMinSimilarity) / 2).toList() : List.of();
+        Set<UUID> ids = Stream.of(bm25Hits, vectorHits, lowBm25, lowVector)
+                .flatMap(List::stream).map(RankedKnowledgeHit::documentId).collect(Collectors.toSet());
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        // 两路检索之间可能已同步完成。仅比较 ID 和索引状态会把旧分块当作新版本。
+        Set<KnowledgeDocumentVersion> searchable = documents.findSearchableVersions(userId, ids);
+        Predicate<RankedKnowledgeHit> eligible = hit -> allowedIds.contains(hit.knowledgeBaseId())
+                && searchable.contains(new KnowledgeDocumentVersion(hit.documentId(), hit.knowledgeBaseId(), hit.contentHash()));
+        bm25Hits = bm25Hits.stream().filter(eligible).toList();
+        vectorHits = vectorHits.stream().filter(eligible).toList();
+
         int fusionLimit = preview == null ? topK : bm25Hits.size() + vectorHits.size();
         List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(bm25Hits, vectorHits, rrfK, fusionLimit);
         if (preview == null) {
             return fused;
-        } else {// 仅测试页补查未过阈值的分块，复用查询向量，补查结果不参与融合。
-            KnowledgeRetrievalTrace trace = new KnowledgeRetrievalTrace(bm25Hits, vectorHits);
-            if (bm25Hits.size() < bm25TopK) {
-                indexStore.searchBm25(userId, allowedIds, trimmedQuery, bm25TopK, 0).stream()
-                        .filter(hit -> hit.rawScore() < bm25MinScore)
-                        .forEach(trace::recordBm25);
-            }
-            if (!vectors.isEmpty() && vectorHits.size() < vectorTopK) {
-                // ES 的 cosine 检索返回 _score = (1 + 余弦相似度) / 2。
-                indexStore.searchKnn(userId, allowedIds, vectors.get(0), vectorTopK, -1).stream()
-                        .filter(hit -> hit.rawScore() < (1 + vectorMinSimilarity) / 2)
-                        .forEach(trace::recordVector);
-            }
-            preview.addAll(trace.candidates(fused));
-            return fused.subList(0, Math.min(topK, fused.size()));
         }
+        KnowledgeRetrievalTrace trace = new KnowledgeRetrievalTrace(bm25Hits, vectorHits);
+        lowBm25.stream().filter(eligible).forEach(trace::recordBm25);
+        lowVector.stream().filter(eligible).forEach(trace::recordVector);
+        preview.addAll(trace.candidates(fused));
+        return fused.subList(0, Math.min(topK, fused.size()));
     }
 }

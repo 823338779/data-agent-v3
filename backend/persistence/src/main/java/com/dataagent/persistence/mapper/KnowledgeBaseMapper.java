@@ -20,6 +20,9 @@ public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
     @Select("SELECT * FROM knowledge_bases WHERE id = #{id} AND user_id = #{userId} AND is_deleted = false")
     KnowledgeBaseEntity findByIdAndUser(@Param("id") UUID id, @Param("userId") UUID userId);
 
+    @Select("SELECT * FROM knowledge_bases WHERE id = #{id} AND user_id = #{userId} AND NOT is_deleted FOR UPDATE")
+    KnowledgeBaseEntity lockOwned(@Param("id") UUID id, @Param("userId") UUID userId);
+
     @Select("SELECT id FROM knowledge_bases WHERE user_id = #{userId} AND is_deleted = false ORDER BY updated_at DESC")
     List<UUID> listActiveIdsByUser(@Param("userId") UUID userId);
 

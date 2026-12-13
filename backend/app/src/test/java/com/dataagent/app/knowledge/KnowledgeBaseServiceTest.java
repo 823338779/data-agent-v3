@@ -16,10 +16,26 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class KnowledgeBaseServiceTest {
+
+    @Test
+    void boundDocumentsAreReadOnly() {
+        InMemoryKnowledgePersistence persistence = new InMemoryKnowledgePersistence();
+        KnowledgeBaseService service = new KnowledgeBaseService(persistence.baseService(), persistence.documentService(),
+                new MarkdownDocumentChunker(800, 150), inputs -> List.of(new float[]{1}), new RecordingIndexStore());
+        UUID user = UUID.randomUUID();
+        UUID kb = service.createKnowledgeBase(user, new CreateKnowledgeBaseRequest("指标", "")).id();
+        SaveKnowledgeDocumentRequest body = new SaveKnowledgeDocumentRequest("GMV", "原文");
+        KnowledgeDocumentDetail manual = service.createDocument(user, kb, body);
+        assertNull(manual.source());
+        persistence.docs.get(manual.id()).setSourceType("FEISHU");
+        assertEquals("FEISHU", service.getDocument(user, kb, manual.id()).source().type());
+        assertThrows(KnowledgeConflictException.class, () -> service.updateDocument(user, kb, manual.id(), body));
+    }
 
     @Test
     void repeatedUpdatesRecomputeEmbeddingsAndReplaceTheSameDocumentChunks() {
@@ -65,6 +81,27 @@ class KnowledgeBaseServiceTest {
         assertEquals(created.id(), repeated.id());
         assertEquals(KnowledgeIndexStatus.INDEXED, repeated.indexStatus());
         assertEquals(1, service.listDocuments(userId, kb.id()).size());
+    }
+
+    @Test
+    void storesTheWholeDocumentHashOnEveryManualChunkAfterCreateAndEdit() {
+        InMemoryKnowledgePersistence persistence = new InMemoryKnowledgePersistence();
+        RecordingIndexStore index = new RecordingIndexStore();
+        KnowledgeBaseService service = new KnowledgeBaseService(persistence.baseService(), persistence.documentService(),
+                new MarkdownDocumentChunker(800, 150), inputs -> inputs.stream().map(input -> new float[]{1}).toList(), index);
+        UUID user = UUID.randomUUID();
+        UUID kb = service.createKnowledgeBase(user, new CreateKnowledgeBaseRequest("指标", "")).id();
+        String original = "# GMV\n金额\n\n## 退款\n扣除\n";
+        KnowledgeDocumentDetail doc = service.createDocument(user, kb, new SaveKnowledgeDocumentRequest("口径", original));
+        String hash = KnowledgeBaseService.sha256Hex(original);
+        assertEquals(hash, persistence.docs.get(doc.id()).getContentHash());
+        assertEquals(List.of(hash, hash), index.lastChunks.stream().map(KnowledgeChunk::contentHash).toList());
+
+        String edited = original + "以到账时间为准。";
+        service.updateDocument(user, kb, doc.id(), new SaveKnowledgeDocumentRequest("口径", edited));
+        String updatedHash = KnowledgeBaseService.sha256Hex(edited);
+        assertEquals(updatedHash, persistence.docs.get(doc.id()).getContentHash());
+        assertEquals(List.of(updatedHash, updatedHash), index.lastChunks.stream().map(KnowledgeChunk::contentHash).toList());
     }
 
     @Test

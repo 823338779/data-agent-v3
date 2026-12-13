@@ -10,7 +10,7 @@ final class StubKnowledgeBasePersistenceService extends KnowledgeBasePersistence
     private final List<UUID> activeIds;
 
     StubKnowledgeBasePersistenceService(List<UUID> activeIds) {
-        super(null);
+        super(null, null);
         this.activeIds = activeIds;
     }
 

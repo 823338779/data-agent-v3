@@ -12,6 +12,18 @@ class FileSystemSkillRegistryTest {
     @TempDir Path tempDir;
 
     @Test
+    void discoversKnowledgeRetrievalSkill() throws IOException {
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(Path.of("..", "..", "skills"));
+        assertTrue(registry.listSkills().stream().anyMatch(skill -> "knowledge-retrieval".equals(skill.name())
+                && skill.description().contains("search_knowledge")));
+        String body = new ReadSkillTool(registry).call("{\"skill_name\":\"knowledge-retrieval\"}");
+        assertEquals(registry.readSkill("knowledge-retrieval"), body);
+        for (String rule : new String[]{"立即", "单独调用", "ask_user", "不得", "更新时间", "答复", "章节", "普通文本", "\"question\"", "80 元", "100 元"}) {
+            assertTrue(body.contains(rule), rule);
+        }
+    }
+
+    @Test
     void readsSkillBodyWhenReferenceIsNullOrBlank() throws IOException {
         writeSkill("demo-skill", "Demo body", "guide.md", "Guide text");
         FileSystemSkillRegistry registry = new FileSystemSkillRegistry(tempDir);

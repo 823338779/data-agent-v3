@@ -1,8 +1,11 @@
 package com.dataagent.persistence.service;
 
 import com.dataagent.model.knowledge.KnowledgeBaseDocumentCountRow;
+import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeIndexStatus;
+import com.dataagent.model.knowledge.KnowledgeSyncTarget;
 import com.dataagent.persistence.entity.KnowledgeDocumentEntity;
+import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
 import com.dataagent.persistence.mapper.KnowledgeDocumentMapper;
 import java.time.Instant;
 import java.util.Collection;
@@ -10,8 +13,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** Markdown 知识文档持久化服务，所有操作按账号隔离。 */
 @Service
@@ -47,6 +53,15 @@ public class KnowledgeDocumentPersistenceService {
         return counts;
     }
 
+    public Set<KnowledgeDocumentVersion> findSearchableVersions(UUID userId, Collection<UUID> ids) {
+        return ids.isEmpty() ? Set.of() : mapper.findSearchableVersions(userId, ids);
+    }
+
+    public Set<UUID> findActiveDocumentIds(UUID userId, Collection<UUID> candidateIds) {
+        return findSearchableVersions(userId, candidateIds).stream()
+                .map(KnowledgeDocumentVersion::documentId).collect(Collectors.toSet());
+    }
+
     public Optional<KnowledgeDocumentEntity> findByIdAndUser(UUID id, UUID knowledgeBaseId, UUID userId) {
         return Optional.ofNullable(mapper.findByIdAndUser(id, knowledgeBaseId, userId));
     }
@@ -73,11 +88,31 @@ public class KnowledgeDocumentPersistenceService {
         mapper.updateIndexState(id, userId, status.name(), chunkCount, indexError, indexedAt);
     }
 
+    public void insertSource(KnowledgeDocumentSourceEntity source) {
+        mapper.insertSource(source);
+    }
+
+    public Optional<KnowledgeDocumentSourceEntity> lockSource(KnowledgeSyncTarget target, boolean nowait) {
+        return Optional.ofNullable(mapper.lockSource(target, nowait));
+    }
+
+    public List<KnowledgeSyncTarget> listSyncTargets() {
+        return mapper.listSyncTargets();
+    }
+
+    public void updateReadError(KnowledgeSyncTarget target, String error) {
+        mapper.updateReadError(target, error);
+    }
+
+    @Transactional
     public boolean softDelete(UUID id, UUID knowledgeBaseId, UUID userId) {
+        mapper.deleteSources(userId, knowledgeBaseId, id);
         return mapper.softDeleteOwned(id, knowledgeBaseId, userId) > 0;
     }
 
+    @Transactional
     public void softDeleteByKnowledgeBase(UUID knowledgeBaseId, UUID userId) {
+        mapper.deleteSources(userId, knowledgeBaseId, null);
         mapper.softDeleteByKnowledgeBase(knowledgeBaseId, userId);
     }
 }

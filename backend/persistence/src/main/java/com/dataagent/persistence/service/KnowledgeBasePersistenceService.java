@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 知识库实体持久化服务，所有操作按账号隔离。 */
 @Service
@@ -13,8 +14,11 @@ public class KnowledgeBasePersistenceService {
 
     private final KnowledgeBaseMapper mapper;
 
-    public KnowledgeBasePersistenceService(KnowledgeBaseMapper mapper) {
+    private final KnowledgeDocumentPersistenceService documents;
+
+    public KnowledgeBasePersistenceService(KnowledgeBaseMapper mapper, KnowledgeDocumentPersistenceService documents) {
         this.mapper = mapper;
+        this.documents = documents;
     }
 
     /** 查询指定账号下所有未删除的知识库。 */
@@ -43,7 +47,16 @@ public class KnowledgeBasePersistenceService {
         return mapper.updateOwned(entity.getId(), entity.getUserId(), entity.getName(), entity.getDescription()) > 0;
     }
 
+    public Optional<KnowledgeBaseEntity> lockOwned(UUID kbId, UUID userId) {
+        return Optional.ofNullable(mapper.lockOwned(kbId, userId));
+    }
+
+    @Transactional
     public boolean softDelete(UUID id, UUID userId) {
+        if (lockOwned(id, userId).isEmpty()) {
+            return false;
+        }
+        documents.softDeleteByKnowledgeBase(id, userId);
         return mapper.softDeleteOwned(id, userId) > 0;
     }
 }

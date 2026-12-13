@@ -15,6 +15,7 @@ import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeChunk;
 import com.dataagent.model.knowledge.KnowledgeDocumentDetail;
+import com.dataagent.model.knowledge.KnowledgeDocumentSource;
 import com.dataagent.model.knowledge.KnowledgeDocumentSummary;
 import com.dataagent.model.knowledge.KnowledgeIndexStatus;
 import com.dataagent.model.knowledge.SaveKnowledgeDocumentRequest;
@@ -115,7 +116,6 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
 
     public void deleteKnowledgeBase(UUID userId, UUID kbId) {
         requireKnowledgeBase(userId, kbId);
-        documentPersistence.softDeleteByKnowledgeBase(kbId, userId);
         basePersistence.softDelete(kbId, userId);
         try {
             indexStore.deleteByKnowledgeBase(userId, kbId);
@@ -142,18 +142,7 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
 
     public KnowledgeDocumentDetail createDocument(UUID userId, UUID kbId, SaveKnowledgeDocumentRequest request) {
         KnowledgeBaseEntity base = requireKnowledgeBase(userId, kbId);
-        String title = request.title().trim();
-        String content = request.content();
-        KnowledgeDocumentEntity entity = new KnowledgeDocumentEntity();
-        entity.setId(UUID.randomUUID());
-        entity.setUserId(userId);
-        entity.setKnowledgeBaseId(kbId);
-        entity.setTitle(title);
-        entity.setContent(content);
-        entity.setContentHash(sha256Hex(content));
-        entity.setIndexStatus(KnowledgeIndexStatus.PENDING.name());
-        entity.setChunkCount(0);
-        entity.setIndexError(null);
+        KnowledgeDocumentEntity entity = newDocument(userId, kbId, request.title().trim(), request.content());
         documentPersistence.insert(entity);
         return syncDocumentToElasticsearch(base, entity);
     }
@@ -161,11 +150,10 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
     public KnowledgeDocumentDetail updateDocument(UUID userId, UUID kbId, UUID docId, SaveKnowledgeDocumentRequest request) {
         KnowledgeBaseEntity base = requireKnowledgeBase(userId, kbId);
         KnowledgeDocumentEntity existing = requireDocument(userId, kbId, docId);
-        existing.setTitle(request.title().trim());
-        existing.setContent(request.content());
-        existing.setContentHash(sha256Hex(request.content()));
-        existing.setIndexStatus(KnowledgeIndexStatus.PENDING.name());
-        existing.setIndexError(null);
+        if (existing.getSourceType() != null) {
+            throw new KnowledgeConflictException("绑定的文档只能从原文同步。");
+        }
+        setPendingContent(existing, request.title().trim(), request.content());
         documentPersistence.update(existing);
         return syncDocumentToElasticsearch(base, existing);
     }
@@ -177,16 +165,35 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
         try {
             indexStore.deleteByDocument(userId, docId);
         } catch (RuntimeException ex) {
-            log.warn("删除文档 {} 的 ES 分块失败，该文档仍可能被检索到：{}", docId, ex.getMessage());
+            log.warn("删除文档 {} 的 ES 分块失败，检索时将排除该文档：{}", docId, ex.getMessage());
         }
     }
 
-    private KnowledgeDocumentDetail syncDocumentToElasticsearch(KnowledgeBaseEntity base, KnowledgeDocumentEntity entity) {
+    KnowledgeDocumentEntity newDocument(UUID userId, UUID kbId, String title, String content) {
+        KnowledgeDocumentEntity entity = new KnowledgeDocumentEntity();
+        entity.setId(UUID.randomUUID());
+        entity.setUserId(userId);
+        entity.setKnowledgeBaseId(kbId);
+        setPendingContent(entity, title, content);
+        return entity;
+    }
+
+    void setPendingContent(KnowledgeDocumentEntity entity, String title, String content) {
+        entity.setTitle(title);
+        entity.setContent(content);
+        entity.setContentHash(sha256Hex(content));
+        entity.setIndexStatus(KnowledgeIndexStatus.PENDING.name());
+        entity.setChunkCount(0);
+        entity.setIndexError(null);
+    }
+
+    KnowledgeDocumentDetail syncDocumentToElasticsearch(KnowledgeBaseEntity base, KnowledgeDocumentEntity entity) {
         UUID userId = entity.getUserId();
         UUID docId = entity.getId();
         try {
             List<KnowledgeChunk> chunks = chunker.chunk(
-                    userId, base.getId(), base.getName(), docId, entity.getTitle(), entity.getContent());
+                    userId, base.getId(), base.getName(), docId, entity.getTitle(), entity.getContent(),
+                    entity.getContentHash());
             if (chunks.isEmpty()) {
                 indexStore.replaceDocumentChunks(userId, docId, List.of(), List.of());
             } else {
@@ -200,7 +207,9 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
             Instant indexedAt = Instant.now();
             documentPersistence.updateIndexState(docId, userId, KnowledgeIndexStatus.INDEXED, chunks.size(), null, indexedAt);
         } catch (RuntimeException ex) {
-            String errorMessage = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+            String errorMessage = entity.getSourceType() == null
+                    ? (ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage())
+                    : "向量服务或 Elasticsearch 索引失败，请重试。";
             log.warn("文档 {} 同步至 Elasticsearch 失败：{}", docId, errorMessage);
             documentPersistence.updateIndexState(docId, userId, KnowledgeIndexStatus.FAILED, 0, errorMessage, entity.getIndexedAt());
         }
@@ -208,12 +217,12 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
         return toDocumentDetail(latest);
     }
 
-    private KnowledgeBaseEntity requireKnowledgeBase(UUID userId, UUID kbId) {
+    KnowledgeBaseEntity requireKnowledgeBase(UUID userId, UUID kbId) {
         return basePersistence.findByIdAndUser(kbId, userId)
                 .orElseThrow(() -> new KnowledgeNotFoundException("知识库不存在：" + kbId));
     }
 
-    private KnowledgeDocumentEntity requireDocument(UUID userId, UUID kbId, UUID docId) {
+    KnowledgeDocumentEntity requireDocument(UUID userId, UUID kbId, UUID docId) {
         return documentPersistence.findByIdAndUser(docId, kbId, userId)
                 .orElseThrow(() -> new KnowledgeNotFoundException("文档不存在：" + docId));
     }
@@ -243,7 +252,8 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
                 entity.getChunkCount() == null ? 0 : entity.getChunkCount(),
                 entity.getIndexError(),
                 entity.getIndexedAt(),
-                entity.getUpdatedAt());
+                entity.getUpdatedAt(),
+                source(entity));
     }
 
     private KnowledgeDocumentDetail toDocumentDetail(KnowledgeDocumentEntity entity) {
@@ -256,10 +266,16 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
                 entity.getChunkCount() == null ? 0 : entity.getChunkCount(),
                 entity.getIndexError(),
                 entity.getIndexedAt(),
-                entity.getUpdatedAt());
+                entity.getUpdatedAt(),
+                source(entity));
     }
 
-    private static String sha256Hex(String text) {
+    private KnowledgeDocumentSource source(KnowledgeDocumentEntity entity) {
+        return entity.getSourceType() == null ? null : new KnowledgeDocumentSource(
+                entity.getSourceType(), entity.getSourceUrl(), entity.getReadError());
+    }
+
+    static String sha256Hex(String text) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(text.getBytes(StandardCharsets.UTF_8));

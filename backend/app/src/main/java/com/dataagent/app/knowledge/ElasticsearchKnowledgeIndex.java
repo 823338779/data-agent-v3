@@ -13,6 +13,7 @@ import co.elastic.clients.elasticsearch._types.query_dsl.Query;
 import co.elastic.clients.elasticsearch._types.query_dsl.TextQueryType;
 import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
+import co.elastic.clients.elasticsearch.core.DeleteByQueryResponse;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
 import com.dataagent.app.config.RagProperties;
@@ -65,6 +66,7 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
                                             .fields("keyword", f -> f.keyword(k -> k))))
                                     .properties("heading_path", p -> p.text(t -> t.analyzer(analyzer)))
                                     .properties("chunk_index", p -> p.integer(i -> i))
+                                    .properties("content_hash", p -> p.keyword(k -> k))
                                     .properties("content", p -> p.text(t -> t.analyzer(analyzer)))
                                     .properties("embedding", p -> p.denseVector(d -> d
                                             .dims(dimensions)
@@ -111,12 +113,16 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
     public void deleteByDocument(UUID userId, UUID documentId) {
         ensureIndexExists();
         try {
-            client.deleteByQuery(d -> d
+            DeleteByQueryResponse result = client.deleteByQuery(d -> d
                     .index(indexName)
                     .refresh(true)
                     .query(q -> q.bool(b -> b
                             .filter(f -> f.term(t -> t.field("user_id").value(userId.toString())))
                             .filter(f -> f.term(t -> t.field("document_id").value(documentId.toString()))))));
+            if (Boolean.TRUE.equals(result.timedOut()) || !result.failures().isEmpty()
+                    || (result.versionConflicts() != null && result.versionConflicts() > 0)) {
+                throw new IllegalStateException("Elasticsearch 未能清除全部旧分块");
+            }
         } catch (IOException failure) {
             throw new IllegalStateException("清理 Elasticsearch 文档分块失败：" + failure.getMessage(), failure);
         }
@@ -213,7 +219,8 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
                     source.getDocumentTitle(),
                     source.getHeadingPath() == null ? "" : source.getHeadingPath(),
                     source.getContent(),
-                    hit.score() == null ? 0.0 : hit.score()));
+                    hit.score() == null ? 0.0 : hit.score(),
+                    source.getContentHash()));
         }
         return hits;
     }
@@ -228,6 +235,7 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
         doc.setHeadingPath(chunk.headingPath());
         doc.setChunkIndex(chunk.chunkIndex());
         doc.setContent(chunk.content());
+        doc.setContentHash(chunk.contentHash());
         doc.setEmbedding(toFloatList(vector));
         doc.setUpdatedAt(updatedAt);
         return doc;

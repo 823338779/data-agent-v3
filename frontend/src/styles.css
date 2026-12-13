@@ -340,6 +340,15 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .kb-status.status-indexed { background: #e8f2e4; color: #365c2c; }
 .kb-status.status-pending { background: #f3eedc; color: #7a5c1d; }
 .kb-status.status-failed { background: #f9e6e2; color: #95412f; }
+.kb-doc-tools { display: flex; gap: 12px; color: var(--accent); }
+.kb-feishu { min-width: 0; gap: 14px; font-size: 13px; line-height: 1.6; }
+.kb-feishu .account-error, .kb-feishu .account-message { margin: 0; }
+.kb-feishu h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.kb-feishu .kb-doc-status-bar { flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.kb-feishu a { color: var(--accent); text-underline-offset: 3px; }
+.kb-source-label { font-weight: 550; color: var(--muted); }
+.kb-source-notes { padding: 14px 16px; background: var(--sidebar); border-radius: 8px; }
+.kb-source-notes p { margin: 7px 0 0; }
 .kb-preview { flex: 1; min-height: 260px; max-height: 420px; overflow-y: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
 @media (max-width: 900px) {
   .kb-layout { grid-template-columns: 1fr; }

@@ -8,13 +8,17 @@ import java.util.UUID;
 
 import com.dataagent.persistence.entity.KnowledgeBaseEntity;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
+import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 
 /** 测试用内存知识库持久化替身。 */
 final class InMemoryKnowledgeBaseService extends KnowledgeBasePersistenceService {
     private final Map<UUID, KnowledgeBaseEntity> bases;
 
-    InMemoryKnowledgeBaseService(Map<UUID, KnowledgeBaseEntity> bases) {
-        super(null);
+    private final KnowledgeDocumentPersistenceService documents;
+
+    InMemoryKnowledgeBaseService(Map<UUID, KnowledgeBaseEntity> bases, KnowledgeDocumentPersistenceService documents) {
+        super(null, documents);
+        this.documents = documents;
         this.bases = bases;
     }
 
@@ -64,11 +68,17 @@ final class InMemoryKnowledgeBaseService extends KnowledgeBasePersistenceService
     }
 
     @Override
+    public Optional<KnowledgeBaseEntity> lockOwned(UUID id, UUID userId) {
+        return findByIdAndUser(id, userId);
+    }
+
+    @Override
     public boolean softDelete(UUID id, UUID userId) {
         KnowledgeBaseEntity existing = bases.get(id);
         if (existing == null || !userId.equals(existing.getUserId()) || Boolean.TRUE.equals(existing.getDeleted())) {
             return false;
         }
+        documents.softDeleteByKnowledgeBase(id, userId);
         existing.setDeleted(Boolean.TRUE);
         existing.setDeletedAt(Instant.now());
         return true;

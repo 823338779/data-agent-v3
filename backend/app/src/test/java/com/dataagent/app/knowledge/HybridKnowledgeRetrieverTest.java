@@ -27,7 +27,8 @@ class HybridKnowledgeRetrieverTest {
         };
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
-                kbService, indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                kbService, InMemoryKnowledgeDocumentService.indexed(userId, UUID.randomUUID()),
+                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV 口径", null, 5);
 
@@ -46,7 +47,8 @@ class HybridKnowledgeRetrieverTest {
         EmbeddingClient embeddingClient = inputs -> List.of(new float[]{0.1f, 0.2f});
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
-                kbService, indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                kbService, InMemoryKnowledgeDocumentService.indexed(userId, ownedKb),
+                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV", otherKb, 5);
 
@@ -55,7 +57,7 @@ class HybridKnowledgeRetrieverTest {
     }
 
     @Test
-    void returnsTheHighestRankedElasticsearchHitWithoutDocumentLookup() {
+    void filtersDeletedHitBeforeRanking() {
         UUID userId = UUID.randomUUID();
         UUID kbId = UUID.randomUUID();
         UUID activeDoc = UUID.randomUUID();
@@ -63,17 +65,18 @@ class HybridKnowledgeRetrieverTest {
         StubKnowledgeBasePersistenceService kbService = new StubKnowledgeBasePersistenceService(List.of(kbId));
         StubKnowledgeIndexStore indexStore = new StubKnowledgeIndexStore();
         indexStore.bm25Result = List.of(
-                new RankedKnowledgeHit(KnowledgeChunk.buildChunkId(deletedDoc, 0), kbId, "指标", deletedDoc, "旧文档", "", "旧内容", 15.0),
-                new RankedKnowledgeHit(KnowledgeChunk.buildChunkId(activeDoc, 0), kbId, "指标", activeDoc, "新文档", "", "新内容", 10.0)
+                new RankedKnowledgeHit(KnowledgeChunk.buildChunkId(deletedDoc, 0), kbId, "指标", deletedDoc, "旧文档", "", "旧内容", 15.0, "current"),
+                new RankedKnowledgeHit(KnowledgeChunk.buildChunkId(activeDoc, 0), kbId, "指标", activeDoc, "新文档", "", "新内容", 10.0, "current")
         );
         EmbeddingClient embeddingClient = inputs -> List.of(new float[]{0.1f, 0.2f});
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
-                kbService, indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                kbService, InMemoryKnowledgeDocumentService.indexed(userId, kbId, activeDoc),
+                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV", null, 1);
 
         assertEquals(1, hits.size());
-        assertEquals(deletedDoc, hits.get(0).documentId());
+        assertEquals(activeDoc, hits.get(0).documentId());
     }
 }

@@ -43,7 +43,7 @@ final class InMemoryKnowledgeStore {
                                 .sorted(Comparator.comparing(KnowledgeBaseEntity::getUpdatedAt).reversed())
                                 .toList();
                     }
-                    case "findByIdAndUser" -> {
+                    case "findByIdAndUser", "lockOwned" -> {
                         UUID id = (UUID) args[0];
                         UUID userId = (UUID) args[1];
                         KnowledgeBaseEntity found = bases.get(id);
@@ -113,6 +113,7 @@ final class InMemoryKnowledgeStore {
                         documents.put(entity.getId(), entity);
                         yield 1;
                     }
+                    case "deleteSources" -> null;
                     case "listSummariesByKnowledgeBase" -> {
                         UUID userId = (UUID) args[0];
                         UUID kbId = (UUID) args[1];

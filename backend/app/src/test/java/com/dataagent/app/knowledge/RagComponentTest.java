@@ -14,7 +14,6 @@ import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -31,7 +30,7 @@ class RagComponentTest {
     void scansKnowledgeComponentsByDefaultAndBindsRetrievalAndChunkSettings() {
         try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
             spring.registerBean(KnowledgeBasePersistenceService.class, () -> new StubKnowledgeBasePersistenceService(List.of()));
-            spring.registerBean(KnowledgeDocumentPersistenceService.class, () -> new StubKnowledgeDocumentPersistenceService(Set.of()));
+            spring.registerBean(KnowledgeDocumentPersistenceService.class, () -> new InMemoryKnowledgeDocumentService(Map.of()));
             scan(spring, Map.of("app.rag.chunk.max-chars", "4", "app.rag.chunk.overlap-chars", "1",
                     "app.rag.retrieval.bm25-top-k", "7", "app.rag.retrieval.preview-top-k", "3"));
 

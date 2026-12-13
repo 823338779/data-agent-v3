@@ -33,6 +33,10 @@ class SearchKnowledgeToolTest {
         SearchKnowledgeTool tool = new SearchKnowledgeTool((uid, query, kb, topK) -> List.of(), 5);
         String original = tool.getToolDefinition().inputSchema();
         String description = tool.getToolDefinition().description();
+        assertTrue(description.contains("飞书"));
+        assertTrue(description.contains("冲突"));
+        assertTrue(description.contains("立即单独调用 ask_user"));
+        assertTrue(description.contains("等待用户"));
         String path = "/properties/knowledgeBaseId";
         JsonNode base = JSON_MAPPER.readTree(original).at(path);
         UUID first = UUID.randomUUID();
@@ -61,6 +65,7 @@ class SearchKnowledgeToolTest {
         assertFalse(refreshed.contains(first.toString()));
         assertEquals(JSON_MAPPER.valueToTree(List.of(second.toString())), JSON_MAPPER.readTree(refreshed).at(path + "/enum"));
         tool.setCatalog(List.of());
+        assertEquals(description, tool.getToolDefinition().description());
         assertEquals(original, tool.getToolDefinition().inputSchema());
     }
 

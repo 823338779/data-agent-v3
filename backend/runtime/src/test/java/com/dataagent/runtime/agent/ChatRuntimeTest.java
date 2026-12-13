@@ -76,6 +76,13 @@ class ChatRuntimeTest {
         KnowledgeRetriever retriever = (userId, query, kb, topK) -> {
             assertEquals(identity.userId(), userId);
             knowledgeQueries.add(query);
+            if ("GMV".equals(query)) {
+                return List.of(
+                        new KnowledgeSearchHit("a", UUID.randomUUID(), "财务", UUID.randomUUID(),
+                                "财务指标规范", "交易额", "GMV 扣除退款", 1, List.of()),
+                        new KnowledgeSearchHit("b", UUID.randomUUID(), "运营", UUID.randomUUID(),
+                                "运营指标规范", "交易额", "GMV 包含退款", 2, List.of()));
+            }
             return List.of(new KnowledgeSearchHit("hit", UUID.randomUUID(), "知识库", UUID.randomUUID(),
                     "文件", "章节", "本次命中", 1, List.of()));
         };
@@ -204,6 +211,36 @@ class ChatRuntimeTest {
                 AgentEventType.TOOL_COMPLETED, AgentEventType.MODEL_STARTED, AgentEventType.TEXT_DELTA,
                 AgentEventType.MODEL_COMPLETED, AgentEventType.COMPLETED),
                 events.stream().map(AgentEvent::getEventType).toList());
+    }
+
+    @Test
+    void pausesUntilTheMetricIsChosen() {
+        AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
+                events::add, store);
+        model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"GMV\"}")));
+        model.reply(batch(new ToolCall("gmv-1", "function", "ask_user",
+                "{\"question\":\"财务《财务指标规范》交易额扣除退款，运营《运营指标规范》交易额包含退款，采用哪种？\"}")));
+        runtime.run(run, "支付 100 元退款 20 元的 GMV 是多少？", null);
+
+        ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        String hits = results.getResults().get(0).toToolResponse().responseData();
+        assertTrue(hits.contains("GMV 扣除退款"));
+        assertTrue(hits.contains("GMV 包含退款"));
+        assertEquals("gmv-1", store.checkpoint.pendingQuestion().toolCallId());
+        assertEquals(2, model.requests.size());
+
+        model.reply(batch(new ToolCall("gmv-2", "function", "ask_user",
+                "{\"question\":\"本次 GMV 要扣除退款还是包含退款？\"}")));
+        resume("再想想", new QuestionReply("gmv-1", null), null);
+        assertEquals("gmv-2", store.checkpoint.pendingQuestion().toolCallId());
+        assertEquals(3, model.requests.size());
+        assertEquals(List.of("GMV"), knowledgeQueries);
+
+        model.reply(new AssistantMessage("80 元"));
+        resume("扣除退款", new QuestionReply("gmv-2", null), null);
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals("80 元", store.answer.getText());
     }
 
     @Test

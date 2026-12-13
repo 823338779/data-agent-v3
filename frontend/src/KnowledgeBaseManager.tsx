@@ -3,6 +3,8 @@ import type { FormEvent } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
+  ApiError,
+  bindFeishuDocument,
   createKnowledgeBase,
   createKnowledgeDocument,
   deleteKnowledgeBase,
@@ -10,6 +12,7 @@ import {
   getKnowledgeDocument,
   listKnowledgeBases,
   listKnowledgeDocuments,
+  syncKnowledgeDocument,
   updateKnowledgeBase,
   updateKnowledgeDocument,
 } from './api';
@@ -27,6 +30,13 @@ const STATUS_LABELS: Record<KnowledgeIndexStatus, string> = {
   FAILED: '索引失败',
 };
 
+const SYNC_MESSAGES = {
+  UPDATED: '内容已更新。',
+  UNCHANGED: '文档内容未发生变化。',
+  REINDEXED: '索引已修复。',
+  INDEX_FAILED: '',
+};
+
 const markdownPlugins = [remarkGfm];
 
 export default function KnowledgeBaseManager({ onClose }: { onClose: () => void }) {
@@ -39,21 +49,25 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   const [kbName, setKbName] = useState('');
   const [kbDescription, setKbDescription] = useState('');
 
+  const [loadedKbId, setLoadedKbId] = useState<string | null>(null);
   const [documents, setDocuments] = useState<KnowledgeDocumentSummary[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [activeDoc, setActiveDoc] = useState<KnowledgeDocumentDetail | null>(null);
   const [creatingDoc, setCreatingDoc] = useState(false);
+  const [bindingUrl, setBindingUrl] = useState<string | null>(null);
   const [docTitle, setDocTitle] = useState('');
   const [docContent, setDocContent] = useState('');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
 
-  const [action, setAction] = useState<'saveKb' | 'deleteKb' | 'saveDoc' | 'deleteDoc' | null>(null);
+  const [action, setAction] = useState<'saveKb' | 'deleteKb' | 'saveDoc' | 'deleteDoc' | 'bind' | 'sync' | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   const selectedKb = bases.find(item => item.id === selectedKbId) ?? null;
   const busy = action !== null;
+  const canAddDocument = !busy && selectedKbId !== null && loadedKbId === selectedKbId;
   const savingDoc = action === 'saveDoc';
+  const syncing = action === 'sync' || action === 'bind';
   const selectedDocLoaded = activeDoc?.id === selectedDocId && activeDoc.knowledgeBaseId === selectedKbId;
 
   function renderIndexStatus(doc: KnowledgeDocumentSummary) {
@@ -65,17 +79,19 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     setError('');
     try {
       const list = await listKnowledgeBases(signal);
+      if (signal.aborted) return;
       setBases(list);
       const nextId = preferredKbId && list.some(item => item.id === preferredKbId)
         ? preferredKbId
         : list[0]?.id ?? null;
       setSelectedKbId(nextId);
+      setBindingUrl(null);
+      setCreatingDoc(false);
+      setSelectedDocId(null);
+      setActiveDoc(null);
+      setDocuments([]);
       if (nextId) {
         await loadDocuments(nextId, signal);
-      } else {
-        setDocuments([]);
-        setSelectedDocId(null);
-        setActiveDoc(null);
       }
     } catch (failure) {
       if (!signal.aborted) {
@@ -86,9 +102,12 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
 
   async function loadDocuments(kbId: string, signal: AbortSignal, preferredDocId?: string | null) {
     setError('');
+    setLoadedKbId(null);
     try {
       const list = await listKnowledgeDocuments(kbId, signal);
+      if (signal.aborted) return;
       setDocuments(list);
+      setLoadedKbId(kbId);
       const nextDocId = preferredDocId && list.some(item => item.id === preferredDocId)
         ? preferredDocId
         : list[0]?.id ?? null;
@@ -96,6 +115,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
       setCreatingDoc(false);
       if (nextDocId) {
         const detail = await getKnowledgeDocument(kbId, nextDocId, signal);
+        if (signal.aborted) return;
         setActiveDoc(detail);
         setDocTitle(detail.title);
         setDocContent(detail.content);
@@ -116,29 +136,42 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     lifetime.current = controller;
     dialog.current?.showModal();
     void loadBases(controller.signal);
-    return () => { controller.abort(); };
+    return () => { lifetime.current?.abort(); };
   }, []);
 
+  function changeSelection() {
+    lifetime.current?.abort();
+    lifetime.current = new AbortController();
+    setBindingUrl(null);
+    setCreatingDoc(false);
+    setSelectedDocId(null);
+    setActiveDoc(null);
+    setAction(null);
+    setMessage('');
+    setError('');
+    return lifetime.current.signal;
+  }
+
   async function selectKb(kbId: string) {
+    const signal = changeSelection();
+    setDocuments([]);
     setSelectedKbId(kbId);
     setKbFormMode('none');
-    setMessage('');
-    await loadDocuments(kbId, lifetime.current!.signal);
+    await loadDocuments(kbId, signal);
   }
 
   async function selectDoc(docId: string) {
     if (!selectedKbId) return;
+    const signal = changeSelection();
     setSelectedDocId(docId);
-    setCreatingDoc(false);
-    setMessage('');
-    setError('');
     try {
-      const detail = await getKnowledgeDocument(selectedKbId, docId, lifetime.current!.signal);
+      const detail = await getKnowledgeDocument(selectedKbId, docId, signal);
+      if (signal.aborted) return;
       setActiveDoc(detail);
       setDocTitle(detail.title);
       setDocContent(detail.content);
     } catch (failure) {
-      if (!lifetime.current?.signal.aborted) {
+      if (!signal.aborted) {
         setError(failure instanceof Error ? failure.message : '无法读取文档内容。');
       }
     }
@@ -208,14 +241,56 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   }
 
   function startCreateDoc() {
+    changeSelection();
     setCreatingDoc(true);
-    setSelectedDocId(null);
-    setActiveDoc(null);
     setDocTitle('');
     setDocContent('');
     setEditorMode('edit');
+  }
+
+  function showSavedDocument(saved: KnowledgeDocumentDetail, created: boolean) {
+    setBindingUrl(null);
+    setCreatingDoc(false);
+    setSelectedDocId(saved.id);
+    setActiveDoc(saved);
+    setDocTitle(saved.title);
+    setDocContent(saved.content);
+    setDocuments(current => created ? [saved, ...current] : current.map(item => item.id === saved.id ? saved : item));
+    if (created) {
+      setBases(current => current.map(item => item.id === saved.knowledgeBaseId
+        ? { ...item, documentCount: item.documentCount + 1 }
+        : item));
+    }
+  }
+
+  async function syncFeishu() {
+    if (!selectedKbId || busy) return;
+    const signal = lifetime.current!.signal;
+    setAction(bindingUrl !== null ? 'bind' : 'sync');
     setError('');
     setMessage('');
+    try {
+      if (bindingUrl !== null) {
+        const doc = await bindFeishuDocument(selectedKbId, bindingUrl.trim(), signal);
+        if (signal.aborted) return;
+        showSavedDocument(doc, true);
+        if (doc.indexStatus === 'INDEXED') setMessage('飞书文档已绑定并同步。');
+      } else if (activeDoc) {
+        const result = await syncKnowledgeDocument(selectedKbId, activeDoc.id, signal);
+        if (signal.aborted) return;
+        showSavedDocument(result.document, false);
+        setMessage(SYNC_MESSAGES[result.outcome]);
+      }
+    } catch (failure) {
+      if (signal.aborted) return;
+      if (activeDoc?.source && failure instanceof ApiError && failure.code.startsWith('FEISHU_')) {
+        showSavedDocument({ ...activeDoc, source: { ...activeDoc.source, readError: failure.message } }, false);
+      } else {
+        setError(failure instanceof Error ? failure.message : '飞书文档同步失败。');
+      }
+    } finally {
+      if (!signal.aborted) setAction(null);
+    }
   }
 
   async function saveDocument(event: FormEvent) {
@@ -230,20 +305,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
       const saved = selectedDocId
         ? await updateKnowledgeDocument(selectedKbId, selectedDocId, payload, signal)
         : await createKnowledgeDocument(selectedKbId, payload, signal);
-      setCreatingDoc(false);
-      setSelectedDocId(saved.id);
-      setActiveDoc(saved);
-      setDocTitle(saved.title);
-      setDocContent(saved.content);
-      setDocuments(current => {
-        const exists = current.some(item => item.id === saved.id);
-        return exists ? current.map(item => item.id === saved.id ? saved : item) : [saved, ...current];
-      });
-      if (creatingDoc) {
-        setBases(current => current.map(item => item.id === selectedKbId
-          ? { ...item, documentCount: item.documentCount + 1 }
-          : item));
-      }
+      showSavedDocument(saved, creatingDoc);
       if (saved.indexStatus === 'INDEXED') {
         setMessage(saved.chunkCount
           ? `文档已保存，已更新 ${saved.chunkCount} 个分块的向量和 Elasticsearch 索引。`
@@ -277,6 +339,14 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     }
   }
 
+  const feishuPanel = bindingUrl !== null || (selectedDocLoaded && activeDoc?.source);
+  const feedback = (
+    <>
+      {error ? <p className="account-error" role="alert">{error}</p> : null}
+      {message ? <p className="account-message" role="status">{message}</p> : null}
+    </>
+  );
+
   return (
     <dialog
       ref={dialog}
@@ -291,8 +361,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         </button>
       </header>
 
-      {error ? <p className="account-error" role="alert">{error}</p> : null}
-      {message ? <p className="account-message" role="status">{message}</p> : null}
+      {!feishuPanel && feedback}
 
       <div className="kb-layout">
         <section className="kb-column kb-bases" aria-label="知识库列表">
@@ -333,7 +402,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
                 <button
                   type="button"
                   className={`kb-item ${kb.id === selectedKbId ? 'is-selected' : ''}`}
-                  disabled={savingDoc}
+                  disabled={busy && !syncing}
                   onClick={() => void selectKb(kb.id)}
                 >
                   <span className="kb-item-title">{kb.name}</span>
@@ -355,8 +424,12 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
 
         <section className="kb-column kb-docs" aria-label="文档列表">
           <div className="kb-column-header">
-            <h3>Markdown 文档</h3>
-            <button className="text-button" type="button" disabled={busy || !selectedKbId} onClick={startCreateDoc}>新建文档</button>
+            <h3>文档</h3>
+            <div className="kb-doc-tools">
+              <button className="text-button" type="button" disabled={!canAddDocument} onClick={startCreateDoc}>新建文档</button>
+              <button className="text-button" type="button" disabled={!canAddDocument}
+                onClick={() => { changeSelection(); setBindingUrl(''); }}>绑定飞书文档</button>
+            </div>
           </div>
           {selectedKb ? (
             documents.length ? (
@@ -366,25 +439,80 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
                     <button
                       type="button"
                       className={`kb-item ${doc.id === selectedDocId && !creatingDoc ? 'is-selected' : ''}`}
-                      disabled={savingDoc}
+                      disabled={busy && !syncing}
                       onClick={() => void selectDoc(doc.id)}
                     >
                       <span className="kb-item-title">{doc.title}</span>
-                      {renderIndexStatus(doc)}
+                      {doc.source?.readError ? <span className="kb-status status-failed">读取失败</span> : renderIndexStatus(doc)}
                     </button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="field-help">当前知识库暂无文档，点击“新建文档”添加 Markdown 知识。</p>
+              <p className="field-help">当前知识库暂无文档。可新建 Markdown 文档或绑定飞书文档。</p>
             )
           ) : (
             <p className="field-help">请先选择或创建一个知识库。</p>
           )}
         </section>
 
-        <section className="kb-column kb-editor" aria-label="Markdown 编辑器">
-          {selectedKbId && (creatingDoc || selectedDocLoaded) ? (
+        <section className="kb-column kb-editor" aria-label={feishuPanel ? '飞书文档' : 'Markdown 编辑器'}>
+          {bindingUrl !== null ? (
+            <form className="kb-doc-form kb-feishu" onSubmit={event => { event.preventDefault(); void syncFeishu(); }}>
+              <h3>绑定飞书文档</h3>
+              <label htmlFor="kb-feishu-url">飞书文档链接</label>
+              <input id="kb-feishu-url" type="url" required value={bindingUrl} disabled={busy}
+                placeholder="https://example.feishu.cn/docx/…"
+                onChange={event => setBindingUrl(event.target.value)} />
+              <p className="field-help">支持新版文档和指向新版文档的知识空间链接。绑定后立即导入 Markdown 正文，每天北京时间 03:00 自动检查，也可手动同步。</p>
+              <div className="kb-source-notes">
+                <strong>导入前请确认授权范围</strong>
+                <p>系统使用飞书应用身份读取。持有链接的系统用户均可导入应用有权访问的文档，即使其个人账号没有权限。</p>
+                <p>撤销应用权限后，已导入的副本仍可检索。删除内部文档会停止同步，飞书原文保留。</p>
+                <p>文档分块会发送到配置的向量服务（默认 OpenRouter），召回片段会提供给当前对话模型。</p>
+              </div>
+              {feedback}
+              <div className="kb-editor-actions">
+                <button className="primary-button" type="submit" disabled={busy || !bindingUrl.trim()}>
+                  {syncing ? '同步中…' : '绑定并同步'}
+                </button>
+                <button className="text-button" type="button" disabled={busy} onClick={changeSelection}>取消</button>
+              </div>
+            </form>
+          ) : selectedDocLoaded && activeDoc?.source ? (
+            <div className="kb-doc-form kb-feishu">
+              <div className="kb-editor-toolbar">
+                <span className="kb-source-label">飞书文档 · 只读</span>
+                <a href={activeDoc.source.url} target="_blank" rel="noopener noreferrer">打开飞书原文 ↗</a>
+              </div>
+              <h3>{activeDoc.title}</h3>
+              <div className="kb-doc-status-bar">
+                {renderIndexStatus(activeDoc)}
+                {activeDoc.indexStatus === 'INDEXED' && <span>{activeDoc.chunkCount} 分块</span>}
+                <span>最近成功索引 {activeDoc.indexedAt ? new Date(activeDoc.indexedAt).toLocaleString('zh-CN') : '尚未索引'}</span>
+              </div>
+              {activeDoc.source.readError ? (
+                <p className="account-error" role="alert">原文读取失败，已保留旧内容。{activeDoc.source.readError}</p>
+              ) : null}
+              {activeDoc.indexStatus === 'FAILED' ? (
+                <p className="account-error" role="alert">正文已保存，索引更新失败。{activeDoc.indexError} 可点击“立即同步”重试。</p>
+              ) : null}
+              <div className="kb-preview markdown" aria-label="飞书文档正文">
+                <Markdown skipHtml remarkPlugins={markdownPlugins} components={{ img: ({ alt }) => alt }}>
+                  {activeDoc.content || '原文暂无正文。'}
+                </Markdown>
+              </div>
+              {feedback}
+              <div className="kb-editor-actions">
+                <button className="primary-button" type="button" disabled={busy} onClick={() => void syncFeishu()}>
+                  {syncing ? '同步中…' : '立即同步'}
+                </button>
+                <button className="text-button danger-button" type="button" disabled={busy} onClick={() => void handleDeleteDoc()}>
+                  删除文档
+                </button>
+              </div>
+            </div>
+          ) : selectedKbId && (creatingDoc || selectedDocLoaded) ? (
             <form className="kb-doc-form" onSubmit={event => void saveDocument(event)}>
               <div className="kb-editor-toolbar">
                 <div className="kb-mode-tabs" role="tablist" aria-label="编辑与预览切换">
@@ -459,7 +587,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
               </div>
             </form>
           ) : (
-            <p className="field-help">选择左侧文档查看或编辑，或点击“新建文档”创建新的 Markdown 文档。</p>
+            <p className="field-help">选择文档查看内容，或新建文档、绑定飞书文档。</p>
           )}
         </section>
       </div>

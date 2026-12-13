@@ -26,6 +26,17 @@ public class KnowledgeExceptionHandler {
         return jsonError(HttpStatus.CONFLICT, "KNOWLEDGE_CONFLICT", failure.getMessage());
     }
 
+    @ExceptionHandler(FeishuReadException.class)
+    public ResponseEntity<Map<String, String>> handleFeishu(FeishuReadException failure) {
+        HttpStatus status = switch (failure.getCode()) {
+            case "FEISHU_INVALID_LINK", "FEISHU_TOO_LONG" -> HttpStatus.BAD_REQUEST;
+            case "FEISHU_FORBIDDEN" -> HttpStatus.FORBIDDEN;
+            case "FEISHU_NOT_CONFIGURED" -> HttpStatus.SERVICE_UNAVAILABLE;
+            default -> HttpStatus.BAD_GATEWAY;
+        };
+        return jsonError(status, failure.getCode(), failure.getMessage());
+    }
+
     private static ResponseEntity<Map<String, String>> jsonError(HttpStatus status, String code, String message) {
         return ResponseEntity.status(status)
                 .contentType(MediaType.APPLICATION_JSON)

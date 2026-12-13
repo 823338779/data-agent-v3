@@ -33,6 +33,8 @@ class MarkdownDocumentChunkerTest {
         List<KnowledgeChunk> chunks = chunker.chunk(userId, kbId, "电商指标", docId, "指标规范", md);
 
         assertEquals(3, chunks.size());
+        String hash = KnowledgeBaseService.sha256Hex(md);
+        assertTrue(chunks.stream().allMatch(chunk -> hash.equals(chunk.contentHash())));
         assertEquals("核心指标", chunks.get(0).headingPath());
         assertEquals("核心指标 > GMV 口径", chunks.get(1).headingPath());
         assertEquals("核心指标 > GMV 口径 > 退款剔除", chunks.get(2).headingPath());

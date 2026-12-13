@@ -11,5 +11,11 @@ public record RankedKnowledgeHit(
         String documentTitle,
         String headingPath,
         String content,
-        double rawScore) {
+        double rawScore,
+        String contentHash) {
+
+    public RankedKnowledgeHit(String chunkId, UUID knowledgeBaseId, String knowledgeBaseName, UUID documentId,
+            String documentTitle, String headingPath, String content, double rawScore) {
+        this(chunkId, knowledgeBaseId, knowledgeBaseName, documentId, documentTitle, headingPath, content, rawScore, null);
+    }
 }

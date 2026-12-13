@@ -19,7 +19,8 @@ class KnowledgePersistenceServiceTest {
     @Test
     void knowledgeBaseOwnershipAndCaseInsensitiveUniqueness() {
         InMemoryKnowledgeStore store = new InMemoryKnowledgeStore();
-        KnowledgeBasePersistenceService kbService = new KnowledgeBasePersistenceService(store.knowledgeBaseMapper());
+        KnowledgeBasePersistenceService kbService = new KnowledgeBasePersistenceService(
+                store.knowledgeBaseMapper(), new KnowledgeDocumentPersistenceService(store.knowledgeDocumentMapper()));
 
         UUID userA = UUID.randomUUID();
         UUID userB = UUID.randomUUID();

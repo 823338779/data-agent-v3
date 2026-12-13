@@ -15,7 +15,6 @@ import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
 import com.dataagent.model.chat.PendingQuestion;
@@ -32,6 +31,12 @@ import org.springframework.stereotype.Component;
 public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     public static final String NAME = "dbt-modeling";
     public static final int VERSION = 1;
+    private static final String KNOWLEDGE_RULE = """
+            检索结果之间或与前序节点的资料出现未解决的矛盾时，立即单独调用 ask_user，列明出处与分歧。
+            等待明确答复后再执行依赖操作。将用到的口径、出处和用户选择写入本节点的输出。
+            同一分歧已确认时沿用本次选择，无需重复询问。用户明确变更时以最新答复为准。
+
+            """;
     private final GitChangeSetRepository changeSetRepository;
     private final GitDiffTool diffTool;
     private final GitCommitTool commitTool;
@@ -48,20 +53,22 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     protected void configure(WorkflowGraph graph, ReactAgent agent) {
         ReactAgent analyst = agent.forNode("spec-analyst", "git_begin_edit", "git_edit", "git_commit", "git_discard");
         ReactAgent planner = agent.forNode("planner", "git_begin_edit", "git_edit", "git_commit", "git_discard");
-        ReactAgent developer = agent.forNode("developer", AskUserTool.NAME, "git_commit", "git_discard");
+        ReactAgent developer = agent.forNode("developer", "git_commit", "git_discard");
 
         graph.addNode("spec", context -> {
-            context.runAgent(analyst, """
+            context.runAgent(analyst, KNOWLEDGE_RULE + """
                         分析用户要改的对象，保留已确认要求，区分「仅物理模型」「仅语义定义」「两者都改」。需求足以规划时直接给出需求说明。
                         不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
 
                         原始需求：{request}
                         已分析需求：{spec}
+                        上次计划：{plan}
+                        上次草稿：{draftSummary}
                         用户变更：{feedback}
                         """, "spec");
             context.businessData().remove("feedback");
         });
-        graph.addNode("plan", context -> context.runAgent(planner, """
+        graph.addNode("plan", context -> context.runAgent(planner, KNOWLEDGE_RULE + """
                         制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
                         需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
                         计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
@@ -69,7 +76,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         需求说明：{spec}
                         """, "plan"));
         graph.addNode("draft", context -> {
-            context.runAgent(developer, """
+            context.runAgent(developer, KNOWLEDGE_RULE + """
                         按计划的变更范围调用 read_skill：物理模型读 dbt-model-development；语义定义读 metricflow-metric-development。
                         两层都改时按物理、语义的顺序，基于同一草稿的实际输出字段维护语义定义。仅改语义时不修改物理 SQL，且保留与需求无关的定义。
                         用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。若旧草稿绑定另一分支，不继续编辑旧草稿；报告阻塞，不自行提交或丢弃。

@@ -35,6 +35,9 @@ public class ElasticsearchChunkDocument {
     @JsonProperty("content")
     private String content;
 
+    @JsonProperty("content_hash")
+    private String contentHash;
+
     @JsonProperty("embedding")
     private List<Float> embedding;
 
