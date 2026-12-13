@@ -3,8 +3,13 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.memory.MemoryChange;
+import com.dataagent.model.memory.MemoryItem;
+import com.dataagent.model.memory.MemorySnapshot;
+import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
@@ -45,7 +50,6 @@ class MemoryBatchTest {
     private final RecordingConversationStore store = new RecordingConversationStore();
     private final FixedUserMemoryService userMemoryService = new FixedUserMemoryService();
     private final UUID x = UUID.randomUUID();
-    private final UUID y = UUID.randomUUID();
     private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
     private final ToolCall delete = new ToolCall("delete", "function", "memory_delete", "{\"id\":\"" + x + "\"}");
@@ -73,9 +77,15 @@ class MemoryBatchTest {
         runtime.run(identity, "s", reply == null ? "开始" : "按钮文字", reply, new AdmittedRun(Map.of(), start), event -> {});
     }
 
-    private void start(ToolCall... calls) {
-        model.reply(AssistantMessage.builder().toolCalls(List.of(calls)).build());
-        chat("r1", null);
+    private void restoreLegacyUpdate(ToolCall... calls) {
+        AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(calls)).build();
+        PendingQuestion question = new PendingQuestion(update.id(), "是否修改？", List.of(), "memory",
+                List.of("confirmMemoryUpdate", "cancelMemory"), false, "old-confirmation");
+        MemorySnapshot before = userMemoryService.find(identity.userId(), x).orElseThrow();
+        MemoryChange change = new MemoryChange("update", before, new MemoryItem(x, "新内容", List.of("偏好")));
+        PendingToolBatch batch = new PendingToolBatch(question, List.of(),
+                message.getToolCalls().stream().map(ToolCall::name).toList(), "r1", 1, change);
+        store.checkpoint = new CheckpointState(new AgentExecutionState(List.of(message), batch), Map.of());
     }
 
     private PendingQuestion pending() {
@@ -93,49 +103,39 @@ class MemoryBatchTest {
     }
 
     @Test
-    void pausesTwiceWithoutReplayingPrefix() {
-        start(search, update, delete);
-        PendingQuestion first = pending();
-        assertTrue(store.decisions.isEmpty());
-        assertFalse(store.answer.getText().contains("是否修改"));
-        assertFalse(store.answer.hasToolCalls());
-        decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "updated"));
-        PendingQuestion second = pending();
-        assertEquals(1, store.decisions.size());
-        assertNotEquals(first.confirmationId(), second.confirmationId());
+    void writesAreOrdinaryCallsWithoutAPendingQuestion() {
+        model.reply(AssistantMessage.builder().toolCalls(List.of(search, update, delete)).build());
         model.reply(new AssistantMessage("完成"));
-        decide("r3", "cancelMemory", ConversationTranscript.toolResult(delete, "cancelled"));
+        chat("r1", null);
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertNull(pending());
+        assertTrue(store.decisions.isEmpty());
         assertEquals(1, userMemoryService.searchCount);
-        assertEquals(List.of("search", "update", "delete"), results().stream().map(ToolResultPart::id).toList());
+        assertEquals(1, userMemoryService.updateCount);
+        assertEquals(1, userMemoryService.deleteCount);
         assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"),
                 results().stream().map(ToolResultPart::name).toList());
-        assertEquals("updated", results().get(1).toToolResponse().responseData());
-        assertEquals("cancelled", results().get(2).toToolResponse().responseData());
-        assertEquals(List.of("assistant/1/1", "search/2/1/r1/1", "finish/3/1", "update/1/0/r1/1",
-                "finish/2/0", "delete/1/0/r1/1", "finish/2/1"), store.writes);
+        assertTrue(results().stream().noneMatch(ToolResultPart::isError));
     }
 
     @Test
-    void conflictSurvivesAnotherPause() {
-        ToolCall other = update("other", y);
-        start(update, other, delete, search);
-        decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "conflict")
-                .withAttributes(Map.of("memory.conflictId", x.toString())));
-        assertEquals("other", pending().toolCallId());
+    void legacyDecisionDoesNotExecuteOtherQueuedWrites() {
+        ToolCall ask = new ToolCall("ask", "function", "ask_user", "{\"question\":\"继续吗？\"}");
+        restoreLegacyUpdate(update, ask, delete, search);
+        decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "updated"));
+        assertEquals("ask", pending().toolCallId());
         model.reply(new AssistantMessage("完成"));
-        decide("r3", "confirmMemoryUpdate", ConversationTranscript.toolResult(other, "updated"));
+        chat("r3", new QuestionReply("ask", null));
         assertNull(pending());
+        assertEquals(1, store.decisions.size());
+        assertEquals(0, userMemoryService.deleteCount);
         assertEquals(1, userMemoryService.searchCount);
         assertEquals("true", results().get(2).attributes().get(ConversationTranscript.TOOL_SKIPPED));
-        model.reply(AssistantMessage.builder().toolCalls(List.of(search, update)).build());
-        chat("r4", null);
-        assertEquals("update", pending().toolCallId());
-        assertEquals(2, userMemoryService.searchCount);
     }
 
     @Test
     void checksScopeBeforeResolving() {
-        start(update);
+        restoreLegacyUpdate(update);
         excluded = "memory_upsert";
         decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "updated"));
         assertEquals(ConversationRunStatus.FAILED, store.status);
@@ -144,7 +144,7 @@ class MemoryBatchTest {
 
     @Test
     void checksTailBeforeResolving() {
-        start(update, new ToolCall("echo", "function", "echo", "{}"));
+        restoreLegacyUpdate(update, new ToolCall("echo", "function", "echo", "{}"));
         excluded = "echo";
         decide("r2", "confirmMemoryUpdate", ConversationTranscript.toolResult(update, "updated"));
         assertEquals(ConversationRunStatus.FAILED, store.status);
@@ -152,12 +152,12 @@ class MemoryBatchTest {
     }
 
     @Test
-    void modelFailureDoesNotRepeatDecision() {
-        start(delete);
+    void modelFailureDoesNotRepeatDelete() {
+        model.reply(AssistantMessage.builder().toolCalls(List.of(delete)).build());
         model.replies.add(Flux.error(new IllegalStateException("模型失败")));
-        decide("r2", "confirmMemoryDelete", ConversationTranscript.toolResult(delete, "deleted"));
+        chat("r1", null);
         assertEquals(ConversationRunStatus.FAILED, store.status);
-        assertEquals(1, store.decisions.size());
+        assertEquals(1, userMemoryService.deleteCount);
         assertEquals(1, store.writes.stream().filter(write -> write.startsWith("delete/")).count());
     }
 
@@ -199,10 +199,14 @@ class MemoryBatchTest {
             assertTrue(response.getResults().stream().anyMatch(receipt -> receipt.isError()
                     && receipt.toToolResponse().responseData().contains("工作流只能查询长期记忆")));
         }
+        assertEquals(0, userMemoryService.updateCount);
+        assertEquals(0, userMemoryService.deleteCount);
         model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
+        model.reply(new AssistantMessage("已更新"));
         chat("r3", null);
         assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(5));
-        assertEquals("update", pending().toolCallId());
+        assertNull(pending());
+        assertEquals(1, userMemoryService.updateCount);
     }
 
     private List<String> memoryTools(int index) {

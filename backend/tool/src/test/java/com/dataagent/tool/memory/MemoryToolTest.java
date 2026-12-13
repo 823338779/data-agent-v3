@@ -6,7 +6,7 @@ import com.dataagent.model.memory.MemorySearchArguments;
 import com.dataagent.model.memory.MemorySearchResponse;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.memory.MemoryUpsertArguments;
-import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.model.tool.ToolReceiptResult;
 import java.util.List;
 import java.util.Map;
@@ -27,8 +27,8 @@ class MemoryToolTest {
     private final UUID id = UUID.randomUUID();
     private final StubUserMemoryService userMemoryService = new StubUserMemoryService();
     private final MemoryTool<MemorySearchArguments, MemorySearchResponse> search = new MemorySearchTool(userMemoryService);
-    private final MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> upsert = new MemoryUpsertTool(userMemoryService);
-    private final MemoryTool<MemoryDeleteArguments, AwaitUserInputResult> delete = new MemoryDeleteTool(userMemoryService);
+    private final MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> upsert = new MemoryUpsertTool(userMemoryService);
+    private final MemoryTool<MemoryDeleteArguments, MemoryWriteResponse> delete = new MemoryDeleteTool(userMemoryService);
     private final JsonMapper json = JsonMapper.builder().build();
 
     @BeforeEach void bind() {
@@ -39,8 +39,10 @@ class MemoryToolTest {
         return new ToolCall("c1", "function", tool.getToolDefinition().name(), input);
     }
 
-    private AwaitUserInputResult propose(MemoryTool<?, ?> tool, String input) {
-        return assertInstanceOf(AwaitUserInputResult.class, tool.invoke(call(tool, input), context));
+    private MemoryWriteResponse write(MemoryTool<?, MemoryWriteResponse> tool, String input) {
+        ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class, tool.invoke(call(tool, input), context));
+        assertEquals(tool.getToolDefinition().name(), result.receipt().name());
+        return json.readValue(result.receipt().toToolResponse().responseData(), MemoryWriteResponse.class);
     }
 
     @Test void toolsHaveIndependentContractsAndDynamicTags() {
@@ -95,52 +97,52 @@ class MemoryToolTest {
         }
     }
 
-    @Test void proposesExactlyOneChange() {
-        AwaitUserInputResult create = propose(upsert, "{\"content\":\"金额默认以万元展示\",\"tags\":[\"金额\",\" 金额 \"]}");
-        assertEquals("memory", create.pendingQuestion().questionKind());
-        assertEquals("c1", create.pendingQuestion().toolCallId());
-        assertThrows(UnsupportedOperationException.class,
-                () -> upsert.call("{\"content\":\"万元\",\"tags\":[\"金额\"]}", context));
-        assertNotNull(create.memoryChange().after().id());
-        assertNull(create.memoryChange().before());
-        assertEquals(List.of("金额"), create.memoryChange().after().tags());
-        assertFalse(create.pendingQuestion().allowFreeText());
-        assertEquals(List.of("confirmMemoryCreate", "cancelMemory"), create.pendingQuestion().allowedActions());
+    @Test void writesImmediatelyAndReturnsOrdinaryReceipts() {
+        MemoryWriteResponse created = write(upsert, "{\"content\":\"金额默认以万元展示\",\"tags\":[\"金额\",\" 金额 \"]}");
+        assertEquals("created", created.status());
+        assertNotNull(created.id());
+        assertEquals(owner, userMemoryService.userId);
+        assertEquals(new MemoryItem(created.id(), "金额默认以万元展示", List.of("金额")), userMemoryService.stored.item());
 
-        userMemoryService.stored = new MemorySnapshot(new MemoryItem(id, "金额默认以万元展示", List.of("金额")), 7);
         String update = """
                 {"id":"%s","content":"金额默认以亿元展示","tags":["金额","展示偏好"]}
-                """.formatted(id);
-        AwaitUserInputResult edit = propose(upsert, update);
-        assertEquals(userMemoryService.stored, edit.memoryChange().before());
-        assertEquals(new MemoryItem(id, "金额默认以亿元展示", List.of("金额", "展示偏好")), edit.memoryChange().after());
-        String preview = edit.pendingQuestion().questionText();
-        for (String part : List.of(id.toString(), "金额默认以万元展示", "金额默认以亿元展示", "金额", "展示偏好")) {
-            assertTrue(preview.contains(part), preview);
-        }
-        AwaitUserInputResult retag = propose(upsert, update.replace("亿元", "万元"));
-        assertEquals(userMemoryService.stored.item().content(), retag.memoryChange().after().content());
-        assertNotEquals(edit.pendingQuestion().confirmationId(), retag.pendingQuestion().confirmationId());
-
-        String removal = "{\"id\":\"" + id + "\"}";
-        AwaitUserInputResult remove = propose(delete, removal);
-        assertNull(remove.memoryChange().after());
-        assertTrue(remove.pendingQuestion().questionText().contains("金额默认以万元展示"));
+                """.formatted(created.id());
+        assertEquals(new MemoryWriteResponse("updated", created.id()), write(upsert, update));
         assertEquals(owner, userMemoryService.userId);
-        userMemoryService.stored = null;
-        assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> propose(upsert, update)).getMessage());
-        assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> propose(delete, removal)).getMessage());
+        assertEquals(new MemoryItem(created.id(), "金额默认以亿元展示", List.of("金额", "展示偏好")),
+                userMemoryService.stored.item());
+
+        assertEquals(new MemoryWriteResponse("deleted", created.id()), write(delete, "{\"id\":\"" + created.id() + "\"}"));
+        assertEquals(owner, userMemoryService.userId);
+        assertNull(userMemoryService.stored);
     }
 
-    @Test void confirmationDistinguishesOneTagFromTwoAndEscapesTagLineBreaks() {
-        userMemoryService.stored = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额、偏好")), 1);
-        String request = "{\"id\":\"" + id + "\",\"content\":\"万元\",\"tags\":%s}";
-        String one = propose(upsert, request.formatted("[\"金额、偏好\"]")).pendingQuestion().questionText();
-        String two = propose(upsert, request.formatted("[\"金额\",\"偏好\"]")).pendingQuestion().questionText();
-        assertNotEquals(one, two);
-        String multiline = propose(upsert, request.formatted("[\"金额\\n新标签    其他\"]")).pendingQuestion().questionText();
-        assertTrue(multiline.contains("金额\\n新标签    其他"));
-        String quoted = "[\"金\\\"额\",\"新偏好\"]";
-        assertTrue(propose(upsert, request.formatted(quoted)).pendingQuestion().questionText().contains(quoted));
+    @Test void missingIdDoesNotCreateOrDeleteAnotherMemory() {
+        MemorySnapshot other = new MemorySnapshot(new MemoryItem(UUID.randomUUID(), "万元", List.of("金额")), 7);
+        userMemoryService.stored = other;
+        String update = "{\"id\":\"" + id + "\",\"content\":\"亿元\",\"tags\":[\"金额\"]}";
+        String removal = "{\"id\":\"" + id + "\"}";
+        assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> write(upsert, update)).getMessage());
+        assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> write(delete, removal)).getMessage());
+        assertEquals(owner, userMemoryService.userId);
+        assertEquals(other, userMemoryService.stored);
+    }
+
+    @Test void reportsVersionConflictsWithoutOverwritingTheStoredItem() {
+        MemorySnapshot current = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额")), 7);
+        userMemoryService.stored = current;
+        userMemoryService.conflict = true;
+        MemoryWriteResponse conflict = new MemoryWriteResponse("conflict", id);
+        assertEquals(conflict, write(upsert, "{\"id\":\"" + id + "\",\"content\":\"亿元\",\"tags\":[\"金额\"]}"));
+        assertEquals(conflict, write(delete, "{\"id\":\"" + id + "\"}"));
+        assertEquals(current, userMemoryService.stored);
+    }
+
+    @Test void stringCallbackKeepsDistinctTagsAndEscapedCharacters() {
+        String save = "{\"content\":\"万元\",\"tags\":[\"金额、偏好\",\"金额\",\"偏好\",\"金\\\"额\",\"金额\\n单位\"]}";
+        MemoryWriteResponse created = json.readValue(upsert.call(save), MemoryWriteResponse.class);
+        assertEquals("created", created.status());
+        assertEquals(new MemoryItem(created.id(), "万元", List.of("金额、偏好", "金额", "偏好", "金\"额", "金额\n单位")),
+                userMemoryService.stored.item());
     }
 }

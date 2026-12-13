@@ -9,6 +9,8 @@ import java.util.UUID;
 
 final class FixedUserMemoryService extends UserMemoryService {
     int searchCount;
+    int updateCount;
+    int deleteCount;
 
     FixedUserMemoryService() {
         super(null);
@@ -28,5 +30,17 @@ final class FixedUserMemoryService extends UserMemoryService {
     @Override
     public Optional<MemorySnapshot> find(UUID userId, UUID id) {
         return Optional.of(new MemorySnapshot(new MemoryItem(id, "旧内容", listTags(userId)), 1));
+    }
+
+    @Override
+    public boolean replace(UUID userId, MemoryItem item, long version) {
+        updateCount++;
+        return true;
+    }
+
+    @Override
+    public boolean softDelete(UUID userId, UUID id, long version) {
+        deleteCount++;
+        return true;
     }
 }

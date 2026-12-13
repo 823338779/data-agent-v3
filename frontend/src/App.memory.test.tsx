@@ -120,6 +120,13 @@ it('keeps the workflow feedback format', async () => {
   expect(JSON.parse(apiFetch.mock.calls[0][1].body).feedback).toEqual({ toolCallId: 'w1', action: 'commit' });
 });
 
+it('shows a direct memory write conflict even when the tool returned a normal receipt', async () => {
+  await open(history(null, 'success', '{"status":"conflict","id":"x"}'));
+  expect(await screen.findByText('保存长期记忆')).toBeTruthy();
+  expect(screen.getByText('执行失败')).toBeTruthy();
+  expect(screen.queryByText('已完成')).toBeNull();
+});
+
 it.each([['memory_upsert', '保存长期记忆'], ['memory_delete', '删除长期记忆'], ['memory', '长期记忆']])(
   'showsMemoryConflict for %s', async (name, label) => {
     await open(history(null, 'error', '{"status":"conflict","id":"x"}', name));

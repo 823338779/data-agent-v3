@@ -1,24 +1,20 @@
 package com.dataagent.tool.memory;
 
-import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.memory.MemoryUpsertArguments;
-import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
 import tools.jackson.databind.JsonNode;
 
-public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> {
+public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> {
     public static final String NAME = "memory_upsert";
     private static final String DESCRIPTION = """
-            申请新增或修改一条长期记忆。主动识别长期有效的偏好、约定和用户明确要求记住的信息。
-            不要保存临时条件、单次查询结果或推测。有相关标签时先用 memory_search 查询。
-            独立新事项省略 id。修改已有事项使用查询返回的 id，替换完整正文与标签。仅改标签时保留原文。
-            至少一个标签，优先复用已有标签，必要时可提出新标签。禁止编造 ID，目标不明确时先澄清。
-            每条申请都需用户确认，收到成功回执后才能声称已保存。取消后不要自动重提。
+            新增或修改当前用户的一条长期记忆。省略 id 新增，指定已有 id 时完整替换正文和标签。
+            content 为非空正文，tags 至少包含一个标签。返回状态和记忆 ID。
             """;
     private static final String SCHEMA = """
             {"type":"object","additionalProperties":false,"required":["content","tags"],
@@ -40,16 +36,15 @@ public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, Aw
     }
 
     @Override
-    public AwaitUserInputResult execute(MemoryUpsertArguments input, ToolContext context) {
-        String callId = toolCallId(context);
+    public MemoryWriteResponse execute(MemoryUpsertArguments input, ToolContext context) {
         if (input.id() == null) {
-            MemoryItem created = new MemoryItem(UUID.randomUUID(), input.content(), input.tags());
-            return confirm(callId, new MemoryChange("create", null, created), "confirmMemoryCreate",
-                    "是否新增这条长期记忆？\n" + preview("", created));
+            MemoryItem item = new MemoryItem(UUID.randomUUID(), input.content(), input.tags());
+            userMemoryService.insert(userId, item);
+            return new MemoryWriteResponse("created", item.id());
         }
         MemorySnapshot before = find(input.id());
-        MemoryItem updated = new MemoryItem(input.id(), input.content(), input.tags());
-        return confirm(callId, new MemoryChange("update", before, updated), "confirmMemoryUpdate",
-                "是否修改这条长期记忆？\n" + original(before) + "\n" + preview("新", updated));
+        MemoryItem item = new MemoryItem(input.id(), input.content(), input.tags());
+        boolean updated = userMemoryService.replace(userId, item, before.version());
+        return new MemoryWriteResponse(updated ? "updated" : "conflict", item.id());
     }
 }

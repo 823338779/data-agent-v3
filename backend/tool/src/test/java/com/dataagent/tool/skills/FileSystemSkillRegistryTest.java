@@ -74,6 +74,15 @@ class FileSystemSkillRegistryTest {
     }
 
     @Test
+    void discoversAndReadsUserMemorySkill() throws IOException {
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(Path.of("..", "..", "skills"));
+        assertTrue(registry.listSkills().stream().anyMatch(skill -> "user-memory".equals(skill.name())));
+        String instructions = new ReadSkillTool(registry).call("{\"skill_name\":\"user-memory\"}");
+        assertEquals(registry.readSkill("user-memory"), instructions);
+        assertFalse(instructions.isBlank());
+    }
+
+    @Test
     void loadsWorkspaceDbtMqlQuerySkillAndAllReferences() throws IOException {
         Path workspaceSkills = Path.of("..", "..", "skills").toAbsolutePath().normalize();
         FileSystemSkillRegistry registry = new FileSystemSkillRegistry(workspaceSkills);

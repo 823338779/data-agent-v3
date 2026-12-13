@@ -1,10 +1,6 @@
 package com.dataagent.tool.memory;
 
-import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.memory.MemoryChange;
-import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
-import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.tool.AbstractTool;
 import java.util.LinkedHashSet;
@@ -17,7 +13,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 每次 Agent 执行独享的记忆工具。共用账号、标签目录、参数校验和逐条确认协议。 */
+/** 每次 Agent 执行独享的记忆工具。共用账号、标签目录和参数校验。 */
 public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     protected static final JsonMapper JSON = JsonMapper.builder().build();
     protected static final String TAGS = """
@@ -59,19 +55,6 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
 
     protected MemorySnapshot find(UUID id) {
         return userMemoryService.find(userId, id).orElseThrow(() -> new IllegalArgumentException("记忆不存在"));
-    }
-
-    protected static String preview(String prefix, MemoryItem item) {
-        return prefix + "内容    " + item.content() + "\n" + prefix + "标签    " + JSON.writeValueAsString(item.tags());
-    }
-
-    protected static String original(MemorySnapshot before) {
-        return "记忆 ID   " + before.item().id() + "\n" + preview("原", before.item());
-    }
-
-    protected static AwaitUserInputResult confirm(String callId, MemoryChange change, String action, String question) {
-        return new AwaitUserInputResult(new PendingQuestion(callId, question, List.of(), "memory",
-                List.of(action, "cancelMemory"), false, UUID.randomUUID().toString()), change);
     }
 
     protected static JsonNode arguments(String input, Set<String> fields) {

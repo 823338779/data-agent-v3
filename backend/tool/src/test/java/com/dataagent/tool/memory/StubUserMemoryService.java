@@ -11,6 +11,7 @@ final class StubUserMemoryService extends UserMemoryService {
     UUID userId;
     List<String> tags;
     MemorySnapshot stored;
+    boolean conflict;
 
     StubUserMemoryService() {
         super(null);
@@ -32,5 +33,27 @@ final class StubUserMemoryService extends UserMemoryService {
     public Optional<MemorySnapshot> find(UUID owner, UUID id) {
         userId = owner;
         return Optional.ofNullable(stored).filter(snapshot -> snapshot.item().id().equals(id));
+    }
+
+    @Override
+    public void insert(UUID owner, MemoryItem item) {
+        userId = owner;
+        stored = new MemorySnapshot(item, 1);
+    }
+
+    @Override
+    public boolean replace(UUID owner, MemoryItem item, long version) {
+        userId = owner;
+        if (conflict || !stored.item().id().equals(item.id()) || stored.version() != version) return false;
+        stored = new MemorySnapshot(item, version + 1);
+        return true;
+    }
+
+    @Override
+    public boolean softDelete(UUID owner, UUID id, long version) {
+        userId = owner;
+        if (conflict || !stored.item().id().equals(id) || stored.version() != version) return false;
+        stored = null;
+        return true;
     }
 }

@@ -6,7 +6,7 @@
 
 开发者打开任一工具，能从 `execute` 的签名跳到输入、输出及嵌套字段的定义。Agent 通过 `AgentTool` 执行工具，Spring AI 通过 `ToolCallback` 获取工具定义。模型、聊天记录、工作流和前端收到的内容保持兼容。
 
-`backend/tool` 下的工具统一继承 `AbstractTool<I, O>`。`ask_user`、`memory_upsert` 和 `memory_delete` 返回 `AwaitUserInputResult`，`startWorkFlow` 返回 `WorkflowHandoffResult`。`memory_search` 和其他普通工具返回各自的业务结果。
+`backend/tool` 下的工具统一继承 `AbstractTool<I, O>`。`ask_user` 返回 `AwaitUserInputResult`，`memory_upsert` 和 `memory_delete` 返回 `MemoryWriteResponse`，`startWorkFlow` 返回 `WorkflowHandoffResult`。`memory_search` 和其他普通工具返回各自的业务结果。
 
 保留工具名称、描述、注册方式、入参 Schema、校验规则、默认值、业务行为及错误传递方式。保留批次暂停、恢复和接管行为，不改数据库、前端或外部平台接口。不新增输出 Schema 服务、通用状态码或统一 JSON 外壳。
 
