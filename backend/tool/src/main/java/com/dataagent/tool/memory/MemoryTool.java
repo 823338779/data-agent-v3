@@ -111,7 +111,7 @@ public final class MemoryTool implements BatchControlTool {
     }
 
     private static String preview(String prefix, MemoryItem item) {
-        return prefix + "内容    " + item.content() + "\n" + prefix + "标签    " + String.join("、", item.tags());
+        return prefix + "内容    " + item.content() + "\n" + prefix + "标签    " + JSON.writeValueAsString(item.tags());
     }
 
     private static AwaitUserInputResult confirm(ToolCall call, MemoryChange change, String action, String question) {

@@ -94,6 +94,18 @@ class MemoryToolTest {
         }
     }
 
+    @Test void confirmationDistinguishesOneTagFromTwoAndEscapesTagLineBreaks() {
+        reader.stored = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额、偏好")), 1);
+        String request = "{\"action\":\"upsert\",\"id\":\"" + id + "\",\"content\":\"万元\",\"tags\":%s}";
+        String one = propose(request.formatted("[\"金额、偏好\"]")).pendingQuestion().questionText();
+        String two = propose(request.formatted("[\"金额\",\"偏好\"]")).pendingQuestion().questionText();
+        assertNotEquals(one, two);
+        String multiline = propose(request.formatted("[\"金额\\n新标签    其他\"]")).pendingQuestion().questionText();
+        assertTrue(multiline.contains("金额\\n新标签    其他"));
+        String quoted = "[\"金\\\"额\",\"新偏好\"]";
+        assertTrue(propose(request.formatted(quoted)).pendingQuestion().questionText().contains(quoted));
+    }
+
     @Test void workflowCannotProposeChanges() {
         tool.bind(owner, true);
         tool.refreshTags();

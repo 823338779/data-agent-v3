@@ -141,6 +141,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [historyRevision, setHistoryRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [feedbackConflicts, setFeedbackConflicts] = useState<Record<string, boolean>>({});
+  const [recentMemorySession, setRecentMemorySession] = useState<string>();
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
@@ -161,8 +162,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
-  const canReply = ready && !selected.unloaded && !running;
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
+  const canReply = ready && !selected.unloaded && !running
+    && !(pendingQuestion?.kind === 'memory' && recentMemorySession === selected.id);
   const hasActions = Boolean(pendingQuestion?.actions?.length);
   const freeTextBlocked = pendingQuestion?.allowFreeText === false;
   const hasComment = draft.trim().length > 0 && draft.length <= 16000;
@@ -171,6 +173,13 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
+
+  // 同批的下一条申请可能立即出现在原按钮位置，避免双击一次批准两条。
+  useEffect(() => {
+    if (!recentMemorySession) return;
+    const timer = window.setTimeout(() => setRecentMemorySession(undefined), 500);
+    return () => window.clearTimeout(timer);
+  }, [recentMemorySession]);
 
   const loadConfig = useCallback(async () => {
     configRequest.current?.abort();
@@ -309,6 +318,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
     const run = { controller: new AbortController() };
     activeRequestsBySession.current.set(sessionId, run);
+    if (pendingQuestion?.kind === 'memory') setRecentMemorySession(sessionId);
     followBottom.current = true;
     setFeedbackConflicts(current => ({ ...current, [sessionId]: false }));
     if (!feedback) setDrafts(current => ({ ...current, [sessionId]: '' }));

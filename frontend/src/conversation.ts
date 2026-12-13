@@ -59,7 +59,8 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
       }, 'completed', null);
       return {
         ...finished,
-        parts: finished.parts.map(part => part.kind === 'tool' && part.tool.id === event.pendingQuestion?.toolCallId
+        parts: finished.parts.map(part => part.kind === 'tool' && part.state === 'unknown'
+          && part.iteration === event.iteration && part.tool.id === event.pendingQuestion?.toolCallId
           ? { ...part, state: 'pending' } : part),
       };
   }
