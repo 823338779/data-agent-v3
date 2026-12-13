@@ -20,6 +20,7 @@ import com.dataagent.app.config.RagProperties;
 import com.dataagent.model.knowledge.ElasticsearchChunkDocument;
 import com.dataagent.model.knowledge.KnowledgeChunk;
 import com.dataagent.model.knowledge.RankedKnowledgeHit;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
@@ -33,10 +34,17 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
     private final String indexName;
     private final String analyzer;
     private final int dimensions;
+    private final boolean embeddingPrefixed;
     private volatile boolean indexVerified;
 
+    @Autowired
     public ElasticsearchKnowledgeIndex(ElasticsearchClient client, RagProperties properties) {
+        this(client, properties, true);
+    }
+
+    ElasticsearchKnowledgeIndex(ElasticsearchClient client, RagProperties properties, boolean embeddingPrefixed) {
         this.client = client;
+        this.embeddingPrefixed = embeddingPrefixed;
         this.indexName = properties.getElasticsearch().getIndexName();
         this.analyzer = properties.getElasticsearch().getAnalyzer();
         this.dimensions = properties.getEmbedding().getDimensions();
@@ -68,6 +76,7 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
                                     .properties("chunk_index", p -> p.integer(i -> i))
                                     .properties("content_hash", p -> p.keyword(k -> k))
                                     .properties("content", p -> p.text(t -> t.analyzer(analyzer)))
+                                    .properties("embedding_prefixed", p -> p.boolean_(b -> b))
                                     .properties("embedding", p -> p.denseVector(d -> d
                                             .dims(dimensions)
                                             .index(true)
@@ -172,7 +181,10 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
     public List<RankedKnowledgeHit> searchKnn(UUID userId, List<UUID> knowledgeBaseIds, float[] queryVector,
             int topK, float minSimilarity) {
         ensureIndexExists();
-        List<Query> filters = scopeFilters(userId, knowledgeBaseIds);
+        // 旧分块没有前缀标记，重算向量前仍可参与 BM25。
+        List<Query> filters = new ArrayList<>(scopeFilters(userId, knowledgeBaseIds));
+        Query prefixed = Query.of(q -> q.term(t -> t.field("embedding_prefixed").value(true)));
+        filters.add(embeddingPrefixed ? prefixed : Query.of(q -> q.bool(b -> b.mustNot(prefixed))));
         List<Float> vectorList = toFloatList(queryVector);
         int numCandidates = Math.max(topK * 3, 60);
         try {
@@ -225,7 +237,7 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
         return hits;
     }
 
-    private static ElasticsearchChunkDocument toDocument(KnowledgeChunk chunk, float[] vector, String updatedAt) {
+    private ElasticsearchChunkDocument toDocument(KnowledgeChunk chunk, float[] vector, String updatedAt) {
         ElasticsearchChunkDocument doc = new ElasticsearchChunkDocument();
         doc.setUserId(chunk.userId().toString());
         doc.setKnowledgeBaseId(chunk.knowledgeBaseId().toString());
@@ -237,11 +249,12 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
         doc.setContent(chunk.content());
         doc.setContentHash(chunk.contentHash());
         doc.setEmbedding(toFloatList(vector));
+        doc.setEmbeddingPrefixed(embeddingPrefixed);
         doc.setUpdatedAt(updatedAt);
         return doc;
     }
 
-    private static List<Float> toFloatList(float[] vector) {
+    static List<Float> toFloatList(float[] vector) {
         List<Float> list = new ArrayList<>(vector.length);
         for (float value : vector) {
             list.add(value);

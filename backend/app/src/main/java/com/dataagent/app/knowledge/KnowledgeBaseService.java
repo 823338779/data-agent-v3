@@ -197,11 +197,8 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
             if (chunks.isEmpty()) {
                 indexStore.replaceDocumentChunks(userId, docId, List.of(), List.of());
             } else {
-                List<String> embeddingInputs = new ArrayList<>(chunks.size());
-                for (KnowledgeChunk chunk : chunks) {
-                    embeddingInputs.add(chunker.embeddingInput(chunk));
-                }
-                List<float[]> vectors = embeddingClient.embed(embeddingInputs);
+                List<String> embeddingInputs = chunks.stream().map(MarkdownDocumentChunker::embeddingInput).toList();
+                List<float[]> vectors = embeddingClient.embedDocuments(embeddingInputs);
                 indexStore.replaceDocumentChunks(userId, docId, chunks, vectors);
             }
             Instant indexedAt = Instant.now();

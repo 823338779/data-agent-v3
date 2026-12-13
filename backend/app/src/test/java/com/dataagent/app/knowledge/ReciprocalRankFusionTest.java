@@ -25,15 +25,16 @@ class ReciprocalRankFusionTest {
         List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(
                 List.of(aBm25, bBm25),
                 List.of(cVec, aVec),
-                60,
+                3, 2,
                 2);
 
         assertEquals(2, fused.size());
         assertEquals(docId + "#0", fused.get(0).chunkId());
         assertEquals(List.of(KnowledgeMatchSource.BM25, KnowledgeMatchSource.VECTOR), fused.get(0).matchSources());
-        assertEquals(1.0 / 61.0 + 1.0 / 62.0, fused.get(0).score(), 1e-9);
+        assertEquals(1.0 / 4 + 1.0 / 4, fused.get(0).score(), 1e-9);
 
         assertEquals(docId + "#2", fused.get(1).chunkId());
+        assertEquals(1.0 / 3, fused.get(1).score(), 1e-9);
         assertEquals(List.of(KnowledgeMatchSource.VECTOR), fused.get(1).matchSources());
     }
 }

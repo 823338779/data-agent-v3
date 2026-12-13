@@ -28,6 +28,10 @@ import org.springframework.util.StringUtils;
 @ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class HybridKnowledgeRetriever implements KnowledgeRetriever {
 
+    // 同名次时向量贡献更高，向量第 2 名与 BM25 第 1 名同分。
+    private static final int BM25_RRF_K = 3;
+    private static final int VECTOR_RRF_K = 2;
+
     private final KnowledgeBasePersistenceService knowledgeBaseService;
     private final KnowledgeDocumentPersistenceService documents;
     private final KnowledgeIndexStore indexStore;
@@ -36,7 +40,6 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
     private final double bm25MinScore;
     private final int vectorTopK;
     private final float vectorMinSimilarity;
-    private final int rrfK;
 
     @Autowired
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
@@ -48,8 +51,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
                 properties.getRetrieval().getBm25TopK(),
                 properties.getRetrieval().getBm25MinScore(),
                 properties.getRetrieval().getVectorTopK(),
-                properties.getRetrieval().getVectorMinSimilarity(),
-                properties.getRetrieval().getRrfK());
+                properties.getRetrieval().getVectorMinSimilarity());
     }
 
     public HybridKnowledgeRetriever(KnowledgeBasePersistenceService knowledgeBaseService,
@@ -59,8 +61,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
             int bm25TopK,
             double bm25MinScore,
             int vectorTopK,
-            float vectorMinSimilarity,
-            int rrfK) {
+            float vectorMinSimilarity) {
         this.knowledgeBaseService = knowledgeBaseService;
         this.documents = documents;
         this.indexStore = indexStore;
@@ -69,7 +70,6 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         this.bm25MinScore = bm25MinScore;
         this.vectorTopK = vectorTopK;
         this.vectorMinSimilarity = vectorMinSimilarity;
-        this.rrfK = rrfK;
     }
 
     @Override
@@ -81,7 +81,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         List<KnowledgeRetrievalCandidate> candidates = new ArrayList<>();
         List<KnowledgeSearchHit> hits = search(userId, query, knowledgeBaseId, topK, candidates);
         return new KnowledgeRetrievalReport(topK, bm25TopK, bm25MinScore, vectorTopK, vectorMinSimilarity,
-                rrfK, hits.size(), candidates);
+                BM25_RRF_K, VECTOR_RRF_K, hits.size(), candidates);
     }
 
     private List<KnowledgeSearchHit> search(UUID userId, String query, UUID knowledgeBaseId, int topK,
@@ -106,7 +106,7 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         String trimmedQuery = query.trim();
         List<RankedKnowledgeHit> bm25Hits = indexStore.searchBm25(
                 userId, allowedIds, trimmedQuery, bm25TopK, bm25MinScore);
-        List<float[]> vectors = embeddingClient.embed(List.of(trimmedQuery));
+        List<float[]> vectors = embeddingClient.embedQueries(List.of(trimmedQuery));
         List<RankedKnowledgeHit> vectorHits = vectors.isEmpty() ? List.of()
                 : indexStore.searchKnn(userId, allowedIds, vectors.get(0), vectorTopK, vectorMinSimilarity);
 
@@ -131,7 +131,8 @@ public class HybridKnowledgeRetriever implements KnowledgeRetriever {
         vectorHits = vectorHits.stream().filter(eligible).toList();
 
         int fusionLimit = preview == null ? topK : bm25Hits.size() + vectorHits.size();
-        List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(bm25Hits, vectorHits, rrfK, fusionLimit);
+        List<KnowledgeSearchHit> fused = ReciprocalRankFusion.fuse(
+                bm25Hits, vectorHits, BM25_RRF_K, VECTOR_RRF_K, fusionLimit);
         if (preview == null) {
             return fused;
         }

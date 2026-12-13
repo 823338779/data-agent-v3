@@ -9,7 +9,8 @@ public record KnowledgeRetrievalReport(
         double bm25MinScore,
         int vectorTopK,
         float vectorMinSimilarity,
-        int rrfK,
+        int bm25RrfK,
+        int vectorRrfK,
         int returnedCount,
         List<KnowledgeRetrievalCandidate> candidates) {
 }

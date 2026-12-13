@@ -123,8 +123,9 @@ function renderCandidate(item, index, report) {
   const reason = item.rrfScore == null ? '未过阈值' : '排名靠后';
   row.querySelector('.outcome').textContent = accepted ? '召回第 ' + (index + 1) + ' 名' : reason;
   row.querySelector('.path').textContent = [item.headingPath || item.documentTitle, item.chunkId].join(' · ');
-  const terms = [item.bm25Rank, item.vectorRank].filter(rank => rank != null)
-    .map(rank => '1 / (' + report.rrfK + ' + ' + rank + ')');
+  const terms = [];
+  if (item.bm25Rank != null) terms.push('1 / (' + report.bm25RrfK + ' + ' + item.bm25Rank + ')');
+  if (item.vectorRank != null) terms.push('1 / (' + report.vectorRrfK + ' + ' + item.vectorRank + ')');
   const formula = terms.length ? 'RRF = ' + terms.join(' + ') + ' = ' + number(item.rrfScore, 6) : '两路均未入选，不参与融合';
   const vector = item.vectorScore == null ? '未进入向量候选' :
     '向量 _score ' + number(item.vectorScore, 6) + '，余弦相似度 ' + number(item.cosineSimilarity, 6);
@@ -166,7 +167,8 @@ function render(report, text, elapsed) {
   byId('bmMin').textContent = '≥ ' + report.bm25MinScore;
   byId('cosMin').textContent = '≥ ' + report.vectorMinSimilarity;
   byId('note').textContent = 'BM25 ≥ ' + report.bm25MinScore + '（前 ' + report.bm25TopK + '），余弦相似度 ≥ '
-    + report.vectorMinSimilarity + '（前 ' + report.vectorTopK + '）。仅达标的排名计入 RRF（k = ' + report.rrfK
+    + report.vectorMinSimilarity + '（前 ' + report.vectorTopK + '）。仅达标的排名计入 RRF（BM25 k = '
+    + report.bm25RrfK + '，向量 k = ' + report.vectorRrfK
     + '）。横线表示该路无候选或没有融合分。展开分块可查看原文和计算过程。';
   list.replaceChildren(...report.candidates.map((item, i) => renderCandidate(item, i, report)));
   filterRows('all');

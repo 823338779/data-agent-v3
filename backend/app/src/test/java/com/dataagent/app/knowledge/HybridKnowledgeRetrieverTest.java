@@ -28,7 +28,7 @@ class HybridKnowledgeRetrieverTest {
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
                 kbService, InMemoryKnowledgeDocumentService.indexed(userId, UUID.randomUUID()),
-                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                indexStore, embeddingClient, 20, 1.0, 20, 0.20f);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV 口径", null, 5);
 
@@ -48,7 +48,7 @@ class HybridKnowledgeRetrieverTest {
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
                 kbService, InMemoryKnowledgeDocumentService.indexed(userId, ownedKb),
-                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                indexStore, embeddingClient, 20, 1.0, 20, 0.20f);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV", otherKb, 5);
 
@@ -72,7 +72,7 @@ class HybridKnowledgeRetrieverTest {
 
         HybridKnowledgeRetriever retriever = new HybridKnowledgeRetriever(
                 kbService, InMemoryKnowledgeDocumentService.indexed(userId, kbId, activeDoc),
-                indexStore, embeddingClient, 20, 1.0, 20, 0.55f, 60);
+                indexStore, embeddingClient, 20, 1.0, 20, 0.20f);
 
         List<KnowledgeSearchHit> hits = retriever.search(userId, "GMV", null, 1);
 

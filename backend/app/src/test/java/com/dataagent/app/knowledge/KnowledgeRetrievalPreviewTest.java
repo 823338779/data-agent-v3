@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import com.dataagent.app.config.RagProperties;
 import com.dataagent.model.knowledge.KnowledgeRetrievalCandidate;
 import com.dataagent.model.knowledge.KnowledgeRetrievalReport;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
@@ -26,7 +27,30 @@ class KnowledgeRetrievalPreviewTest {
             new StubKnowledgeBasePersistenceService(List.of(kbId)), docs, index, inputs -> {
                 embeddings.incrementAndGet();
                 return List.of(new float[]{1, 0});
-            }, 3, 1.0, 3, 0.55f, 60);
+            }, 3, 1.0, 3, 0.55f);
+
+    @Test
+    void defaultFusionFavorsVectorAtEqualRanksAndKeepsBm25FirstOnTies() {
+        index.bm25Result = List.of(hit(docId, 0, 10), hit(docId, 1, 8));
+        index.knnResult = List.of(hit(docId, 2, 0.9), hit(docId, 3, 0.8), hit(docId, 1, 0.7));
+        HybridKnowledgeRetriever business = new HybridKnowledgeRetriever(
+                new StubKnowledgeBasePersistenceService(List.of(kbId)), docs, index,
+                inputs -> List.of(new float[]{1, 0}), new RagProperties());
+
+        List<KnowledgeSearchHit> hits = business.search(userId, "退款", kbId, 4);
+        KnowledgeRetrievalReport report = business.preview(userId, "退款", kbId, 4);
+
+        assertEquals(3, report.bm25RrfK());
+        assertEquals(2, report.vectorRrfK());
+        assertEquals(List.of(docId + "#1", docId + "#2", docId + "#0", docId + "#3"),
+                hits.stream().map(KnowledgeSearchHit::chunkId).toList());
+        assertEquals(1.0 / (3 + 2) + 1.0 / (2 + 3), hits.get(0).score(), 1e-9);
+        assertEquals(1.0 / 3, hits.get(1).score(), 1e-9);
+        assertEquals(1.0 / 4, hits.get(2).score(), 1e-9);
+        assertEquals(1.0 / 4, hits.get(3).score(), 1e-9);
+        assertEquals(hits.stream().map(KnowledgeSearchHit::score).toList(),
+                report.candidates().stream().map(KnowledgeRetrievalCandidate::rrfScore).toList());
+    }
 
     @Test
     void preservesBusinessRankingAndShowsRejectedScoresWithoutGivingThemRrfCredit() {
@@ -50,7 +74,7 @@ class KnowledgeRetrievalPreviewTest {
         assertEquals(0.8, first.cosineSimilarity(), 1e-6);
 
         KnowledgeRetrievalCandidate second = report.candidates().get(1);
-        assertEquals(1.0 / 61, second.rrfScore(), 1e-9);
+        assertEquals(1.0 / 4, second.rrfScore(), 1e-9);
         assertEquals(0.7, second.vectorScore());
         assertNull(second.vectorRank());
         KnowledgeRetrievalCandidate rejected = report.candidates().get(2);
@@ -82,7 +106,7 @@ class KnowledgeRetrievalPreviewTest {
         assertEquals(1, report.returnedCount());
         assertEquals(List.of(otherDoc + "#0", otherDoc + "#1", docId + "#2"),
                 report.candidates().stream().map(KnowledgeRetrievalCandidate::chunkId).toList());
-        assertEquals(2.0 / 63, report.candidates().get(2).rrfScore(), 1e-9);
+        assertEquals(1.0 / 6 + 1.0 / 5, report.candidates().get(2).rrfScore(), 1e-9);
         assertEquals(1, index.bm25Calls);
         assertEquals(1, index.knnCalls);
     }
@@ -129,7 +153,7 @@ class KnowledgeRetrievalPreviewTest {
                 new StubKnowledgeBasePersistenceService(List.of(kbId)), docs, index, inputs -> {
                     docs.findByIdAndUser(docId, kbId, userId).orElseThrow().setContentHash("new");
                     return List.of(new float[]{1, 0});
-                }, 3, 1, 3, 0.55f, 60);
+                }, 3, 1, 3, 0.55f);
         assertTrue(concurrent.search(userId, "退款", kbId, 1).isEmpty());
         index.knnResult = List.of(new RankedKnowledgeHit(docId + "#0", kbId, "知识库", docId,
                 "标题", "", "新正文", 0.9, "new"));

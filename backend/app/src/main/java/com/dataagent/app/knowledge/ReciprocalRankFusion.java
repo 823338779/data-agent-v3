@@ -16,10 +16,10 @@ public final class ReciprocalRankFusion {
     }
 
     public static List<KnowledgeSearchHit> fuse(List<RankedKnowledgeHit> bm25Hits,
-            List<RankedKnowledgeHit> vectorHits, int rrfK, int limit) {
+            List<RankedKnowledgeHit> vectorHits, int bm25RrfK, int vectorRrfK, int limit) {
         Map<String, RrfCandidate> merged = new LinkedHashMap<>();
-        accumulate(merged, bm25Hits, KnowledgeMatchSource.BM25, rrfK);
-        accumulate(merged, vectorHits, KnowledgeMatchSource.VECTOR, rrfK);
+        accumulate(merged, bm25Hits, KnowledgeMatchSource.BM25, bm25RrfK);
+        accumulate(merged, vectorHits, KnowledgeMatchSource.VECTOR, vectorRrfK);
         return merged.values().stream()
                 .map(RrfCandidate::toHit)
                 .sorted(Comparator.comparingDouble(KnowledgeSearchHit::score).reversed())

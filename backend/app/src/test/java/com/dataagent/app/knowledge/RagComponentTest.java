@@ -41,6 +41,9 @@ class RagComponentTest {
                     new AccountPrincipal(userId, "tester", "hash"), new KnowledgeRetrievalTestRequest("口径", null));
             assertEquals(7, report.bm25TopK());
             assertEquals(3, report.topK());
+            assertEquals(3, report.bm25RrfK());
+            assertEquals(2, report.vectorRrfK());
+            assertEquals(0.20f, report.vectorMinSimilarity());
             MarkdownDocumentChunker chunker = spring.getBean(MarkdownDocumentChunker.class);
             List<KnowledgeChunk> chunks = chunker.chunk(userId, UUID.randomUUID(), "库", UUID.randomUUID(), "文档", "abcdefg");
             assertEquals(List.of("abcd", "defg"), chunks.stream().map(KnowledgeChunk::content).toList());

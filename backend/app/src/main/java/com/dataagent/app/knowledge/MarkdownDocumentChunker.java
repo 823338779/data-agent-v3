@@ -75,14 +75,18 @@ public class MarkdownDocumentChunker {
     }
 
     public static String embeddingInput(KnowledgeChunk chunk) {
+        return embeddingInput(chunk.documentTitle(), chunk.headingPath(), chunk.content());
+    }
+
+    static String embeddingInput(String title, String headingPath, String content) {
         StringBuilder sb = new StringBuilder();
-        if (StringUtils.hasText(chunk.documentTitle())) {
-            sb.append(chunk.documentTitle().trim()).append('\n');
+        if (StringUtils.hasText(title)) {
+            sb.append(title.trim()).append('\n');
         }
-        if (StringUtils.hasText(chunk.headingPath())) {
-            sb.append(chunk.headingPath().trim()).append('\n');
+        if (StringUtils.hasText(headingPath)) {
+            sb.append(headingPath.trim()).append('\n');
         }
-        sb.append(chunk.content());
+        sb.append(content);
         return sb.toString();
     }
 

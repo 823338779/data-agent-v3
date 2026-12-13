@@ -11,6 +11,7 @@ public final class RecordingIndexStore implements KnowledgeIndexStore {
     public int replacedCount;
     boolean failReplacement;
     List<KnowledgeChunk> lastChunks = List.of();
+    String bm25Query;
     int deleteDocumentCount;
     int deleteKbCount;
     boolean throwOnDelete;
@@ -47,6 +48,7 @@ public final class RecordingIndexStore implements KnowledgeIndexStore {
     @Override
     public List<RankedKnowledgeHit> searchBm25(UUID userId, List<UUID> knowledgeBaseIds, String query,
             int topK, double minScore) {
+        bm25Query = query;
         return List.of();
     }
 

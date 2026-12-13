@@ -63,6 +63,16 @@ public class OpenRouterEmbeddingClient implements EmbeddingClient {
     }
 
     @Override
+    public List<float[]> embedDocuments(List<String> documents) {
+        return embed(documents.stream().map(text -> "passage: " + text).toList());
+    }
+
+    @Override
+    public List<float[]> embedQueries(List<String> queries) {
+        return embed(queries.stream().map(text -> "query: " + text).toList());
+    }
+
+    @Override
     public List<float[]> embed(List<String> inputs) {
         if (inputs == null || inputs.isEmpty()) {
             return List.of();

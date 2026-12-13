@@ -41,6 +41,9 @@ public class ElasticsearchChunkDocument {
     @JsonProperty("embedding")
     private List<Float> embedding;
 
+    @JsonProperty("embedding_prefixed")
+    private boolean embeddingPrefixed;
+
     @JsonProperty("updated_at")
     private String updatedAt;
 }
