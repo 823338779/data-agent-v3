@@ -17,7 +17,9 @@ public class KnowledgeBasePersistenceService {
         this.mapper = mapper;
     }
 
+    /** 查询指定账号下所有未删除的知识库。 */
     public List<KnowledgeBaseEntity> listByUser(UUID userId) {
+        // 将账号 ID 传给查询语句，保留数据库按更新时间排好的顺序。
         return mapper.listByUser(userId);
     }
 

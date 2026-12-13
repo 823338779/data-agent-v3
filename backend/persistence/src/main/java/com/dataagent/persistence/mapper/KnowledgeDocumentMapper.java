@@ -30,16 +30,25 @@ public interface KnowledgeDocumentMapper extends BaseMapper<KnowledgeDocumentEnt
             @Param("knowledgeBaseId") UUID knowledgeBaseId,
             @Param("userId") UUID userId);
 
+    // 用 MyBatis 动态 SQL 批量统计多个知识库的文档数。
     @Select({
+        // 启用动态标签，让 foreach 能按传入的 ID 数量生成查询条件。
         "<script>",
+        // 每条文档记录计为一篇，索引状态和分块数量不影响计数。
         "SELECT knowledge_base_id, COUNT(1) AS doc_count FROM knowledge_documents",
+        // 只统计当前账号在指定知识库中未删除的文档。
         "WHERE user_id = #{userId} AND is_deleted = false AND knowledge_base_id IN",
+        // 为每个知识库 ID 绑定一个参数，组成 IN 后的括号列表。
         "<foreach collection='kbIds' item='kbId' open='(' separator=',' close=')'>#{kbId}</foreach>",
+        // 按知识库分别计数，没有匹配文档的知识库不会产生结果行。
         "GROUP BY knowledge_base_id",
         "</script>"
     })
+    // 将每组的知识库 ID 和文档数映射为一条统计记录。
     List<KnowledgeBaseDocumentCountRow> countByKnowledgeBaseIds(
+            // 绑定文档所属账号，限定统计范围。
             @Param("userId") UUID userId,
+            // 绑定待统计的知识库 ID 集合，供 foreach 遍历。
             @Param("kbIds") Collection<UUID> kbIds);
 
     @Select({

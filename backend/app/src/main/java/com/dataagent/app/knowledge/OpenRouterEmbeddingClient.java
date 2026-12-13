@@ -1,33 +1,23 @@
 package com.dataagent.app.knowledge;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.openai.errors.OpenAIException;
+import org.springframework.ai.embedding.Embedding;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.ai.openai.OpenAiEmbeddingModel;
+import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
-/** 调用 OpenRouter OpenAI 兼容 /embeddings 端点，显式限定返回向量维度。 */
+/** 通过 Spring AI 分批调用 OpenRouter，按输入顺序返回指定维度的向量。 */
 public class OpenRouterEmbeddingClient implements EmbeddingClient {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-
-    private final HttpClient httpClient;
-    private final URI embeddingsUri;
-    private final String apiKey;
-    private final String model;
+    private final EmbeddingModel embeddingModel;
     private final int dimensions;
-    private final Duration timeout;
     private final int batchSize;
 
     public OpenRouterEmbeddingClient(String baseUrl, String apiKey, String model, int dimensions,
@@ -36,14 +26,24 @@ public class OpenRouterEmbeddingClient implements EmbeddingClient {
         Assert.hasText(model, "Embedding model 不能为空");
         Assert.isTrue(dimensions > 0, "Embedding dimensions 必须大于 0");
         Assert.isTrue(batchSize > 0, "Embedding batchSize 必须大于 0");
-        String normalizedBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
-        this.embeddingsUri = URI.create(normalizedBase + "/embeddings");
-        this.apiKey = apiKey;
-        this.model = model;
         this.dimensions = dimensions;
-        this.timeout = timeout;
         this.batchSize = batchSize;
-        this.httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
+
+        // 未配置密钥时允许应用启动，实际向量化时再提示缺少配置。
+        if (!StringUtils.hasText(apiKey)) {
+            this.embeddingModel = null;
+            return;
+        }
+        OpenAiEmbeddingOptions options = OpenAiEmbeddingOptions.builder()
+                .baseUrl(baseUrl)
+                .apiKey(apiKey)
+                .model(model)
+                .dimensions(dimensions)
+                .encodingFormat(OpenAiEmbeddingOptions.EncodingFormat.FLOAT)
+                .timeout(timeout)
+                .maxRetries(0)
+                .build();
+        this.embeddingModel = OpenAiEmbeddingModel.builder().options(options).build();
     }
 
     @Override
@@ -51,7 +51,7 @@ public class OpenRouterEmbeddingClient implements EmbeddingClient {
         if (inputs == null || inputs.isEmpty()) {
             return List.of();
         }
-        if (!StringUtils.hasText(apiKey)) {
+        if (embeddingModel == null) {
             throw new IllegalStateException("未配置 Embedding API Key（OPENROUTER_API_KEY 或 RAG_EMBEDDING_API_KEY）");
         }
         List<float[]> allVectors = new ArrayList<>(inputs.size());
@@ -63,54 +63,28 @@ public class OpenRouterEmbeddingClient implements EmbeddingClient {
     }
 
     private List<float[]> embedBatch(List<String> batch) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("model", model);
-        payload.put("input", batch);
-        payload.put("dimensions", dimensions);
+        List<Embedding> results;
         try {
-            String requestBody = OBJECT_MAPPER.writeValueAsString(payload);
-            HttpRequest request = HttpRequest.newBuilder(embeddingsUri)
-                    .timeout(timeout)
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                    .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("Embedding 请求失败，HTTP " + response.statusCode() + ": " + response.body());
-            }
-            JsonNode root = OBJECT_MAPPER.readTree(response.body());
-            JsonNode data = root.get("data");
-            if (data == null || !data.isArray() || data.size() != batch.size()) {
-                throw new IllegalStateException("Embedding 响应条数与请求不匹配");
-            }
-            float[][] ordered = new float[batch.size()][];
-            for (JsonNode item : data) {
-                int index = item.get("index").asInt();
-                JsonNode vectorNode = item.get("embedding");
-                if (vectorNode == null || !vectorNode.isArray() || vectorNode.size() != dimensions) {
-                    int actual = vectorNode == null ? 0 : vectorNode.size();
-                    throw new IllegalStateException("Embedding 返回维度异常，期望 " + dimensions + "，实际 " + actual);
-                }
-                float[] vector = new float[dimensions];
-                for (int i = 0; i < dimensions; i++) {
-                    vector[i] = (float) vectorNode.get(i).asDouble();
-                }
-                ordered[index] = vector;
-            }
-            List<float[]> result = new ArrayList<>(batch.size());
-            for (float[] vector : ordered) {
-                if (vector == null) {
-                    throw new IllegalStateException("Embedding 响应缺少部分索引结果");
-                }
-                result.add(vector);
-            }
-            return result;
-        } catch (IOException | InterruptedException failure) {
-            if (failure instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
+            results = embeddingModel.embedForResponse(batch).getResults();
+        } catch (OpenAIException failure) {
             throw new IllegalStateException("调用 Embedding 服务失败：" + failure.getMessage(), failure);
         }
+        if (results.size() != batch.size()) {
+            throw new IllegalStateException("Embedding 响应条数与请求不匹配");
+        }
+        // OpenRouter 可能乱序返回，按批次内的 index 将向量对应到原始文本。
+        float[][] ordered = new float[batch.size()][];
+        for (Embedding result : results) {
+            float[] vector = result.getOutput();
+            if (vector.length != dimensions) {
+                throw new IllegalStateException("Embedding 返回维度异常，期望 " + dimensions + "，实际 " + vector.length);
+            }
+            ordered[result.getIndex()] = vector;
+        }
+        List<float[]> vectors = Arrays.asList(ordered);
+        if (vectors.contains(null)) {
+            throw new IllegalStateException("Embedding 响应缺少部分索引结果");
+        }
+        return vectors;
     }
 }

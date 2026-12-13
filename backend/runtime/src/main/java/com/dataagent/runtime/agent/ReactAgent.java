@@ -81,7 +81,9 @@ public final class ReactAgent {
         WorkflowHandoff handoff = state.getPendingToolBatch() == null ? null : batches.resume(options, answer);
 
         while (state.getPendingToolBatch() == null && handoff == null) {
-            if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) throw new ReactIterationLimitException();
+            if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) {
+                throw new ReactIterationLimitException();
+            }
             state.setAgentIteration(state.getAgentIteration() + 1);
             hooks.before(hook -> hook.beforeModel(run.identity(), state, options));
             run.startModel();
@@ -90,7 +92,9 @@ public final class ReactAgent {
             hooks.after(hook -> hook.afterModel(state));
 
             AssistantMessage reply = state.lastAssistant();
-            if (!reply.hasToolCalls()) return null;
+            if (!reply.hasToolCalls()) {
+                return null;
+            }
             handoff = batches.execute(reply, result.options());
         }
         return handoff;

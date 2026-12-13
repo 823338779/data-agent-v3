@@ -12,7 +12,9 @@ import org.apache.ibatis.annotations.Update;
 @Mapper
 public interface KnowledgeBaseMapper extends BaseMapper<KnowledgeBaseEntity> {
 
+    // 按账号筛选未删除的知识库，最近更新的排在最前面。
     @Select("SELECT * FROM knowledge_bases WHERE user_id = #{userId} AND is_deleted = false ORDER BY updated_at DESC")
+    // 将账号 ID 绑定到 SQL 中的 userId，每行映射为一个知识库实体。
     List<KnowledgeBaseEntity> listByUser(@Param("userId") UUID userId);
 
     @Select("SELECT * FROM knowledge_bases WHERE id = #{id} AND user_id = #{userId} AND is_deleted = false")

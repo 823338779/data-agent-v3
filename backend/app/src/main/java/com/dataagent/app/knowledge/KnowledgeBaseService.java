@@ -56,18 +56,29 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
         return listKnowledgeBases(userId);
     }
 
+    /** 按知识库最近更新时间从新到旧返回摘要，保留尚无文档的知识库。 */
     public List<KnowledgeBaseSummary> listKnowledgeBases(UUID userId) {
+        // 先查出当前账号所有未删除的知识库，确定列表范围和顺序。
         List<KnowledgeBaseEntity> bases = basePersistence.listByUser(userId);
+        // 每个知识库对应一个 ID，按查询结果的大小预留空间。
         List<UUID> ids = new ArrayList<>(bases.size());
+        // 遍历本次要展示的知识库，收集批量统计所需的 ID。
         for (KnowledgeBaseEntity base : bases) {
+            // 用知识库主键关联文档表中的 knowledge_base_id。
             ids.add(base.getId());
         }
+        // 一次统计各知识库的未删除文档数，避免逐个知识库查询。
         Map<UUID, Long> counts = documentPersistence.countByKnowledgeBaseIds(userId, ids);
+        // 每个知识库生成一条摘要，按知识库数量预留空间。
         List<KnowledgeBaseSummary> summaries = new ArrayList<>(bases.size());
+        // 按原查询顺序组装摘要，保留更新时间倒序。
         for (KnowledgeBaseEntity base : bases) {
+            // 没有未删除文档的知识库不会出现在分组结果中，文档数按 0 处理。
             long docCount = counts.getOrDefault(base.getId(), 0L);
+            // 将知识库基本信息和对应的文档数合并为一条列表记录。
             summaries.add(toBaseSummary(base, docCount));
         }
+        // 当前账号没有知识库时，返回空列表。
         return summaries;
     }
 
@@ -221,12 +232,19 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
                 .orElseThrow(() -> new KnowledgeNotFoundException("文档不存在：" + docId));
     }
 
+    /** 将知识库实体和文档数转换为接口返回的摘要。 */
     private KnowledgeBaseSummary toBaseSummary(KnowledgeBaseEntity entity, long docCount) {
+        // 只返回摘要所需的字段，省略账号和软删除信息。
         return new KnowledgeBaseSummary(
+                // 知识库 ID，供后续查询该库的文档使用。
                 entity.getId(),
+                // 列表中展示的知识库名称。
                 entity.getName(),
+                // 知识库的用途说明。
                 entity.getDescription(),
+                // 该知识库中未删除的文档总数。
                 docCount,
+                // 列表排序使用的知识库自身更新时间。
                 entity.getUpdatedAt());
     }
 

@@ -34,8 +34,11 @@ public class KnowledgeBaseController {
         this.knowledgeBaseService = knowledgeBaseService;
     }
 
+    /** 查询当前登录账号的知识库列表，每个知识库附带文档总数。 */
     @GetMapping("/api/knowledge-bases")
+    // Spring Security 从当前登录会话的认证信息中注入账号。
     public List<KnowledgeBaseSummary> listKnowledgeBases(@AuthenticationPrincipal AccountPrincipal principal) {
+        // 用已认证的用户 ID 限定查询范围，直接返回该账号的知识库摘要列表。
         return knowledgeBaseService.listKnowledgeBases(principal.userId());
     }
 

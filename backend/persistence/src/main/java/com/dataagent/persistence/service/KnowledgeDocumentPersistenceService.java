@@ -29,15 +29,23 @@ public class KnowledgeDocumentPersistenceService {
         return mapper.listSummariesByKnowledgeBase(userId, knowledgeBaseId);
     }
 
+    /** 批量统计指定账号在各知识库中的未删除文档数。 */
     public Map<UUID, Long> countByKnowledgeBaseIds(UUID userId, Collection<UUID> kbIds) {
+        // 没有待统计的知识库时，跳过需要 IN 条件的查询。
         if (kbIds == null || kbIds.isEmpty()) {
+            // 空映射表示没有任何知识库的统计结果。
             return Map.of();
         }
+        // 用知识库 ID 作键，方便组装摘要时直接查到文档数。
         Map<UUID, Long> counts = new HashMap<>();
+        // 让数据库按知识库分组计数，无需读取文档正文。
         List<KnowledgeBaseDocumentCountRow> rows = mapper.countByKnowledgeBaseIds(userId, kbIds);
+        // 每一行对应一个至少有一篇未删除文档的知识库。
         for (KnowledgeBaseDocumentCountRow row : rows) {
+            // 将该组的文档数放到对应的知识库 ID 下。
             counts.put(row.getKnowledgeBaseId(), row.getDocCount());
         }
+        // 只返回查到的分组，未出现的知识库由调用方按 0 篇处理。
         return counts;
     }
 
