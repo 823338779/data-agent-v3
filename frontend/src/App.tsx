@@ -7,7 +7,7 @@ import { applyAgentEvent, finishResponse, updateResponse } from './conversation'
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
-import type { AgentConfig, AssistantMessage, Conversation, MessagePart, WorkflowAction } from './types';
+import type { AgentConfig, AssistantMessage, Conversation, MessagePart, PendingAction } from './types';
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
@@ -25,11 +25,13 @@ type ActiveChatRequest = {
   controller: AbortController;
 };
 
-const actionLabels: Record<WorkflowAction, string> = {
+const actionLabels: Record<PendingAction, string> = {
   commit: '提交当前草稿', keepDraft: '保留草稿', revise: '修改草稿',
   changeSpec: '变更需求', lookupCommit: '查询提交结果',
+  confirmMemoryCreate: '确认新增', confirmMemoryUpdate: '确认修改',
+  confirmMemoryDelete: '确认删除', cancelMemory: '取消',
 };
-const requiresComment = (action?: WorkflowAction) => action === 'revise' || action === 'changeSpec';
+const requiresComment = (action?: PendingAction) => action === 'revise' || action === 'changeSpec';
 
 function newConversation(): Conversation {
   return { id: crypto.randomUUID(), title: '新对话', messages: [] };
@@ -39,14 +41,20 @@ function pretty(value: string): string {
   try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
 }
 
+function memoryConflict(result: string): boolean {
+  try { return JSON.parse(result)?.status === 'conflict'; } catch { return false; }
+}
+
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool, state } = part;
   const name = tool.name === 'calculate' ? '计算'
     : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
     : tool.name === 'run_python' ? '执行 Python'
     : tool.name === 'search_knowledge' ? '检索知识库'
+    : tool.name === 'memory' ? '长期记忆'
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
+    : tool.name === 'memory' && state === 'pending' ? '等待确认'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
   return <>
     <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
@@ -64,6 +72,8 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
         {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
       </div>
     </details>
+    {tool.name === 'memory' && tool.error && tool.result && memoryConflict(tool.result)
+      ? <p className="response-note note-failed" role="status">记忆已变化，请重新查询后再申请</p> : null}
     {tool.name === 'run_python' && state === 'success' && !tool.error && tool.result
       ? <SandboxFiles result={tool.result} /> : null}
   </>;
@@ -285,14 +295,15 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update, questionUpdate) }));
   }
 
-  async function send(event?: FormEvent, option?: string, action?: WorkflowAction) {
+  async function send(event?: FormEvent, option?: string, action?: PendingAction) {
     event?.preventDefault();
     if ((hasActions && !action) || (freeTextBlocked && option === undefined && !action) || (requiresComment(action) && !hasComment)) return;
     if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
     const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { toolCallId: pendingQuestion.toolCallId, action }
+      ? { toolCallId: pendingQuestion.toolCallId, action,
+          confirmationId: pendingQuestion.kind === 'memory' ? pendingQuestion.confirmationId : undefined }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
@@ -413,7 +424,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                 : <AssistantReply key={message.id} message={message}>
                     {message === questionMessage && pendingQuestion && (
                       <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
-                        {message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
+                        {pendingQuestion.kind === 'memory'
+                          ? <p className="memory-confirmation">{pendingQuestion.question}</p>
+                          : message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
                         {pendingQuestion.actions?.map(action => (
                           <button key={action} type="button" disabled={!canReply || (requiresComment(action) && !hasComment)}
                             onClick={() => void send(undefined, undefined, action)}>
@@ -438,7 +451,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : freeTextBlocked ? '请直接点击上方选项按钮回答' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
     {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
       setSettingsOpen(false);

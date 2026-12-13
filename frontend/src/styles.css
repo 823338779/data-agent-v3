@@ -177,6 +177,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .jump-button .icon { width: 15px; height: 15px; }
 .composer-region { flex-shrink: 0; padding: 8px 38px 17px; width: min(100%, 822px); margin: 0 auto; }
 .pending-options { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.memory-confirmation { width: 100%; margin: 0 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .pending-options button {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 10px;
   min-height: 40px; max-width: 100%; padding: 8px 12px;

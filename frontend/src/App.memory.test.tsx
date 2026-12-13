@@ -1,0 +1,94 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ApiError } from './api';
+import App from './App';
+
+const { apiJson, apiFetch } = vi.hoisted(() => ({ apiJson: vi.fn(), apiFetch: vi.fn() }));
+vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), apiJson, apiFetch }));
+
+const question = '是否修改记忆？\n**金额** <img src=x>\n标签    偏好';
+const pending = { toolCallId: 'm1', confirmationId: 'p1', question, options: [], kind: 'memory',
+  actions: ['confirmMemoryUpdate', 'cancelMemory'], allowFreeText: false };
+const tool = { id: 'm1', name: 'memory', arguments: '{}', result: null, error: false, durationMs: null };
+
+function history(pendingQuestion: object | null = pending, state = 'pending', result: string | null = null) {
+  return { id: 's', title: '历史会话', pendingQuestion, messages: [
+    { id: 'a', role: 'assistant', state: 'completed', phase: 'tool', note: null,
+      parts: [{ kind: 'tool', iteration: 1, state, tool: { ...tool, result, error: state === 'error' } }] },
+  ] };
+}
+
+function stream(sessionId: string) {
+  const events = [
+    { type: 'TOOL_STARTED', status: null, tool },
+    { type: 'COMPLETED', status: 'COMPLETED', pendingQuestion: pending, tool: null },
+  ];
+  const body = events.map(event => 'event: ' + event.type + '\ndata: '
+    + JSON.stringify({ ...event, sessionId, iteration: 1, text: null }) + '\n\n').join('');
+  return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+async function open(snapshot = history(), selectHistory = true) {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  apiJson.mockImplementation(async (path: string) => {
+    if (path === '/api/config') return { configured: true, model: 'test', missing: [] };
+    if (path === '/api/conversations') return [{ sessionId: 's', title: snapshot.title }];
+    if (path === '/api/conversations/s') return snapshot;
+    throw new Error(path);
+  });
+  render(<App account={{ userId: 'u', username: '用户' }} onLogout={vi.fn()} />);
+  const previous = await screen.findByText(snapshot.title);
+  if (selectHistory) fireEvent.click(previous);
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
+
+it.each(['history', 'stream'])('rendersMemoryExactlyOnce via %s', async source => {
+  await open(history(), source === 'history');
+  if (source === 'stream') {
+    apiFetch.mockImplementationOnce(async (_, request) => stream(JSON.parse(request.body).sessionId));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '记住偏好' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  }
+  const groups = await screen.findAllByRole('group', { name: /是否修改记忆/ });
+  expect(groups).toHaveLength(1);
+  expect(groups[0].textContent).toContain(question);
+  expect(groups[0].querySelector('strong, img')).toBeNull();
+  expect(screen.getByText('等待确认')).toBeTruthy();
+  expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(true);
+});
+
+it.each([
+  ['确认新增', 'confirmMemoryCreate'], ['确认修改', 'confirmMemoryUpdate'],
+  ['确认删除', 'confirmMemoryDelete'], ['取消', 'cancelMemory'],
+])('sendsOnlyCurrentDecision %s and refreshes on 409', async (label, action) => {
+  await open(history({ ...pending, actions: [action] }));
+  const button = await screen.findByRole('button', { name: label });
+  apiFetch.mockRejectedValueOnce(new ApiError(409, 'stale', '已过期'));
+  apiJson.mockResolvedValueOnce(history(null, 'skipped', '{"status":"cancelled"}'));
+  fireEvent.click(button);
+  fireEvent.click(button);
+  await screen.findByText('未执行');
+  expect(screen.queryByRole('group', { name: /是否修改记忆/ })).toBeNull();
+  expect(apiFetch).toHaveBeenCalledTimes(1);
+  const body = JSON.parse(apiFetch.mock.calls[0][1].body);
+  expect(body.message).toBe(label);
+  expect(body.feedback).toEqual({ toolCallId: 'm1', confirmationId: 'p1', action });
+});
+
+it('keeps the workflow feedback format', async () => {
+  await open(history({ question: '审阅', kind: 'review', options: [], actions: ['commit'], toolCallId: 'w1' }));
+  apiFetch.mockResolvedValueOnce(stream('s'));
+  fireEvent.click(await screen.findByRole('button', { name: '提交当前草稿' }));
+  await waitFor(() => expect(apiJson.mock.calls.filter(([path]) => path === '/api/conversations/s')).toHaveLength(2));
+  expect(JSON.parse(apiFetch.mock.calls[0][1].body).feedback).toEqual({ toolCallId: 'w1', action: 'commit' });
+});
+
+it('showsMemoryConflict', async () => {
+  await open(history(null, 'error', '{"status":"conflict","id":"x"}'));
+  expect(await screen.findByText('记忆已变化，请重新查询后再申请')).toBeTruthy();
+});
