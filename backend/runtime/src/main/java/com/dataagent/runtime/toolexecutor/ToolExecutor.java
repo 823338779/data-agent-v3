@@ -1,12 +1,12 @@
 package com.dataagent.runtime.toolexecutor;
 
 import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
-import com.dataagent.tool.AbstractTool;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -16,7 +16,6 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.stereotype.Component;
@@ -38,7 +37,7 @@ public final class ToolExecutor {
     }
 
     private ToolExecutionResult intercept(AgentRunContext context, ToolCall call, ToolContext toolContext) {
-        ToolCallback tool = context.tools().get(call.name());
+        AgentTool tool = context.tools().get(call.name());
         Function<ToolCall, ToolExecutionResult> chain = request -> {
             // 参数允许调整，实际执行的工具和回执关联始终以模型请求为准。
             String arguments = StringUtils.hasText(request.arguments()) ? request.arguments() : "{}";
@@ -63,11 +62,9 @@ public final class ToolExecutor {
         }
     }
 
-    private ToolExecutionResult execute(ToolCallback tool, ToolCall call, ToolContext context) {
+    private ToolExecutionResult execute(AgentTool tool, ToolCall call, ToolContext context) {
         try {
-            if (tool instanceof AbstractTool<?, ?> typed) return typed.invoke(call, context);
-            String text = Objects.toString(tool.call(call.arguments(), context), "");
-            return new ToolReceiptResult(ConversationTranscript.toolResult(call, text));
+            return tool.invoke(call, context);
         } catch (ToolExecutionException failure) {
             return new ToolReceiptResult(ConversationTranscript.toolResult(call, exceptionProcessor.process(failure)));
         } catch (RuntimeException failure) {

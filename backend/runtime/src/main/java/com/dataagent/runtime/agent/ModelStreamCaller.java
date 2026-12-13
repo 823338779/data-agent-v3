@@ -2,6 +2,7 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentRunContext;
 import com.dataagent.model.agent.ModelCallResult;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -95,13 +96,13 @@ public final class ModelStreamCaller {
 
     /** 拦截器可以缩小工具范围。工具实现、账号和运行标识始终来自已受理的 Agent。 */
     private ToolCallingChatOptions scopeOptions(ChatOptions requested, ToolCallingChatOptions original,
-            Map<String, ToolCallback> tools) {
+            Map<String, AgentTool> tools) {
         if (requested == original) return original;
         requireDeclaredProviderTools(requested);
         if (!(requested instanceof ToolCallingChatOptions options)) return original;
         List<ToolCallback> callbacks = options.getToolCallbacks() == null ? List.of() : options.getToolCallbacks();
         List<ToolCallback> selected = callbacks.stream().map(tool -> tool.getToolDefinition().name())
-                .distinct().filter(tools::containsKey).map(tools::get).toList();
+                .distinct().filter(tools::containsKey).<ToolCallback>map(tools::get).toList();
         return options.mutate().toolCallbacks(selected).toolContext(original.getToolContext()).build();
     }
 

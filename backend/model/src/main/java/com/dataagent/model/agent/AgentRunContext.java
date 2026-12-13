@@ -2,12 +2,12 @@ package com.dataagent.model.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.tool.AgentTool;
 import java.util.HashMap;
 import java.util.Map;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
-import org.springframework.ai.tool.ToolCallback;
 
 /** 一次聊天或节点访问的扩展上下文。attributes 只在本次执行中共享，不进入检查点。 */
 @Getter
@@ -26,7 +26,7 @@ public final class AgentRunContext {
     private final String runId;
     private final String agentName;
     private final Map<String, Object> toolContextValues;
-    private final Map<String, ToolCallback> tools;
+    private final Map<String, AgentTool> tools;
     private final AgentState state;
     /** 供扩展使用的输入。聊天取用户原文，节点取首个非空模板字段值或完整指令，节点恢复时为 null。 */
     private final String agentInput;

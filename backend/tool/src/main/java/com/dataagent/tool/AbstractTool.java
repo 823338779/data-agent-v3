@@ -1,6 +1,7 @@
 package com.dataagent.tool;
 
 import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import java.util.LinkedHashMap;
@@ -9,13 +10,13 @@ import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.util.JsonHelper;
 
 /** 工具统一解析和执行。运行时保留控制结果，Spring AI 字符串接口只返回业务数据。 */
-public abstract class AbstractTool<I, O> implements ToolCallback {
+public abstract class AbstractTool<I, O> implements AgentTool {
     protected static final JsonHelper JSON_HELPER = new JsonHelper();
 
+    @Override
     public final ToolExecutionResult invoke(ToolCall call, ToolContext batch) {
         Map<String, Object> values = new LinkedHashMap<>(batch.getContext());
         values.put(AgentRunContext.TOOL_CALL_ID, call.id());

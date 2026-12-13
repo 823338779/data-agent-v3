@@ -1,10 +1,10 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.tool.AbstractTool;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.definition.ToolDefinition;
 
-public final class NamedStubToolCallback implements ToolCallback {
+public final class NamedStubToolCallback extends AbstractTool<String, String> {
 
     private final ToolDefinition definition;
 
@@ -22,12 +22,17 @@ public final class NamedStubToolCallback implements ToolCallback {
     }
 
     @Override
-    public String call(String toolInput) {
+    protected String parse(String input) {
+        return input;
+    }
+
+    @Override
+    public String execute(String input, ToolContext context) {
         return "ok";
     }
 
     @Override
-    public String call(String toolInput, ToolContext toolContext) {
-        return "ok";
+    protected String serialize(String response) {
+        return response;
     }
 }

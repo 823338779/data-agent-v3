@@ -5,6 +5,7 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
@@ -21,7 +22,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.Assert;
 
 /** 聊天和工作流节点共用的 ReAct 循环。Agent 只持有可复用的依赖和工具范围。 */
@@ -35,11 +35,11 @@ public final class ReactAgent {
     private final ModelStreamCaller model;
     private final AgentHooks hooks;
     private final ToolExecutor executor;
-    private final Supplier<Stream<ToolCallback>> toolProvider;
+    private final Supplier<Stream<AgentTool>> toolProvider;
 
     /** 每次访问从 Spring 获取工具，让多例工具的描述只属于本次执行。 */
-    private Map<String, ToolCallback> resolveTools(boolean inWorkflow) {
-        Map<String, ToolCallback> byName = new LinkedHashMap<>();
+    private Map<String, AgentTool> resolveTools(boolean inWorkflow) {
+        Map<String, AgentTool> byName = new LinkedHashMap<>();
         toolProvider.get().forEach(tool -> {
             String name = tool.getToolDefinition().name();
             if (inWorkflow && MemoryTool.isWrite(name)) return;

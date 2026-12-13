@@ -4,6 +4,7 @@ import com.dataagent.app.account.AccountService;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.config.SummaryModelProperties;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ModelStreamCaller;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -29,7 +30,6 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatModel;
 import org.springframework.ai.openai.responses.OpenAiResponsesChatOptions;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.ai.tool.execution.ToolExecutionExceptionProcessor;
 import org.springframework.beans.factory.ObjectProvider;
@@ -97,7 +97,7 @@ public class ChatConfiguration {
 
     @Bean
     ReactAgent chatAgent(Optional<ChatModel> chatModel, AgentHooks hooks, List<ModelInterceptor> interceptors,
-            ToolExecutor executor, ObjectProvider<ToolCallback> tools) {
+            ToolExecutor executor, ObjectProvider<AgentTool> tools) {
         if (chatModel.isEmpty()) return null;
         String systemPrompt = "你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                 + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。\n"

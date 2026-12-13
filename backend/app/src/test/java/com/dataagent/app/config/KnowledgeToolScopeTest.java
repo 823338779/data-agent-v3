@@ -5,6 +5,7 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -57,7 +58,7 @@ class KnowledgeToolScopeTest {
             AgentHooks hooks = spring.getBean(AgentHooks.class);
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
             ReactAgent agent = new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
-                    List.of(spring.getBean(KnowledgeContext.class), capture), executor, spring.getBeanProvider(ToolCallback.class));
+                    List.of(spring.getBean(KnowledgeContext.class), capture), executor, spring.getBeanProvider(AgentTool.class));
             UUID first = UUID.randomUUID();
             UUID second = UUID.randomUUID();
             CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),

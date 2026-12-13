@@ -14,6 +14,7 @@ import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
@@ -46,7 +47,6 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
-import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
 
@@ -57,7 +57,7 @@ class ChatRuntimeTest {
     private final ScriptedChatModel model = new ScriptedChatModel();
     private final RecordingConversationStore store = new RecordingConversationStore();
     private final List<AgentEvent> events = new ArrayList<>();
-    private final List<ToolCallback> tools = List.of(new NamedStubToolCallback("echo"), new AskUserTool(),
+    private final List<AgentTool> tools = List.of(new NamedStubToolCallback("echo"), new AskUserTool(),
             new StartWorkflowTool(Map.of("demo", "演示")));
     private final RunStartContext first = new RunStartContext("r1", CheckpointState.empty(), false, null);
 

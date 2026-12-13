@@ -2,6 +2,7 @@ package com.dataagent.app.config;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -33,6 +34,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.ai.tool.function.FunctionToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import reactor.core.publisher.Flux;
@@ -57,7 +59,7 @@ class MemoryToolScopeTest {
         AgentHooks hooks = spring.getBean(AgentHooks.class);
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
         return new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
-                List.of(capture), executor, spring.getBeanProvider(ToolCallback.class));
+                List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
     }
 
     private void run(ReactAgent agent, UUID userId) {
@@ -72,6 +74,21 @@ class MemoryToolScopeTest {
 
     private Flux<ChatResponse> reply(AssistantMessage message) {
         return Flux.just(new ChatResponse(List.of(new Generation(message))));
+    }
+
+    @Test
+    void plainSpringCallbackIsExcludedFromAgentTools() {
+        spring.registerBean("plain", ToolCallback.class, () -> FunctionToolCallback.builder("plain", () -> "ok")
+                .description("普通 Spring 回调").build());
+        UUID id = UUID.randomUUID();
+        reader.catalogs.put(id, List.of());
+        ReactAgent agent = agent((context, prompt, next) -> {
+            assertFalse(context.tools().containsKey("plain"));
+            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+            assertTrue(options.getToolCallbacks().stream().noneMatch(tool -> tool.getToolDefinition().name().equals("plain")));
+            return reply(new AssistantMessage("完成"));
+        });
+        run(agent, id);
     }
 
     @Test

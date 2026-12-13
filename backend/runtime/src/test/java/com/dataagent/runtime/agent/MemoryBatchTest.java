@@ -8,6 +8,7 @@ import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -53,8 +54,8 @@ class MemoryBatchTest {
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
     private String excluded;
 
-    private Stream<ToolCallback> tools() {
-        return Stream.<ToolCallback>of(new MemorySearchTool(reader), new MemoryUpsertTool(reader),
+    private Stream<AgentTool> tools() {
+        return Stream.<AgentTool>of(new MemorySearchTool(reader), new MemoryUpsertTool(reader),
                         new MemoryDeleteTool(reader), new NamedStubToolCallback("echo"), new AskUserTool(),
                         new StartWorkflowTool(Map.of("demo", "演示")))
                 .filter(tool -> !tool.getToolDefinition().name().equals(excluded));
