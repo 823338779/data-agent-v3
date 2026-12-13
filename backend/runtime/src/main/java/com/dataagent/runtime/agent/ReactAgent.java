@@ -6,6 +6,7 @@ import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
@@ -59,29 +60,30 @@ public final class ReactAgent {
         }));
     }
 
-    public void run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
+    public WorkflowHandoff run(RunExecution run, AgentState state, String agentInput, UserAnswer answer) {
         AgentRunContext context = new AgentRunContext(run.identity(), run.sessionId(), run.runId(), agentName,
                 run.toolContext(), resolveTools(run.inWorkflow()), state, agentInput, answer, run.inWorkflow());
 
         try {
             hooks.before(hook -> hook.beforeAgent(context));
-            react(run, context);
-            hooks.after(hook -> hook.afterAgent(context));
+            WorkflowHandoff handoff = react(run, context);
+            hooks.after(hook -> hook.afterAgent(state, handoff));
+            return handoff;
         } catch (RuntimeException failure) {
             hooks.onError(context, failure);
             throw failure;
         }
     }
 
-    private void react(RunExecution run, AgentRunContext context) {
+    private WorkflowHandoff react(RunExecution run, AgentRunContext context) {
         AgentState state = context.state();
         ToolCallingChatOptions options = model.options(context);
         ToolBatchExecutor batches = new ToolBatchExecutor(run, context, executor);
-        if (state.getPendingToolBatch() != null) batches.resume(options);
+        WorkflowHandoff handoff = state.getPendingToolBatch() == null ? null : batches.resume(options);
 
-        while (state.getPendingToolBatch() == null && state.getWorkflowHandoff() == null) {
-            if (state.getModelIteration() >= MAX_MODEL_ITERATIONS) throw new ReactIterationLimitException();
-            state.setModelIteration(state.getModelIteration() + 1);
+        while (state.getPendingToolBatch() == null && handoff == null) {
+            if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) throw new ReactIterationLimitException();
+            state.setAgentIteration(state.getAgentIteration() + 1);
             hooks.before(hook -> hook.beforeModel(context, options));
             run.startModel();
             ModelCallResult result = model.call(context, options, run::textDelta);
@@ -89,8 +91,9 @@ public final class ReactAgent {
             hooks.after(hook -> hook.afterModel(context));
 
             AssistantMessage reply = state.lastAssistant();
-            if (!reply.hasToolCalls()) return;
-            batches.execute(reply, result.options());
+            if (!reply.hasToolCalls()) return null;
+            handoff = batches.execute(reply, result.options());
         }
+        return handoff;
     }
 }

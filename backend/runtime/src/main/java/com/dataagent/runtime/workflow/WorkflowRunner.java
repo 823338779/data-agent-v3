@@ -29,8 +29,7 @@ public final class WorkflowRunner {
     private final ConversationStore store;
     private final List<WorkflowGraph> graphs;
 
-    public void start(RunExecution run, String userInput, AgentState chat) {
-        WorkflowHandoff handoff = chat.getWorkflowHandoff();
+    public void start(RunExecution run, String userInput, AgentState chat, WorkflowHandoff handoff) {
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(handoff.request().workflowName()))
                 .reduce((previous, current) -> current)

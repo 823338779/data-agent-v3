@@ -11,6 +11,7 @@ import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
+import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -59,9 +60,9 @@ public final class ChatRuntime {
             } else {
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());
             }
-            agent.run(runExecution, state, userInput, answer);
-            if (state.getWorkflowHandoff() != null) {
-                workflows.start(runExecution, userInput, state);
+            WorkflowHandoff handoff = agent.run(runExecution, state, userInput, answer);
+            if (handoff != null) {
+                workflows.start(runExecution, userInput, state, handoff);
                 return;
             }
             AssistantMessage visible = visibleReply(state);

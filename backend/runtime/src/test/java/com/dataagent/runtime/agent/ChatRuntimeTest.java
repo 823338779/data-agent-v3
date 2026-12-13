@@ -4,6 +4,7 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.QuestionReply;
@@ -16,6 +17,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowBinding;
+import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.prompt.ConversationSummarizer;
@@ -43,6 +45,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -192,6 +195,42 @@ class ChatRuntimeTest {
                 AgentEventType.TOOL_STARTED, AgentEventType.ERROR), events.stream().map(AgentEvent::getEventType).toList());
     }
 
+    private static ToolCall start() {
+        return new ToolCall("start", "function", StartWorkflowTool.NAME,
+                "{\"workflow\":\"demo\",\"request\":\"确认需求\"}");
+    }
+
+    @Test
+    void resumedBatchHandsOffOnce() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addNode("done", context -> context.businessData().put("result", "完成"));
+        graph.addEdge(WorkflowGraph.START, "done");
+        graph.addEdge("done", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
+        model.reply(batch(ask(), start(), echo("tail")));
+
+        chat("开始", null, first);
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+
+        assertEquals(1, model.requests.size());
+        assertEquals(List.of("assistant/1/1", "finish/2/1", "ask/1/0/r1/1", "start/2/0/r1/1",
+                "tail/3/0/r1/1", "finish/4/0"), store.writes);
+        assertEquals(1, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
+    }
+
+    @Test
+    void returnsHandoffAfterInsertingReceipts() {
+        model.reply(batch(start(), echo("tail")));
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store);
+        AgentState state = new AgentState(List.of(new UserMessage("开始")));
+
+        WorkflowHandoff handoff = agent.run(run, state, "开始", null);
+
+        assertEquals("demo", handoff.request().workflowName());
+        assertEquals(2, ((ToolResponseMessage) state.messages().get(state.messages().size() - 1)).getResults().size());
+        assertEquals(1, state.getAgentIteration());
+    }
+
     @Test
     void workflowSkipsRemainingCallsAndResumesTheSameVisitWithoutLeakingNodeOutput() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
@@ -200,8 +239,7 @@ class ChatRuntimeTest {
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
-        model.reply(batch(echo("first"), new ToolCall("start", "function", StartWorkflowTool.NAME,
-                "{\"workflow\":\"demo\",\"request\":\"确认需求\"}"), echo("last")));
+        model.reply(batch(echo("first"), start(), echo("last")));
         model.reply(AssistantMessage.builder().content("内部计划").toolCalls(List.of(ask(), echo("tail"))).build());
         chat("需求", null, first);
 

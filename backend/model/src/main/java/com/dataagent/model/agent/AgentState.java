@@ -2,7 +2,6 @@ package com.dataagent.model.agent;
 
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.workflow.WorkflowHandoff;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,8 +16,7 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 public final class AgentState {
     private List<Message> messages;
     @Getter @Setter private PendingToolBatch pendingToolBatch;
-    @Getter @Setter private int modelIteration;
-    @Getter @Setter private WorkflowHandoff workflowHandoff;
+    @Getter @Setter private int agentIteration;
     @Getter private final Map<String, Object> businessData;
 
     public AgentState(List<Message> messages) {

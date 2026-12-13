@@ -75,7 +75,7 @@ class AgentExtensionsTest {
     void modelAndToolCanShortCircuitWithoutLosingTheOriginalCallId() {
         ToolCall original = new ToolCall("model-id", "function", "echo", "{}");
         ModelInterceptor cached = (context, prompt, next) -> {
-            if (context.state().getModelIteration() == 1) {
+            if (context.state().getAgentIteration() == 1) {
                 AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(original)).build();
                 return Flux.just(new ChatResponse(List.of(new Generation(batch))));
             }

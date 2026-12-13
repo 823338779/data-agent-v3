@@ -77,14 +77,14 @@ public final class WorkflowNodeContext {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
             }
             state = new AgentState(frame.messages(), businessData);
-            state.setModelIteration(frame.modelIterationCount());
+            state.setAgentIteration(frame.modelIterationCount());
             state.setPendingToolBatch(frame.pendingToolBatch());
             agent.run(run, state, null, askHuman(pendingQuestion));
         }
 
         if (state.getPendingToolBatch() != null) {
             frame = new WorkflowReactState(snapshot.nodeVisitId(), agent.agentName(), state.messages(),
-                    state.getModelIteration(), state.getPendingToolBatch());
+                    state.getAgentIteration(), state.getPendingToolBatch());
             pendingQuestion = state.pendingQuestion();
             throw new WorkflowPausedException();
         }

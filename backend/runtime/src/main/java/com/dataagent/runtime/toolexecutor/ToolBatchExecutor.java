@@ -46,7 +46,7 @@ public final class ToolBatchExecutor {
     private final AgentRunContext context;
     private final ToolExecutor executor;
 
-    public void execute(AssistantMessage request, ToolCallingChatOptions options) {
+    public WorkflowHandoff execute(AssistantMessage request, ToolCallingChatOptions options) {
         List<String> allowed = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList();
         // 必须在写入助手消息和执行第一个工具之前校验整批。
         Set<String> ids = new HashSet<>();
@@ -58,10 +58,10 @@ public final class ToolBatchExecutor {
                     () -> "工具批次包含未提供的工具：" + call.name());
         }
         ToolBatchOrigin origin = new ToolBatchOrigin(context.runId(), run.saveToolRequest(request));
-        executeRemaining(origin, options, allowed, new ArrayList<>(), null);
+        return executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
-    public void resume(ToolCallingChatOptions options) {
+    public WorkflowHandoff resume(ToolCallingChatOptions options) {
         UserAnswer answer = context.answer();
         PendingToolBatch pending = context.state().getPendingToolBatch();
         if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
@@ -108,7 +108,7 @@ public final class ToolBatchExecutor {
             int sequence = run.appendAssistant(AssistantMessage.builder().toolCalls(remaining).build());
             origin = new ToolBatchOrigin(context.runId(), sequence);
         }
-        executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
+        return executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
     }
 
     private void verifyMemoryChange(ToolCall question, MemoryChange change) {
@@ -129,15 +129,16 @@ public final class ToolBatchExecutor {
         if (!matches) throw new IllegalStateException("记忆变更与原始申请不一致");
     }
 
-    private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
+    private WorkflowHandoff executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
         List<ToolCall> calls = context.state().lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
         values.put(AgentRunContext.RUN_ID, context.runId());
-        values.put(AgentRunContext.MODEL_ITERATION, context.state().getModelIteration());
+        values.put(AgentRunContext.MODEL_ITERATION, context.state().getAgentIteration());
         values.put(AgentRunContext.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
         ToolContext invocation = new ToolContext(values);
         boolean legacyMemory = receipts.stream().anyMatch(receipt -> receipt.attributes().containsKey(LEGACY_MEMORY_DECISION));
+        WorkflowHandoff handoff = null;
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
             run.toolStarted(call);
@@ -145,13 +146,13 @@ public final class ToolBatchExecutor {
             if (result instanceof AwaitUserInputResult waiting) {
                 context.state().setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
                         origin.originRunId(), origin.originAssistantMessageSequence()));
-                return;
+                return null;
             }
             if (result instanceof WorkflowHandoffResult workflow) {
                 List<ToolCall> tail = calls.subList(receipts.size(), calls.size());
                 List<ToolResultPart> uncommitted = handoffReceipts(tail);
-                context.state().setWorkflowHandoff(new WorkflowHandoff(workflow, origin.originAssistantMessageSequence(), tail,
-                        uncommitted.stream().map(receipt -> run.located(receipt, origin)).toList()));
+                handoff = new WorkflowHandoff(workflow, origin.originAssistantMessageSequence(), tail,
+                        uncommitted.stream().map(receipt -> run.located(receipt, origin)).toList());
                 receipts.addAll(uncommitted);
                 break;
             }
@@ -164,6 +165,7 @@ public final class ToolBatchExecutor {
         }
         context.state().insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+        return handoff;
     }
 
     private boolean deniedWorkflowWrite(ToolCall call) {

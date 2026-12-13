@@ -1,7 +1,9 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.ToolExecutionResult;
+import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.hook.Hook;
 import java.util.List;
 import lombok.Getter;
@@ -42,7 +44,7 @@ final class RecordingHook implements Hook, Ordered {
     }
 
     @Override
-    public void afterAgent(AgentRunContext context) {
+    public void afterAgent(AgentState state, WorkflowHandoff handoff) {
         trace.add(order + "-agent");
     }
 
