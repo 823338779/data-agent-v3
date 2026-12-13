@@ -1,9 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -136,9 +134,9 @@ class AgentExtensionsTest {
             spring.refresh();
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
-            ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
-            RunStartContext first = new RunStartContext("r", null, null);
-            runtime.run(new AccountIdentity(UUID.randomUUID()), "s", "开始", null, new AdmittedRun(Map.of(), first), event -> {});
+            ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
+            RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(), event -> {}, store);
+            runtime.run(run, "开始", null);
         }
     }
 }

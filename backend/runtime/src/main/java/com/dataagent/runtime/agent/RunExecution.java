@@ -3,6 +3,7 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.chat.PendingQuestion;
@@ -10,6 +11,7 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.LinkedHashMap;
@@ -38,21 +40,47 @@ public final class RunExecution {
     @Getter private int nextSequence = 1;
     @Getter private int modelIteration;
     private final StringBuffer partialText = new StringBuffer();
-    @Getter private boolean inWorkflow;
+    @Getter private AgentState chatState;
+    @Getter private WorkflowSnapshot workflow;
 
-    public void enterWorkflow(int nextSequence, int modelIteration) {
-        this.inWorkflow = true;
+    public void restore(AgentState chatState, WorkflowSnapshot workflow) {
+        this.chatState = chatState;
+        this.workflow = workflow;
+    }
+
+    public boolean inWorkflow() {
+        return workflow != null;
+    }
+
+    public void enterWorkflow(WorkflowSnapshot workflow, int nextSequence, int modelIteration) {
+        // 新交接保留独立的公开聊天副本，续答已从库中读出独立状态。
+        if (!inWorkflow()) chatState = ConversationTranscript.copyChatState(chatState);
+        this.workflow = workflow;
         this.nextSequence = nextSequence;
         this.modelIteration = modelIteration;
     }
 
+    public void advanceWorkflow(WorkflowSnapshot saved) {
+        workflow = saved;
+    }
+
+    void started() {
+        events.accept(AgentEvent.started(sessionId));
+    }
+
+    void finishCompleted(AssistantMessage visible) {
+        store.finishCompleted(identity, runId, nextSequence, modelIteration, chatState, visible);
+        modelCompleted(visible.getText());
+        complete(visible.getText(), chatState.pendingQuestion());
+    }
+
     void startModel() {
         modelIteration++;
-        if (!inWorkflow) events.accept(AgentEvent.modelStarted(sessionId, modelIteration));
+        if (!inWorkflow()) events.accept(AgentEvent.modelStarted(sessionId, modelIteration));
     }
 
     void textDelta(String text) {
-        if (inWorkflow) return;
+        if (inWorkflow()) return;
         partialText.append(text);
         events.accept(AgentEvent.textDelta(sessionId, modelIteration, text));
     }
@@ -65,7 +93,7 @@ public final class RunExecution {
 
     public int saveToolRequest(AssistantMessage message) {
         int sequence = appendAssistant(message);
-        if (!inWorkflow) modelCompleted(message.getText());
+        if (!inWorkflow()) modelCompleted(message.getText());
         return sequence;
     }
 

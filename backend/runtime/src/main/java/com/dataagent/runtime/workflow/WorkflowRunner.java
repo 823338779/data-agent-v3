@@ -24,65 +24,66 @@ public final class WorkflowRunner {
     private final ConversationStore store;
     private final List<WorkflowGraph> graphs;
 
-    public void start(RunExecution run, String userInput, AgentState chat, WorkflowHandoff handoff) {
+    public void start(RunExecution run, String userInput, WorkflowHandoff handoff) {
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(handoff.request().workflowName()))
                 .reduce((previous, current) -> current)
                 .orElseThrow(() -> new IllegalStateException("请选择当前运行已注册的工作流"));
         String request = userInput + "\n已确认的对话上下文：" + handoff.request().confirmedRequest();
         WorkflowSnapshot initial = graph.start(Map.of("request", request));
-        AgentState checkpoint = ConversationTranscript.copyChatState(chat);
         WorkflowSnapshot current = store.startWorkflow(run.identity(), run.sessionId(), run.runId(), initial,
                 run.nextSequence(), run.modelIteration(), handoff.assistantMessageSequence(), handoff.receipts());
         // 绑定和启动回执在同一事务中，提交成功后才能通知前端。
         for (int i = 0; i < handoff.receipts().size(); i++) {
             run.toolCommitted(handoff.calls().get(i), handoff.receipts().get(i), null);
         }
-        run.enterWorkflow(run.nextSequence() + handoff.receipts().size(), run.modelIteration());
-        drive(run, current, checkpoint);
+        run.enterWorkflow(current, run.nextSequence() + handoff.receipts().size(), run.modelIteration());
+        drive(run);
     }
 
-    public void resume(RunExecution run, String answerText, WorkflowSnapshot current, AgentState previous) {
+    public void resume(RunExecution run, String answerText) {
         // 直接提问的回执由存储层写在序号 1，Agent 提问则由工具批次自行提交。
-        int nextSequence = current.activeAgentName() == null ? 2 : 1;
-        run.enterWorkflow(nextSequence, 1);
-        previous.appendMessage(new UserMessage(answerText));
-        drive(run, current, previous);
+        int nextSequence = run.workflow().activeAgentName() == null ? 2 : 1;
+        run.enterWorkflow(run.workflow(), nextSequence, 1);
+        run.chatState().appendMessage(new UserMessage(answerText));
+        drive(run);
     }
 
-    private void drive(RunExecution run, WorkflowSnapshot current, AgentState checkpoint) {
+    private void drive(RunExecution run) {
         try {
-            WorkflowSnapshot snapshot = current;
+            WorkflowSnapshot snapshot = run.workflow();
             WorkflowGraph graph = graphs.stream()
                     .filter(candidate -> candidate.workflowName().equals(snapshot.workflowName())
                             && candidate.definitionVersion() == snapshot.definitionVersion())
                     .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用："
                             + snapshot.workflowName() + "@" + snapshot.definitionVersion()));
             while (true) {
+                WorkflowSnapshot current = run.workflow();
                 WorkflowSnapshot next = graph.step(current, run);
                 if (next.pendingQuestion() != null || WorkflowGraph.END.equals(next.nodeId())) {
-                    finish(run, current, next, checkpoint);
+                    finish(run, next);
                     return;
                 }
-                current = store.advanceWorkflow(run.identity(), run.runId(), current, next);
+                WorkflowSnapshot saved = store.advanceWorkflow(run.identity(), run.runId(), current, next);
+                run.advanceWorkflow(saved);
             }
         } catch (ToolScopeChangedException failure) {
-            store.rejectWorkflowResume(run.identity(), run.runId(), current, failure.getMessage());
+            store.rejectWorkflowResume(run.identity(), run.runId(), run.workflow(), failure.getMessage());
             run.error(failure.getMessage());
         } catch (ReactIterationLimitException limit) {
-            store.finishWorkflowIncomplete(run.identity(), run.runId(), current, ConversationRunStatus.ITERATION_LIMIT,
+            store.finishWorkflowIncomplete(run.identity(), run.runId(), run.workflow(), ConversationRunStatus.ITERATION_LIMIT,
                     limit.getMessage(), run.nextSequence(), run.modelIteration());
             run.iterationLimit();
         } catch (RuntimeException failure) {
             log.warn("工作流执行异常：{}", failure.getClass().getSimpleName());
             String note = "工作流执行中断，已保存的草稿可以继续核对。";
-            store.finishWorkflowIncomplete(run.identity(), run.runId(), current, ConversationRunStatus.FAILED,
+            store.finishWorkflowIncomplete(run.identity(), run.runId(), run.workflow(), ConversationRunStatus.FAILED,
                     note, run.nextSequence(), run.modelIteration());
             run.error(note);
         }
     }
 
-    private void finish(RunExecution run, WorkflowSnapshot current, WorkflowSnapshot next, AgentState checkpoint) {
+    private void finish(RunExecution run, WorkflowSnapshot next) {
         PendingQuestion question = next.pendingQuestion();
         String text = question == null ? (String) next.businessData().get("result") : null;
         AssistantMessage answer;
@@ -94,9 +95,10 @@ public final class WorkflowRunner {
             // Agent 的 ask_user 请求已经随批次写入公开历史。
             answer = new AssistantMessage("");
         }
+        AgentState checkpoint = run.chatState();
         checkpoint.setPendingToolBatch(null);
         checkpoint.appendMessage(question == null ? answer : new AssistantMessage(question.questionText()));
-        store.finishWorkflow(run.identity(), run.runId(), current, next, checkpoint,
+        store.finishWorkflow(run.identity(), run.runId(), run.workflow(), next, checkpoint,
                 run.nextSequence(), run.modelIteration(), answer);
         if (question == null) run.modelCompleted(text);
         else if (answer.hasToolCalls()) run.toolStarted(answer.getToolCalls().get(0));

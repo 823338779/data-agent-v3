@@ -7,17 +7,15 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
-import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.persistence.ConversationSummary;
-import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.runtime.agent.ChatRuntime;
+import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.tool.git.GitToolContext;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -80,20 +78,20 @@ public class ChatService {
         String sessionId = request.getSessionId();
         String message = request.getMessage();
         // 第一步：在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
-        AdmittedRun admitted = transactionTemplate.execute(status -> {
+        Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
+        RunExecution run = transactionTemplate.execute(status -> {
             UUID userId = identity.userId();
             accountService.lock(userId);
             AccountToolContext account = accountService.toolContext(userId);
-            Map<String, Object> toolContextValues = GitToolContext.forTurn(account, sessionId);
-            RunStartContext start = conversationStore.begin(identity, sessionId, new UserMessage(message),
-                    request.getQuestionReply());
-            return new AdmittedRun(toolContextValues, start);
+            RunExecution admitted = new RunExecution(identity, sessionId, UUID.randomUUID().toString(),
+                    GitToolContext.forTurn(account, sessionId), eventSink::tryEmitNext, conversationStore);
+            conversationStore.begin(admitted, new UserMessage(message), request.getQuestionReply());
+            return admitted;
         });
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
-        Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
         Schedulers.boundedElastic().schedule(() -> {
             try {
-                runtime.run(identity, sessionId, message, request.getQuestionReply(), admitted, eventSink::tryEmitNext);
+                runtime.run(run, message, request.getQuestionReply());
             } finally {
                 eventSink.tryEmitComplete();
             }

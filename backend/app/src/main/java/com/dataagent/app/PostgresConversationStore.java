@@ -9,12 +9,12 @@ import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstanceStore;
+import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
 import com.dataagent.model.persistence.ConversationSummary;
-import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.exception.ActiveConversationRunException;
 import com.dataagent.persistence.service.ChatCheckpointPersistenceService;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -71,9 +71,10 @@ public class PostgresConversationStore implements ConversationStore {
     private final UserMemoryService userMemoryService;
 
     @Transactional
-    public RunStartContext begin(AccountIdentity identity, String sessionId, UserMessage question,
-            QuestionReply questionReply) {
-        UUID userId = identity.userId();
+    public void begin(RunExecution run, UserMessage question, QuestionReply questionReply) {
+        UUID userId = run.identity().userId();
+        String sessionId = run.sessionId();
+        String runId = run.runId();
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
         chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
@@ -109,7 +110,6 @@ public class PostgresConversationStore implements ConversationStore {
                 node.setPendingToolBatch(pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
             }
         }
-        String runId = UUID.randomUUID().toString();
         chatRunPersistenceService.create(userId, runId, sessionId);
         // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
         WorkflowSnapshot claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
@@ -117,7 +117,7 @@ public class PostgresConversationStore implements ConversationStore {
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
         // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
-        return new RunStartContext(runId, state, claimed);
+        run.restore(state, claimed);
     }
 
     private static AgentState closeClaimedQuestion(AgentState state, String answer) {

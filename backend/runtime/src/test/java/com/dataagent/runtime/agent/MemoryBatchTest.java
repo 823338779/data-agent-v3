@@ -2,7 +2,6 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
-import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -11,7 +10,6 @@ import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -71,9 +69,10 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunStartContext start = new RunStartContext(runId, store.restoreChat(), null);
-        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
-        runtime.run(identity, "s", reply == null ? "开始" : "按钮文字", reply, new AdmittedRun(Map.of(), start), event -> {});
+        RunExecution run = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store);
+        run.restore(store.restoreChat(), null);
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
+        runtime.run(run, reply == null ? "开始" : "按钮文字", reply);
     }
 
     private void restoreLegacyUpdate(ToolCall... calls) {
@@ -171,22 +170,23 @@ class MemoryBatchTest {
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", "develop");
         graph.addEdge("develop", WorkflowGraph.END);
-        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
         ToolCall handoff = new ToolCall("start", "function", StartWorkflowTool.NAME,
                 "{\"workflow\":\"demo\",\"request\":\"开发\"}");
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        runtime.run(identity, "s", "开发", null, new AdmittedRun(Map.of(),
-                new RunStartContext("r1", null, null)), event -> {});
+        RunExecution first = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store);
+        runtime.run(first, "开发", null);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
         WorkflowSnapshot claimed = store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
-        runtime.run(identity, "s", "继续", answer.questionReply(), new AdmittedRun(Map.of(),
-                new RunStartContext("r2", store.restoreChat(), claimed)), event -> {});
+        RunExecution second = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store);
+        second.restore(store.restoreChat(), claimed);
+        runtime.run(second, "继续", answer.questionReply());
         assertEquals("完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         assertTrue(store.decisions.isEmpty());
