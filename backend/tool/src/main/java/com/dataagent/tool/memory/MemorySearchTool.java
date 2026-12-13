@@ -1,15 +1,12 @@
 package com.dataagent.tool.memory;
 
 import com.dataagent.model.memory.MemoryReader;
+import com.dataagent.model.memory.MemorySearchArguments;
 import com.dataagent.model.memory.MemorySearchResponse;
-import com.dataagent.model.tool.ToolReceiptResult;
-import java.util.List;
 import java.util.Set;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
-import org.springframework.ai.chat.messages.ToolResponseMessage;
-import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.chat.model.ToolContext;
 
-public final class MemorySearchTool extends MemoryTool {
+public final class MemorySearchTool extends MemoryTool<MemorySearchArguments, MemorySearchResponse> {
     public static final String NAME = "memory_search";
     private static final String DESCRIPTION = """
             按标签查询当前用户跨会话的长期记忆。涉及已保存的偏好或业务约定时，先查询再使用相关结果。
@@ -24,10 +21,12 @@ public final class MemorySearchTool extends MemoryTool {
     }
 
     @Override
-    public ToolReceiptResult execute(ToolCall call) {
-        List<String> requested = tags(arguments(call.arguments(), Set.of("tags")));
-        MemorySearchResponse response = new MemorySearchResponse(reader.search(userId, requested));
-        return new ToolReceiptResult(ToolResultPart.of(new ToolResponseMessage.ToolResponse(call.id(), NAME,
-                JSON.writeValueAsString(response))));
+    protected MemorySearchArguments parse(String input) {
+        return new MemorySearchArguments(tags(arguments(input, Set.of("tags"))));
+    }
+
+    @Override
+    public MemorySearchResponse execute(MemorySearchArguments input, ToolContext context) {
+        return new MemorySearchResponse(reader.search(userId, input.tags()));
     }
 }

@@ -1,14 +1,14 @@
 package com.dataagent.tool.memory;
 
 import com.dataagent.model.memory.MemoryChange;
+import com.dataagent.model.memory.MemoryDeleteArguments;
 import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import java.util.Set;
-import java.util.UUID;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ToolContext;
 
-public final class MemoryDeleteTool extends MemoryTool {
+public final class MemoryDeleteTool extends MemoryTool<MemoryDeleteArguments, AwaitUserInputResult> {
     public static final String NAME = "memory_delete";
     private static final String DESCRIPTION = """
             申请删除一条长期记忆。先按已有标签用 memory_search 查询，使用返回的目标 id。
@@ -23,14 +23,16 @@ public final class MemoryDeleteTool extends MemoryTool {
         super(reader, NAME, DESCRIPTION, SCHEMA);
     }
 
-    public static UUID parse(String input) {
-        return id(arguments(input, Set.of("id")));
+    @Override
+    public MemoryDeleteArguments parse(String input) {
+        return new MemoryDeleteArguments(id(arguments(input, Set.of("id"))));
     }
 
     @Override
-    public AwaitUserInputResult execute(ToolCall call) {
-        MemorySnapshot before = find(parse(call.arguments()));
-        return confirm(call, new MemoryChange("delete", before, null), "confirmMemoryDelete",
+    public AwaitUserInputResult execute(MemoryDeleteArguments input, ToolContext context) {
+        String callId = toolCallId(context);
+        MemorySnapshot before = find(input.id());
+        return confirm(callId, new MemoryChange("delete", before, null), "confirmMemoryDelete",
                 "是否删除这条长期记忆？\n" + original(before));
     }
 }

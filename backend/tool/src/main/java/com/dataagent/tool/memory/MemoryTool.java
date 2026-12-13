@@ -6,20 +6,19 @@ import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.tool.AwaitUserInputResult;
-import com.dataagent.model.tool.BatchControlTool;
+import com.dataagent.tool.AbstractTool;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 每次 Agent 执行独享的记忆工具。共用账号、标签目录、参数校验和逐条确认协议。 */
-public abstract class MemoryTool implements BatchControlTool {
+public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     protected static final JsonMapper JSON = JsonMapper.builder().build();
     protected static final String TAGS = """
             {"type":"array","minItems":1,"items":{"type":"string","pattern":"\\\\S"}}
@@ -70,8 +69,8 @@ public abstract class MemoryTool implements BatchControlTool {
         return "记忆 ID   " + before.item().id() + "\n" + preview("原", before.item());
     }
 
-    protected static AwaitUserInputResult confirm(ToolCall call, MemoryChange change, String action, String question) {
-        return new AwaitUserInputResult(new PendingQuestion(call.id(), question, List.of(), "memory",
+    protected static AwaitUserInputResult confirm(String callId, MemoryChange change, String action, String question) {
+        return new AwaitUserInputResult(new PendingQuestion(callId, question, List.of(), "memory",
                 List.of(action, "cancelMemory"), false, UUID.randomUUID().toString()), change);
     }
 

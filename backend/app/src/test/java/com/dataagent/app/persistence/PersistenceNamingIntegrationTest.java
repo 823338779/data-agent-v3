@@ -37,6 +37,7 @@ import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import reactor.core.publisher.Flux;
@@ -295,14 +296,14 @@ class PersistenceNamingIntegrationTest {
         assertEquals(x.tags(), memory.listTags(b));
     }
 
-    private PendingToolBatch proposeMemory(AccountIdentity owner, String session, MemoryTool tool, String input) {
+    private PendingToolBatch proposeMemory(AccountIdentity owner, String session, MemoryTool<?, ?> tool, String input) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         String run = store.begin(owner, session, new UserMessage("记忆变更"), null).getRunId();
         tool.bind(owner.userId());
         String name = tool.getToolDefinition().name();
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("m", "function", name, input);
         AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(call)).build();
-        AwaitUserInputResult result = (AwaitUserInputResult) tool.execute(call);
+        AwaitUserInputResult result = (AwaitUserInputResult) tool.invoke(call, new ToolContext(Map.of()));
         PendingToolBatch pending = new PendingToolBatch(result.pendingQuestion(), List.of(), List.of(name),
                 run, 1, result.memoryChange());
         store.appendAssistant(owner, run, 1, 1, message);

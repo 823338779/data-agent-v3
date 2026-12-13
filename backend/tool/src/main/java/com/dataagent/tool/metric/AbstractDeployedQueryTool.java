@@ -35,9 +35,9 @@ abstract class AbstractDeployedQueryTool<I, O> extends AbstractTool<I, O> {
     }
 
     @Override
-    public String call(String input, ToolContext context) {
+    protected O executeInput(String input, ToolContext context) {
         account(context);
-        return super.call(input, context);
+        return super.executeInput(input, context);
     }
 
     AccountToolContext account(ToolContext context) {

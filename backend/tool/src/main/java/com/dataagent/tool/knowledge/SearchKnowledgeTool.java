@@ -65,18 +65,18 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
     }
 
     @Override
-    public String call(String input, ToolContext context) {
+    protected SearchKnowledgeResponse executeInput(String input, ToolContext context) {
         if (extractUserId(context) == null) {
-            return serialize(MISSING_ACCOUNT);
+            return MISSING_ACCOUNT;
         }
         SearchKnowledgeArguments arguments;
         try {
             arguments = parse(input);
         } catch (JacksonException ex) {
             if (ex instanceof JsonNodeException) throw ex;
-            return serialize(error("检索参数不是合法的 JSON：" + ex.getOriginalMessage()));
+            return error("检索参数不是合法的 JSON：" + ex.getOriginalMessage());
         }
-        return serialize(execute(arguments, context));
+        return execute(arguments, context);
     }
 
     @Override

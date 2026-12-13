@@ -86,7 +86,7 @@
 [确认修改]  [取消]
 ```
 
-1. **提出申请。** 三个工具均实现 `BatchControlTool`，查询直接返回 `ToolReceiptResult`。新增时由后端生成 ID，修改和删除时先读取当前用户的目标记录及版本。服务端将操作、目标 ID、原值、原版本和拟写入值组成固定的变更快照，返回带有待答问题和快照的 `AwaitUserInputResult`。此时没有写入记忆表。
+1. **提出申请。** 三个记忆工具通过 `MemoryTool<I, O>` 继承 `AbstractTool<I, O>`。查询返回 `MemorySearchResponse`，由基类编码为普通回执。新增时由后端生成 ID，修改和删除时先读取当前用户的目标记录及版本。服务端将操作、目标 ID、原值、原版本和拟写入值组成固定的变更快照，返回带有待答问题和快照的 `AwaitUserInputResult`。此时没有写入记忆表。
 2. **暂停。** 沿用 `ToolBatchExecutor` 的顺序执行和暂停机制。在 `PendingToolBatch` 中保存本次变更，与原批次、工具调用 ID、已完成回执和工具范围一起持久化。一次只处理一条申请。同批有多次写入时，逐条暂停，不能用一次确认批准后续操作。
 3. **展示与答复。** `PendingQuestion.kind` 取 `memory`，禁用自由文本。确认按钮按操作显示“确认新增”“确认修改”或“确认删除”，另有“取消”。模型的调用 ID 仅在批次内唯一，服务端另生成一次性的 `confirmationId`。沿用聊天接口，`message` 为按钮文字，`feedback` 只含 `toolCallId`、`confirmationId` 和 `action`。回复不携带可替换的正文、标签或目标。
 4. **领取。** 普通聊天收到答复后，`PostgresConversationStore.begin` 在持有账号和会话锁时，校验当前待答问题的类型、调用 ID、确认 ID 和允许的动作。自然语言“确认”、重复提交或过期答复均不能授权写入。恢复时核对原批次位置、工具名、当前工具范围和变更快照。普通 `ask_user` 和工作流答复不能用于确认记忆。

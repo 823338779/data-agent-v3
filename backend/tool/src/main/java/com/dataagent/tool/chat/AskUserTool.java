@@ -6,11 +6,11 @@ import java.util.List;
 import com.dataagent.model.chat.AskUserArguments;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.tool.AwaitUserInputResult;
-import com.dataagent.model.tool.BatchControlTool;
+import com.dataagent.tool.AbstractTool;
 import lombok.Getter;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 聊天中的提问工具，工具结果由用户回复提供。 */
 @Component
-public final class AskUserTool implements BatchControlTool {
+public final class AskUserTool extends AbstractTool<AskUserArguments, AwaitUserInputResult> {
     public static final String NAME = "ask_user";
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     @Getter
@@ -33,15 +33,15 @@ public final class AskUserTool implements BatchControlTool {
     }
 
     @Override
-    public AwaitUserInputResult execute(ToolCall call) {
+    protected AskUserArguments parse(String input) {
         JsonNode arguments;
         try {
-            arguments = JSON_MAPPER.readTree(call.arguments());
+            arguments = JSON_MAPPER.readTree(input);
         } catch (JacksonException failure) {
             throw new IllegalArgumentException("提问参数格式无效", failure);
         }
         JsonNode question = arguments.path("question");
-        if (!question.isString() || question.asString().isBlank()) {
+        if (!question.isString()) {
             throw new IllegalArgumentException("提问不能为空");
         }
         List<String> options = new ArrayList<>();
@@ -57,6 +57,15 @@ public final class AskUserTool implements BatchControlTool {
                 options.add(choice.asString());
             }
         }
-        return new AwaitUserInputResult(new PendingQuestion(call.id(), question.asString().trim(), options));
+        return new AskUserArguments(question.asString(), options);
+    }
+
+    @Override
+    public AwaitUserInputResult execute(AskUserArguments input, ToolContext context) {
+        if (input.question() == null || input.question().isBlank()) {
+            throw new IllegalArgumentException("提问不能为空");
+        }
+        List<String> options = input.options() == null ? List.of() : input.options();
+        return new AwaitUserInputResult(new PendingQuestion(toolCallId(context), input.question().trim(), options));
     }
 }

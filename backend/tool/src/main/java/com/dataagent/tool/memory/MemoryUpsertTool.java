@@ -8,10 +8,10 @@ import com.dataagent.model.memory.MemoryUpsertArguments;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import java.util.Set;
 import java.util.UUID;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ToolContext;
 import tools.jackson.databind.JsonNode;
 
-public final class MemoryUpsertTool extends MemoryTool {
+public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> {
     public static final String NAME = "memory_upsert";
     private static final String DESCRIPTION = """
             申请新增或修改一条长期记忆。主动识别长期有效的偏好、约定和用户明确要求记住的信息。
@@ -29,7 +29,8 @@ public final class MemoryUpsertTool extends MemoryTool {
         super(reader, NAME, DESCRIPTION, SCHEMA);
     }
 
-    public static MemoryUpsertArguments parse(String input) {
+    @Override
+    public MemoryUpsertArguments parse(String input) {
         JsonNode root = arguments(input, Set.of("id", "content", "tags"));
         UUID id = root.has("id") ? id(root) : null;
         if (!root.path("content").isString() || root.get("content").asString().isBlank()) {
@@ -39,16 +40,16 @@ public final class MemoryUpsertTool extends MemoryTool {
     }
 
     @Override
-    public AwaitUserInputResult execute(ToolCall call) {
-        MemoryUpsertArguments input = parse(call.arguments());
+    public AwaitUserInputResult execute(MemoryUpsertArguments input, ToolContext context) {
+        String callId = toolCallId(context);
         if (input.id() == null) {
             MemoryItem created = new MemoryItem(UUID.randomUUID(), input.content(), input.tags());
-            return confirm(call, new MemoryChange("create", null, created), "confirmMemoryCreate",
+            return confirm(callId, new MemoryChange("create", null, created), "confirmMemoryCreate",
                     "是否新增这条长期记忆？\n" + preview("", created));
         }
         MemorySnapshot before = find(input.id());
         MemoryItem updated = new MemoryItem(input.id(), input.content(), input.tags());
-        return confirm(call, new MemoryChange("update", before, updated), "confirmMemoryUpdate",
+        return confirm(callId, new MemoryChange("update", before, updated), "confirmMemoryUpdate",
                 "是否修改这条长期记忆？\n" + original(before) + "\n" + preview("新", updated));
     }
 }

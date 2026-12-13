@@ -27,9 +27,9 @@ public abstract class AbstractGiteaTool<I, O> extends AbstractTool<I, O> {
     }
 
     @Override
-    public String call(String input, ToolContext context) {
+    protected O executeInput(String input, ToolContext context) {
         try {
-            return super.call(input, context);
+            return super.executeInput(input, context);
         } catch (GitRepositoryException failure) {
             throw error(failure, null);
         }

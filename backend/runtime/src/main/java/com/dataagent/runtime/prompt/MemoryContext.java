@@ -19,16 +19,17 @@ public final class MemoryContext implements Hook {
     @Override
     public void beforeAgent(AgentRunContext context) {
         for (ToolCallback tool : context.tools().values()) {
-            if (tool instanceof MemoryTool memory) memory.bind(context.identity().userId());
+            if (tool instanceof MemoryTool<?, ?> memory) memory.bind(context.identity().userId());
         }
     }
 
     @Override
     public void beforeModel(AgentRunContext context, ToolCallingChatOptions options) {
-        List<MemoryTool> tools = options.getToolCallbacks().stream().filter(MemoryTool.class::isInstance)
-                .map(MemoryTool.class::cast).toList();
-        if (tools.isEmpty()) return;
-        List<String> tags = reader.listTags(context.identity().userId());
-        tools.forEach(tool -> tool.refreshTags(tags));
+        List<String> tags = null;
+        for (ToolCallback tool : options.getToolCallbacks()) {
+            if (!(tool instanceof MemoryTool<?, ?> memory)) continue;
+            if (tags == null) tags = reader.listTags(context.identity().userId());
+            memory.refreshTags(tags);
+        }
     }
 }

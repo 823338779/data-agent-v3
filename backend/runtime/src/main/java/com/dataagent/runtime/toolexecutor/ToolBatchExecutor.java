@@ -35,6 +35,7 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.util.Assert;
 
 /** 按原调用顺序提交回执。提问暂停，工作流接管，其他工具执行完再交回模型。 */
@@ -104,15 +105,18 @@ public final class ToolBatchExecutor {
 
     private void verifyMemoryChange(ToolCall question, MemoryChange change) {
         boolean matches;
-        if (MemoryDeleteTool.NAME.equals(question.name())) {
-            matches = change.after() == null && change.before().item().id().equals(MemoryDeleteTool.parse(question.arguments()));
-        } else {
-            MemoryUpsertArguments input = MemoryUpsertTool.parse(question.arguments());
+        ToolCallback tool = context.tools().get(question.name());
+        if (tool instanceof MemoryDeleteTool delete) {
+            matches = change.after() == null && change.before().item().id().equals(delete.parse(question.arguments()).id());
+        } else if (tool instanceof MemoryUpsertTool upsert) {
+            MemoryUpsertArguments input = upsert.parse(question.arguments());
             MemoryItem after = change.after();
             boolean sameTarget = "create".equals(change.operation())
                     ? change.before() == null && input.id() == null
                     : change.before().item().id().equals(input.id()) && after.id().equals(input.id());
             matches = sameTarget && after.content().equals(input.content()) && after.tags().equals(input.tags());
+        } else {
+            throw new ToolScopeChangedException("待答批次的记忆工具已变化");
         }
         if (!matches) throw new IllegalStateException("记忆变更与原始申请不一致");
     }
@@ -176,10 +180,12 @@ public final class ToolBatchExecutor {
     }
 
     private boolean conflictsWithPrefix(ToolCall call, Set<String> conflicts) {
-        if (conflicts.isEmpty() || !MemoryTool.isWrite(call.name())) return false;
+        if (conflicts.isEmpty()) return false;
+        ToolCallback tool = context.tools().get(call.name());
         try {
-            UUID id = MemoryDeleteTool.NAME.equals(call.name())
-                    ? MemoryDeleteTool.parse(call.arguments()) : MemoryUpsertTool.parse(call.arguments()).id();
+            if (tool instanceof MemoryDeleteTool delete) return conflicts.contains(delete.parse(call.arguments()).id().toString());
+            if (!(tool instanceof MemoryUpsertTool upsert)) return false;
+            UUID id = upsert.parse(call.arguments()).id();
             return id != null && conflicts.contains(id.toString());
         } catch (IllegalArgumentException invalidInput) {
             return false; // 保留工具对非法参数的错误回执。

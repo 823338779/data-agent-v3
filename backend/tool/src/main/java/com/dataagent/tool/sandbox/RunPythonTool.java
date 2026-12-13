@@ -31,9 +31,9 @@ public final class RunPythonTool extends AbstractTool<RunPythonArguments, Sandbo
     }
 
     @Override
-    public String call(String input, ToolContext context) {
+    protected SandboxResult executeInput(String input, ToolContext context) {
         account(context);
-        return super.call(input, context);
+        return super.executeInput(input, context);
     }
 
     private static AccountToolContext account(ToolContext context) {

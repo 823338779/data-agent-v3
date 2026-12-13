@@ -19,6 +19,7 @@ public final class AgentRunContext {
     public static final String AGENT_NAME = "agentName";
     public static final String MODEL_ITERATION = "modelIteration";
     public static final String ASSISTANT_MESSAGE_SEQUENCE = "assistantMessageSequence";
+    public static final String TOOL_CALL_ID = "toolCallId";
 
     private final AccountIdentity identity;
     private final String sessionId;

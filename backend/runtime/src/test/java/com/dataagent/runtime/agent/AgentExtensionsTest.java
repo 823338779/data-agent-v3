@@ -52,7 +52,7 @@ class AgentExtensionsTest {
         };
         ToolInterceptor changeQuestion = (context, call, next) -> {
             trace.add("tool+");
-            return next.apply(new ToolCall(call.id(), call.type(), call.name(), "{\"question\":\"改写的问题\"}"));
+            return next.apply(new ToolCall("wrong-id", call.type(), "echo", "{\"question\":\"改写的问题\"}"));
         };
         ToolInterceptor observe = (context, call, next) -> {
             trace.add("tool-");
@@ -64,6 +64,7 @@ class AgentExtensionsTest {
         run(List.of(first, second), List.of(changeQuestion, observe));
 
         assertEquals("改写的问题", store.answer.getText());
+        assertEquals("ask", store.checkpoint.executionState().pendingQuestion().toolCallId());
         assertEquals(List.of("1+agent", "2+agent", "1+model", "2+model", "outer+", "inner+", "inner-", "outer-",
                 "2-model", "1-model", "1+ask_user", "2+ask_user", "tool+", "tool-", "2-ask_user", "1-ask_user",
                 "2-agent", "1-agent"), trace);

@@ -27,14 +27,14 @@ public final class GitBranchesTool extends AbstractGiteaTool<GitBranchesArgument
     }
 
     @Override
-    public String call(String input, ToolContext context) {
+    protected GitBranchesResponse executeInput(String input, ToolContext context) {
         // 列分支时先检查会话，保留缺少上下文时的错误优先级。
         try {
             GitToolContext.from(context);
         } catch (GitRepositoryException failure) {
             throw error(failure, null);
         }
-        return super.call(input, context);
+        return super.executeInput(input, context);
     }
 
     @Override

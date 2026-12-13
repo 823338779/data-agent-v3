@@ -1,6 +1,12 @@
 package com.dataagent.tool;
 
+import com.dataagent.model.agent.AgentRunContext;
+import com.dataagent.model.chat.AskUserArguments;
+import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.tool.WorkflowHandoffResult;
+import com.dataagent.model.workflow.StartWorkflowArguments;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 
 import com.dataagent.model.calculation.CalculateArguments;
@@ -108,10 +114,58 @@ class ToolSchemaContractTest {
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {
-        WorkflowHandoffResult selection = new StartWorkflowTool(Map.of("dbt", "建模"))
-                .execute(new ToolCall("id", "function", StartWorkflowTool.NAME, "{\"workflow\":\"dbt\",\"request\":\"建模\"}"));
+        AbstractTool<StartWorkflowArguments, WorkflowHandoffResult> tool = new StartWorkflowTool(Map.of("dbt", "建模"));
+        String input = "{\"workflow\":\"dbt\",\"request\":\"建模\"}";
+        ToolCall call = new ToolCall("id", "function", StartWorkflowTool.NAME, input);
+        WorkflowHandoffResult selection = assertInstanceOf(WorkflowHandoffResult.class,
+                tool.invoke(call, new ToolContext(Map.of())));
         assertEquals("dbt", selection.workflowName());
         assertEquals("建模", selection.confirmedRequest());
+        assertThrows(UnsupportedOperationException.class, () -> tool.call(input));
+    }
+
+    @Test void questionUsesOnlyTheOriginalCallIdAndDoesNotExposeControlData() {
+        AbstractTool<AskUserArguments, AwaitUserInputResult> tool = new AskUserTool();
+        ToolContext batch = new ToolContext(Map.of(AgentRunContext.TOOL_CALL_ID, "old"));
+        String input = "{\"question\":\" 确认吗？ \",\"options\":[\"是\"],\"toolCallId\":\"forged\"}";
+        for (String id : List.of("first", "second")) {
+            ToolCall call = new ToolCall(id, "function", AskUserTool.NAME, input);
+            AwaitUserInputResult wait = assertInstanceOf(AwaitUserInputResult.class, tool.invoke(call, batch));
+            assertEquals(id, wait.pendingQuestion().toolCallId());
+            assertEquals("确认吗？", wait.pendingQuestion().questionText());
+            assertEquals(List.of("是"), wait.pendingQuestion().answerOptions());
+        }
+        assertEquals("old", batch.getContext().get(AgentRunContext.TOOL_CALL_ID));
+        assertThrows(UnsupportedOperationException.class, () -> tool.call(input));
+        assertThrows(UnsupportedOperationException.class, () -> tool.call(input, batch));
+    }
+
+    @Test void typedQuestionAllowsMissingOptionsAndRejectsBlankText() {
+        ToolContext context = new ToolContext(Map.of(AgentRunContext.TOOL_CALL_ID, "q"));
+        AskUserTool tool = new AskUserTool();
+        AwaitUserInputResult wait = tool.execute(new AskUserArguments(" 继续吗？ ", null), context);
+        assertEquals("继续吗？", wait.pendingQuestion().questionText());
+        assertEquals(List.of(), wait.pendingQuestion().answerOptions());
+        assertThrows(IllegalArgumentException.class, () -> tool.execute(new AskUserArguments(" ", List.of()), context));
+    }
+
+    @Test void typedWorkflowRequiresRegistrationAndNonBlankRequest() {
+        StartWorkflowTool tool = new StartWorkflowTool(Map.of("dbt", "建模"));
+        ToolContext context = new ToolContext(Map.of());
+        assertThrows(IllegalArgumentException.class, () -> tool.execute(new StartWorkflowArguments("missing", "建模"), context));
+        assertThrows(IllegalArgumentException.class, () -> tool.execute(new StartWorkflowArguments("dbt", " "), context));
+    }
+
+    @Test void runtimeEntryUsesTheSameSerializationAndValidationAsSpringCallbacks() {
+        ToolContext context = new ToolContext(Map.of());
+        ToolCall dates = new ToolCall("d", "function", "days_between", "{\"startDate\":\"2024-02-28\",\"endDate\":\"2024-03-02\"}");
+        DaysBetweenTool days = new DaysBetweenTool();
+        ToolReceiptResult receipt = assertInstanceOf(ToolReceiptResult.class, days.invoke(dates, context));
+        assertEquals("\"3\"", receipt.receipt().toToolResponse().responseData());
+        SearchKnowledgeTool knowledge = new SearchKnowledgeTool((id, query, kb, limit) -> fail(), 5);
+        ToolCall search = new ToolCall("s", "function", SearchKnowledgeTool.NAME, "not-json");
+        ToolReceiptResult missingAccount = assertInstanceOf(ToolReceiptResult.class, knowledge.invoke(search, context));
+        assertEquals(knowledge.call(search.arguments(), context), missingAccount.receipt().toToolResponse().responseData());
     }
 
     private static void check(ToolCallback tool, String name, Set<String> properties, Set<String> required) throws Exception {

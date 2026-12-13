@@ -4,11 +4,11 @@
 
 ## 目标与边界
 
-开发者打开任一普通工具，能从 `execute` 的签名跳到输入、输出及嵌套字段的定义。调用方继续使用 Spring AI 的 `ToolCallback`，模型、聊天记录、工作流和前端收到的内容保持兼容。
+开发者打开任一工具，能从 `execute` 的签名跳到输入、输出及嵌套字段的定义。调用方继续使用 Spring AI 的 `ToolCallback`，模型、聊天记录、工作流和前端收到的内容保持兼容。
 
-本次覆盖 `backend/tool` 下 18 个普通工具及它们在 `backend/model` 中使用的数据类型。另两个工具 `ask_user` 和 `startWorkFlow` 已通过 `BatchControlTool.execute(ToolCall)` 返回 `AwaitUserInputResult` 和 `WorkflowHandoffResult`，沿用原有暂停、移交逻辑。
+`backend/tool` 下的工具统一继承 `AbstractTool<I, O>`。`ask_user`、`memory_upsert` 和 `memory_delete` 返回 `AwaitUserInputResult`，`startWorkFlow` 返回 `WorkflowHandoffResult`。`memory_search` 和其他普通工具返回各自的业务结果。
 
-保留工具名称、描述、注册方式、入参 Schema、校验规则、默认值、业务行为及错误传递方式。不修改运行时调度、数据库、前端、技能文档或外部平台接口。不新增输出 Schema 服务、通用状态码或统一 JSON 外壳。
+保留工具名称、描述、注册方式、入参 Schema、校验规则、默认值、业务行为及错误传递方式。保留批次暂停、恢复和接管行为，不改数据库、前端或外部平台接口。不新增输出 Schema 服务、通用状态码或统一 JSON 外壳。
 
 ## 方案选择（Approaches）
 
@@ -21,13 +21,14 @@
 
 ## Java 接口与职责
 
-建议在 `com.dataagent.tool` 增加一个小型 `AbstractTool<I, O> implements ToolCallback`。每个普通工具的具体类显式声明入参和出参。以读取 Git 文件为例，开发者可以从方法签名直接找到文件行、行号和续读位置的定义。
+`com.dataagent.tool.AbstractTool<I, O>` 实现 Spring AI 的 `ToolCallback`。每个工具的具体类显式声明入参和出参。以读取 Git 文件为例，开发者可以从方法签名直接找到文件行、行号和续读位置的定义。
 
 ```java
 public GitSnapshotResponse<GitReadData> execute(GitReadArguments input, ToolContext context)
 ```
 
-- `call(String)` 和 `call(String, ToolContext)` 负责适配现有调用，完成上下文检查、解码、调用一次 `execute`、编码回执或按原规则传递异常。公共基类复用常规路径。保留 `AbstractGiteaTool`、`AbstractDeployedQueryTool` 的领域规则，特殊解析顺序和编码留在对应工具或领域基类中。
+- 运行时通过 `invoke(ToolCall, ToolContext)` 调用项目工具。每次调用复制批次上下文，使用原始调用 ID 覆盖 `AgentRunContext.TOOL_CALL_ID`。普通业务结果经 `serialize` 编码后形成 `ToolReceiptResult`，控制结果直接交给批次执行器。外部 Spring AI 回调继续通过 `ToolCallback.call` 调用。
+- `call(String)` 和 `call(String, ToolContext)` 仅用于字符串回执，不允许序列化暂停或接管结果。两个入口共用 `executeInput`，默认按 `parse`、`execute` 的顺序执行。需要优先校验账号或翻译领域异常时覆盖 `executeInput`。
 - `execute(I, ToolContext)` 返回具体业务类型。无上下文依赖的工具忽略上下文。需要账号和会话的工具沿用原有来源与检查，禁止从模型入参读取这些信息。共享工具实例不存储单次调用状态。
 - 产生固定结构响应的服务、快照和收集器直接构造相应类型。禁止用 `Response(Map<String, Object> data)`、`Response(String json)` 代替字段定义，也不先构造 Map 再整包转成 DTO。用于缓存、索引和按动态键查找的 Map 保留。
 - 无业务逻辑的类型放在 `backend/model` 对应的 `com.dataagent.model.<使用域>` 下，每个类型一个顶层文件。复用现有 Arguments 和适用的结果类型。业务与编码逻辑留在 `backend/tool`。生产和测试代码均遵守仓库的显式类型与顶层类型规则。

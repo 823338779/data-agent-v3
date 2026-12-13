@@ -1,46 +1,53 @@
 package com.dataagent.tool.memory;
 
+import com.dataagent.model.memory.MemoryDeleteArguments;
 import com.dataagent.model.memory.MemoryItem;
+import com.dataagent.model.memory.MemorySearchArguments;
+import com.dataagent.model.memory.MemorySearchResponse;
 import com.dataagent.model.memory.MemorySnapshot;
+import com.dataagent.model.memory.MemoryUpsertArguments;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ToolContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryToolTest {
+    private final ToolContext context = new ToolContext(Map.of());
     private final UUID owner = UUID.randomUUID();
     private final UUID id = UUID.randomUUID();
     private final StubMemoryReader reader = new StubMemoryReader();
-    private final MemorySearchTool search = new MemorySearchTool(reader);
-    private final MemoryUpsertTool upsert = new MemoryUpsertTool(reader);
-    private final MemoryDeleteTool delete = new MemoryDeleteTool(reader);
+    private final MemoryTool<MemorySearchArguments, MemorySearchResponse> search = new MemorySearchTool(reader);
+    private final MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> upsert = new MemoryUpsertTool(reader);
+    private final MemoryTool<MemoryDeleteArguments, AwaitUserInputResult> delete = new MemoryDeleteTool(reader);
     private final JsonMapper json = JsonMapper.builder().build();
 
     @BeforeEach void bind() {
-        for (MemoryTool tool : List.of(search, upsert, delete)) tool.bind(owner);
+        for (MemoryTool<?, ?> tool : List.of(search, upsert, delete)) tool.bind(owner);
     }
 
-    private ToolCall call(MemoryTool tool, String input) {
+    private ToolCall call(MemoryTool<?, ?> tool, String input) {
         return new ToolCall("c1", "function", tool.getToolDefinition().name(), input);
     }
 
-    private AwaitUserInputResult propose(MemoryTool tool, String input) {
-        return assertInstanceOf(AwaitUserInputResult.class, tool.execute(call(tool, input)));
+    private AwaitUserInputResult propose(MemoryTool<?, ?> tool, String input) {
+        return assertInstanceOf(AwaitUserInputResult.class, tool.invoke(call(tool, input), context));
     }
 
     @Test void toolsHaveIndependentContractsAndDynamicTags() {
         schema(search, "memory_search", Set.of("tags"), List.of("tags"));
         schema(upsert, "memory_upsert", Set.of("id", "content", "tags"), List.of("content", "tags"));
         schema(delete, "memory_delete", Set.of("id"), List.of("id"));
-        for (MemoryTool tool : List.of(search, upsert, delete)) {
+        for (MemoryTool<?, ?> tool : List.of(search, upsert, delete)) {
             assertTrue(tool.getToolDefinition().description().contains("[]"));
             tool.refreshTags(List.of("偏好", "单位"));
             assertTrue(tool.getToolDefinition().description().contains("[\"偏好\",\"单位\"]"));
@@ -49,7 +56,7 @@ class MemoryToolTest {
         }
     }
 
-    private void schema(MemoryTool tool, String name, Set<String> fields, List<String> required) {
+    private void schema(MemoryTool<?, ?> tool, String name, Set<String> fields, List<String> required) {
         assertEquals(name, tool.getToolDefinition().name());
         JsonNode schema = json.readTree(tool.getToolDefinition().inputSchema());
         assertEquals(fields, schema.get("properties").propertyNames());
@@ -60,13 +67,14 @@ class MemoryToolTest {
     @Test void searchUsesOnlyBoundAccount() {
         reader.stored = new MemorySnapshot(new MemoryItem(id, "PostgreSQL", List.of("SQL")), 4);
         ToolReceiptResult response = assertInstanceOf(ToolReceiptResult.class,
-                search.execute(call(search, "{\"tags\":[\" SQL \",\"SQL\",\"sql\"]}")));
+                search.invoke(call(search, "{\"tags\":[\" SQL \",\"SQL\",\"sql\"]}"), context));
         assertEquals("memory_search", response.receipt().name());
         assertEquals(List.of("SQL", "sql"), reader.tags);
         assertEquals(owner, reader.userId);
         JsonNode item = json.readTree(response.receipt().toToolResponse().responseData()).at("/items/0");
         assertEquals(Set.of("id", "content", "tags"), item.propertyNames());
         assertEquals(id.toString(), item.path("id").asString());
+        assertEquals(search.call("{\"tags\":[\"SQL\",\"sql\"]}", context), response.receipt().toToolResponse().responseData());
     }
 
     @Test void rejectsInvalidFieldsAndForgedAuthority() {
@@ -75,21 +83,24 @@ class MemoryToolTest {
                 save + ",\"id\":\"1-1-1-1-1\"}", save + ",\"userId\":\"u\"}", save + ",\"confirmed\":true}",
                 save + ",\"action\":\"delete\"}", "{\"tags\":[\"a\"],\"content\":\" \"}", "{\"tags\":[\"a\"]}",
                 "{\"content\":\"x\"}", "{\"content\":\"x\",\"tags\":[]}", "{\"content\":7,\"tags\":[\"a\"]}")) {
-            assertThrows(IllegalArgumentException.class, () -> upsert.execute(call(upsert, input)), input);
+            assertThrows(IllegalArgumentException.class, () -> upsert.invoke(call(upsert, input), context), input);
         }
         for (String input : List.of("{\"tags\":[]}", "{\"tags\":[\"  \"]}", "{\"tags\":[1]}", "{}",
                 "{\"action\":\"search\",\"tags\":[\"SQL\"]}", save + "}", "broken")) {
-            assertThrows(IllegalArgumentException.class, () -> search.execute(call(search, input)), input);
+            assertThrows(IllegalArgumentException.class, () -> search.invoke(call(search, input), context), input);
         }
         for (String input : List.of("{}", "{\"id\":null}", "{\"id\":\"" + id + "\",\"action\":\"delete\"}",
                 "{\"id\":\"" + id + "\",\"tags\":[\"SQL\"]}")) {
-            assertThrows(IllegalArgumentException.class, () -> delete.execute(call(delete, input)), input);
+            assertThrows(IllegalArgumentException.class, () -> delete.invoke(call(delete, input), context), input);
         }
     }
 
     @Test void proposesExactlyOneChange() {
         AwaitUserInputResult create = propose(upsert, "{\"content\":\"金额默认以万元展示\",\"tags\":[\"金额\",\" 金额 \"]}");
         assertEquals("memory", create.pendingQuestion().questionKind());
+        assertEquals("c1", create.pendingQuestion().toolCallId());
+        assertThrows(UnsupportedOperationException.class,
+                () -> upsert.call("{\"content\":\"万元\",\"tags\":[\"金额\"]}", context));
         assertNotNull(create.memoryChange().after().id());
         assertNull(create.memoryChange().before());
         assertEquals(List.of("金额"), create.memoryChange().after().tags());
