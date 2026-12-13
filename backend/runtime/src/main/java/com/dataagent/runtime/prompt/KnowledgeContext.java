@@ -17,7 +17,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
-/** 工具描述携带当前账号的知识库目录。自动检索的片段仅用于本次访问的推理。 */
+/** knowledgeBaseId 参数携带当前账号的知识库目录和可选 ID。自动检索的片段仅用于本次访问的推理。 */
 @Slf4j
 @RequiredArgsConstructor
 @Order(200)
@@ -33,7 +33,7 @@ public final class KnowledgeContext implements Hook, ModelInterceptor {
             try {
                 search.setCatalog(catalogProvider.listCatalog(context.identity().userId()));
             } catch (RuntimeException failure) {
-                log.warn("加载知识库目录失败，沿用基础工具描述：{}", failure.getMessage());
+                log.warn("加载知识库目录失败，沿用基础参数定义：{}", failure.getMessage());
             }
         }
 

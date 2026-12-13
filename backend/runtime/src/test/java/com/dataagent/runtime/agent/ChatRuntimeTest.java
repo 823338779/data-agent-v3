@@ -226,8 +226,8 @@ class ChatRuntimeTest {
         AgentRunContext resumed = modelCalls.get(2);
         assertEquals(answer, resumed.answer());
         assertEquals(3, catalogLoads.size());
-        assertTrue(modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME).getToolDefinition().description().contains("目录2"));
-        assertTrue(resumed.tools().get(SearchKnowledgeTool.NAME).getToolDefinition().description().contains("目录3"));
+        assertTrue(modelCalls.get(1).tools().get(SearchKnowledgeTool.NAME).getToolDefinition().inputSchema().contains("目录2"));
+        assertTrue(resumed.tools().get(SearchKnowledgeTool.NAME).getToolDefinition().inputSchema().contains("目录3"));
         assertEquals("需求\n已确认的对话上下文：确认需求", resumed.state().getBusinessData().get("request"));
         assertEquals("最终结果", resumed.state().getBusinessData().get("result"));
         assertTrue(resumed.attributes().isEmpty());

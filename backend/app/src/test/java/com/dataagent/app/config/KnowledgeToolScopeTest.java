@@ -31,18 +31,23 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class KnowledgeToolScopeTest {
     @Test
-    void concurrentAccountsGetIndependentToolDescriptionsOnTheSameAgent() {
+    void concurrentAccountsGetIndependentKnowledgeBaseChoicesOnTheSameAgent() {
         try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
+            UUID first = UUID.randomUUID();
+            UUID second = UUID.randomUUID();
+            Map<UUID, UUID> baseIds = Map.of(first, UUID.randomUUID(), second, UUID.randomUUID());
             spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "true")));
             KnowledgeRetriever retriever = (id, query, kb, limit) -> List.of();
             spring.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("knowledgeRetriever", retriever));
             spring.registerBean(KnowledgeCatalogProvider.class, () -> id -> List.of(
-                    new KnowledgeBaseSummary(UUID.randomUUID(), "知识库-" + id, "口径", 3, Instant.EPOCH)));
+                    new KnowledgeBaseSummary(baseIds.get(id), "知识库-" + id, "口径", 3, Instant.EPOCH)));
             spring.register(RagConfiguration.class, AgentHooks.class);
             spring.refresh();
 
@@ -59,16 +64,20 @@ class KnowledgeToolScopeTest {
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
             ReactAgent agent = new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
                     List.of(spring.getBean(KnowledgeContext.class), capture), executor, spring.getBeanProvider(AgentTool.class));
-            UUID first = UUID.randomUUID();
-            UUID second = UUID.randomUUID();
             CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
                     CompletableFuture.runAsync(() -> run(agent, second))).join();
 
             assertNotSame(seen.get(first), seen.get(second));
+            JsonMapper json = JsonMapper.builder().build();
             for (UUID userId : List.of(first, second)) {
-                String description = seen.get(userId).getToolDefinition().description();
+                JsonNode field = json.readTree(seen.get(userId).getToolDefinition().inputSchema())
+                        .at("/properties/knowledgeBaseId");
+                assertEquals(json.valueToTree(List.of(baseIds.get(userId).toString())), field.get("enum"));
+                String description = field.get("description").asString();
                 assertTrue(description.contains("知识库-" + userId));
-                assertFalse(description.contains("知识库-" + (userId.equals(first) ? second : first)));
+                UUID other = userId.equals(first) ? second : first;
+                assertFalse(description.contains("知识库-" + other));
+                assertFalse(description.contains(baseIds.get(other).toString()));
             }
         }
     }

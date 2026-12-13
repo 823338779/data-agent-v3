@@ -63,7 +63,7 @@ public GitSnapshotResponse<GitReadData> execute(GitReadArguments input, ToolCont
 
 时间响应分别用 `dateTime` 或 `Long days` 表达成功值，用 `error` 表达已有的业务错误，二者只有一个有值。适配时取出对应值，保留现有提示内容。除零异常和读取技能失败仍沿原异常路径传递。沙箱的 `code` 仍只接受唯一字符串字段，按 UTF-8 字节校验 64 KiB 上限。
 
-知识检索沿用现有 `SearchKnowledgeArguments`，保留空值、UUID、默认 topK 和 1 至 10 的裁剪行为。仓库内未使用的 `SearchKnowledgeResponse(status, message, hits)` 与真实回执不一致，改为具名的 `query`、`Integer hitCount`、`List<KnowledgeSearchHit> hits` 和 `error`。只输出对应分支的字段，零命中保留 `hitCount=0` 和空列表。沿用每轮实例的 `setCatalog`，不把动态知识库目录缓存到公共基类。
+知识检索沿用现有 `SearchKnowledgeArguments`，保留空值、UUID、默认 topK 和 1 至 10 的裁剪行为。仓库内未使用的 `SearchKnowledgeResponse(status, message, hits)` 与真实回执不一致，改为具名的 `query`、`Integer hitCount`、`List<KnowledgeSearchHit> hits` 和 `error`。只输出对应分支的字段，零命中保留 `hitCount=0` 和空列表。每次 Agent 执行时，`setCatalog` 通过 `ToolSchemaGenerator` 把当前账号的知识库 ID、名称、简介和文档数追加到 `knowledgeBaseId.description`，并用对应的 UUID 列表设置 `knowledgeBaseId.enum`。目录为空时省略枚举，未传 ID 时搜索当前账号全部知识库。
 
 ### Git
 

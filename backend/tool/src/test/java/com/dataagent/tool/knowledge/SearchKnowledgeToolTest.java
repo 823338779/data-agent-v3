@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeMatchSource;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
@@ -18,6 +19,7 @@ import tools.jackson.databind.exc.JsonNodeException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,6 +27,42 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class SearchKnowledgeToolTest {
 
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
+
+    @Test
+    void catalogUpdatesOnlyTheOptionalKnowledgeBaseField() {
+        SearchKnowledgeTool tool = new SearchKnowledgeTool((uid, query, kb, topK) -> List.of(), 5);
+        String original = tool.getToolDefinition().inputSchema();
+        String description = tool.getToolDefinition().description();
+        String path = "/properties/knowledgeBaseId";
+        JsonNode base = JSON_MAPPER.readTree(original).at(path);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        KnowledgeBaseSummary finance = new KnowledgeBaseSummary(first, "财务\n\"口径\"", "收入\\利润", 4, null);
+        KnowledgeBaseSummary sales = new KnowledgeBaseSummary(second, "销售", "客户", 2, null);
+
+        tool.setCatalog(List.of(finance, sales));
+        JsonNode schema = JSON_MAPPER.readTree(tool.getToolDefinition().inputSchema());
+        JsonNode field = schema.at(path);
+        assertEquals(description, tool.getToolDefinition().description());
+        assertEquals("uuid", field.get("format").asString());
+        assertEquals(JSON_MAPPER.readTree("[\"query\"]"), schema.get("required"));
+        assertEquals(JSON_MAPPER.valueToTree(List.of(first.toString(), second.toString())), field.get("enum"));
+        String details = field.get("description").asString();
+        assertTrue(details.startsWith(base.get("description").asString()));
+        JsonNode entries = JSON_MAPPER.readTree(details.substring(details.lastIndexOf('\n') + 1));
+        assertEquals(first.toString(), entries.at("/0/id").asString());
+        assertEquals(finance.name(), entries.at("/0/name").asString());
+        assertEquals(finance.description(), entries.at("/0/description").asString());
+        assertEquals(4, entries.at("/0/documentCount").asInt());
+        assertEquals(second.toString(), entries.at("/1/id").asString());
+
+        tool.setCatalog(List.of(sales));
+        String refreshed = tool.getToolDefinition().inputSchema();
+        assertFalse(refreshed.contains(first.toString()));
+        assertEquals(JSON_MAPPER.valueToTree(List.of(second.toString())), JSON_MAPPER.readTree(refreshed).at(path + "/enum"));
+        tool.setCatalog(List.of());
+        assertEquals(original, tool.getToolDefinition().inputSchema());
+    }
 
     @Test
     void missingAccountPrecedesMalformedInput() {

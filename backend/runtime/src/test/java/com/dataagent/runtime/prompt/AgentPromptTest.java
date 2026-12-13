@@ -23,6 +23,8 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -61,7 +63,11 @@ class AgentPromptTest {
         assertFalse(system.contains("这里是技能正文"));
         assertFalse(system.contains("财务口径"));
         assertFalse(system.contains("可用知识库目录"));
-        String description = search.getToolDefinition().description();
+        assertFalse(search.getToolDefinition().description().contains("财务口径"));
+        JsonNode field = JsonMapper.builder().build().readTree(search.getToolDefinition().inputSchema())
+                .at("/properties/knowledgeBaseId");
+        assertEquals(baseId.toString(), field.at("/enum/0").asString());
+        String description = field.get("description").asString();
         assertTrue(description.contains(baseId.toString()));
         assertTrue(description.contains("财务口径"));
         assertTrue(description.contains("收入指标说明"));
@@ -81,10 +87,10 @@ class AgentPromptTest {
             throw new IllegalStateException("目录不可用");
         }, 5);
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        String original = search.getToolDefinition().description();
+        String original = search.getToolDefinition().inputSchema();
         knowledge.beforeAgent(context);
         assertTrue(context.attributes().isEmpty());
-        assertEquals(original, search.getToolDefinition().description());
+        assertEquals(original, search.getToolDefinition().inputSchema());
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(search).build();
         assertEquals(history, intercept(new Prompt(history, options), catalog, knowledge).getInstructions());
