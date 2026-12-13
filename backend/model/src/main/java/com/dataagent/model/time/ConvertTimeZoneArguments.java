@@ -1,5 +1,6 @@
 package com.dataagent.model.time;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.ai.tool.annotation.ToolParam;
 
@@ -8,5 +9,5 @@ public record ConvertTimeZoneArguments(
         @Schema(format = "date-time")
         String dateTime,
         @ToolParam(description = "换算后的目标 IANA 时区名称，例如 Asia/Tokyo。")
-        @Schema(pattern = "\\S")
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK)
         String targetZone) { }

@@ -51,7 +51,8 @@ class MemoryToolTest {
         schema(delete, "memory_delete", Set.of("id"), List.of("id"));
         assertEquals("uuid", json.readTree(upsert.getToolDefinition().inputSchema()).at("/properties/id/format").asString());
         assertEquals("uuid", json.readTree(delete.getToolDefinition().inputSchema()).at("/properties/id/format").asString());
-        assertEquals("\\S", json.readTree(upsert.getToolDefinition().inputSchema()).at("/properties/content/pattern").asString());
+        String contentPattern = json.readTree(upsert.getToolDefinition().inputSchema()).at("/properties/content/pattern").asString();
+        assertTrue("金额以元为单位\n保留两位小数".matches(contentPattern));
         List<String> tags = List.of("偏好", "金额\n\"单位\"", "A\\B");
         for (MemoryTool<?, ?> tool : List.of(search, upsert)) {
             String description = tool.getToolDefinition().description();
@@ -75,7 +76,7 @@ class MemoryToolTest {
     private void checkTags(MemoryTool<?, ?> tool, List<String> expected) {
         JsonNode tags = json.readTree(tool.getToolDefinition().inputSchema()).at("/properties/tags");
         assertEquals(1, tags.get("minItems").asInt());
-        assertEquals("\\S", tags.at("/items/pattern").asString());
+        assertTrue("金额单位".matches(tags.at("/items/pattern").asString()));
         assertTrue(tags.path("description").asString("").contains(json.writeValueAsString(expected)));
         JsonNode items = tags.get("items");
         if (expected.isEmpty()) {

@@ -1,11 +1,12 @@
 package com.dataagent.model.git;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 public record GitSearchArguments(
         @ToolParam(description = "当前账号绑定仓库的已有分支名，可从 git_branches 获取。")
-        @Schema(pattern = "\\S")
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK)
         String branch,
         @ToolParam(description = "区分大小写的单行字面文本，长度 1 到 256 个字符，不含换行、回车或 NUL，不使用正则表达式。")
         @Schema(minLength = 1, maxLength = 256, pattern = "^[^\\r\\n\\u0000]+$")

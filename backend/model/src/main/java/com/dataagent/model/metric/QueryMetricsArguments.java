@@ -1,5 +1,6 @@
 package com.dataagent.model.metric;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import com.fasterxml.jackson.annotation.JsonAnyGetter;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -18,7 +19,7 @@ public record QueryMetricsArguments(
         @Schema(format = "uuid")
         String expectedBuildId,
         @ToolParam(description = "要计算的 dbt 语义指标查询名，填写 1 到 100 个非空名称，例如 sales_amount。")
-        @ArraySchema(minItems = 1, maxItems = 100, schema = @Schema(pattern = "\\S"))
+        @ArraySchema(minItems = 1, maxItems = 100, schema = @Schema(pattern = ToolArgumentPatterns.NON_BLANK))
         List<String> metrics,
         @ToolParam(required = false, description = "默认 QUERY 返回数据行和列，EXPLAIN 只返回生成的 SQL。")
         @Schema(allowableValues = {"QUERY", "EXPLAIN"}, defaultValue = "QUERY")

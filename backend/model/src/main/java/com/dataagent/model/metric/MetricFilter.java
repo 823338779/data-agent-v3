@@ -1,5 +1,6 @@
 package com.dataagent.model.metric;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -8,7 +9,7 @@ import tools.jackson.databind.JsonNode;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public record MetricFilter(
         @ToolParam(description = "用于筛选的完整 MetricFlow 维度路径，从 Git 中的 dbt YAML 模型推导。")
-        @Schema(pattern = "\\S")
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK)
         String dimension,
         @ToolParam(description = "比较维度与给定值。IN 表示匹配列表中的任一值。")
         @Schema(allowableValues = {"=", "!=", ">", ">=", "<", "<=", "IN"})

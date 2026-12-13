@@ -44,6 +44,7 @@ async function open(snapshot = history(), selectHistory = true) {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.resetAllMocks();
 });

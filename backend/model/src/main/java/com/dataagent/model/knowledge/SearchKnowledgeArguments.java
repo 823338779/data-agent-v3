@@ -1,12 +1,13 @@
 package com.dataagent.model.knowledge;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 /** search_knowledge 工具入参。 */
 public record SearchKnowledgeArguments(
         @ToolParam(description = "用于混合检索的非空问题或关键词，例如指标名、业务术语或规则描述。")
-        @Schema(pattern = "\\S")
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK)
         String query,
         @ToolParam(required = false, description = "要限定的知识库 UUID，从当前账号的知识库目录中选取。省略时检索账号下的全部知识库。")
         @Schema(format = "uuid")

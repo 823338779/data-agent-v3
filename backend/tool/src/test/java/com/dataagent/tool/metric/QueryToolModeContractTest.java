@@ -55,7 +55,7 @@ class QueryToolModeContractTest {
             assertEquals(1000, properties.at("/limit/default").intValue());
         }
         assertEquals(65536, sqlFields.at("/sql/maxLength").asInt());
-        assertEquals("\\S", sqlFields.at("/sql/pattern").asString());
+        assertTrue("\nSELECT name, amount\nFROM orders\n".matches(sqlFields.at("/sql/pattern").asString()));
         assertEquals("QUERY", fields.at("/mode/default").asString());
         assertEquals("date-time", fields.at("/startTime/format").asString());
         assertEquals("date-time", fields.at("/endTime/format").asString());
@@ -63,13 +63,16 @@ class QueryToolModeContractTest {
             assertEquals(100, fields.path(field).path("maxItems").asInt());
         }
         assertEquals(1, fields.at("/metrics/minItems").asInt());
-        assertEquals("\\S", fields.at("/metrics/items/pattern").asString());
+        assertTrue("sales_amount".matches(fields.at("/metrics/items/pattern").asString()));
         JsonNode groups = fields.at("/groupBy/items/oneOf");
         assertEquals("dimension", groups.at("/0/required/0").asString());
+        assertTrue("metric_time__day".matches(groups.at("/0/properties/dimension/pattern").asString()));
+        assertTrue("month".matches(groups.at("/0/properties/grain/pattern").asString()));
         JsonNode bindings = groups.at("/1/properties/bindings");
         assertEquals(1, bindings.path("minProperties").asInt());
         assertEquals(groups.get(0), bindings.path("additionalProperties"));
         JsonNode filter = fields.at("/filters/items");
+        assertTrue("order_item__sales_channel".matches(filter.at("/properties/dimension/pattern").asString()));
         assertEquals("IN", filter.at("/if/properties/operator/const").asString());
         JsonNode values = filter.at("/then/properties/value");
         assertEquals("array", values.path("type").asString());
@@ -78,6 +81,7 @@ class QueryToolModeContractTest {
         assertEquals(JSON_MAPPER.readTree("[\"string\",\"number\",\"boolean\"]"), values.at("/items/type"));
         assertEquals(values.at("/items/type"), filter.at("/else/properties/value/type"));
         assertTrue(filter.at("/properties/value/description").asString().contains("IN"));
+        assertTrue("sales_amount".matches(fields.at("/orderBy/items/properties/fieldId/pattern").asString()));
         assertEquals(JSON_MAPPER.readTree("[\"ASC\",\"DESC\"]"), fields.at("/orderBy/items/properties/direction/enum"));
     }
 

@@ -16,7 +16,7 @@ class StartWorkflowToolTest {
         JsonNode schema = json.readTree(tool.getToolDefinition().inputSchema());
         assertEquals(json.readTree("[\"dbt\",\"sales\"]"), schema.at("/properties/workflow/enum"));
         assertTrue(schema.at("/properties/workflow/description").asString().contains("工作流"));
-        assertEquals("\\S", schema.at("/properties/request/pattern").asString());
+        assertTrue("按月汇总销售额".matches(schema.at("/properties/request/pattern").asString()));
 
         StartWorkflowTool other = new StartWorkflowTool(Map.of("report", "报表"));
         JsonNode otherSchema = json.readTree(other.getToolDefinition().inputSchema());

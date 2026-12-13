@@ -25,7 +25,7 @@ class ToolSchemaGeneratorTest {
         assertEquals(base.at("/properties/branch/description").asString() + "\n当前可用分支",
                 schema.at("/properties/branch/description").asString());
         assertEquals(List.of("main", "release"), List.of(json.treeToValue(schema.at("/properties/branch/enum"), String[].class)));
-        assertEquals("\\S", schema.at("/properties/branch/pattern").asString());
+        assertTrue("main".matches(schema.at("/properties/branch/pattern").asString()));
         assertEquals(0, schema.at("/properties/offset/default").asInt());
         assertEquals(base.at("/properties/path"), schema.at("/properties/path"));
         assertEquals(base.get("required"), schema.get("required"));
@@ -40,7 +40,7 @@ class ToolSchemaGeneratorTest {
                     Map.of("tags", Map.of("items", Map.of("enum", List.of(tag))))));
             JsonNode items = schema.at("/properties/tags/items");
             assertEquals("string", items.get("type").asString());
-            assertEquals("\\S", items.get("pattern").asString());
+            assertTrue(tag.matches(items.get("pattern").asString()));
             assertEquals(List.of(tag), List.of(json.treeToValue(items.get("enum"), String[].class)));
         }
     }

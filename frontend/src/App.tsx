@@ -33,8 +33,19 @@ const actionLabels: Record<PendingAction, string> = {
 };
 const requiresComment = (action?: PendingAction) => action === 'revise' || action === 'changeSpec';
 
-function newConversation(): Conversation {
-  return { id: crypto.randomUUID(), title: '新对话', messages: [] };
+function newConversation(id: string = crypto.randomUUID()): Conversation {
+  return { id, title: '新对话', messages: [] };
+}
+
+function sessionIdFromPath() {
+  return /^\/chat\/([a-zA-Z0-9_-]{1,100})\/?$/.exec(window.location.pathname)?.[1];
+}
+
+function conversationFromPath(): Conversation {
+  const id = sessionIdFromPath();
+  // 首条消息发送前，当前浏览器的空会话还没有服务端历史。
+  if (!id || window.history.state?.newSessionId === id) return newConversation(id);
+  return { id, title: '历史会话', messages: [], unloaded: true };
 }
 
 function pretty(value: string): string {
@@ -139,7 +150,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [workspace, setWorkspace] = useState(() => {
-    const first = newConversation();
+    const first = conversationFromPath();
     return { conversations: [first], selectedId: first.id };
   });
   const [listError, setListError] = useState(false);
@@ -164,7 +175,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const composing = useRef(false);
 
   const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
-  const draft = drafts[selected.id] ?? '';
+  const draft = Object.hasOwn(drafts, selected.id) ? drafts[selected.id] : '';
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
@@ -179,6 +190,17 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
+  const isNewConversation = !selected.unloaded && selected.messages.length === 0;
+
+  useLayoutEffect(() => {
+    const previousId = sessionIdFromPath();
+    const url = new URL(window.location.href);
+    url.pathname = '/chat/' + selected.id;
+    if (url.searchParams.has('sessionId')) url.searchParams.delete('sessionId');
+    const state = { newSessionId: isNewConversation ? selected.id : null };
+    if (previousId && previousId !== selected.id) window.history.pushState(state, '', url);
+    else window.history.replaceState(state, '', url);
+  }, [selected.id, isNewConversation]);
 
   // 同批的下一条申请可能立即出现在原按钮位置，避免双击一次批准两条。
   useEffect(() => {
@@ -285,24 +307,37 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
   }
 
-  function selectConversation(id: string) {
+  const selectConversation = useCallback((conversation: Conversation) => {
     followBottom.current = true;
     setShowJump(false);
-    setWorkspace(current => ({ ...current, selectedId: id }));
+    setWorkspace(current => ({
+      conversations: current.conversations.some(item => item.id === conversation.id)
+        ? current.conversations : [conversation, ...current.conversations],
+      selectedId: conversation.id,
+    }));
     setSidebarOpen(false);
     if (!isMobile) textarea.current?.focus();
-  }
+  }, [isMobile]);
+
+  useEffect(() => {
+    function restoreConversation() {
+      setSettingsOpen(false);
+      setKnowledgeOpen(false);
+      selectConversation(conversationFromPath());
+    }
+    window.addEventListener('popstate', restoreConversation);
+    return () => window.removeEventListener('popstate', restoreConversation);
+  }, [selectConversation]);
 
   function startConversation() {
     const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0);
-    if (empty) selectConversation(empty.id);
-    else {
-      const conversation = newConversation();
-      followBottom.current = true;
-      setWorkspace(current => ({ conversations: [conversation, ...current.conversations], selectedId: conversation.id }));
-      setSidebarOpen(false);
-    }
+    selectConversation(empty ?? newConversation());
     textarea.current?.focus();
+  }
+
+  function logout() {
+    window.history.replaceState(null, '', '/' + window.location.search + window.location.hash);
+    onLogout();
   }
 
   function updateMessage(sessionId: string, messageId: string, update: (message: AssistantMessage) => AssistantMessage,
@@ -409,10 +444,10 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {history.length ? <ul>{history.map(item => {
           const itemLast = item.messages.at(-1);
           const itemRunning = itemLast?.role === 'assistant' && itemLast.state === 'streaming';
-          return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item.id)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
+          return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
         })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setKnowledgeOpen(true); }}>知识库</button><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={onLogout}>退出登录</button></div></div>
+      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setKnowledgeOpen(true); }}>知识库</button><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={logout}>退出登录</button></div></div>
       <div className="sidebar-footer"><span className="local-indicator" />对话保存在当前账号中</div>
     </aside>
 
@@ -431,7 +466,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
           setShowJump(!followBottom.current);
         }}>
           <div className={`conversation-body ${selected.messages.length ? '' : 'is-empty'}`}>
-            {feedbackConflicts[selected.id] && <p role="status">请核对最新对话后再回复。草稿已保留。</p>}
+            {feedbackConflicts[selected.id] === true && <p role="status">请核对最新对话后再回复。草稿已保留。</p>}
             {historyError && <p role="alert">{historyError} <button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
             {selected.unloaded ? (!historyError && <p role="status">正在读取对话记录…</p>) : selected.messages.length ? <>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
@@ -471,7 +506,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     </main>
     {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
       setSettingsOpen(false);
-      setWorkspace(current => ({ ...current, conversations: mergeRecent(current.conversations, [{ sessionId: id, title }]), selectedId: id }));
+      selectConversation({ id, title, messages: [], unloaded: true });
       setHistoryRevision(value => value + 1);
     }} /> : null}
     {knowledgeOpen ? <KnowledgeBaseManager onClose={() => setKnowledgeOpen(false)} /> : null}

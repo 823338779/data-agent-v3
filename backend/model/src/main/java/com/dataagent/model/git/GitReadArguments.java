@@ -1,11 +1,12 @@
 package com.dataagent.model.git;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 public record GitReadArguments(
         @ToolParam(description = "当前账号绑定仓库的已有分支名，可从 git_branches 获取。")
-        @Schema(pattern = "\\S")
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK)
         String branch,
         @ToolParam(description = "要读取的 UTF-8 普通文件的仓库相对路径，使用 / 分隔，禁止 . 和 .. 路径段，UTF-8 最多 4096 字节。")
         @Schema(minLength = 1, maxLength = 4096)

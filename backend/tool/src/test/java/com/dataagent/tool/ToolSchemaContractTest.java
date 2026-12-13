@@ -42,11 +42,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
     @TempDir Path skillsDirectory;
+    private final GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
+    private final GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
+    private final GitRepositoryFactory repositories = new GitRepositoryFactory(
+            new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
 
     @Test void toolDefinitionsKeepNamesPropertiesAndRequiredFields() throws Exception {
-        GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
-        GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
-        GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
         AbstractTool<CalculateArguments, CalculateResponse> calculate = new CalculateTool();
         check(calculate, "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
         AbstractTool<CurrentTimeArguments, CurrentTimeResponse> currentTime = new CurrentTimeTool();
@@ -83,6 +84,28 @@ class ToolSchemaContractTest {
         assertEquals(Set.of("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"), operations);
     }
 
+    @Test void nonBlankPatternsAcceptWholeToolArguments() throws Exception {
+        ReadSkillTool readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
+        assertAll(
+                () -> checkNonBlank(readSkill, "skill_name", "dbt-asset-discovery"),
+                () -> checkNonBlank(new GitListTool(repositories), "branch", "main"),
+                () -> checkNonBlank(new GitReadTool(repositories), "branch", "codex/multi-path-dimension-demo"),
+                () -> checkNonBlank(new GitSearchTool(repositories), "branch", "main"),
+                () -> checkNonBlank(new GitBeginEditTool(changeSets, repositories), "branch", "main"),
+                () -> checkNonBlank(new GitCommitTool(changeSets, repositories), "message", "更新模型说明"),
+                () -> checkNonBlank(new CurrentTimeTool(), "zone", "Asia/Shanghai"),
+                () -> checkNonBlank(new ConvertTimeZoneTool(), "targetZone", "Asia/Tokyo"),
+                () -> checkNonBlank(new AskUserTool(), "question", " 请确认\n是否继续？ "));
+    }
+
+    private static void checkNonBlank(ToolCallback tool, String field, String example) throws Exception {
+        JsonNode schema = new ObjectMapper().readTree(tool.getToolDefinition().inputSchema());
+        String pattern = schema.path("properties").path(field).path("pattern").asText();
+        String name = tool.getToolDefinition().name() + "." + field;
+        assertTrue(example.matches(pattern), name + " 应完整匹配 " + example);
+        assertFalse(" \t\n".matches(pattern), name + " 不应接受纯空白");
+    }
+
     @Test void contextualToolsKeepTheirArgumentSchemas() throws Exception {
         AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> search = new SearchKnowledgeTool(
                 (id, query, kb, limit) -> List.of(), 5);
@@ -102,13 +125,14 @@ class ToolSchemaContractTest {
         RunPythonTool python = new RunPythonTool((owner, script) -> fail());
         JsonNode pythonSchema = json.readTree(python.getToolDefinition().inputSchema());
         assertEquals(json.readTree(JsonSchemaGenerator.generateForType(RunPythonArguments.class)), pythonSchema);
-        assertEquals("\\S", pythonSchema.at("/properties/code/pattern").asText());
+        assertTrue("x = 1\nprint(x)\n".matches(pythonSchema.at("/properties/code/pattern").asText()));
         assertEquals(65536, pythonSchema.at("/properties/code/maxLength").asInt());
         assertTrue(pythonSchema.at("/properties/code/description").asText().contains("UTF-8"));
 
         SearchKnowledgeTool search = new SearchKnowledgeTool((id, query, kb, limit) -> List.of(), 5);
         JsonNode knowledge = json.readTree(search.getToolDefinition().inputSchema());
         assertEquals(json.readTree(JsonSchemaGenerator.generateForType(SearchKnowledgeArguments.class)), knowledge);
+        checkNonBlank(search, "query", "销售额 计算口径");
         assertEquals("uuid", knowledge.at("/properties/knowledgeBaseId/format").asText());
         assertEquals(1, knowledge.at("/properties/topK/minimum").asInt());
         assertEquals(10, knowledge.at("/properties/topK/maximum").asInt());

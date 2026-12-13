@@ -1,5 +1,6 @@
 package com.dataagent.model.metric;
 
+import com.dataagent.model.tool.ToolArgumentPatterns;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.Map;
 import org.springframework.ai.tool.annotation.ToolParam;
@@ -14,7 +15,7 @@ public record QuerySqlArguments(
         @Schema(format = "uuid")
         String expectedBuildId,
         @ToolParam(description = "一条非空的只读 StarRocks SELECT，可含 CTE 和 JOIN。按已部署 dbt 模型的实际关系名和输出列编写，最多 65536 个字符。")
-        @Schema(pattern = "\\S", maxLength = 65536)
+        @Schema(pattern = ToolArgumentPatterns.NON_BLANK, maxLength = 65536)
         String sql,
         @ToolParam(required = false, description = "仅支持 PREVIEW，按 limit 预览查询结果。")
         @Schema(allowableValues = "PREVIEW", defaultValue = "PREVIEW")
