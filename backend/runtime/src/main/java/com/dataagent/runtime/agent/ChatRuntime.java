@@ -84,6 +84,7 @@ public final class ChatRuntime {
         AssistantMessage reply = state.lastAssistant();
         PendingQuestion question = state.pendingQuestion();
         if (question == null) return reply;
+        if ("memory".equals(question.questionKind())) return new AssistantMessage(reply.getText());
         String prefix = reply.getText().isBlank() ? "" : reply.getText() + "\n";
         return new AssistantMessage(prefix + question.questionText());
     }

@@ -6,6 +6,8 @@ import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -13,6 +15,7 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
@@ -35,7 +38,7 @@ public final class RunExecution {
     @Getter private int nextSequence = 1;
     @Getter private int modelIteration;
     private final StringBuffer partialText = new StringBuffer();
-    private boolean inWorkflow;
+    @Getter private boolean inWorkflow;
 
     public void enterWorkflow(int nextSequence, int modelIteration) {
         this.inWorkflow = true;
@@ -75,6 +78,15 @@ public final class RunExecution {
             store.appendToolResult(identity, runId, nextSequence, modelIteration,
                     origin.originAssistantMessageSequence(), located(receipt, origin), durationMs);
             nextSequence++;
+            return null;
+        });
+    }
+
+    public ToolResultPart resolveMemory(PendingToolBatch pending, UserAnswer answer) {
+        return runUninterruptibly(() -> {
+            ToolResultPart result = store.resolveMemory(identity, runId, nextSequence, modelIteration, pending, answer);
+            nextSequence++;
+            return result;
         });
     }
 
@@ -119,14 +131,17 @@ public final class RunExecution {
 
     void finishIncomplete(ConversationRunStatus status, String note) {
         AssistantMessage partial = partialText.isEmpty() ? null : new AssistantMessage(partialText.toString());
-        runUninterruptibly(() -> store.finishIncomplete(identity, runId, status, note, nextSequence, modelIteration, partial));
+        runUninterruptibly(() -> {
+            store.finishIncomplete(identity, runId, status, note, nextSequence, modelIteration, partial);
+            return null;
+        });
     }
 
     /** 在线程已置中断标记时临时清除中断以完成关键落库，结束后恢复原中断状态。 */
-    private static void runUninterruptibly(Runnable action) {
+    private static <T> T runUninterruptibly(Supplier<T> action) {
         boolean interrupted = Thread.interrupted();
         try {
-            action.run();
+            return action.get();
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }
