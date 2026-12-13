@@ -17,6 +17,10 @@ final class StubKnowledgeIndexStore implements KnowledgeIndexStore {
     boolean knnCalled;
     List<RankedKnowledgeHit> bm25Result = List.of();
     List<RankedKnowledgeHit> knnResult = List.of();
+    List<RankedKnowledgeHit> unfilteredBm25;
+    List<RankedKnowledgeHit> unfilteredKnn;
+    int bm25Calls;
+    int knnCalls;
 
     @Override
     public void ensureIndexExists() {
@@ -38,6 +42,8 @@ final class StubKnowledgeIndexStore implements KnowledgeIndexStore {
     public List<RankedKnowledgeHit> searchBm25(UUID userId, List<UUID> knowledgeBaseIds, String query,
             int topK, double minScore) {
         bm25Called = true;
+        bm25Calls++;
+        if (minScore == 0 && unfilteredBm25 != null) return unfilteredBm25;
         return bm25Result;
     }
 
@@ -45,6 +51,8 @@ final class StubKnowledgeIndexStore implements KnowledgeIndexStore {
     public List<RankedKnowledgeHit> searchKnn(UUID userId, List<UUID> knowledgeBaseIds, float[] queryVector,
             int topK, float minSimilarity) {
         knnCalled = true;
+        knnCalls++;
+        if (minSimilarity == -1 && unfilteredKnn != null) return unfilteredKnn;
         return knnResult;
     }
 }

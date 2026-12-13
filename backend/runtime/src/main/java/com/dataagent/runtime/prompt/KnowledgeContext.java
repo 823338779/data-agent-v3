@@ -13,23 +13,33 @@ import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
 /** knowledgeBaseId 参数携带当前账号的知识库目录和可选 ID。自动检索的片段仅用于本次访问的推理。 */
 @Slf4j
-@RequiredArgsConstructor
+@Component
+@ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Order(200)
 public final class KnowledgeContext implements Hook, ModelInterceptor {
     private static final String INITIAL_HITS = "rag.initialHits";
     private final KnowledgeRetriever retriever;
     private final KnowledgeCatalogProvider catalogProvider;
     private final int initialTopK;
+
+    public KnowledgeContext(KnowledgeRetriever retriever, KnowledgeCatalogProvider catalogProvider,
+            @Value("${app.rag.retrieval.before-agent-top-k:5}") int initialTopK) {
+        this.retriever = retriever;
+        this.catalogProvider = catalogProvider;
+        this.initialTopK = initialTopK;
+    }
 
     @Override
     public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,

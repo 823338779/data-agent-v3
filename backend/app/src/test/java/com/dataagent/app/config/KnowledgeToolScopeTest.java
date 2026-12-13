@@ -1,11 +1,13 @@
 package com.dataagent.app.config;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
+import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
@@ -21,11 +23,13 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
@@ -39,18 +43,41 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class KnowledgeToolScopeTest {
     @Test
+    void toolUsesItsOwnConfiguredLimitWhenTopKIsOmitted() {
+        try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
+            spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                    "app.rag.retrieval.before-agent-top-k", "3", "app.rag.retrieval.tool-default-top-k", "7")));
+            AtomicInteger requestedLimit = new AtomicInteger();
+            spring.registerBean(KnowledgeRetriever.class, () -> (id, query, kb, limit) -> {
+                requestedLimit.set(limit);
+                return List.of();
+            });
+            spring.scan(SearchKnowledgeTool.class.getPackageName());
+            spring.refresh();
+
+            AccountToolContext account = new AccountToolContext(UUID.randomUUID(), "repo", "token", 1L, null);
+            spring.getBean(SearchKnowledgeTool.class).execute(new SearchKnowledgeArguments("问题", null, null),
+                    new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account)));
+            assertEquals(7, requestedLimit.get());
+        }
+    }
+
+    @Test
     void concurrentAccountsGetIndependentKnowledgeBaseChoicesOnTheSameAgent() {
         try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
             UUID first = UUID.randomUUID();
             UUID second = UUID.randomUUID();
             Map<UUID, UUID> baseIds = Map.of(first, UUID.randomUUID(), second, UUID.randomUUID());
-            spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "true")));
-            KnowledgeRetriever retriever = (id, query, kb, limit) -> List.of(new KnowledgeSearchHit("hit",
-                    baseIds.get(id), "知识库", UUID.randomUUID(), "文档", "章节", id.toString(), 1, List.of()));
-            spring.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("knowledgeRetriever", retriever));
+            spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                    "app.rag.enabled", "true", "app.rag.retrieval.before-agent-top-k", "3")));
+            spring.registerBean(KnowledgeRetriever.class, () -> (id, query, kb, limit) -> {
+                assertEquals(3, limit);
+                return List.of(new KnowledgeSearchHit("hit", baseIds.get(id), "知识库",
+                        UUID.randomUUID(), "文档", "章节", id.toString(), 1, List.of()));
+            });
             spring.registerBean(KnowledgeCatalogProvider.class, () -> id -> List.of(
                     new KnowledgeBaseSummary(baseIds.get(id), "知识库-" + id, "口径", 3, Instant.EPOCH)));
-            spring.register(RagConfiguration.class, AgentHooks.class);
+            spring.register(AgentHooks.class, KnowledgeContext.class, SearchKnowledgeTool.class);
             spring.refresh();
 
             Map<UUID, ToolCallback> seen = new ConcurrentHashMap<>();

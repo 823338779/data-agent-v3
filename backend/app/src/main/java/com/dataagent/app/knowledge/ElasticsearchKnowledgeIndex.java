@@ -15,12 +15,17 @@ import co.elastic.clients.elasticsearch.core.BulkRequest;
 import co.elastic.clients.elasticsearch.core.BulkResponse;
 import co.elastic.clients.elasticsearch.core.SearchResponse;
 import co.elastic.clients.elasticsearch.core.search.Hit;
+import com.dataagent.app.config.RagProperties;
 import com.dataagent.model.knowledge.ElasticsearchChunkDocument;
 import com.dataagent.model.knowledge.KnowledgeChunk;
 import com.dataagent.model.knowledge.RankedKnowledgeHit;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 
 /** 基于官方 elasticsearch-java 客户端的索引管理与双路检索实现。 */
+@Component("knowledgeIndexStore")
+@ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
 
     private final ElasticsearchClient client;
@@ -29,11 +34,11 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
     private final int dimensions;
     private volatile boolean indexVerified;
 
-    public ElasticsearchKnowledgeIndex(ElasticsearchClient client, String indexName, String analyzer, int dimensions) {
+    public ElasticsearchKnowledgeIndex(ElasticsearchClient client, RagProperties properties) {
         this.client = client;
-        this.indexName = indexName;
-        this.analyzer = analyzer;
-        this.dimensions = dimensions;
+        this.indexName = properties.getElasticsearch().getIndexName();
+        this.analyzer = properties.getElasticsearch().getAnalyzer();
+        this.dimensions = properties.getEmbedding().getDimensions();
     }
 
     @Override
@@ -147,6 +152,7 @@ public class ElasticsearchKnowledgeIndex implements KnowledgeIndexStore {
                                     .filter(filters)
                                     .must(m -> m.multiMatch(mm -> mm
                                             .query(query)
+                                            // BM25 计分规则
                                             .fields("document_title^2.0", "heading_path^1.5", "content^1.0")
                                             .type(TextQueryType.BestFields))))),
                     ElasticsearchChunkDocument.class);

@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>知识库检索测试 · ReAct</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Cpath d='M5 11V5h6M17 5h6v6M23 17v6h-6M11 23H5v-6M10 14h8M14 10v8' fill='none' stroke='%2396543e' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="knowledge-retrieval.css">
+  <script defer src="knowledge-retrieval.js"></script>
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <div class="brand">
+        <svg viewBox="0 0 28 28" aria-hidden="true"><path d="M5 11V5h6M17 5h6v6M23 17v6h-6M11 23H5v-6M10 14h8M14 10v8"/></svg>
+        <span>ReAct<span>.</span></span>
+      </div>
+      <div id="account" hidden><span id="username"></span><button id="logout" type="button">退出登录</button></div>
+    </div>
+  </header>
+  <main class="wrap">
+    <form id="login" hidden>
+      <h1>登录后测试知识库检索</h1>
+      <p>使用 ReAct 账号登录，查看你有权访问的知识库。</p>
+      <label>用户名<input name="username" autocomplete="username" required></label>
+      <label>密码<input type="password" name="password" autocomplete="current-password" required></label>
+      <button class="primary">登录</button>
+    </form>
+    <section id="workspace" hidden>
+      <h1>知识库检索测试</h1>
+      <p>模拟 Agent 首轮召回，查看每个分块的得分和入选原因。测试不会创建对话。</p>
+      <form id="search">
+        <label>检索范围<select id="scope"><option value="">全部知识库</option></select></label>
+        <label>问题或关键词<input id="query" type="search" required placeholder="例如，跨月退款扣在哪个月？" autocomplete="off"></label>
+        <button class="primary" id="run">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+          <span>开始检索</span>
+        </button>
+      </form>
+      <div id="guide">
+        <h2>如何看分数</h2>
+        <dl>
+          <div><dt>关键词匹配 · BM25</dt><dd>根据标题、章节和正文打分。越能区分不同分块的词，权重越高。</dd></div>
+          <div><dt>语义匹配 · 余弦相似度</dt><dd>比较问题和分块的向量方向。数值越接近 1，语义越相近。</dd></div>
+          <div><dt>融合排名 · RRF</dt><dd>按两路各自的名次加分。只要一路过线，分块就能参与排名。</dd></div>
+        </dl>
+      </div>
+      <section id="results" hidden>
+        <div class="bar">
+          <h2>检索结果</h2>
+          <span id="elapsed"></span>
+        </div>
+        <p id="summary" aria-live="polite"></p>
+        <div id="filters" role="group" aria-label="筛选分块">
+          <button type="button" data-group="all" aria-pressed="true">全部候选 <span></span></button>
+          <button type="button" data-group="accepted" aria-pressed="false">最终召回 <span></span></button>
+          <button type="button" data-group="rejected" aria-pressed="false">未入选 <span></span></button>
+        </div>
+        <div class="columns">
+          <span>文档分块</span>
+          <span>BM25 <small id="bmMin"></small></span>
+          <span>余弦相似度 <small id="cosMin"></small></span>
+          <span>RRF 得分</span><span>结果</span>
+        </div>
+        <div id="list"></div>
+        <p id="empty" hidden></p>
+        <p class="note" id="note"></p>
+      </section>
+    </section>
+    <p id="status" role="status">正在加载知识库…</p>
+    <p id="error" role="alert"></p>
+  </main>
+  <template id="candidate">
+    <details>
+      <summary>
+        <span class="doc"><strong></strong><small></small></span>
+        <span class="metric bm"></span>
+        <span class="metric cosine"></span>
+        <span class="metric rrf"></span>
+        <span class="outcome"></span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="detail">
+        <div class="path"></div>
+        <div class="scores"></div>
+        <pre></pre>
+      </div>
+    </details>
+  </template>
+</body>
+</html>

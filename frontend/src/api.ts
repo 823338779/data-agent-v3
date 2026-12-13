@@ -184,9 +184,3 @@ export const updateKnowledgeDocument = (kbId: string, docId: string, payload: { 
 
 export const deleteKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
   apiFetch(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}`, { method: 'DELETE', signal });
-
-export const reindexKnowledgeDocument = (kbId: string, docId: string, signal?: AbortSignal) =>
-  apiJson<KnowledgeDocumentDetail>(`/api/knowledge-bases/${encodeURIComponent(kbId)}/documents/${encodeURIComponent(docId)}/reindex`, {
-    method: 'POST',
-    signal,
-  });

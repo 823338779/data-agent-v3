@@ -90,6 +90,7 @@ public class KnowledgeBaseController {
         return ResponseEntity.status(HttpStatus.CREATED).body(detail);
     }
 
+    /** 每次保存都重新计算文档向量并替换索引，索引失败时可重复提交相同内容。 */
     @PutMapping("/api/knowledge-bases/{kbId}/documents/{docId}")
     public KnowledgeDocumentDetail updateDocument(
             @AuthenticationPrincipal AccountPrincipal principal,
@@ -106,13 +107,5 @@ public class KnowledgeBaseController {
             @PathVariable UUID docId) {
         knowledgeBaseService.deleteDocument(principal.userId(), kbId, docId);
         return ResponseEntity.noContent().build();
-    }
-
-    @PostMapping("/api/knowledge-bases/{kbId}/documents/{docId}/reindex")
-    public KnowledgeDocumentDetail reindexDocument(
-            @AuthenticationPrincipal AccountPrincipal principal,
-            @PathVariable UUID kbId,
-            @PathVariable UUID docId) {
-        return knowledgeBaseService.reindexDocument(principal.userId(), kbId, docId);
     }
 }

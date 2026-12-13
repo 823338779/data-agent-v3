@@ -9,6 +9,7 @@ import com.dataagent.model.knowledge.RankedKnowledgeHit;
 /** 记录 ES 写入与删除调用次数的测试替身。 */
 final class RecordingIndexStore implements KnowledgeIndexStore {
     int replacedCount;
+    List<KnowledgeChunk> lastChunks = List.of();
     int deleteDocumentCount;
     int deleteKbCount;
     boolean throwOnDelete;
@@ -20,6 +21,7 @@ final class RecordingIndexStore implements KnowledgeIndexStore {
     @Override
     public void replaceDocumentChunks(UUID userId, UUID documentId, List<KnowledgeChunk> chunks, List<float[]> vectors) {
         replacedCount++;
+        lastChunks = chunks;
     }
 
     @Override

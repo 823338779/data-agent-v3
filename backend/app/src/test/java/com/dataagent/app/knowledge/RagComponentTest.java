@@ -1,0 +1,66 @@
+package com.dataagent.app.knowledge;
+
+import co.elastic.clients.elasticsearch.ElasticsearchClient;
+import com.dataagent.app.config.RagConfiguration;
+import com.dataagent.model.knowledge.KnowledgeChunk;
+import com.dataagent.model.knowledge.KnowledgeRetriever;
+import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
+import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
+import com.dataagent.runtime.prompt.KnowledgeContext;
+import com.dataagent.tool.knowledge.SearchKnowledgeTool;
+import com.dataagent.tool.skills.FileSystemSkillRegistry;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class RagComponentTest {
+
+    @Test
+    void scansKnowledgeComponentsByDefaultAndBindsRetrievalAndChunkSettings() {
+        try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
+            spring.registerBean(KnowledgeBasePersistenceService.class, () -> new StubKnowledgeBasePersistenceService(List.of()));
+            spring.registerBean(KnowledgeDocumentPersistenceService.class, () -> new StubKnowledgeDocumentPersistenceService(Set.of()));
+            scan(spring, Map.of("app.rag.chunk.max-chars", "4", "app.rag.chunk.overlap-chars", "1",
+                    "app.rag.retrieval.bm25-top-k", "7"));
+
+            HybridKnowledgeRetriever retriever = spring.getBean(HybridKnowledgeRetriever.class);
+            assertSame(retriever, spring.getBean(KnowledgeRetriever.class));
+            UUID userId = UUID.randomUUID();
+            assertEquals(7, retriever.preview(userId, "口径", null, 1).bm25TopK());
+            MarkdownDocumentChunker chunker = spring.getBean(MarkdownDocumentChunker.class);
+            List<KnowledgeChunk> chunks = chunker.chunk(userId, UUID.randomUUID(), "库", UUID.randomUUID(), "文档", "abcdefg");
+            assertEquals(List.of("abcd", "defg"), chunks.stream().map(KnowledgeChunk::content).toList());
+            assertEquals(1, spring.getBeansOfType(KnowledgeContext.class).size());
+            assertNotSame(spring.getBean(SearchKnowledgeTool.class), spring.getBean(SearchKnowledgeTool.class));
+        }
+    }
+
+    @Test
+    void disablingRagExcludesClientsRetrievalAndAgentExtensions() {
+        try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
+            scan(spring, Map.of("app.rag.enabled", "false"));
+
+            for (Class<?> type : List.of(ElasticsearchClient.class, KnowledgeIndexStore.class, EmbeddingClient.class,
+                    MarkdownDocumentChunker.class, KnowledgeRetriever.class, SearchKnowledgeTool.class, KnowledgeContext.class)) {
+                assertTrue(spring.getBeansOfType(type).isEmpty(), type.getSimpleName());
+            }
+        }
+    }
+
+    private void scan(AnnotationConfigApplicationContext spring, Map<String, Object> properties) {
+        spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", properties));
+        spring.register(RagConfiguration.class, FileSystemSkillRegistry.class);
+        spring.scan(KnowledgeBaseService.class.getPackageName(), KnowledgeContext.class.getPackageName(),
+                SearchKnowledgeTool.class.getPackageName());
+        spring.refresh();
+    }
+}

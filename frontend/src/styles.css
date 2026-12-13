@@ -329,6 +329,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .kb-inline-form label, .kb-doc-form label { font-size: 12px; font-weight: 550; }
 .kb-inline-form input, .kb-doc-form input, .kb-doc-form textarea { width: 100%; min-width: 0; padding: 8px 10px; color: var(--ink); background: #fff; border: 1px solid #cfcec4; border-radius: 8px; font: inherit; font-size: 13px; }
 .kb-inline-actions, .kb-editor-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.kb-editor-actions { flex-wrap: wrap; }
 .kb-doc-form { display: flex; flex-direction: column; gap: 10px; flex: 1; }
 .kb-doc-form textarea { resize: vertical; min-height: 260px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; line-height: 1.6; }
 .kb-editor-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

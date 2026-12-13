@@ -5,20 +5,36 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import com.dataagent.app.config.RagProperties;
 import com.openai.errors.OpenAIException;
 import org.springframework.ai.embedding.Embedding;
 import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /** 通过 Spring AI 分批调用 OpenRouter，按输入顺序返回指定维度的向量。 */
+@Component("embeddingClient")
+@ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class OpenRouterEmbeddingClient implements EmbeddingClient {
 
     private final EmbeddingModel embeddingModel;
     private final int dimensions;
     private final int batchSize;
+
+    @Autowired
+    public OpenRouterEmbeddingClient(RagProperties properties) {
+        this(properties.getEmbedding().getBaseUrl(),
+                properties.getEmbedding().getApiKey(),
+                properties.getEmbedding().getModel(),
+                properties.getEmbedding().getDimensions(),
+                Duration.ofSeconds(properties.getEmbedding().getTimeoutSeconds()),
+                properties.getEmbedding().getBatchSize());
+    }
 
     public OpenRouterEmbeddingClient(String baseUrl, String apiKey, String model, int dimensions,
             Duration timeout, int batchSize) {

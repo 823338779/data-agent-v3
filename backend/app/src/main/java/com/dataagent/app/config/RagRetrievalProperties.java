@@ -13,5 +13,4 @@ public class RagRetrievalProperties {
     private float vectorMinSimilarity = 0.55f;
     private int rrfK = 60;
     private int beforeAgentTopK = 5;
-    private int toolDefaultTopK = 5;
 }

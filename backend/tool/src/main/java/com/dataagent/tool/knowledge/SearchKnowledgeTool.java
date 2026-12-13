@@ -15,6 +15,11 @@ import com.dataagent.tool.AbstractTool;
 import com.dataagent.tool.ToolSchemaGenerator;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Scope;
+import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -23,6 +28,9 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 
 /** 供所有 ReAct Agent 自主调用的混合知识检索工具（BM25 + 向量 + RRF）。 */
+@Component
+@Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
+@ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> {
 
     public static final String NAME = "search_knowledge";
@@ -40,7 +48,8 @@ public final class SearchKnowledgeTool extends AbstractTool<SearchKnowledgeArgum
 
     private ToolDefinition toolDefinition = DEFAULT_DEFINITION;
 
-    public SearchKnowledgeTool(KnowledgeRetriever retriever, int defaultTopK) {
+    public SearchKnowledgeTool(KnowledgeRetriever retriever,
+            @Value("${app.rag.retrieval.tool-default-top-k:5}") int defaultTopK) {
         this.retriever = retriever;
         this.defaultTopK = clampTopK(defaultTopK);
     }

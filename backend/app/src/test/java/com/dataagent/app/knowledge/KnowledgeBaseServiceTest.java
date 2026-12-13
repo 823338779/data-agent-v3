@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class KnowledgeBaseServiceTest {
 
     @Test
-    void createDocumentChunksEmbedsIndexesAndSkipsUnchangedUpdate() {
+    void repeatedUpdatesRecomputeEmbeddingsAndReplaceTheSameDocumentChunks() {
         InMemoryKnowledgePersistence persistence = new InMemoryKnowledgePersistence();
         AtomicInteger embedCalls = new AtomicInteger();
         EmbeddingClient embeddingClient = inputs -> {
@@ -44,24 +44,31 @@ class KnowledgeBaseServiceTest {
         UUID userId = UUID.randomUUID();
         KnowledgeBaseSummary kb = service.createKnowledgeBase(userId, new CreateKnowledgeBaseRequest("指标库", "口径说明"));
 
-        KnowledgeDocumentDetail created = service.createDocument(
-                userId, kb.id(), new SaveKnowledgeDocumentRequest("GMV", "# GMV\n\n成交总额"));
+        SaveKnowledgeDocumentRequest request = new SaveKnowledgeDocumentRequest("GMV", "# GMV\n\n成交总额");
+        KnowledgeDocumentDetail created = service.createDocument(userId, kb.id(), request);
 
         assertEquals(KnowledgeIndexStatus.INDEXED, created.indexStatus());
         assertEquals(1, created.chunkCount());
         assertEquals(1, embedCalls.get());
         assertEquals(1, indexStore.replacedCount);
 
-        KnowledgeDocumentDetail unchanged = service.updateDocument(
-                userId, kb.id(), created.id(), new SaveKnowledgeDocumentRequest("GMV", "# GMV\n\n成交总额"));
+        List<KnowledgeChunk> originalChunks = indexStore.lastChunks;
+        assertEquals(1, originalChunks.size());
+        assertEquals(created.id() + "#0", originalChunks.get(0).chunkId());
 
-        assertEquals(KnowledgeIndexStatus.INDEXED, unchanged.indexStatus());
-        assertEquals(1, embedCalls.get());
-        assertEquals(1, indexStore.replacedCount);
+        service.updateDocument(userId, kb.id(), created.id(), request);
+        KnowledgeDocumentDetail repeated = service.updateDocument(userId, kb.id(), created.id(), request);
+
+        assertEquals(3, embedCalls.get());
+        assertEquals(3, indexStore.replacedCount);
+        assertEquals(originalChunks, indexStore.lastChunks);
+        assertEquals(created.id(), repeated.id());
+        assertEquals(KnowledgeIndexStatus.INDEXED, repeated.indexStatus());
+        assertEquals(1, service.listDocuments(userId, kb.id()).size());
     }
 
     @Test
-    void preservesDocumentInPgAndMarksFailedWhenEmbeddingFailsThenReindexes() {
+    void retriesFailedEmbeddingByUpdatingTheSameDocument() {
         InMemoryKnowledgePersistence persistence = new InMemoryKnowledgePersistence();
         AtomicBoolean shouldFail = new AtomicBoolean(true);
         EmbeddingClient embeddingClient = inputs -> {
@@ -81,17 +88,18 @@ class KnowledgeBaseServiceTest {
         UUID userId = UUID.randomUUID();
         KnowledgeBaseSummary kb = service.createKnowledgeBase(userId, new CreateKnowledgeBaseRequest("指标库", ""));
 
-        KnowledgeDocumentDetail failed = service.createDocument(
-                userId, kb.id(), new SaveKnowledgeDocumentRequest("DAU", "# DAU\n\n日活用户"));
+        SaveKnowledgeDocumentRequest request = new SaveKnowledgeDocumentRequest("DAU", "# DAU\n\n日活用户");
+        KnowledgeDocumentDetail failed = service.createDocument(userId, kb.id(), request);
 
         assertEquals(KnowledgeIndexStatus.FAILED, failed.indexStatus());
         assertTrue(failed.indexError().contains("429"));
         assertEquals("# DAU\n\n日活用户", service.getDocument(userId, kb.id(), failed.id()).content());
 
         shouldFail.set(false);
-        KnowledgeDocumentDetail reindexed = service.reindexDocument(userId, kb.id(), failed.id());
-        assertEquals(KnowledgeIndexStatus.INDEXED, reindexed.indexStatus());
-        assertNotNull(reindexed.indexedAt());
+        KnowledgeDocumentDetail retried = service.updateDocument(userId, kb.id(), failed.id(), request);
+        assertEquals(KnowledgeIndexStatus.INDEXED, retried.indexStatus());
+        assertNotNull(retried.indexedAt());
+        assertEquals(1, indexStore.replacedCount);
     }
 
     @Test

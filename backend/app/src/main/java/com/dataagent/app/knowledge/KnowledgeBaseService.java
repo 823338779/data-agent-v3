@@ -161,17 +161,9 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
     public KnowledgeDocumentDetail updateDocument(UUID userId, UUID kbId, UUID docId, SaveKnowledgeDocumentRequest request) {
         KnowledgeBaseEntity base = requireKnowledgeBase(userId, kbId);
         KnowledgeDocumentEntity existing = requireDocument(userId, kbId, docId);
-        String title = request.title().trim();
-        String content = request.content();
-        String contentHash = sha256Hex(content);
-        if (title.equals(existing.getTitle())
-                && contentHash.equals(existing.getContentHash())
-                && KnowledgeIndexStatus.INDEXED.name().equals(existing.getIndexStatus())) {
-            return toDocumentDetail(existing);
-        }
-        existing.setTitle(title);
-        existing.setContent(content);
-        existing.setContentHash(contentHash);
+        existing.setTitle(request.title().trim());
+        existing.setContent(request.content());
+        existing.setContentHash(sha256Hex(request.content()));
         existing.setIndexStatus(KnowledgeIndexStatus.PENDING.name());
         existing.setIndexError(null);
         documentPersistence.update(existing);
@@ -187,12 +179,6 @@ public class KnowledgeBaseService implements KnowledgeCatalogProvider {
         } catch (RuntimeException ex) {
             log.warn("删除文档 {} 的 ES 分块失败，已通过 PG 软删除兜底：{}", docId, ex.getMessage());
         }
-    }
-
-    public KnowledgeDocumentDetail reindexDocument(UUID userId, UUID kbId, UUID docId) {
-        KnowledgeBaseEntity base = requireKnowledgeBase(userId, kbId);
-        KnowledgeDocumentEntity entity = requireDocument(userId, kbId, docId);
-        return syncDocumentToElasticsearch(base, entity);
     }
 
     private KnowledgeDocumentDetail syncDocumentToElasticsearch(KnowledgeBaseEntity base, KnowledgeDocumentEntity entity) {

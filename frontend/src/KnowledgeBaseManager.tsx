@@ -10,7 +10,6 @@ import {
   getKnowledgeDocument,
   listKnowledgeBases,
   listKnowledgeDocuments,
-  reindexKnowledgeDocument,
   updateKnowledgeBase,
   updateKnowledgeDocument,
 } from './api';
@@ -48,11 +47,19 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   const [docContent, setDocContent] = useState('');
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
 
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<'saveKb' | 'deleteKb' | 'saveDoc' | 'deleteDoc' | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
   const selectedKb = bases.find(item => item.id === selectedKbId) ?? null;
+  const busy = action !== null;
+  const savingDoc = action === 'saveDoc';
+  const selectedDocLoaded = activeDoc?.id === selectedDocId && activeDoc.knowledgeBaseId === selectedKbId;
+
+  function renderIndexStatus(doc: KnowledgeDocumentSummary) {
+    const status = savingDoc && doc.id === selectedDocId ? 'PENDING' : doc.indexStatus;
+    return <span className={`kb-status status-${status.toLowerCase()}`}>{STATUS_LABELS[status]}</span>;
+  }
 
   async function loadBases(signal: AbortSignal, preferredKbId?: string | null) {
     setError('');
@@ -157,7 +164,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   async function submitKbForm(event: FormEvent) {
     event.preventDefault();
     const signal = lifetime.current!.signal;
-    setBusy(true);
+    setAction('saveKb');
     setError('');
     setMessage('');
     try {
@@ -177,14 +184,14 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         setError(failure instanceof Error ? failure.message : '保存知识库失败。');
       }
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) setAction(null);
     }
   }
 
   async function handleDeleteKb() {
     if (!selectedKb) return;
     const signal = lifetime.current!.signal;
-    setBusy(true);
+    setAction('deleteKb');
     setError('');
     setMessage('');
     try {
@@ -196,7 +203,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         setError(failure instanceof Error ? failure.message : '删除知识库失败。');
       }
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) setAction(null);
     }
   }
 
@@ -215,13 +222,14 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     event.preventDefault();
     if (!selectedKbId) return;
     const signal = lifetime.current!.signal;
-    setBusy(true);
+    setAction('saveDoc');
     setError('');
     setMessage('');
     try {
-      const saved = creatingDoc || !selectedDocId
-        ? await createKnowledgeDocument(selectedKbId, { title: docTitle.trim(), content: docContent }, signal)
-        : await updateKnowledgeDocument(selectedKbId, selectedDocId, { title: docTitle.trim(), content: docContent }, signal);
+      const payload = { title: docTitle.trim(), content: docContent };
+      const saved = selectedDocId
+        ? await updateKnowledgeDocument(selectedKbId, selectedDocId, payload, signal)
+        : await createKnowledgeDocument(selectedKbId, payload, signal);
       setCreatingDoc(false);
       setSelectedDocId(saved.id);
       setActiveDoc(saved);
@@ -231,25 +239,29 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         const exists = current.some(item => item.id === saved.id);
         return exists ? current.map(item => item.id === saved.id ? saved : item) : [saved, ...current];
       });
-      setBases(current => current.map(item => item.id === selectedKbId
-        ? { ...item, documentCount: creatingDoc ? item.documentCount + 1 : item.documentCount }
-        : item));
-      setMessage(saved.indexStatus === 'INDEXED'
-        ? `文档已保存并同步至 Elasticsearch（${saved.chunkCount} 个分块）。`
-        : '文档原文已保存，但索引同步失败，可点击“重新索引”重试。');
+      if (creatingDoc) {
+        setBases(current => current.map(item => item.id === selectedKbId
+          ? { ...item, documentCount: item.documentCount + 1 }
+          : item));
+      }
+      if (saved.indexStatus === 'INDEXED') {
+        setMessage(saved.chunkCount
+          ? `文档已保存，已更新 ${saved.chunkCount} 个分块的向量和 Elasticsearch 索引。`
+          : '已保存空文档，Elasticsearch 中不再保留该文档的分块。');
+      }
     } catch (failure) {
       if (!signal.aborted) {
         setError(failure instanceof Error ? failure.message : '保存文档失败。');
       }
     } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) setAction(null);
     }
   }
 
   async function handleDeleteDoc() {
     if (!selectedKbId || !selectedDocId) return;
     const signal = lifetime.current!.signal;
-    setBusy(true);
+    setAction('deleteDoc');
     setError('');
     setMessage('');
     try {
@@ -261,29 +273,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         setError(failure instanceof Error ? failure.message : '删除文档失败。');
       }
     } finally {
-      if (!signal.aborted) setBusy(false);
-    }
-  }
-
-  async function handleReindex() {
-    if (!selectedKbId || !selectedDocId) return;
-    const signal = lifetime.current!.signal;
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      const updated = await reindexKnowledgeDocument(selectedKbId, selectedDocId, signal);
-      setActiveDoc(updated);
-      setDocuments(current => current.map(item => item.id === updated.id ? updated : item));
-      setMessage(updated.indexStatus === 'INDEXED'
-        ? `重新索引完成（${updated.chunkCount} 个分块）。`
-        : '重新索引仍然失败，请检查模型密钥或 Elasticsearch 状态。');
-    } catch (failure) {
-      if (!signal.aborted) {
-        setError(failure instanceof Error ? failure.message : '重新索引失败。');
-      }
-    } finally {
-      if (!signal.aborted) setBusy(false);
+      if (!signal.aborted) setAction(null);
     }
   }
 
@@ -343,6 +333,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
                 <button
                   type="button"
                   className={`kb-item ${kb.id === selectedKbId ? 'is-selected' : ''}`}
+                  disabled={savingDoc}
                   onClick={() => void selectKb(kb.id)}
                 >
                   <span className="kb-item-title">{kb.name}</span>
@@ -375,12 +366,11 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
                     <button
                       type="button"
                       className={`kb-item ${doc.id === selectedDocId && !creatingDoc ? 'is-selected' : ''}`}
+                      disabled={savingDoc}
                       onClick={() => void selectDoc(doc.id)}
                     >
                       <span className="kb-item-title">{doc.title}</span>
-                      <span className={`kb-status status-${doc.indexStatus.toLowerCase()}`}>
-                        {STATUS_LABELS[doc.indexStatus]}
-                      </span>
+                      {renderIndexStatus(doc)}
                     </button>
                   </li>
                 ))}
@@ -394,7 +384,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
         </section>
 
         <section className="kb-column kb-editor" aria-label="Markdown 编辑器">
-          {selectedKbId && (creatingDoc || activeDoc) ? (
+          {selectedKbId && (creatingDoc || selectedDocLoaded) ? (
             <form className="kb-doc-form" onSubmit={event => void saveDocument(event)}>
               <div className="kb-editor-toolbar">
                 <div className="kb-mode-tabs" role="tablist" aria-label="编辑与预览切换">
@@ -413,25 +403,20 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
                     预览
                   </button>
                 </div>
-                {activeDoc && !creatingDoc ? (
-                  <div className="kb-doc-status-bar">
-                    <span className={`kb-status status-${activeDoc.indexStatus.toLowerCase()}`}>
-                      {STATUS_LABELS[activeDoc.indexStatus]}
-                    </span>
-                    {activeDoc.indexStatus === 'INDEXED' ? (
+                {activeDoc ? (
+                  <div className="kb-doc-status-bar" aria-live="polite">
+                    {renderIndexStatus(activeDoc)}
+                    {activeDoc.indexStatus === 'INDEXED' && !savingDoc ? (
                       <span className="kb-item-meta">{activeDoc.chunkCount} 分块</span>
-                    ) : null}
-                    {activeDoc.indexStatus === 'FAILED' ? (
-                      <button className="text-button" type="button" disabled={busy} onClick={() => void handleReindex()}>
-                        重新索引
-                      </button>
                     ) : null}
                   </div>
                 ) : null}
               </div>
 
-              {activeDoc && !creatingDoc && activeDoc.indexStatus === 'FAILED' && activeDoc.indexError ? (
-                <p className="account-error" role="alert">索引失败原因：{activeDoc.indexError}</p>
+              {activeDoc?.indexStatus === 'FAILED' && !savingDoc ? (
+                <p className="account-error" role="alert">
+                  文档已保存，索引更新失败{activeDoc.indexError ? `（${activeDoc.indexError}）` : ''}。再次保存即可重试。
+                </p>
               ) : null}
 
               <label htmlFor="kb-doc-title">文档标题</label>
@@ -464,7 +449,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
 
               <div className="kb-editor-actions">
                 <button className="primary-button" type="submit" disabled={busy}>
-                  {busy ? '正在保存并索引…' : '保存文档'}
+                  {savingDoc ? '正在保存并索引…' : creatingDoc ? '保存文档' : '保存并重新计算向量'}
                 </button>
                 {activeDoc && !creatingDoc ? (
                   <button className="text-button danger-button" type="button" disabled={busy} onClick={() => void handleDeleteDoc()}>

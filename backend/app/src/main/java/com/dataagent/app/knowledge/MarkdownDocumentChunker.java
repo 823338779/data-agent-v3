@@ -6,18 +6,29 @@ import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import com.dataagent.app.config.RagProperties;
 import com.dataagent.model.knowledge.KnowledgeChunk;
 import com.dataagent.model.knowledge.MarkdownSection;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 import org.springframework.util.Assert;
 import org.springframework.util.StringUtils;
 
 /** 按 Markdown 标题层级与滑动窗口切分长文档，同时为倒排与向量提供同源片段。 */
+@Component
+@ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class MarkdownDocumentChunker {
 
     private static final Pattern ATX_HEADING = Pattern.compile("^(#{1,6})\\s+(.+?)\\s*#*$");
 
     private final int maxChars;
     private final int overlapChars;
+
+    @Autowired
+    public MarkdownDocumentChunker(RagProperties properties) {
+        this(properties.getChunk().getMaxChars(), properties.getChunk().getOverlapChars());
+    }
 
     public MarkdownDocumentChunker(int maxChars, int overlapChars) {
         Assert.isTrue(maxChars > 0, "maxChars 必须大于 0");
