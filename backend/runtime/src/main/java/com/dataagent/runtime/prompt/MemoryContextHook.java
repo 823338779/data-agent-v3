@@ -13,7 +13,7 @@ import org.springframework.core.annotation.Order;
 /** 同一轮模型调用中，所有记忆工具共用一次目录查询的结果。 */
 @Order(-100)
 @RequiredArgsConstructor
-public final class MemoryContext implements Hook {
+public final class MemoryContextHook implements Hook {
     private final UserMemoryService userMemoryService;
 
     @Override

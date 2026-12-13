@@ -1,7 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.persistence.service.UserMemoryService;
-import com.dataagent.runtime.prompt.MemoryContext;
+import com.dataagent.runtime.prompt.MemoryContextHook;
 import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryUpsertTool;
@@ -31,7 +31,7 @@ public class MemoryConfiguration {
     }
 
     @Bean
-    MemoryContext memoryContext(UserMemoryService userMemoryService) {
-        return new MemoryContext(userMemoryService);
+    MemoryContextHook memoryContext(UserMemoryService userMemoryService) {
+        return new MemoryContextHook(userMemoryService);
     }
 }

@@ -12,7 +12,7 @@ import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
-import com.dataagent.runtime.prompt.MemoryContext;
+import com.dataagent.runtime.prompt.MemoryContextHook;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -49,7 +49,7 @@ class MemoryBatchTest {
     private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
     private final ToolCall delete = new ToolCall("delete", "function", "memory_delete", "{\"id\":\"" + x + "\"}");
-    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext(userMemoryService)));
+    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContextHook(userMemoryService)));
     private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()),
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
     private String excluded;

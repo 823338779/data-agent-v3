@@ -208,7 +208,7 @@ $postgres = @('-Dnaming.db.tests=true', '-Dtest=PersistenceNamingIntegrationTest
 - [ ] **7.3** 在 `MemoryBatchTest` 用真实钩子替换手工绑定。写 `allNodesStayReadOnlyAfterResume`，通过 `WorkflowRunner` 启动、在 `ask_user` 处暂停恢复、经过禁用提问的开发节点、结束后再开普通聊天。断言 `assertEquals(List.of("search"), workflowActions)`、`assertTrue(store.decisions.isEmpty())`，强行写入只得“工作流只能查询长期记忆”，回到普通聊天恢复三个操作。
 - [ ] **7.4** 写数据库用例 `approvedTagsAreVisibleOnNextModelCall`。使用真正的 Spring 工具、`PostgresConversationStore` 及只返回本地响应的 `ModelInterceptor`。四次请求依次为申请、从数据库恢复并取消、用户再次明确申请、恢复并确认。断言 `assertEquals(List.of(List.of(), List.of(), List.of(), List.of("金额")), catalogs)`。在另一会话查询，断言 `assertEquals(createdId, hits.get(0).id())`。
 - [ ] **7.5** 运行 `.\mvnw.cmd @targeted "-Dtest=MemoryToolScopeTest,MemoryBatchTest,KnowledgeToolScopeTest" test`，预期缺少记忆装配或工作流标志。
-- [ ] **7.6** 将 `run.inWorkflow()` 传入 `AgentRunContext`，现有三处普通测试传 false。在 `MemoryContext` 使用 `@Order(-100)`，早于 `ConversationSummarizer` 的 0。只取当前 `context.tools()` 中的实例，执行前绑定身份和场景，每次调用模型前刷新目录。
+- [ ] **7.6** 将 `run.inWorkflow()` 传入 `AgentRunContext`，现有三处普通测试传 false。在 `MemoryContextHook` 使用 `@Order(-100)`，早于 `ConversationSummarizer` 的 0。只取当前 `context.tools()` 中的实例，执行前绑定身份和场景，每次调用模型前刷新目录。
 - [ ] **7.7** 在独立的 `MemoryConfiguration` 注册 prototype 工具和无状态钩子，沿用 `ChatConfiguration` 的 `ObjectProvider<ToolCallback>`。不依赖 `app.rag.enabled`，不按节点名推测权限。
 - [ ] **7.8** 重跑 7.5 和 `.\mvnw.cmd @targeted @postgres test`，核对三个定向类及所有数据库场景实际通过。
 - [ ] **7.9** 运行 `.\mvnw.cmd -pl backend/app -am "-Dnaming.db.tests=true" test`、`npm.cmd --prefix frontend test -- --run`、`npm.cmd --prefix frontend run build`。后端应显示 `BUILD SUCCESS`，数据库用例不跳过，前端全绿。没有测试库时另跑不带数据库开关的回归，单列未验证项。

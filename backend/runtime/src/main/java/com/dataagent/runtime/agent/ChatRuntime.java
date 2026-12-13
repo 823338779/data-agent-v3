@@ -40,42 +40,47 @@ public final class ChatRuntime {
     public void run(AccountIdentity identity, String sessionId, String userInput, QuestionReply reply,
             AdmittedRun admitted, Consumer<AgentEvent> events) {
         RunStartContext start = admitted.runStartContext();
-        RunExecution run = new RunExecution(identity, sessionId, start.getRunId(), admitted.toolContextValues(), events, store);
+        RunExecution runExecution = new RunExecution(identity, sessionId, start.getRunId(), admitted.toolContextValues(), events, store);
         events.accept(AgentEvent.started(sessionId));
         if (start.getWorkflowBinding() != null) {
-            workflows.resume(run, userInput, start.getWorkflowBinding(), start.getCheckpointState());
+            workflows.resume(runExecution, userInput, start.getWorkflowBinding(), start.getCheckpointState());
             return;
         }
 
         try {
             AgentState state = ConversationTranscript.restoreState(start.getCheckpointState());
             ReactAgent agent = chatAgent.orElseThrow();
-            if (!start.isCheckpointRestored()) state.appendMessage(new SystemMessage(agent.systemPrompt()));
+            if (!start.isCheckpointRestored()) {
+                state.appendMessage(new SystemMessage(agent.systemPrompt()));
+            }
             UserAnswer answer = null;
-            if (state.getPendingToolBatch() == null) state.appendMessage(new UserMessage(userInput));
-            else answer = new UserAnswer(reply, userInput, Instant.now().toString());
-            agent.run(run, state, userInput, answer);
+            if (state.getPendingToolBatch() == null) {
+                state.appendMessage(new UserMessage(userInput));
+            } else {
+                answer = new UserAnswer(reply, userInput, Instant.now().toString());
+            }
+            agent.run(runExecution, state, userInput, answer);
             if (state.getWorkflowHandoff() != null) {
-                workflows.start(run, userInput, state);
+                workflows.start(runExecution, userInput, state);
                 return;
             }
             AssistantMessage visible = visibleReply(state);
-            store.finishCompleted(identity, run.runId(), run.nextSequence(), run.modelIteration(),
+            store.finishCompleted(identity, runExecution.runId(), runExecution.nextSequence(), runExecution.modelIteration(),
                     ConversationTranscript.checkpoint(state), visible);
-            run.modelCompleted(visible.getText());
-            run.complete(visible.getText(), state.pendingQuestion());
+            runExecution.modelCompleted(visible.getText());
+            runExecution.complete(visible.getText(), state.pendingQuestion());
         } catch (ReactIterationLimitException limit) {
-            run.finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
-            run.iterationLimit();
+            runExecution.finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            runExecution.iterationLimit();
         } catch (RuntimeException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
             String note = failure instanceof ToolScopeChangedException ? failure.getMessage() : "本轮未完成，请检查模型或对话存储后重试。";
             try {
-                run.finishIncomplete(ConversationRunStatus.FAILED, note);
+                runExecution.finishIncomplete(ConversationRunStatus.FAILED, note);
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
-            run.error(note);
+            runExecution.error(note);
         }
     }
 
