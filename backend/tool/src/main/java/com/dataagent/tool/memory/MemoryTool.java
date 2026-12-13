@@ -3,8 +3,10 @@ package com.dataagent.tool.memory;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.tool.AbstractTool;
+import com.dataagent.tool.ToolSchemaGenerator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
@@ -12,7 +14,6 @@ import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ObjectNode;
 
 /** 每次 Agent 执行独享的记忆工具。共用账号、标签目录和参数校验。 */
 public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
@@ -27,14 +28,14 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     protected UUID userId;
     private final String name;
     private final String instructions;
-    private final JsonNode baseSchema;
+    private final Class<I> inputType;
     @Getter private ToolDefinition toolDefinition;
 
-    protected MemoryTool(UserMemoryService userMemoryService, String name, String instructions, String schema) {
+    protected MemoryTool(UserMemoryService userMemoryService, String name, String instructions, Class<I> inputType) {
         this.userMemoryService = userMemoryService;
         this.name = name;
         this.instructions = instructions;
-        this.baseSchema = JSON.readTree(schema);
+        this.inputType = inputType;
         refreshTags(List.of());
     }
 
@@ -47,22 +48,22 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     }
 
     public final boolean hasTagsParameter() {
-        return baseSchema.at("/properties/tags").isObject();
+        return ToolSchemaGenerator.hasField(inputType, "tags");
     }
 
     public final void refreshTags(List<String> tags) {
-        JsonNode schema = baseSchema.deepCopy();
-        if (hasTagsParameter()) {
-            ObjectNode parameter = schema.at("/properties/tags").asObject();
-            JsonNode catalog = JSON.valueToTree(tags);
-            parameter.put("description", parameter.get("description").asString() + "\n" + CATALOG.formatted(catalog));
-            if (!tags.isEmpty()) {
-                // 查询限定为已有标签，保存时仍允许新增标签。
-                String keyword = MemorySearchTool.NAME.equals(name) ? "enum" : "examples";
-                parameter.get("items").asObject().set(keyword, catalog);
-            }
-        }
-        toolDefinition = ToolDefinition.builder().name(name).description(instructions).inputSchema(schema.toString()).build();
+        String schema = hasTagsParameter()
+                ? ToolSchemaGenerator.generateForType(inputType, Map.of("tags", tagDetails(tags)))
+                : ToolSchemaGenerator.generateForType(inputType);
+        toolDefinition = ToolDefinition.builder().name(name).description(instructions).inputSchema(schema).build();
+    }
+
+    private Map<String, Object> tagDetails(List<String> tags) {
+        String description = CATALOG.formatted(JSON.writeValueAsString(tags));
+        if (tags.isEmpty()) return Map.of("description", description);
+        // 查询限定为已有标签，保存时仍允许新增标签。
+        String keyword = MemorySearchTool.NAME.equals(name) ? "enum" : "examples";
+        return Map.of("description", description, "items", Map.of(keyword, tags));
     }
 
     protected MemorySnapshot find(UUID id) {

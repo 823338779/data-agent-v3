@@ -5,17 +5,15 @@ import com.dataagent.model.memory.MemorySearchResponse;
 import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 
 public final class MemorySearchTool extends MemoryTool<MemorySearchArguments, MemorySearchResponse> {
     public static final String NAME = "memory_search";
     private static final String DESCRIPTION = """
             按标签查询当前用户跨会话的长期记忆，返回每条记忆的 ID、正文与标签。
             """;
-    private static final String SCHEMA = JsonSchemaGenerator.generateForType(MemorySearchArguments.class);
 
     public MemorySearchTool(UserMemoryService userMemoryService) {
-        super(userMemoryService, NAME, DESCRIPTION, SCHEMA);
+        super(userMemoryService, NAME, DESCRIPTION, MemorySearchArguments.class);
     }
 
     @Override

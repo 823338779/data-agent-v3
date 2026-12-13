@@ -50,7 +50,7 @@
 
 ## 模型看到的动态描述
 
-三个工具都用 `JsonSchemaGenerator.generateForType` 从各自的参数类生成基础 Schema。每轮从基础 Schema 的副本更新 `properties.tags.description`，保留参数注解中的说明。工具顶层描述保持固定。
+三个工具通过 `ToolSchemaGenerator.generateForType` 传入各自的参数类。生成器复用 Spring AI 从注解生成的基础 Schema，每次调用按字段名合并补充信息。标签目录只追加到本次调用的 `properties.tags.description`，保留参数注解中的说明和校验约束。工具顶层描述保持固定。
 
 - `memory_search` 在 `tags.items.enum` 中列出当前账号的全部可选标签。
 - `memory_upsert` 在 `tags.items.examples` 中提供可复用的标签，允许新增标签。

@@ -8,7 +8,6 @@ import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
-import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import tools.jackson.databind.JsonNode;
 
 public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> {
@@ -16,10 +15,9 @@ public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, Me
     private static final String DESCRIPTION = """
             新增或修改当前用户的一条长期记忆，返回状态和记忆 ID。
             """;
-    private static final String SCHEMA = JsonSchemaGenerator.generateForType(MemoryUpsertArguments.class);
 
     public MemoryUpsertTool(UserMemoryService userMemoryService) {
-        super(userMemoryService, NAME, DESCRIPTION, SCHEMA);
+        super(userMemoryService, NAME, DESCRIPTION, MemoryUpsertArguments.class);
     }
 
     @Override

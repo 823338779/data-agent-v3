@@ -3,6 +3,7 @@ package com.dataagent.tool.workflow;
 import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 import com.dataagent.tool.AbstractTool;
+import com.dataagent.tool.ToolSchemaGenerator;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -10,7 +11,6 @@ import java.util.TreeMap;
 import lombok.Getter;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
-import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -28,11 +28,10 @@ public final class StartWorkflowTool extends AbstractTool<StartWorkflowArguments
         this.workflowNames = Set.copyOf(sortedWorkflowDescriptionsByName.keySet());
         StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，选择后调用此工具。没有匹配项时继续普通对话。");
         sortedWorkflowDescriptionsByName.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
-        JsonNode schema = JSON_MAPPER.readTree(JsonSchemaGenerator.generateForType(StartWorkflowArguments.class));
-        schema.at("/properties/workflow").asObject().set("enum", JSON_MAPPER.valueToTree(sortedWorkflowDescriptionsByName.keySet()));
         this.toolDefinition = ToolDefinition.builder().name(NAME)
                 .description(usage.toString())
-                .inputSchema(schema.toString()).build();
+                .inputSchema(ToolSchemaGenerator.generateForType(StartWorkflowArguments.class,
+                        Map.of("workflow", Map.of("enum", sortedWorkflowDescriptionsByName.keySet())))).build();
     }
 
     @Override
