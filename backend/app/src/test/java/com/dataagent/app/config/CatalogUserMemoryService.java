@@ -1,8 +1,8 @@
 package com.dataagent.app.config;
 
 import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
+import com.dataagent.persistence.service.UserMemoryService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -10,9 +10,13 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-final class CatalogMemoryReader implements MemoryReader {
+final class CatalogUserMemoryService extends UserMemoryService {
     final Map<UUID, List<String>> catalogs = new ConcurrentHashMap<>();
     final AtomicInteger catalogCalls = new AtomicInteger();
+
+    CatalogUserMemoryService() {
+        super(null);
+    }
 
     @Override
     public List<String> listTags(UUID userId) {

@@ -1,14 +1,18 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
+import com.dataagent.persistence.service.UserMemoryService;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-final class FixedMemoryReader implements MemoryReader {
+final class FixedUserMemoryService extends UserMemoryService {
     int searchCount;
+
+    FixedUserMemoryService() {
+        super(null);
+    }
 
     @Override
     public List<String> listTags(UUID userId) {

@@ -4,6 +4,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import com.dataagent.model.agent.AgentToolCall;
+import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -62,13 +63,13 @@ final class ConversationViewMapper {
                                 .toolCalls(ConversationTranscript.workflowQuestion(snapshot.getPendingQuestion()).getToolCalls())
                                 .properties(assistant.getMetadata()).build();
                     }
-                    int modelIteration = (int) assistant.getMetadata().get(ConversationTranscript.MODEL_ITERATION);
+                    int modelIteration = (int) assistant.getMetadata().get(HistoryMessages.MODEL_ITERATION);
                     if (!assistant.getText().isEmpty()) {
                         parts.addObject().put("kind", "text").put("iteration", modelIteration)
                                 .put("text", assistant.getText()).putNull("tool").putNull("state");
                     }
                     Map<String, ToolResponseMessage> receiptsByToolCallId = receiptsByAssistantSequence.getOrDefault(
-                            assistant.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE), Map.of());
+                            assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
                         boolean awaitingAnswer = run == pendingQuestionRun && snapshot.getPendingQuestion() != null
@@ -78,7 +79,7 @@ final class ConversationViewMapper {
                         AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),
                                 receipt == null ? null : receipt.getResults().get(0).toToolResponse().responseData(),
                                 "error".equals(toolDisplayState), receipt == null ? null :
-                                        ((Number) receipt.getMetadata().get(ConversationTranscript.TOOL_DURATION_MS)).longValue());
+                                        ((Number) receipt.getMetadata().get(HistoryMessages.TOOL_DURATION_MS)).longValue());
                         parts.addObject().put("kind", "tool").put("iteration", modelIteration)
                                 .putNull("text").put("state", toolDisplayState).set("tool", JSON_MAPPER.valueToTree(tool));
                     }
@@ -106,7 +107,7 @@ final class ConversationViewMapper {
                 org.springframework.ai.chat.messages.part.ToolResultPart part = receipt.getResults().get(0);
                 // 跨 Run 回执按发起调用的 Run 配对；普通回执使用它实际写入的 Run。
                 String originRunId = part.attributes().getOrDefault(ConversationTranscript.TOOL_ORIGIN_RUN, run.getRunId());
-                int assistantMessageSequence = ((Number) receipt.getMetadata().get(ConversationTranscript.ASSISTANT_MESSAGE_SEQUENCE)).intValue();
+                int assistantMessageSequence = ((Number) receipt.getMetadata().get(HistoryMessages.ASSISTANT_MESSAGE_SEQUENCE)).intValue();
                 index.computeIfAbsent(originRunId, ignored -> new HashMap<>()).computeIfAbsent(assistantMessageSequence, ignored -> new HashMap<>())
                         .put(part.id(), receipt);
             }

@@ -14,7 +14,6 @@ import com.dataagent.persistence.mapper.HistoryMessageMapper;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.runtime.helper.ConversationTranscript;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventType;
@@ -56,10 +55,6 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
     }
 
     /** 旧版本把工作流问题存成纯文本，回复前在原位置补齐调用，保留原消息序号。 */
-    public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question) {
-        return workflowQuestion(userId, sessionId, runId, question, ConversationTranscript.workflowQuestion(question), List.of());
-    }
-
     public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question,
             AssistantMessage batch, List<ToolResultPart> completedReceipts) {
         HistoryMessageEntity row = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId)
@@ -73,11 +68,11 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
                     .properties(message.getMetadata()).build();
             lambdaUpdate().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getMessageId, row.getMessageId())
                     .set(HistoryMessageEntity::getMessagePayloadJson, CheckpointJsonCodec.write(CheckpointJsonCodec.encodeMessageBody(message))).update();
-            int sequence = ((Number) message.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
-            int iteration = ((Number) message.getMetadata().get(ConversationTranscript.MODEL_ITERATION)).intValue();
+            int sequence = ((Number) message.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
+            int iteration = ((Number) message.getMetadata().get(HistoryMessages.MODEL_ITERATION)).intValue();
             int receiptSequence = sequence + 1;
             for (ToolResultPart receipt : completedReceipts) {
-                append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
+                append(userId, sessionId, runId, HistoryMessages.restoreToolReceipt(
                         receiptSequence++, iteration, sequence, receipt, 0));
             }
         }

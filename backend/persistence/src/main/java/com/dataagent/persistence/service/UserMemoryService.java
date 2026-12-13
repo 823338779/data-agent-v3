@@ -2,7 +2,6 @@ package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSON;
 import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.persistence.entity.UserMemoryEntity;
 import com.dataagent.persistence.mapper.UserMemoryMapper;
@@ -14,20 +13,17 @@ import org.springframework.stereotype.Service;
 
 @Service
 @RequiredArgsConstructor
-public class UserMemoryService implements MemoryReader {
+public class UserMemoryService {
     private final UserMemoryMapper mapper;
 
-    @Override
     public List<String> listTags(UUID userId) {
         return mapper.listTags(userId);
     }
 
-    @Override
     public List<MemoryItem> search(UUID userId, List<String> tags) {
         return mapper.search(userId, tags).stream().map(UserMemoryService::item).toList();
     }
 
-    @Override
     public Optional<MemorySnapshot> find(UUID userId, UUID id) {
         return Optional.ofNullable(mapper.findOwned(userId, id))
                 .map(row -> new MemorySnapshot(item(row), row.getVersion()));

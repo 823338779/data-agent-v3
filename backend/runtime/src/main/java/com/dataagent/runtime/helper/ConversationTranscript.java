@@ -27,16 +27,6 @@ public final class ConversationTranscript {
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     /** 跨 Run 恢复时标记工具回执对应原始 Run 的属性键。 */
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
-    /** 消息在一次运行中的写入序号，0 留给用户提问。 */
-    public static final String MESSAGE_SEQUENCE = "messageSequence";
-    /** 生成助手正文或发起工具调用的模型轮次。 */
-    public static final String MODEL_ITERATION = "modelIteration";
-    /** 取消或失败时保存的可见正文，只供界面展示。 */
-    public static final String PARTIAL_CONTENT = "partialContent";
-    /** 工具请求所在的助手消息序号，用来区分跨轮复用的调用 ID。 */
-    public static final String ASSISTANT_MESSAGE_SEQUENCE = "assistantMessageSequence";
-    /** 这条工具回执对应的执行耗时，单位为毫秒。 */
-    public static final String TOOL_DURATION_MS = "toolDurationMs";
 
     /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
@@ -69,22 +59,6 @@ public final class ConversationTranscript {
         // 构造一条包含单个 ask_user 工具调用的助手消息，供聊天记录与恢复逻辑复用。
         return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
                 question.toolCallId(), "function", "ask_user", arguments))).build();
-    }
-
-    /** 从已保存的公开正文和工具请求恢复助手消息，运行位置随消息元数据返回。 */
-    public static AssistantMessage restoreAssistant(int messageSequence, int modelIteration, String text,
-            List<AssistantMessage.ToolCall> calls, boolean partial) {
-        return AssistantMessage.builder().content(text).toolCalls(calls)
-                .properties(Map.of(MESSAGE_SEQUENCE, messageSequence, MODEL_ITERATION, modelIteration, PARTIAL_CONTENT, partial))
-                .build();
-    }
-
-    /** 恢复一次已提交的工具执行，保留其错误标志、关联的助手消息和耗时。 */
-    public static ToolResponseMessage restoreToolReceipt(int messageSequence, int modelIteration, int assistantMessageSequence,
-            ToolResultPart result, long durationMs) {
-        return ToolResponseMessage.builder().result(result).metadata(Map.of(
-                MESSAGE_SEQUENCE, messageSequence, MODEL_ITERATION, modelIteration,
-                ASSISTANT_MESSAGE_SEQUENCE, assistantMessageSequence, TOOL_DURATION_MS, durationMs)).build();
     }
 
     /** 复制本轮工作消息，保留工具回执的元数据。 */

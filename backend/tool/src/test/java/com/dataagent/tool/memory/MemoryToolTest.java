@@ -25,10 +25,10 @@ class MemoryToolTest {
     private final ToolContext context = new ToolContext(Map.of());
     private final UUID owner = UUID.randomUUID();
     private final UUID id = UUID.randomUUID();
-    private final StubMemoryReader reader = new StubMemoryReader();
-    private final MemoryTool<MemorySearchArguments, MemorySearchResponse> search = new MemorySearchTool(reader);
-    private final MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> upsert = new MemoryUpsertTool(reader);
-    private final MemoryTool<MemoryDeleteArguments, AwaitUserInputResult> delete = new MemoryDeleteTool(reader);
+    private final StubUserMemoryService userMemoryService = new StubUserMemoryService();
+    private final MemoryTool<MemorySearchArguments, MemorySearchResponse> search = new MemorySearchTool(userMemoryService);
+    private final MemoryTool<MemoryUpsertArguments, AwaitUserInputResult> upsert = new MemoryUpsertTool(userMemoryService);
+    private final MemoryTool<MemoryDeleteArguments, AwaitUserInputResult> delete = new MemoryDeleteTool(userMemoryService);
     private final JsonMapper json = JsonMapper.builder().build();
 
     @BeforeEach void bind() {
@@ -65,12 +65,12 @@ class MemoryToolTest {
     }
 
     @Test void searchUsesOnlyBoundAccount() {
-        reader.stored = new MemorySnapshot(new MemoryItem(id, "PostgreSQL", List.of("SQL")), 4);
+        userMemoryService.stored = new MemorySnapshot(new MemoryItem(id, "PostgreSQL", List.of("SQL")), 4);
         ToolReceiptResult response = assertInstanceOf(ToolReceiptResult.class,
                 search.invoke(call(search, "{\"tags\":[\" SQL \",\"SQL\",\"sql\"]}"), context));
         assertEquals("memory_search", response.receipt().name());
-        assertEquals(List.of("SQL", "sql"), reader.tags);
-        assertEquals(owner, reader.userId);
+        assertEquals(List.of("SQL", "sql"), userMemoryService.tags);
+        assertEquals(owner, userMemoryService.userId);
         JsonNode item = json.readTree(response.receipt().toToolResponse().responseData()).at("/items/0");
         assertEquals(Set.of("id", "content", "tags"), item.propertyNames());
         assertEquals(id.toString(), item.path("id").asString());
@@ -107,33 +107,33 @@ class MemoryToolTest {
         assertFalse(create.pendingQuestion().allowFreeText());
         assertEquals(List.of("confirmMemoryCreate", "cancelMemory"), create.pendingQuestion().allowedActions());
 
-        reader.stored = new MemorySnapshot(new MemoryItem(id, "金额默认以万元展示", List.of("金额")), 7);
+        userMemoryService.stored = new MemorySnapshot(new MemoryItem(id, "金额默认以万元展示", List.of("金额")), 7);
         String update = """
                 {"id":"%s","content":"金额默认以亿元展示","tags":["金额","展示偏好"]}
                 """.formatted(id);
         AwaitUserInputResult edit = propose(upsert, update);
-        assertEquals(reader.stored, edit.memoryChange().before());
+        assertEquals(userMemoryService.stored, edit.memoryChange().before());
         assertEquals(new MemoryItem(id, "金额默认以亿元展示", List.of("金额", "展示偏好")), edit.memoryChange().after());
         String preview = edit.pendingQuestion().questionText();
         for (String part : List.of(id.toString(), "金额默认以万元展示", "金额默认以亿元展示", "金额", "展示偏好")) {
             assertTrue(preview.contains(part), preview);
         }
         AwaitUserInputResult retag = propose(upsert, update.replace("亿元", "万元"));
-        assertEquals(reader.stored.item().content(), retag.memoryChange().after().content());
+        assertEquals(userMemoryService.stored.item().content(), retag.memoryChange().after().content());
         assertNotEquals(edit.pendingQuestion().confirmationId(), retag.pendingQuestion().confirmationId());
 
         String removal = "{\"id\":\"" + id + "\"}";
         AwaitUserInputResult remove = propose(delete, removal);
         assertNull(remove.memoryChange().after());
         assertTrue(remove.pendingQuestion().questionText().contains("金额默认以万元展示"));
-        assertEquals(owner, reader.userId);
-        reader.stored = null;
+        assertEquals(owner, userMemoryService.userId);
+        userMemoryService.stored = null;
         assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> propose(upsert, update)).getMessage());
         assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class, () -> propose(delete, removal)).getMessage());
     }
 
     @Test void confirmationDistinguishesOneTagFromTwoAndEscapesTagLineBreaks() {
-        reader.stored = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额、偏好")), 1);
+        userMemoryService.stored = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额、偏好")), 1);
         String request = "{\"id\":\"" + id + "\",\"content\":\"万元\",\"tags\":%s}";
         String one = propose(upsert, request.formatted("[\"金额、偏好\"]")).pendingQuestion().questionText();
         String two = propose(upsert, request.formatted("[\"金额\",\"偏好\"]")).pendingQuestion().questionText();

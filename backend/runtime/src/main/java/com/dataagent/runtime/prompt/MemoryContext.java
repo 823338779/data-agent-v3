@@ -1,7 +1,7 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.agent.AgentRunContext;
-import com.dataagent.model.memory.MemoryReader;
+import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.tool.memory.MemoryTool;
 import java.util.List;
@@ -14,7 +14,7 @@ import org.springframework.core.annotation.Order;
 @Order(-100)
 @RequiredArgsConstructor
 public final class MemoryContext implements Hook {
-    private final MemoryReader reader;
+    private final UserMemoryService userMemoryService;
 
     @Override
     public void beforeAgent(AgentRunContext context) {
@@ -28,7 +28,7 @@ public final class MemoryContext implements Hook {
         List<String> tags = null;
         for (ToolCallback tool : options.getToolCallbacks()) {
             if (!(tool instanceof MemoryTool<?, ?> memory)) continue;
-            if (tags == null) tags = reader.listTags(context.identity().userId());
+            if (tags == null) tags = userMemoryService.listTags(context.identity().userId());
             memory.refreshTags(tags);
         }
     }

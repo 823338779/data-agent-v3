@@ -1,8 +1,8 @@
 package com.dataagent.tool.memory;
 
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySearchArguments;
 import com.dataagent.model.memory.MemorySearchResponse;
+import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import org.springframework.ai.chat.model.ToolContext;
 
@@ -16,8 +16,8 @@ public final class MemorySearchTool extends MemoryTool<MemorySearchArguments, Me
             {"type":"object","additionalProperties":false,"required":["tags"],"properties":{"tags":%s}}
             """.formatted(TAGS);
 
-    public MemorySearchTool(MemoryReader reader) {
-        super(reader, NAME, DESCRIPTION, SCHEMA);
+    public MemorySearchTool(UserMemoryService userMemoryService) {
+        super(userMemoryService, NAME, DESCRIPTION, SCHEMA);
     }
 
     @Override
@@ -27,6 +27,6 @@ public final class MemorySearchTool extends MemoryTool<MemorySearchArguments, Me
 
     @Override
     public MemorySearchResponse execute(MemorySearchArguments input, ToolContext context) {
-        return new MemorySearchResponse(reader.search(userId, input.tags()));
+        return new MemorySearchResponse(userMemoryService.search(userId, input.tags()));
     }
 }

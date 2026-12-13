@@ -2,10 +2,10 @@ package com.dataagent.tool.memory;
 
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.memory.MemoryUpsertArguments;
 import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
@@ -25,8 +25,8 @@ public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, Aw
              "properties":{"id":{"type":"string","format":"uuid"},"content":{"type":"string","pattern":"\\\\S"},"tags":%s}}
             """.formatted(TAGS);
 
-    public MemoryUpsertTool(MemoryReader reader) {
-        super(reader, NAME, DESCRIPTION, SCHEMA);
+    public MemoryUpsertTool(UserMemoryService userMemoryService) {
+        super(userMemoryService, NAME, DESCRIPTION, SCHEMA);
     }
 
     @Override

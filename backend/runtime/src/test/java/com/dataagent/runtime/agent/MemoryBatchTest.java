@@ -43,20 +43,20 @@ class MemoryBatchTest {
     private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());
     private final ScriptedChatModel model = new ScriptedChatModel();
     private final RecordingConversationStore store = new RecordingConversationStore();
-    private final FixedMemoryReader reader = new FixedMemoryReader();
+    private final FixedUserMemoryService userMemoryService = new FixedUserMemoryService();
     private final UUID x = UUID.randomUUID();
     private final UUID y = UUID.randomUUID();
     private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
     private final ToolCall delete = new ToolCall("delete", "function", "memory_delete", "{\"id\":\"" + x + "\"}");
-    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext(reader)));
+    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContext(userMemoryService)));
     private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()),
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
     private String excluded;
 
     private Stream<AgentTool> tools() {
-        return Stream.<AgentTool>of(new MemorySearchTool(reader), new MemoryUpsertTool(reader),
-                        new MemoryDeleteTool(reader), new NamedStubToolCallback("echo"), new AskUserTool(),
+        return Stream.<AgentTool>of(new MemorySearchTool(userMemoryService), new MemoryUpsertTool(userMemoryService),
+                        new MemoryDeleteTool(userMemoryService), new NamedStubToolCallback("echo"), new AskUserTool(),
                         new StartWorkflowTool(Map.of("demo", "演示")))
                 .filter(tool -> !tool.getToolDefinition().name().equals(excluded));
     }
@@ -105,7 +105,7 @@ class MemoryBatchTest {
         assertNotEquals(first.confirmationId(), second.confirmationId());
         model.reply(new AssistantMessage("完成"));
         decide("r3", "cancelMemory", ConversationTranscript.toolResult(delete, "cancelled"));
-        assertEquals(1, reader.searchCount);
+        assertEquals(1, userMemoryService.searchCount);
         assertEquals(List.of("search", "update", "delete"), results().stream().map(ToolResultPart::id).toList());
         assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"),
                 results().stream().map(ToolResultPart::name).toList());
@@ -125,12 +125,12 @@ class MemoryBatchTest {
         model.reply(new AssistantMessage("完成"));
         decide("r3", "confirmMemoryUpdate", ConversationTranscript.toolResult(other, "updated"));
         assertNull(pending());
-        assertEquals(1, reader.searchCount);
+        assertEquals(1, userMemoryService.searchCount);
         assertEquals("true", results().get(2).attributes().get(ConversationTranscript.TOOL_SKIPPED));
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, update)).build());
         chat("r4", null);
         assertEquals("update", pending().toolCallId());
-        assertEquals(2, reader.searchCount);
+        assertEquals(2, userMemoryService.searchCount);
     }
 
     @Test
@@ -188,7 +188,7 @@ class MemoryBatchTest {
         runtime.run(identity, "s", "继续", answer.questionReply(), new AdmittedRun(Map.of(),
                 new RunStartContext("r2", store.checkpoint, true, claimed)), event -> {});
         assertEquals("完成", store.answer.getText());
-        assertEquals(2, reader.searchCount);
+        assertEquals(2, userMemoryService.searchCount);
         assertTrue(store.decisions.isEmpty());
         for (int index = 1; index <= 4; index++) {
             assertEquals(List.of("memory_search"), memoryTools(index));

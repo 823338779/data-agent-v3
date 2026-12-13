@@ -119,7 +119,7 @@ V29 已删除旧的 `agent_memory`。新增后续 Flyway 迁移创建 `user_memo
 ## 接入位置与实现边界
 
 - `model` 的 `com.dataagent.model.memory` 放置具名的参数、记忆、变更和回执类型。待答问题、答复和批次在现有类型上增加可选字段。生产代码和测试均使用独立顶层类型与显式 Java 类型。
-- `tool` 负责工具定义、参数解析和申请构造。`runtime` 负责按次刷新描述和恢复时分派。`persistence` 负责实体、按账号限定的读写及快照编解码。`app` 负责工具装配、受理和事务边界。查询与申请阶段不暴露直接写入入口给模型。
+- `tool` 负责工具定义、参数解析和申请构造。`runtime` 负责按次刷新描述和恢复时分派。三个工具和记忆钩子直接注入 `persistence` 的 `UserMemoryService`，只调用 `listTags`、`search` 和 `find`。用户确认后，`app` 的 `PostgresConversationStore` 在同一事务中写入记忆与工具回执。
 - `PendingToolBatch.verifyAgainst` 按变更类型核对 `memory_upsert` 或 `memory_delete`，回执使用相同的工具名。确认问题的 `kind` 仍为 `memory`。读取旧版断点时，将尚未执行的 `memory` 调用按原 `action` 转成独立工具调用，保留调用 ID、确认 ID、变更快照和已完成的回执。历史卡片仍识别旧工具名。
 - `frontend/src/types.ts` 与 `App.tsx` 扩展现有待答动作和回复字段。普通聊天首次展示和刷新页面后，都在按钮旁以纯文本显示完整确认内容。记忆确认统一从 `pendingQuestion.question` 展示，避免 `ChatRuntime.visibleReply` 再拼接一遍。取消显示未执行，冲突明确提示重新查询。
 - 实现者可决定具体类名、Mapper SQL 写法与测试夹具。不得改变账号来源、查询语义、用户审阅的内容或逐次确认规则。

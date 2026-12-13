@@ -3,9 +3,9 @@ package com.dataagent.tool.memory;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.tool.AbstractTool;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -29,15 +29,15 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
             %s
             """;
 
-    protected final MemoryReader reader;
+    protected final UserMemoryService userMemoryService;
     protected UUID userId;
     private final String name;
     private final String instructions;
     private final String schema;
     @Getter private ToolDefinition toolDefinition;
 
-    protected MemoryTool(MemoryReader reader, String name, String instructions, String schema) {
-        this.reader = reader;
+    protected MemoryTool(UserMemoryService userMemoryService, String name, String instructions, String schema) {
+        this.userMemoryService = userMemoryService;
         this.name = name;
         this.instructions = instructions;
         this.schema = schema;
@@ -58,7 +58,7 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     }
 
     protected MemorySnapshot find(UUID id) {
-        return reader.find(userId, id).orElseThrow(() -> new IllegalArgumentException("记忆不存在"));
+        return userMemoryService.find(userId, id).orElseThrow(() -> new IllegalArgumentException("记忆不存在"));
     }
 
     protected static String preview(String prefix, MemoryItem item) {

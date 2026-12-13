@@ -2,9 +2,9 @@ package com.dataagent.tool.memory;
 
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryDeleteArguments;
-import com.dataagent.model.memory.MemoryReader;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.tool.AwaitUserInputResult;
+import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
 import org.springframework.ai.chat.model.ToolContext;
 
@@ -19,8 +19,8 @@ public final class MemoryDeleteTool extends MemoryTool<MemoryDeleteArguments, Aw
             {"type":"object","additionalProperties":false,"required":["id"],"properties":{"id":{"type":"string","format":"uuid"}}}
             """;
 
-    public MemoryDeleteTool(MemoryReader reader) {
-        super(reader, NAME, DESCRIPTION, SCHEMA);
+    public MemoryDeleteTool(UserMemoryService userMemoryService) {
+        super(userMemoryService, NAME, DESCRIPTION, SCHEMA);
     }
 
     @Override

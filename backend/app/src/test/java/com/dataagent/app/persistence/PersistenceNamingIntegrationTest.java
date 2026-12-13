@@ -392,7 +392,7 @@ class PersistenceNamingIntegrationTest {
         List<ToolResponseMessage> messages = bean(HistoryMessagePersistenceService.class).messagesByRun(owner.userId(), session)
                 .get(run.getRunId()).stream().filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).toList();
         assertEquals(1, messages.size());
-        assertEquals(1, messages.get(0).getMetadata().get(ConversationTranscript.ASSISTANT_MESSAGE_SEQUENCE));
+        assertEquals(1, messages.get(0).getMetadata().get(HistoryMessages.ASSISTANT_MESSAGE_SEQUENCE));
         ToolResultPart saved = messages.get(0).getResults().get(0);
         assertEquals(batch.originRunId(), saved.attributes().get(ConversationTranscript.TOOL_ORIGIN_RUN));
         assertEquals(response(result), response(saved));

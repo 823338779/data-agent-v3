@@ -1,6 +1,6 @@
 package com.dataagent.app.config;
 
-import com.dataagent.model.memory.MemoryReader;
+import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.runtime.prompt.MemoryContext;
 import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemorySearchTool;
@@ -14,24 +14,24 @@ import org.springframework.context.annotation.Scope;
 public class MemoryConfiguration {
     @Bean
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    MemorySearchTool memorySearchTool(MemoryReader reader) {
-        return new MemorySearchTool(reader);
+    MemorySearchTool memorySearchTool(UserMemoryService userMemoryService) {
+        return new MemorySearchTool(userMemoryService);
     }
 
     @Bean
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    MemoryUpsertTool memoryUpsertTool(MemoryReader reader) {
-        return new MemoryUpsertTool(reader);
+    MemoryUpsertTool memoryUpsertTool(UserMemoryService userMemoryService) {
+        return new MemoryUpsertTool(userMemoryService);
     }
 
     @Bean
     @Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
-    MemoryDeleteTool memoryDeleteTool(MemoryReader reader) {
-        return new MemoryDeleteTool(reader);
+    MemoryDeleteTool memoryDeleteTool(UserMemoryService userMemoryService) {
+        return new MemoryDeleteTool(userMemoryService);
     }
 
     @Bean
-    MemoryContext memoryContext(MemoryReader reader) {
-        return new MemoryContext(reader);
+    MemoryContext memoryContext(UserMemoryService userMemoryService) {
+        return new MemoryContext(userMemoryService);
     }
 }

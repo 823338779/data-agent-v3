@@ -32,6 +32,7 @@ import java.util.UUID;
 import java.time.Instant;
 
 import com.dataagent.model.account.AccountException;
+import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -109,7 +110,7 @@ public class PostgresConversationStore implements ConversationStore {
                 pendingToolBatch.verifyAgainst(batch);
                 AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, pendingToolBatch.originRunId(), pending, batch,
                         pendingToolBatch.completedReceipts());
-                int originAssistantMessageSequence = ((Number) stored.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
+                int originAssistantMessageSequence = ((Number) stored.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
                 WorkflowReactState frame = new WorkflowReactState(target.activeReactState().nodeVisitId(),
                         target.activeReactState().agentName(), messages, target.activeReactState().modelIterationCount(),
                         pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
@@ -197,8 +198,10 @@ public class PostgresConversationStore implements ConversationStore {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
-        AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(), snapshot.pendingQuestion());
-        int assistantMessageSequence = ((Number) question.getMetadata().get(ConversationTranscript.MESSAGE_SEQUENCE)).intValue();
+        PendingQuestion pending = snapshot.pendingQuestion();
+        AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(),
+                pending, ConversationTranscript.workflowQuestion(pending), List.of());
+        int assistantMessageSequence = ((Number) question.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
         ToolResultPart receipt = ConversationTranscript.toolResult(question.getToolCalls().get(0), snapshot.answer().answerText())
                 .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
         appendToolResult(identity, runId, 1, 1, assistantMessageSequence, receipt, 0);
@@ -267,7 +270,7 @@ public class PostgresConversationStore implements ConversationStore {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
-        historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreToolReceipt(
+        historyMessagePersistenceService.append(userId, sessionId, runId, HistoryMessages.restoreToolReceipt(
                 messageSequence, modelIteration, assistantMessageSequence, result, durationMs));
     }
 
@@ -358,7 +361,7 @@ public class PostgresConversationStore implements ConversationStore {
     private void appendAssistantMessage(UUID userId, String sessionId, String runId, int messageSequence, int modelIteration,
             AssistantMessage message, boolean partial) {
         // 历史只保存公开正文与工具请求，模型的隐藏推理和供应商元数据不落库。
-        historyMessagePersistenceService.append(userId, sessionId, runId, ConversationTranscript.restoreAssistant(
+        historyMessagePersistenceService.append(userId, sessionId, runId, HistoryMessages.restoreAssistant(
                 messageSequence, modelIteration, message.getText(), message.getToolCalls(), partial));
     }
 

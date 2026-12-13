@@ -3,6 +3,7 @@ package com.dataagent.app.config;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -43,7 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryToolScopeTest {
-    private final CatalogMemoryReader reader = new CatalogMemoryReader();
+    private final CatalogUserMemoryService userMemoryService = new CatalogUserMemoryService();
     private final AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext();
 
     @AfterEach
@@ -53,7 +54,7 @@ class MemoryToolScopeTest {
 
     private ReactAgent agent(ModelInterceptor capture) {
         spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "false")));
-        spring.registerBean(CatalogMemoryReader.class, () -> reader);
+        spring.registerBean(UserMemoryService.class, () -> userMemoryService);
         spring.register(MemoryConfiguration.class, AgentHooks.class);
         spring.refresh();
         AgentHooks hooks = spring.getBean(AgentHooks.class);
@@ -81,7 +82,7 @@ class MemoryToolScopeTest {
         spring.registerBean("plain", ToolCallback.class, () -> FunctionToolCallback.builder("plain", () -> "ok")
                 .description("普通 Spring 回调").build());
         UUID id = UUID.randomUUID();
-        reader.catalogs.put(id, List.of());
+        userMemoryService.catalogs.put(id, List.of());
         ReactAgent agent = agent((context, prompt, next) -> {
             assertFalse(context.tools().containsKey("plain"));
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
@@ -97,8 +98,8 @@ class MemoryToolScopeTest {
         UUID second = UUID.randomUUID();
         Map<UUID, ToolCallback> seen = new ConcurrentHashMap<>();
         Map<UUID, List<List<String>>> captured = new ConcurrentHashMap<>();
-        for (UUID id : List.of(first, second)) reader.catalogs.put(id, List.of("共享", "私有\n\"" + id));
-        Map<UUID, List<String>> original = Map.copyOf(reader.catalogs);
+        for (UUID id : List.of(first, second)) userMemoryService.catalogs.put(id, List.of("共享", "私有\n\"" + id));
+        Map<UUID, List<String>> original = Map.copyOf(userMemoryService.catalogs);
         JsonMapper json = JsonMapper.builder().build();
         ReactAgent agent = agent((context, prompt, next) -> {
             UUID id = context.identity().userId();
@@ -120,7 +121,7 @@ class MemoryToolScopeTest {
             }
             captured.computeIfAbsent(id, key -> new ArrayList<>()).add(List.of(json.readValue(catalog, String[].class)));
             if (seen.putIfAbsent(id, tool) == null) {
-                reader.catalogs.put(id, List.of("新标签-" + id));
+                userMemoryService.catalogs.put(id, List.of("新标签-" + id));
                 AssistantMessage.ToolCall search = new AssistantMessage.ToolCall("c", "function", "memory_search",
                         "{\"tags\":[\"共享\"]}");
                 return reply(AssistantMessage.builder().toolCalls(List.of(search)).build());
@@ -134,7 +135,7 @@ class MemoryToolScopeTest {
         CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
                 CompletableFuture.runAsync(() -> run(agent, second))).join();
         assertNotSame(seen.get(first), seen.get(second));
-        assertEquals(4, reader.catalogCalls.get());
+        assertEquals(4, userMemoryService.catalogCalls.get());
         for (UUID id : List.of(first, second)) {
             assertEquals(List.of(original.get(id), List.of("新标签-" + id)), captured.get(id));
         }
@@ -153,12 +154,12 @@ class MemoryToolScopeTest {
         });
         assertThrows(IllegalStateException.class, () -> run(agent, id));
         assertEquals(0, modelCalls.get());
-        reader.catalogCalls.set(0);
+        userMemoryService.catalogCalls.set(0);
         run(agent.forNode("excluded", MemorySearchTool.NAME, MemoryUpsertTool.NAME, MemoryDeleteTool.NAME), id);
-        assertEquals(0, reader.catalogCalls.get());
-        reader.catalogs.put(id, List.of());
+        assertEquals(0, userMemoryService.catalogCalls.get());
+        userMemoryService.catalogs.put(id, List.of());
         run(agent, id);
-        assertEquals(1, reader.catalogCalls.get());
+        assertEquals(1, userMemoryService.catalogCalls.get());
         assertEquals(2, modelCalls.get());
     }
 }
