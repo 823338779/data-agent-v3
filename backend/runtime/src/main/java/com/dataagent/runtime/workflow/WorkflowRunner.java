@@ -45,7 +45,7 @@ public final class WorkflowRunner {
 
     public void resume(RunExecution run, String answerText, WorkflowBinding binding, AgentState previous) {
         // 直接提问的回执由存储层写在序号 1，Agent 提问则由工具批次自行提交。
-        int nextSequence = binding.snapshot().activeReactState() == null ? 2 : 1;
+        int nextSequence = binding.snapshot().activeAgentName() == null ? 2 : 1;
         run.enterWorkflow(nextSequence, 1);
         previous.appendMessage(new UserMessage(answerText));
         drive(run, binding, previous);
@@ -89,7 +89,7 @@ public final class WorkflowRunner {
         AssistantMessage answer;
         if (question == null) {
             answer = new AssistantMessage(text);
-        } else if (next.activeReactState() == null) {
+        } else if (next.activeAgentName() == null) {
             answer = ConversationTranscript.workflowQuestion(question);
         } else {
             // Agent 的 ask_user 请求已经随批次写入公开历史。

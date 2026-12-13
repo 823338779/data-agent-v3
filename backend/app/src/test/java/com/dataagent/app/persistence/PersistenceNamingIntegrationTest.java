@@ -23,7 +23,6 @@ import org.springframework.dao.DataAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.app.AgentApplication;
 import com.dataagent.app.PostgresConversationStore;
 import com.dataagent.model.account.AccountIdentity;
@@ -217,26 +216,29 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("second", "function", "ask_user", "{}"))).build();
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
         PendingToolBatch firstPending = new PendingToolBatch(firstQuestion, List.of(), List.of("ask_user"), firstRun.getRunId(), 0);
-        WorkflowReactState firstFrame = new WorkflowReactState(initial.nodeVisitId(), "planner",
-                List.of(batch, new SystemMessage("hook note")), 1, firstPending);
-        WorkflowSnapshot firstWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), firstFrame, firstQuestion, null);
+        AgentState firstState = new AgentState(List.of(batch, new SystemMessage("hook note")));
+        firstState.setAgentIteration(1);
+        firstState.setPendingToolBatch(firstPending);
+        WorkflowSnapshot firstWaiting = binding.snapshot().withAgent("planner", firstState);
         conversationStore.finishWorkflow(identity, firstRun.getRunId(), binding, firstWaiting, new AgentState(List.of()), 5, 1, new AssistantMessage("First?"));
 
         RunStartContext secondRun = conversationStore.begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
-        PendingToolBatch claimedFirst = secondRun.getWorkflow().snapshot().activeReactState().pendingToolBatch();
+        PendingToolBatch claimedFirst = secondRun.getWorkflow().snapshot().nodeState().getPendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedFirst.originRunId());
         assertEquals(5, claimedFirst.originAssistantMessageSequence());
-        assertFalse(secondRun.getWorkflow().snapshot().activeReactState().messages().get(0).getMetadata()
+        assertFalse(secondRun.getWorkflow().snapshot().nodeState().messages().get(0).getMetadata()
                 .containsKey("runtime.toolOriginSequence"));
         ToolResultPart firstReceipt = ConversationTranscript.toolResult(batch.getToolCalls().get(0), "one");
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         PendingToolBatch secondPending = new PendingToolBatch(secondQuestion, List.of(firstReceipt), List.of("ask_user"), firstRun.getRunId(), 5);
-        WorkflowReactState secondFrame = new WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, secondPending);
-        WorkflowSnapshot secondWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), secondFrame, secondQuestion, null);
+        AgentState secondState = new AgentState(List.of(batch));
+        secondState.setAgentIteration(1);
+        secondState.setPendingToolBatch(secondPending);
+        WorkflowSnapshot secondWaiting = secondRun.getWorkflow().snapshot().withAgent("planner", secondState);
         conversationStore.finishWorkflow(identity, secondRun.getRunId(), secondRun.getWorkflow(), secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
 
         RunStartContext thirdRun = conversationStore.begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
-        PendingToolBatch claimedSecond = thirdRun.getWorkflow().snapshot().activeReactState().pendingToolBatch();
+        PendingToolBatch claimedSecond = thirdRun.getWorkflow().snapshot().nodeState().getPendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedSecond.originRunId());
         assertEquals(5, claimedSecond.originAssistantMessageSequence());
         assertEquals("first", claimedSecond.completedReceipts().get(0).id());

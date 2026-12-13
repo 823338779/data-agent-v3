@@ -9,9 +9,28 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.ai.chat.messages.UserMessage;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowNodeContextTest {
+    @Test void revisitStartsWithoutOldExecution() {
+        WorkflowGraph graph = new WorkflowGraph("test", 1);
+        graph.addNode("review", context -> context.businessData().put("spec", "保留"));
+        graph.addEdge(WorkflowGraph.START, "review");
+        graph.addEdge("review", "review");
+        WorkflowSnapshot previous = graph.start(Map.of());
+        previous.nodeState().setAgentIteration(100);
+        previous.nodeState().appendMessage(new UserMessage("旧消息"));
+
+        WorkflowSnapshot next = graph.step(previous, null);
+
+        assertNotEquals(previous.nodeVisitId(), next.nodeVisitId());
+        assertEquals(0, next.nodeState().getAgentIteration());
+        assertTrue(next.nodeState().messages().isEmpty());
+        assertEquals("保留", next.businessData().get("spec"));
+        assertTrue(previous.businessData().isEmpty());
+    }
+
     @Test void humanQuestionSurvivesPauseAndIsClearedAfterConsumption() {
         WorkflowSnapshot initial = WorkflowSnapshot.start("test", 1, "review", Map.of());
         WorkflowNodeContext firstVisit = new WorkflowNodeContext(initial, null);

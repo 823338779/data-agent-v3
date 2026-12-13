@@ -6,6 +6,7 @@ import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.chat.AdmittedRun;
+import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
@@ -16,6 +17,7 @@ import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowHandoff;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.prompt.ConversationSummarizer;
@@ -245,21 +247,79 @@ class ChatRuntimeTest {
         assertEquals(1, state.getAgentIteration());
     }
 
-    @Test
-    void workflowSkipsRemainingCallsAndResumesTheSameVisitWithoutLeakingNodeOutput() {
+    private void plannerGraph(ReactAgent planner) {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        ReactAgent planner = agent.forNode("planner");
         graph.addNode("plan", context -> context.runAgent(planner, "规划 {request}", "result"));
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of(graph)));
+    }
+
+    private void pausePlanner() {
+        plannerGraph(agent.forNode("planner"));
         model.reply(batch(echo("first"), start(), echo("last")));
         model.reply(AssistantMessage.builder().content("内部计划").toolCalls(List.of(ask(), echo("tail"))).build());
         chat("需求", null, first);
+    }
+
+    private void resumePlanner(WorkflowSnapshot snapshot) {
+        UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
+        WorkflowBinding claimed = new WorkflowBinding("workflow", 2, snapshot.withAnswer(answer));
+        chat("继续", answer.questionReply(), new RunStartContext("r2", store.restoreChat(), claimed));
+    }
+
+    @Test
+    void pausedAtLimitOnlyFinishesReceipts() {
+        pausePlanner();
+        store.workflow.nodeState().setAgentIteration(100);
+        int requestsBeforeResume = model.requests.size();
+
+        resumePlanner(store.workflow);
+
+        assertEquals(requestsBeforeResume, model.requests.size());
+        assertEquals(ConversationRunStatus.ITERATION_LIMIT, store.status);
+        assertEquals(1, store.writes.stream().filter(w -> w.startsWith("ask/")).count());
+        assertEquals(1, store.writes.stream().filter(w -> w.startsWith("tail/")).count());
+    }
+
+    @Test
+    void mismatchedVisitDoesNotResume() {
+        pausePlanner();
+        int requestsBeforeResume = model.requests.size();
+        WorkflowSnapshot saved = store.workflow;
+        WorkflowSnapshot mismatch = new WorkflowSnapshot(saved.workflowName(), saved.definitionVersion(),
+                saved.nodeId(), saved.nodeVisitId(), saved.nodeState(), saved.activeAgentName(), "other", null, null);
+
+        resumePlanner(mismatch);
+
+        assertEquals(requestsBeforeResume, model.requests.size());
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertTrue(store.writes.stream().noneMatch(w -> w.startsWith("ask/")));
+    }
+
+    @Test
+    void scopeFailurePreservesOriginalQuestion() {
+        pausePlanner();
+        int requestsBeforeResume = model.requests.size();
+        PendingQuestion original = store.workflow.pendingQuestion();
+        plannerGraph(agent.forNode("planner", "echo"));
+
+        resumePlanner(store.workflow);
+
+        assertEquals(requestsBeforeResume, model.requests.size());
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals(original, store.workflow.pendingQuestion());
+        assertNull(store.workflow.answer());
+        assertTrue(store.writes.stream().noneMatch(w -> w.startsWith("ask/")));
+    }
+
+    @Test
+    void workflowSkipsRemainingCallsAndResumesTheSameVisitWithoutLeakingNodeOutput() {
+        pausePlanner();
 
         assertNotNull(store.workflow);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
-        assertEquals(1, store.workflow.activeReactState().modelIterationCount());
+        assertEquals(1, store.workflow.nodeState().getAgentIteration());
         assertTrue(events.stream().anyMatch(event -> event.getEventType() == AgentEventType.TOOL_SKIPPED
                 && event.getToolCall().getToolCallId().equals("last")));
         ToolCallingChatOptions nodeOptions = (ToolCallingChatOptions) model.requests.get(1).getOptions();

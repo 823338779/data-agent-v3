@@ -4,7 +4,6 @@ import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.persistence.RestoredToolBatch;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
 import java.util.List;
@@ -54,10 +53,7 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
         List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
         AgentState state = new AgentState(messages, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
         if (row.getPendingToolBatchJson() != null) {
-            RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
-                    CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()), messages);
-            state.replaceMessages(restored.messages());
-            state.setPendingToolBatch(restored.batch());
+            CheckpointJsonCodec.restorePendingBatch(state, CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()));
         }
         return state;
     }

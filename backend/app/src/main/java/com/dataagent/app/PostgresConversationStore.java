@@ -6,7 +6,6 @@ import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.service.UserMemoryService;
-import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -100,21 +99,16 @@ public class PostgresConversationStore implements ConversationStore {
             PendingQuestion pending = target.pendingQuestion();
             if (!pending.accepts(questionReply, question.getText())) throw new StaleQuestionReplyException();
             // 节点内工具提问要校验原批次；节点自己发起的审阅不要求模型工具消息。
-            if (target.activeReactState() != null) {
+            if (target.activeAgentName() != null) {
                 // 升级前的节点调用没有公开历史；领取时补齐原批次并校正公开消息序号。
-                List<Message> messages = target.activeReactState().messages();
-                AssistantMessage batch = new AgentState(messages).lastAssistant();
-                PendingToolBatch pendingToolBatch = target.activeReactState().pendingToolBatch();
+                AgentState node = target.nodeState();
+                AssistantMessage batch = node.lastAssistant();
+                PendingToolBatch pendingToolBatch = node.getPendingToolBatch();
                 pendingToolBatch.verifyAgainst(batch);
                 AssistantMessage stored = historyMessagePersistenceService.workflowQuestion(userId, sessionId, pendingToolBatch.originRunId(), pending, batch,
                         pendingToolBatch.completedReceipts());
                 int originAssistantMessageSequence = ((Number) stored.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
-                WorkflowReactState frame = new WorkflowReactState(target.activeReactState().nodeVisitId(),
-                        target.activeReactState().agentName(), messages, target.activeReactState().modelIterationCount(),
-                        pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
-                target = new WorkflowSnapshot(target.workflowName(), target.definitionVersion(), target.nodeId(), target.nodeVisitId(),
-                        target.businessData(), frame, target.pendingQuestion(), target.answer());
-                waiting = new WorkflowBinding(waiting.workflowInstanceId(), waiting.instanceVersion(), target);
+                node.setPendingToolBatch(pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
             }
         }
         String runId = UUID.randomUUID().toString();
@@ -191,7 +185,7 @@ public class PostgresConversationStore implements ConversationStore {
 
     private void appendWorkflowAnswer(AccountIdentity identity, String runId, WorkflowBinding current) {
         WorkflowSnapshot snapshot = current.snapshot();
-        if (snapshot.answer() == null || snapshot.activeReactState() != null) return;
+        if (snapshot.answer() == null || snapshot.activeAgentName() != null) return;
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         ChatCheckpointEntity origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();

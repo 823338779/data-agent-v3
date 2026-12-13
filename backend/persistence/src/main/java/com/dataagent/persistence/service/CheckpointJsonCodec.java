@@ -1,6 +1,6 @@
 package com.dataagent.persistence.service;
 
-import com.dataagent.model.persistence.RestoredToolBatch;
+import com.dataagent.model.agent.AgentState;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -58,7 +58,7 @@ final class CheckpointJsonCodec {
     }
 
     /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
-    static RestoredToolBatch decodePendingBatch(JSONObject stored, List<Message> messages) {
+    static void restorePendingBatch(AgentState state, JSONObject stored) {
         if (stored.get("question") instanceof JSONObject question) {
             List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                     .map(part -> (ToolResultPart) decodePart(part)).toList();
@@ -66,15 +66,16 @@ final class CheckpointJsonCodec {
             List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
             if (allowed != null && allowed.remove("memory")) {
                 allowed.addAll(List.of("memory_search", "memory_upsert", "memory_delete"));
-                messages = restoreMemoryCalls(messages, completedReceipts);
+                state.replaceMessages(restoreMemoryCalls(state.messages(), completedReceipts));
             }
             PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
                     allowed,
                     stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
                     stored.getObject("memoryChange", MemoryChange.class));
-            return new RestoredToolBatch(messages, batch);
+            state.setPendingToolBatch(batch);
+        } else {
+            restoreLegacyPending(state, decodeQuestion(stored));
         }
-        return restoreLegacyPending(decodeQuestion(stored), messages);
     }
 
     /** 旧版 memory 仅在恢复断点时拆分，已完成的调用与回执继续使用原名配对。 */
@@ -142,8 +143,8 @@ final class CheckpointJsonCodec {
                 answer.getString("text"), answer.getString("receivedAt"));
     }
 
-    static RestoredToolBatch restoreLegacyPending(PendingQuestion question, List<Message> messages) {
-        List<Message> restoredMessages = new ArrayList<>(messages);
+    static void restoreLegacyPending(AgentState state, PendingQuestion question) {
+        List<Message> restoredMessages = new ArrayList<>(state.messages());
         AssistantMessage legacyToolCallMessage = (AssistantMessage) restoredMessages.get(restoredMessages.size() - 1);
         Map<String, Object> metadata = new LinkedHashMap<>(legacyToolCallMessage.getMetadata());
         List<ToolResultPart> completedReceipts = new ArrayList<>();
@@ -161,7 +162,8 @@ final class CheckpointJsonCodec {
         restoredMessages.set(restoredMessages.size() - 1, AssistantMessage.builder().parts(legacyToolCallMessage.getParts()).properties(metadata).build());
         PendingToolBatch batch = new PendingToolBatch(question, completedReceipts, allowedToolNames, originRunId,
                 originAssistantMessageSequence == null ? 0 : ((Number) originAssistantMessageSequence).intValue());
-        return new RestoredToolBatch(restoredMessages, batch);
+        state.replaceMessages(restoredMessages);
+        state.setPendingToolBatch(batch);
     }
 
     static String write(Object value) {

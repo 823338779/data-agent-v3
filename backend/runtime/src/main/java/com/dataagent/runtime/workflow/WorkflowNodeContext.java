@@ -4,7 +4,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.WorkflowPausedException;
-import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
@@ -14,30 +13,27 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import lombok.Getter;
-import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 
 /** 一次节点访问。代码提问与 Agent 提问都在原访问上等待，答复只消费一次。 */
-@Accessors(fluent = true)
 public final class WorkflowNodeContext {
     private static final Pattern FIELD = Pattern.compile("(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}(?!\\})");
 
-    private final WorkflowSnapshot snapshot;
     private final RunExecution run;
-    @Getter private final Map<String, Object> businessData;
-    @Getter private PendingQuestion pendingQuestion;
-    private WorkflowReactState frame;
-    private UserAnswer answer;
+    private WorkflowSnapshot snapshot;
 
     WorkflowNodeContext(WorkflowSnapshot snapshot, RunExecution run) {
-        this.snapshot = snapshot;
         this.run = run;
-        businessData = ConversationTranscript.copyValues(snapshot.businessData());
-        frame = snapshot.activeReactState();
-        pendingQuestion = snapshot.pendingQuestion();
-        answer = snapshot.answer();
+        this.snapshot = snapshot.withNodeState(ConversationTranscript.copyState(snapshot.nodeState()));
+    }
+
+    public Map<String, Object> businessData() {
+        return snapshot.businessData();
+    }
+
+    public PendingQuestion pendingQuestion() {
+        return snapshot.pendingQuestion();
     }
 
     public Map<String, Object> toolContext() {
@@ -45,55 +41,49 @@ public final class WorkflowNodeContext {
     }
 
     public UserAnswer askHuman(PendingQuestion question) {
-        if (pendingQuestion == null) pendingQuestion = question;
+        if (pendingQuestion() == null) snapshot = snapshot.withDirectQuestion(question);
+        UserAnswer answer = snapshot.answer();
         if (answer == null) throw new WorkflowPausedException();
-        if (!pendingQuestion.accepts(answer.questionReply(), answer.answerText())) {
+        if (!pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
             throw new IllegalStateException("答复与待答问题不匹配");
         }
-        UserAnswer result = answer;
-        answer = null;
-        pendingQuestion = null;
-        return result;
+        snapshot = snapshot.withDirectQuestion(null).withAnswer(null);
+        return answer;
     }
 
     public void runAgent(ReactAgent agent, String instructionTemplate, String outputKey) {
-        AgentState state;
-        if (frame == null) {
+        AgentState state = snapshot.nodeState();
+        if (snapshot.activeAgentName() == null) {
             Matcher matcher = FIELD.matcher(instructionTemplate);
             StringBuilder rendered = new StringBuilder();
             String firstNonBlankFieldValue = null;
             while (matcher.find()) {
-                String fieldValue = Objects.toString(businessData.get(matcher.group(1)), "");
+                String fieldValue = Objects.toString(businessData().get(matcher.group(1)), "");
                 if (firstNonBlankFieldValue == null && !fieldValue.isBlank()) firstNonBlankFieldValue = fieldValue;
                 matcher.appendReplacement(rendered, Matcher.quoteReplacement(fieldValue));
             }
             matcher.appendTail(rendered);
             String nodeInstruction = rendered.toString();
             String agentInput = firstNonBlankFieldValue == null ? nodeInstruction : firstNonBlankFieldValue;
-            state = new AgentState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)), businessData);
+            state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)));
             agent.run(run, state, agentInput, null);
         } else {
-            if (!frame.nodeVisitId().equals(snapshot.nodeVisitId()) || !frame.agentName().equals(agent.agentName())) {
+            if (!snapshot.nodeVisitId().equals(snapshot.activeVisitId()) || !snapshot.activeAgentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
             }
-            state = new AgentState(frame.messages(), businessData);
-            state.setAgentIteration(frame.modelIterationCount());
-            state.setPendingToolBatch(frame.pendingToolBatch());
-            agent.run(run, state, null, askHuman(pendingQuestion));
+            if (snapshot.answer() == null) throw new WorkflowPausedException();
+            agent.run(run, state, null, snapshot.answer());
         }
 
         if (state.getPendingToolBatch() != null) {
-            frame = new WorkflowReactState(snapshot.nodeVisitId(), agent.agentName(), state.messages(),
-                    state.getAgentIteration(), state.getPendingToolBatch());
-            pendingQuestion = state.pendingQuestion();
+            snapshot = snapshot.withAgent(agent.agentName(), state);
             throw new WorkflowPausedException();
         }
-        frame = null;
-        businessData.put(outputKey, state.lastAssistant().getText());
+        businessData().put(outputKey, state.lastAssistant().getText());
+        snapshot = snapshot.withAgent(null, new AgentState(List.of(), businessData()));
     }
 
     WorkflowSnapshot waiting() {
-        return new WorkflowSnapshot(snapshot.workflowName(), snapshot.definitionVersion(), snapshot.nodeId(),
-                snapshot.nodeVisitId(), businessData, frame, pendingQuestion, null);
+        return snapshot;
     }
 }

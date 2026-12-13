@@ -1,16 +1,14 @@
 package com.dataagent.persistence.service;
 
-import com.dataagent.model.persistence.RestoredToolBatch;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.model.chat.UserAnswer;
-import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
 import lombok.RequiredArgsConstructor;
@@ -149,10 +147,11 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
 
     static String encodeSnapshot(WorkflowSnapshot snapshot) {
         // 业务数据、节点帧和待答信息一起保存，不把临时工具上下文写进去。
-        WorkflowReactState frame = snapshot.activeReactState();
-        JSONObject react = frame == null ? null : JSONObject.of("visitId", frame.nodeVisitId(), "agentName", frame.agentName(),
-                "iterations", frame.modelIterationCount(), "messages", frame.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
-                "pendingBatch", frame.pendingToolBatch() == null ? null : CheckpointJsonCodec.encodePendingBatch(frame.pendingToolBatch()));
+        AgentState node = snapshot.nodeState();
+        JSONObject react = snapshot.activeAgentName() == null ? null : JSONObject.of(
+                "visitId", snapshot.activeVisitId(), "agentName", snapshot.activeAgentName(),
+                "iterations", node.getAgentIteration(), "messages", node.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
+                "pendingBatch", CheckpointJsonCodec.encodePendingBatch(node.getPendingToolBatch()));
         return CheckpointJsonCodec.write(JSONObject.of("node", snapshot.nodeId(), "visitId", snapshot.nodeVisitId(), "data", snapshot.businessData(),
                 "activeReact", react, "pending", snapshot.pendingQuestion() == null ? null : CheckpointJsonCodec.encodeQuestion(snapshot.pendingQuestion()),
                 "answer", snapshot.answer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.answer())));
@@ -166,28 +165,22 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
 
     static WorkflowSnapshot decodeSnapshot(String workflowName, int definitionVersion, String workflowSnapshotJson) {
         JSONObject value = CheckpointJsonCodec.readObject(workflowSnapshotJson);
+        JSONObject react = value.getJSONObject("activeReact");
         PendingQuestion pending = value.get("pending") == null ? null : CheckpointJsonCodec.decodeQuestion(value.getJSONObject("pending"));
-        return new WorkflowSnapshot(workflowName, definitionVersion, value.getString("node"), value.getString("visitId"),
-                value.getJSONObject("data"), decodeFrame(value.getJSONObject("activeReact"), pending), pending,
-                value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
-    }
-
-    private static WorkflowReactState decodeFrame(JSONObject react, PendingQuestion pending) {
-        if (react == null) return null;
-        List<Message> messages = CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
-        PendingToolBatch batch = null;
-        JSONObject storedBatch = react.getJSONObject("pendingBatch");
-        if (storedBatch != null) {
-            RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(storedBatch, messages);
-            messages = restored.messages();
-            batch = restored.batch();
-        } else if (pending != null) {
-            // 旧快照把节点内断点写在末尾批次的 metadata 里。
-            RestoredToolBatch restored = CheckpointJsonCodec.restoreLegacyPending(pending, messages);
-            messages = restored.messages();
-            batch = restored.batch();
+        List<Message> messages = react == null ? List.of() : CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
+        AgentState state = new AgentState(messages, value.getJSONObject("data"));
+        if (react != null) {
+            state.setAgentIteration(react.getIntValue("iterations"));
+            JSONObject storedBatch = react.getJSONObject("pendingBatch");
+            if (storedBatch != null) {
+                CheckpointJsonCodec.restorePendingBatch(state, storedBatch);
+            } else {
+                // 旧快照把节点内断点写在末尾批次的 metadata 里。
+                CheckpointJsonCodec.restoreLegacyPending(state, pending);
+            }
         }
-        return new WorkflowReactState(react.getString("visitId"), react.getString("agentName"), messages,
-                react.getIntValue("iterations"), batch);
+        return new WorkflowSnapshot(workflowName, definitionVersion, value.getString("node"), value.getString("visitId"),
+                state, react == null ? null : react.getString("agentName"), react == null ? null : react.getString("visitId"),
+                react == null ? pending : null, value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
     }
 }
