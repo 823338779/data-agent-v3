@@ -2,8 +2,7 @@ package com.dataagent.runtime.helper;
 
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.persistence.AgentExecutionState;
-import com.dataagent.model.persistence.CheckpointState;
+import com.dataagent.model.chat.PendingToolBatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -31,19 +30,25 @@ public final class ConversationTranscript {
     /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
 
-    /** 从持久化快照恢复独立的运行状态，隔离消息和业务数据的后续修改。 */
-    public static AgentState restoreState(CheckpointState checkpoint) {
-        AgentState state = new AgentState(copyMessages(checkpoint.executionState().messages()),
-                copyValues(checkpoint.businessData()));
-        state.setPendingToolBatch(checkpoint.executionState().pendingToolBatch());
-        return state;
+    /** 两份状态需要独立修改时，隔离消息、业务数据与已完成回执的内容。 */
+    public static AgentState copyState(AgentState source) {
+        AgentState copy = new AgentState(copyMessages(source.messages()), copyValues(source.getBusinessData()));
+        copy.setAgentIteration(source.getAgentIteration());
+        PendingToolBatch pending = source.getPendingToolBatch();
+        if (pending != null) {
+            List<ToolResultPart> receipts = pending.completedReceipts().stream()
+                    .map(ConversationTranscript::copyReceipt).toList();
+            copy.setPendingToolBatch(new PendingToolBatch(pending.pendingQuestion(), receipts, pending.allowedToolNames(),
+                    pending.originRunId(), pending.originAssistantMessageSequence(), pending.memoryChange()));
+        }
+        return copy;
     }
 
-    /** 深拷贝运行状态，生成可持久化的检查点。 */
-    public static CheckpointState checkpoint(AgentState state) {
-        return new CheckpointState(
-                new AgentExecutionState(copyMessages(state.messages()), state.getPendingToolBatch()),
-                copyValues(state.getBusinessData()));
+    /** 普通聊天在下一个 Run 重新计数。 */
+    public static AgentState copyChatState(AgentState source) {
+        AgentState copy = copyState(source);
+        copy.setAgentIteration(0);
+        return copy;
     }
 
     /** 为指定调用生成一条成功的文本回执。 */
@@ -91,13 +96,15 @@ public final class ConversationTranscript {
                 return new MediaPart(copy, mediaPart.payload(), mediaPart.attributes());
             }
             // 工具回执内部可能嵌套媒体分片，需要递归复制其 content 列表。
-            if (part instanceof ToolResultPart result) {
-                return new ToolResultPart(result.id(), result.name(), copyParts(result.content()), result.isError(),
-                        result.payload(), result.attributes());
-            }
+            if (part instanceof ToolResultPart result) return copyReceipt(result);
             // 其余不可变分片（如 TextPart、ReasoningPart）直接复用。
             return part;
         }).toList();
+    }
+
+    private static ToolResultPart copyReceipt(ToolResultPart result) {
+        return new ToolResultPart(result.id(), result.name(), copyParts(result.content()), result.isError(),
+                result.payload(), result.attributes());
     }
 
     /** 复制状态与消息元数据中的 JSON 对象、数组，保留空值。 */

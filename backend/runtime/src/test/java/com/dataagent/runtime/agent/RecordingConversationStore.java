@@ -1,13 +1,14 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.memory.MemoryChange;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -19,13 +20,17 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 final class RecordingConversationStore implements ConversationStore {
     final List<String> writes = new ArrayList<>();
-    CheckpointState checkpoint;
+    AgentState checkpoint;
     WorkflowSnapshot workflow;
     AssistantMessage answer;
     ConversationRunStatus status;
     boolean failOnReceipt;
     final List<MemoryChange> decisions = new ArrayList<>();
     final Queue<ToolResultPart> memoryReceipts = new ArrayDeque<>();
+
+    AgentState restoreChat() {
+        return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
+    }
 
     @Override
     public ToolResultPart resolveMemory(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
@@ -53,7 +58,7 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
-            CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
+            AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
         workflow = next;
         finishCompleted(identity, runId, messageSequence, modelIteration, publicState, publicAnswer);
     }
@@ -84,9 +89,9 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            CheckpointState state, AssistantMessage answer) {
+            AgentState state, AssistantMessage answer) {
         writes.add("finish/" + messageSequence + "/" + modelIteration);
-        this.checkpoint = state;
+        this.checkpoint = ConversationTranscript.copyChatState(state);
         this.answer = answer;
         status = ConversationRunStatus.COMPLETED;
     }

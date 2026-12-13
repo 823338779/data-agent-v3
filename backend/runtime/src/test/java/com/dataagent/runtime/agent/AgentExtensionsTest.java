@@ -2,7 +2,6 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.AdmittedRun;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.ToolReceiptResult;
@@ -64,11 +63,11 @@ class AgentExtensionsTest {
         run(List.of(first, second), List.of(changeQuestion, observe));
 
         assertEquals("改写的问题", store.answer.getText());
-        assertEquals("ask", store.checkpoint.executionState().pendingQuestion().toolCallId());
+        assertEquals("ask", store.checkpoint.pendingQuestion().toolCallId());
         assertEquals(List.of("1+agent", "2+agent", "1+model", "2+model", "outer+", "inner+", "inner-", "outer-",
                 "2-model", "1-model", "1+ask_user", "2+ask_user", "tool+", "tool-", "2-ask_user", "1-ask_user",
                 "2-agent", "1-agent"), trace);
-        assertTrue(store.checkpoint.businessData().isEmpty());
+        assertTrue(store.checkpoint.getBusinessData().isEmpty());
     }
 
     @Test
@@ -138,7 +137,7 @@ class AgentExtensionsTest {
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
-            RunStartContext first = new RunStartContext("r", CheckpointState.empty(), false, null);
+            RunStartContext first = new RunStartContext("r", null, null);
             runtime.run(new AccountIdentity(UUID.randomUUID()), "s", "开始", null, new AdmittedRun(Map.of(), first), event -> {});
         }
     }

@@ -2,10 +2,8 @@ package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.persistence.AgentExecutionState;
-import com.dataagent.model.persistence.Checkpoint;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.RestoredToolBatch;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
@@ -23,7 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> {
     private final ChatRunPersistenceService chatRunPersistenceService;
 
-    public Optional<Checkpoint> getLatestCompleted(UUID userId, String sessionId) {
+    public Optional<ChatCheckpointEntity> getLatestCompleted(UUID userId, String sessionId) {
         // 供对话恢复使用：只选择属于已完成 Run 的快照，不是简单取最新写入。
         List<String> completedRunIds = chatRunPersistenceService.completedRunIds(userId, sessionId);
         if (completedRunIds.isEmpty()) return Optional.empty();
@@ -33,15 +31,14 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
                 .in(ChatCheckpointEntity::getRunId, completedRunIds)
                 .orderByDesc(ChatCheckpointEntity::getCheckpointId)
                 .last("LIMIT 1")
-                .oneOpt()
-                .map(this::decode);
+                .oneOpt();
     }
 
     @Transactional
-    public void put(UUID userId, String sessionId, String runId, CheckpointState state) {
+    public void put(UUID userId, String sessionId, String runId, AgentState state) {
         // 内部模型消息、待答问题和业务数据分别写入各自的字段。
-        List<JSONObject> encodedMessages = state.executionState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
-        PendingToolBatch pending = state.executionState().pendingToolBatch();
+        List<JSONObject> encodedMessages = state.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
+        PendingToolBatch pending = state.getPendingToolBatch();
         ChatCheckpointEntity row = new ChatCheckpointEntity();
         row.setUserId(userId);
         row.setSessionId(sessionId);
@@ -49,19 +46,19 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
         row.setModelMessagesJson(CheckpointJsonCodec.write(encodedMessages));
         // 断点整体写入原 pending_question 列，不新增表结构。
         row.setPendingToolBatchJson(pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending)));
-        row.setBusinessDataJson(CheckpointJsonCodec.write(state.businessData()));
+        row.setBusinessDataJson(CheckpointJsonCodec.write(state.getBusinessData()));
         save(row);
     }
 
-    private Checkpoint decode(ChatCheckpointEntity row) {
+    public AgentState decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
-        AgentExecutionState system = new AgentExecutionState(messages, null);
+        AgentState state = new AgentState(messages, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
         if (row.getPendingToolBatchJson() != null) {
             RestoredToolBatch restored = CheckpointJsonCodec.decodePendingBatch(
                     CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()), messages);
-            system = new AgentExecutionState(restored.messages(), restored.batch());
+            state.replaceMessages(restored.messages());
+            state.setPendingToolBatch(restored.batch());
         }
-        CheckpointState state = new CheckpointState(system, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
-        return new Checkpoint(row.getCheckpointId(), row.getSessionId(), row.getRunId(), state, row.getCreatedAt());
+        return state;
     }
 }

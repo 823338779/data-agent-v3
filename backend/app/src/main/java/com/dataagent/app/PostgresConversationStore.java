@@ -1,10 +1,10 @@
 package com.dataagent.app;
 
-import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryWriteResponse;
+import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.model.account.AccountIdentity;
@@ -12,8 +12,6 @@ import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstanceStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
-import com.dataagent.model.persistence.Checkpoint;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
@@ -84,18 +82,18 @@ public class PostgresConversationStore implements ConversationStore {
         if (!chatSessionPersistenceService.lock(userId, sessionId)) throw new AccountException(404, "NOT_FOUND", "会话不存在");
         if (chatRunPersistenceService.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
         // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的对话快照开始。
-        Optional<Checkpoint> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
-        CheckpointState state = checkpoint.map(Checkpoint::state).orElseGet(CheckpointState::empty);
+        Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
+        AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
         // 工作流待答从实例快照读取；没有等待实例才检查普通聊天的待答问题。
         WorkflowBinding waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         if (waiting == null) {
-            PendingQuestion pending = state.executionState().pendingQuestion();
+            PendingQuestion pending = state == null ? null : state.pendingQuestion();
             if (pending == null ? questionReply != null : !pending.accepts(questionReply, question.getText())) {
                 throw new StaleQuestionReplyException();
             }
             if (pending != null) {
                 // 领取后的失败不能让旧问题重新可用；完整回复成功时新 checkpoint 覆盖这份收尾状态。
-                checkpoints.put(userId, sessionId, checkpoint.orElseThrow().runId(), closeClaimedQuestion(state, question.getText()));
+                checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question.getText()));
             }
         } else {
             WorkflowSnapshot target = waiting.snapshot();
@@ -127,13 +125,13 @@ public class PostgresConversationStore implements ConversationStore {
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
         // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
-        return new RunStartContext(runId, state, checkpoint.isPresent(), claimed);
+        return new RunStartContext(runId, state, claimed);
     }
 
-    private static CheckpointState closeClaimedQuestion(CheckpointState state, String answer) {
-        AgentState claimed = new AgentState(state.executionState().messages());
+    private static AgentState closeClaimedQuestion(AgentState state, String answer) {
+        AgentState claimed = ConversationTranscript.copyState(state);
         AssistantMessage batch = claimed.lastAssistant();
-        PendingToolBatch pending = state.executionState().pendingToolBatch();
+        PendingToolBatch pending = claimed.getPendingToolBatch();
         pending.verifyAgainst(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
@@ -144,7 +142,8 @@ public class PostgresConversationStore implements ConversationStore {
                     ? answer : "执行结果未确认，不自动重试"));
         }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
-        return new CheckpointState(new AgentExecutionState(claimed.messages(), null), state.businessData());
+        claimed.setPendingToolBatch(null);
+        return claimed;
     }
 
     @Override
@@ -173,7 +172,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
-            CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
+            AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
         if (next.pendingQuestion() == null && !WorkflowGraph.END.equals(next.nodeId())) {
             throw new IllegalArgumentException("工作流尚未到达等待点或结束节点");
         }
@@ -186,9 +185,7 @@ public class PostgresConversationStore implements ConversationStore {
             appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, publicAnswer, false);
         }
         // 活动问题只由工作流持有，领取后刷新会话即可看到它已消费。
-        CheckpointState transcript = new CheckpointState(new AgentExecutionState(publicState.executionState().messages(), null),
-                publicState.businessData());
-        checkpoints.put(userId, sessionId, runId, transcript);
+        checkpoints.put(userId, sessionId, runId, publicState);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
@@ -197,13 +194,13 @@ public class PostgresConversationStore implements ConversationStore {
         if (snapshot.answer() == null || snapshot.activeReactState() != null) return;
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
-        Checkpoint origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
+        ChatCheckpointEntity origin = checkpoints.getLatestCompleted(userId, sessionId).orElseThrow();
         PendingQuestion pending = snapshot.pendingQuestion();
-        AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.runId(),
+        AssistantMessage question = historyMessagePersistenceService.workflowQuestion(userId, sessionId, origin.getRunId(),
                 pending, ConversationTranscript.workflowQuestion(pending), List.of());
         int assistantMessageSequence = ((Number) question.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
         ToolResultPart receipt = ConversationTranscript.toolResult(question.getToolCalls().get(0), snapshot.answer().answerText())
-                .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId()));
+                .withAttributes(Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, origin.getRunId()));
         appendToolResult(identity, runId, 1, 1, assistantMessageSequence, receipt, 0);
     }
 
@@ -277,7 +274,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            CheckpointState state, AssistantMessage answer) {
+            AgentState state, AssistantMessage answer) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, answer, false);
@@ -330,7 +327,7 @@ public class PostgresConversationStore implements ConversationStore {
         return Optional.ofNullable(chatSessionPersistenceService.find(userId, sessionId))
                 .map(session -> new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
                         workflowStore.publicQuestion(userId, sessionId).or(() -> checkpoints.getLatestCompleted(userId, sessionId)
-                                .map(saved -> saved.state().executionState().pendingQuestion())).orElse(null)));
+                                .map(checkpoints::decode).map(AgentState::pendingQuestion)).orElse(null)));
     }
 
     public void rename(AccountIdentity identity, String sessionId, String title) {

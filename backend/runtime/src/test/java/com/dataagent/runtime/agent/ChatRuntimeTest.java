@@ -11,7 +11,6 @@ import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
@@ -43,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
@@ -61,7 +61,7 @@ class ChatRuntimeTest {
     private final List<AgentEvent> events = new ArrayList<>();
     private final List<AgentTool> tools = List.of(new NamedStubToolCallback("echo"), new AskUserTool(),
             new StartWorkflowTool(Map.of("demo", "演示")));
-    private final RunStartContext first = new RunStartContext("r1", CheckpointState.empty(), false, null);
+    private final RunStartContext first = new RunStartContext("r1", null, null);
 
     private final List<String> knowledgeQueries = new ArrayList<>();
     private final List<UUID> catalogLoads = new ArrayList<>();
@@ -103,14 +103,21 @@ class ChatRuntimeTest {
     }
 
     @Test
+    void restoredEmptyChatDoesNotReinsertSystemPrompt() {
+        model.reply(new AssistantMessage("完成"));
+        chat("继续", null, new RunStartContext("r2", new AgentState(List.of()), null));
+        assertEquals(List.of("继续", "完成"), store.checkpoint.messages().stream().map(Message::getText).toList());
+    }
+
+    @Test
     void resumesAfterTheQuestionAndLinksReceiptsToTheOriginalBatch() {
         model.reply(batch(echo("first"), ask(), echo("last")));
         chat("开始", null, first);
         assertEquals("继续吗？", store.answer.getText());
         assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "finish/3/1"), store.writes);
-        assertEquals("ask", store.checkpoint.executionState().pendingQuestion().toolCallId());
+        assertEquals("ask", store.checkpoint.pendingQuestion().toolCallId());
         model.reply(new AssistantMessage("完成"));
-        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.restoreChat(), null));
 
         assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "finish/3/1",
                 "ask/1/0/r1/1", "last/2/0/r1/1", "finish/3/1"), store.writes);
@@ -118,15 +125,15 @@ class ChatRuntimeTest {
         assertEquals(List.of("first", "ask", "last"), results.getResults().stream().map(ToolResultPart::id).toList());
         assertEquals("继续", results.getResults().get(1).toToolResponse().responseData());
         assertNotNull(results.getMetadata().get("receivedAt"));
-        assertNull(store.checkpoint.executionState().pendingQuestion());
+        assertNull(store.checkpoint.pendingQuestion());
         assertNotSame(searchTools.get(0), searchTools.get(1));
         assertNotSame(visits.get(0), visits.get(1));
         assertFalse(visits.get(1).containsKey("rag.initialHits"));
         assertEquals(List.of("开始"), knowledgeQueries);
         assertTrue(model.requests.get(0).getInstructions().get(0).getText().contains("本次命中"));
         assertEquals("规则", model.requests.get(1).getInstructions().get(0).getText());
-        assertEquals("规则", store.checkpoint.executionState().messages().get(0).getText());
-        assertTrue(store.checkpoint.businessData().isEmpty());
+        assertEquals("规则", store.checkpoint.messages().get(0).getText());
+        assertTrue(store.checkpoint.getBusinessData().isEmpty());
     }
 
     @Test
@@ -152,7 +159,7 @@ class ChatRuntimeTest {
         model.reply(batch(ask(), echo("tail")));
         chat("开始", null, first);
         runtime = new ChatRuntime(Optional.of(agent.forNode("limited", "echo")), store, new WorkflowRunner(store, List.of()));
-        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.restoreChat(), null));
 
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals(List.of("assistant/1/1", "finish/2/1"), store.writes);
@@ -217,7 +224,7 @@ class ChatRuntimeTest {
         model.reply(batch(ask(), start(), echo("tail")));
 
         chat("开始", null, first);
-        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.checkpoint, true, null));
+        chat("继续", new QuestionReply("ask", null), new RunStartContext("r2", store.restoreChat(), null));
 
         assertEquals(1, model.requests.size());
         assertEquals(List.of("assistant/1/1", "finish/2/1", "ask/1/0/r1/1", "start/2/0/r1/1",
@@ -262,7 +269,7 @@ class ChatRuntimeTest {
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
         WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
         model.reply(new AssistantMessage("最终结果"));
-        chat("继续", answer.questionReply(), new RunStartContext("r2", store.checkpoint, true, claimed));
+        chat("继续", answer.questionReply(), new RunStartContext("r2", store.restoreChat(), claimed));
 
         assertEquals(List.of("assistant/1/1", "first/2/1/r1/1", "start/3/1/r1/1", "last/4/1/r1/1",
                 "assistant/5/2", "finish/6/2", "ask/1/1/r1/5", "tail/2/1/r1/5", "finish/3/2"), store.writes);
@@ -276,7 +283,7 @@ class ChatRuntimeTest {
         assertEquals("需求\n已确认的对话上下文：确认需求", resumed.getBusinessData().get("request"));
         assertEquals("最终结果", resumed.getBusinessData().get("result"));
         assertFalse(visits.get(2).containsKey("rag.initialHits"));
-        assertTrue(store.checkpoint.businessData().isEmpty());
+        assertTrue(store.checkpoint.getBusinessData().isEmpty());
         assertEquals(List.of("需求", "需求\n已确认的对话上下文：确认需求"), knowledgeQueries);
         assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TEXT_DELTA));
         assertEquals(1, events.stream().filter(event -> event.getEventType() == AgentEventType.MODEL_STARTED).count());

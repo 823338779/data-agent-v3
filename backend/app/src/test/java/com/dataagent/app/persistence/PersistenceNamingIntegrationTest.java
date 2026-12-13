@@ -1,5 +1,6 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -21,7 +22,6 @@ import com.dataagent.tool.memory.MemoryUpsertTool;
 import org.springframework.dao.DataAccessException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import com.dataagent.model.persistence.AgentExecutionState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowReactState;
 import com.dataagent.app.AgentApplication;
@@ -50,7 +50,6 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
@@ -125,8 +124,8 @@ class PersistenceNamingIntegrationTest {
         AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("call-2", "function", "ask_user", "{}"))).build();
         PendingToolBatch pending = new PendingToolBatch(question, List.of(), null, "run-origin", 3);
-        CheckpointState state = new CheckpointState(new AgentExecutionState(List.of(message), pending),
-                Map.of("node", "plan"));
+        AgentState state = new AgentState(List.of(message), Map.of("node", "plan"));
+        state.setPendingToolBatch(pending);
         bean(ChatCheckpointPersistenceService.class).put(userId, sessionId, runId, state);
 
         WorkflowSnapshot snapshot = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of("spec", "model"));
@@ -140,9 +139,9 @@ class PersistenceNamingIntegrationTest {
         assertEquals("hello", bean(HistoryMessagePersistenceService.class).messagesByRun(userId, sessionId).get(runId).get(0).getText());
 
         assertTrue(bean(ChatRunPersistenceService.class).finish(userId, runId, ConversationRunStatus.COMPLETED, null));
-        CheckpointState restored = bean(ChatCheckpointPersistenceService.class).getLatestCompleted(userId, sessionId).orElseThrow().state();
-        assertEquals(3, restored.executionState().pendingToolBatch().originAssistantMessageSequence());
-        assertEquals("plan", restored.businessData().get("node"));
+        AgentState restored = latestState(new AccountIdentity(userId), sessionId);
+        assertEquals(3, restored.getPendingToolBatch().originAssistantMessageSequence());
+        assertEquals("plan", restored.getBusinessData().get("node"));
         assertTrue(jdbc.queryForObject("SELECT pending_question::text FROM chat_checkpoint WHERE run_id=?", String.class, runId)
                 .contains("originAssistantSequence"));
 
@@ -188,15 +187,16 @@ class PersistenceNamingIntegrationTest {
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRun.getRunId(), 1);
-        CheckpointState state = new CheckpointState(new AgentExecutionState(List.of(batch, new SystemMessage("hook note")), pending), Map.of());
+        AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
+        state.setPendingToolBatch(pending);
         conversationStore.finishCompleted(identity, firstRun.getRunId(), 1, 1, state, batch);
 
         RunStartContext claimed = conversationStore.begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
-        assertEquals("search", claimed.getCheckpointState().executionState().pendingToolBatch().completedReceipts().get(0).id());
-        CheckpointState closed = bean(ChatCheckpointPersistenceService.class).getLatestCompleted(userId, sessionId).orElseThrow().state();
-        assertNull(closed.executionState().pendingToolBatch());
-        assertEquals("hook note", closed.executionState().messages().get(2).getText());
-        ToolResponseMessage receipts = (ToolResponseMessage) closed.executionState().messages().get(1);
+        assertEquals("search", claimed.getChatState().getPendingToolBatch().completedReceipts().get(0).id());
+        AgentState closed = latestState(new AccountIdentity(userId), sessionId);
+        assertNull(closed.getPendingToolBatch());
+        assertEquals("hook note", closed.messages().get(2).getText());
+        ToolResponseMessage receipts = (ToolResponseMessage) closed.messages().get(1);
         assertEquals(List.of("search", "ask", "tail"), receipts.getResults().stream().map(ToolResultPart::id).toList());
         assertTrue(receipts.getResults().get(0).isError());
         assertEquals("original error", receipts.getResults().get(0).toToolResponse().responseData());
@@ -220,23 +220,23 @@ class PersistenceNamingIntegrationTest {
         WorkflowReactState firstFrame = new WorkflowReactState(initial.nodeVisitId(), "planner",
                 List.of(batch, new SystemMessage("hook note")), 1, firstPending);
         WorkflowSnapshot firstWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), firstFrame, firstQuestion, null);
-        conversationStore.finishWorkflow(identity, firstRun.getRunId(), binding, firstWaiting, CheckpointState.empty(), 5, 1, new AssistantMessage("First?"));
+        conversationStore.finishWorkflow(identity, firstRun.getRunId(), binding, firstWaiting, new AgentState(List.of()), 5, 1, new AssistantMessage("First?"));
 
         RunStartContext secondRun = conversationStore.begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
-        PendingToolBatch claimedFirst = secondRun.getWorkflowBinding().snapshot().activeReactState().pendingToolBatch();
+        PendingToolBatch claimedFirst = secondRun.getWorkflow().snapshot().activeReactState().pendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedFirst.originRunId());
         assertEquals(5, claimedFirst.originAssistantMessageSequence());
-        assertFalse(secondRun.getWorkflowBinding().snapshot().activeReactState().messages().get(0).getMetadata()
+        assertFalse(secondRun.getWorkflow().snapshot().activeReactState().messages().get(0).getMetadata()
                 .containsKey("runtime.toolOriginSequence"));
         ToolResultPart firstReceipt = ConversationTranscript.toolResult(batch.getToolCalls().get(0), "one");
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         PendingToolBatch secondPending = new PendingToolBatch(secondQuestion, List.of(firstReceipt), List.of("ask_user"), firstRun.getRunId(), 5);
         WorkflowReactState secondFrame = new WorkflowReactState(initial.nodeVisitId(), "planner", List.of(batch), 1, secondPending);
         WorkflowSnapshot secondWaiting = new WorkflowSnapshot(initial.workflowName(), 1, initial.nodeId(), initial.nodeVisitId(), Map.of(), secondFrame, secondQuestion, null);
-        conversationStore.finishWorkflow(identity, secondRun.getRunId(), secondRun.getWorkflowBinding(), secondWaiting, CheckpointState.empty(), 2, 1, new AssistantMessage("Second?"));
+        conversationStore.finishWorkflow(identity, secondRun.getRunId(), secondRun.getWorkflow(), secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
 
         RunStartContext thirdRun = conversationStore.begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
-        PendingToolBatch claimedSecond = thirdRun.getWorkflowBinding().snapshot().activeReactState().pendingToolBatch();
+        PendingToolBatch claimedSecond = thirdRun.getWorkflow().snapshot().activeReactState().pendingToolBatch();
         assertEquals(firstRun.getRunId(), claimedSecond.originRunId());
         assertEquals(5, claimedSecond.originAssistantMessageSequence());
         assertEquals("first", claimedSecond.completedReceipts().get(0).id());
@@ -352,8 +352,9 @@ class PersistenceNamingIntegrationTest {
                 List.of(action, "cancelMemory"), false, UUID.randomUUID().toString());
         PendingToolBatch pending = new PendingToolBatch(question, List.of(), List.of(name), run, 1, change);
         store.appendAssistant(owner, run, 1, 1, message);
-        store.finishCompleted(owner, run, 2, 1,
-                new CheckpointState(new AgentExecutionState(List.of(message), pending), Map.of()), new AssistantMessage(""));
+        AgentState state = new AgentState(List.of(message));
+        state.setPendingToolBatch(pending);
+        store.finishCompleted(owner, run, 2, 1, state, new AssistantMessage(""));
         return pending;
     }
 
@@ -381,11 +382,11 @@ class PersistenceNamingIntegrationTest {
         assertThrows(StaleQuestionReplyException.class, () -> store.begin(owner, session, message, null));
         RunStartContext run = store.begin(owner, session, message, answer.questionReply());
         assertTrue(memory.find(owner.userId(), id).isEmpty());
-        PendingToolBatch restored = run.getCheckpointState().executionState().pendingToolBatch();
+        PendingToolBatch restored = run.getChatState().getPendingToolBatch();
         ToolResultPart receipt = store.resolveMemory(owner, run.getRunId(), 1, 0, restored, answer);
         assertEquals("created", response(receipt).status());
         assertEquals(id, response(receipt).id());
-        store.finishCompleted(owner, run.getRunId(), 2, 1, CheckpointState.empty(), new AssistantMessage("已保存"));
+        store.finishCompleted(owner, run.getRunId(), 2, 1, new AgentState(List.of()), new AssistantMessage("已保存"));
         assertThrows(StaleQuestionReplyException.class, () -> store.begin(owner, session, message, answer.questionReply()));
         store.clear(owner, session);
         assertTrue(memory.find(owner.userId(), id).isPresent());
@@ -435,7 +436,7 @@ class PersistenceNamingIntegrationTest {
     private ToolResultPart resolve(AccountIdentity owner, String session, UserAnswer answer) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         RunStartContext run = store.begin(owner, session, new UserMessage(answer.answerText()), answer.questionReply());
-        PendingToolBatch batch = run.getCheckpointState().executionState().pendingToolBatch();
+        PendingToolBatch batch = run.getChatState().getPendingToolBatch();
         ToolResultPart result = store.resolveMemory(owner, run.getRunId(), 1, 0, batch, answer);
         store.finishIncomplete(owner, run.getRunId(), ConversationRunStatus.FAILED, "模型失败", 2, 1, null);
         List<ToolResponseMessage> messages = bean(HistoryMessagePersistenceService.class).messagesByRun(owner.userId(), session)
@@ -459,8 +460,7 @@ class PersistenceNamingIntegrationTest {
         assertThrows(DataAccessException.class, () -> store.resolveMemory(owner, run, 1, 0, batch, answer));
         assertTrue(bean(UserMemoryService.class).find(owner.userId(), batch.memoryChange().after().id()).isEmpty());
         store.finishIncomplete(owner, run, ConversationRunStatus.FAILED, "失败", 2, 0, null);
-        AgentExecutionState fallback = bean(ChatCheckpointPersistenceService.class)
-                .getLatestCompleted(owner.userId(), session).orElseThrow().state().executionState();
+        AgentState fallback = latestState(owner, session);
         assertNull(fallback.pendingQuestion());
         ToolResponseMessage receipt = (ToolResponseMessage) fallback.messages().get(1);
         assertEquals("执行结果未确认，不自动重试", receipt.getResults().get(0).toToolResponse().responseData());
@@ -485,8 +485,9 @@ class PersistenceNamingIntegrationTest {
                 new MemoryChange("create", null, item));
         store.appendAssistant(owner, run, 1, 1, batch);
         store.appendToolResult(owner, run, 2, 1, 1, prefix, 0);
-        store.finishCompleted(owner, run, 3, 1, new CheckpointState(new AgentExecutionState(
-                List.of(new SystemMessage("规则"), new UserMessage("记住金额单位"), batch), pending), Map.of()), new AssistantMessage(""));
+        AgentState saved = new AgentState(List.of(new SystemMessage("规则"), new UserMessage("记住金额单位"), batch));
+        saved.setPendingToolBatch(pending);
+        store.finishCompleted(owner, run, 3, 1, saved, new AssistantMessage(""));
 
         ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
             ToolResponseMessage response = prompt.getInstructions().stream().filter(ToolResponseMessage.class::isInstance)
@@ -538,7 +539,7 @@ class PersistenceNamingIntegrationTest {
         };
         ChatRuntime runtime = memoryRuntime(store, capture);
         runMemoryChat(runtime, owner, session, "记住我的金额单位", null);
-        PendingToolBatch first = latestState(owner, session).pendingToolBatch();
+        PendingToolBatch first = latestState(owner, session).getPendingToolBatch();
         assertEquals("ask_user", first.questionToolName());
         assertNull(first.memoryChange());
         assertNull(first.pendingQuestion().confirmationId());
@@ -549,13 +550,13 @@ class PersistenceNamingIntegrationTest {
         assertTrue(memory.listTags(owner.userId()).isEmpty());
 
         runMemoryChat(runtime, owner, session, "重新申请", null);
-        PendingToolBatch second = latestState(owner, session).pendingToolBatch();
+        PendingToolBatch second = latestState(owner, session).getPendingToolBatch();
         assertEquals("ask2", second.pendingQuestion().toolCallId());
         assertNull(second.memoryChange());
         assertTrue(memory.listTags(owner.userId()).isEmpty());
         assertThrows(StaleQuestionReplyException.class, () -> store.begin(owner, session, new UserMessage("确认新增"), firstReply));
         runMemoryChat(runtime, owner, session, "确认新增", new QuestionReply("ask2", null));
-        AgentExecutionState saved = latestState(owner, session);
+        AgentState saved = latestState(owner, session);
         assertNull(saved.pendingQuestion());
         List<ToolResultPart> results = saved.messages().stream().filter(ToolResponseMessage.class::isInstance)
                 .map(ToolResponseMessage.class::cast).flatMap(message -> message.getResults().stream())
@@ -594,9 +595,9 @@ class PersistenceNamingIntegrationTest {
         runtime.run(owner, session, text, reply, new AdmittedRun(Map.of(), start), event -> {});
     }
 
-    private AgentExecutionState latestState(AccountIdentity owner, String session) {
-        return bean(ChatCheckpointPersistenceService.class).getLatestCompleted(owner.userId(), session)
-                .orElseThrow().state().executionState();
+    private AgentState latestState(AccountIdentity owner, String session) {
+        ChatCheckpointPersistenceService checkpoints = bean(ChatCheckpointPersistenceService.class);
+        return checkpoints.decode(checkpoints.getLatestCompleted(owner.userId(), session).orElseThrow());
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

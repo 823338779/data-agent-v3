@@ -1,9 +1,9 @@
 package com.dataagent.runtime.persistence;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -26,7 +26,7 @@ public interface ConversationStore {
 
     /** 同时提交工作流等待或完成状态、用户可见的回复及 Run 终态。 */
     void finishWorkflow(AccountIdentity identity, String runId, WorkflowBinding current, WorkflowSnapshot next,
-            CheckpointState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer);
+            AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer);
 
     /** 工作流执行失败或超轮次时，保存已消费的用户回答并写入未完成终态。 */
     void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowBinding current,
@@ -44,7 +44,7 @@ public interface ConversationStore {
 
     /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            CheckpointState state, AssistantMessage answer);
+            AgentState state, AssistantMessage answer);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,

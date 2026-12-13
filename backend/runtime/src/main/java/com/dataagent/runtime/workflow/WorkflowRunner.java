@@ -4,8 +4,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
-import com.dataagent.model.persistence.AgentExecutionState;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowBinding;
 import com.dataagent.model.workflow.WorkflowHandoff;
@@ -13,13 +11,11 @@ import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 
 /** 负责工作流实例的绑定、逐节点提交和结束。节点内部消息不进入公开对话。 */
@@ -36,7 +32,7 @@ public final class WorkflowRunner {
                 .orElseThrow(() -> new IllegalStateException("请选择当前运行已注册的工作流"));
         String request = userInput + "\n已确认的对话上下文：" + handoff.request().confirmedRequest();
         WorkflowSnapshot initial = graph.start(Map.of("request", request));
-        CheckpointState checkpoint = ConversationTranscript.checkpoint(chat);
+        AgentState checkpoint = ConversationTranscript.copyChatState(chat);
         WorkflowBinding binding = store.startWorkflow(run.identity(), run.sessionId(), run.runId(), initial,
                 run.nextSequence(), run.modelIteration(), handoff.assistantMessageSequence(), handoff.receipts());
         // 绑定和启动回执在同一事务中，提交成功后才能通知前端。
@@ -47,14 +43,15 @@ public final class WorkflowRunner {
         drive(run, binding, checkpoint);
     }
 
-    public void resume(RunExecution run, String answerText, WorkflowBinding binding, CheckpointState previous) {
+    public void resume(RunExecution run, String answerText, WorkflowBinding binding, AgentState previous) {
         // 直接提问的回执由存储层写在序号 1，Agent 提问则由工具批次自行提交。
         int nextSequence = binding.snapshot().activeReactState() == null ? 2 : 1;
         run.enterWorkflow(nextSequence, 1);
-        drive(run, binding, append(previous, new UserMessage(answerText)));
+        previous.appendMessage(new UserMessage(answerText));
+        drive(run, binding, previous);
     }
 
-    private void drive(RunExecution run, WorkflowBinding binding, CheckpointState checkpoint) {
+    private void drive(RunExecution run, WorkflowBinding binding, AgentState checkpoint) {
         try {
             WorkflowSnapshot snapshot = binding.snapshot();
             WorkflowGraph graph = graphs.stream()
@@ -86,7 +83,7 @@ public final class WorkflowRunner {
         }
     }
 
-    private void finish(RunExecution run, WorkflowBinding binding, WorkflowSnapshot next, CheckpointState checkpoint) {
+    private void finish(RunExecution run, WorkflowBinding binding, WorkflowSnapshot next, AgentState checkpoint) {
         PendingQuestion question = next.pendingQuestion();
         String text = question == null ? (String) next.businessData().get("result") : null;
         AssistantMessage answer;
@@ -98,17 +95,12 @@ public final class WorkflowRunner {
             // Agent 的 ask_user 请求已经随批次写入公开历史。
             answer = new AssistantMessage("");
         }
-        CheckpointState visible = append(checkpoint, question == null ? answer : new AssistantMessage(question.questionText()));
-        store.finishWorkflow(run.identity(), run.runId(), binding, next, visible,
+        checkpoint.setPendingToolBatch(null);
+        checkpoint.appendMessage(question == null ? answer : new AssistantMessage(question.questionText()));
+        store.finishWorkflow(run.identity(), run.runId(), binding, next, checkpoint,
                 run.nextSequence(), run.modelIteration(), answer);
         if (question == null) run.modelCompleted(text);
         else if (answer.hasToolCalls()) run.toolStarted(answer.getToolCalls().get(0));
         run.complete(text, question);
-    }
-
-    private CheckpointState append(CheckpointState checkpoint, Message message) {
-        List<Message> messages = new ArrayList<>(checkpoint.executionState().messages());
-        messages.add(message);
-        return new CheckpointState(new AgentExecutionState(messages, null), checkpoint.businessData());
     }
 }

@@ -12,10 +12,10 @@ import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.workflow.WorkflowHandoff;
-import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
@@ -43,16 +43,16 @@ public final class ChatRuntime {
         RunStartContext start = admitted.runStartContext();
         RunExecution runExecution = new RunExecution(identity, sessionId, start.getRunId(), admitted.toolContextValues(), events, store);
         events.accept(AgentEvent.started(sessionId));
-        if (start.getWorkflowBinding() != null) {
-            workflows.resume(runExecution, userInput, start.getWorkflowBinding(), start.getCheckpointState());
+        if (start.getWorkflow() != null) {
+            workflows.resume(runExecution, userInput, start.getWorkflow(), start.getChatState());
             return;
         }
 
         try {
-            AgentState state = ConversationTranscript.restoreState(start.getCheckpointState());
+            AgentState state = start.getChatState();
             ReactAgent agent = chatAgent.orElseThrow();
-            if (!start.isCheckpointRestored()) {
-                state.appendMessage(new SystemMessage(agent.systemPrompt()));
+            if (state == null) {
+                state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
             }
             UserAnswer answer = null;
             if (state.getPendingToolBatch() == null) {
@@ -67,7 +67,7 @@ public final class ChatRuntime {
             }
             AssistantMessage visible = visibleReply(state);
             store.finishCompleted(identity, runExecution.runId(), runExecution.nextSequence(), runExecution.modelIteration(),
-                    ConversationTranscript.checkpoint(state), visible);
+                    state, visible);
             runExecution.modelCompleted(visible.getText());
             runExecution.complete(visible.getText(), state.pendingQuestion());
         } catch (ReactIterationLimitException limit) {

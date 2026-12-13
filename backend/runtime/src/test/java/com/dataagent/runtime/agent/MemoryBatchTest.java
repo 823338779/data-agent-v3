@@ -1,6 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.AdmittedRun;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -9,8 +10,6 @@ import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.memory.MemoryChange;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
-import com.dataagent.model.persistence.AgentExecutionState;
-import com.dataagent.model.persistence.CheckpointState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.RunStartContext;
 import com.dataagent.model.tool.AgentTool;
@@ -72,8 +71,7 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunStartContext start = new RunStartContext(runId, store.checkpoint == null ? CheckpointState.empty() : store.checkpoint,
-                store.checkpoint != null, null);
+        RunStartContext start = new RunStartContext(runId, store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), store, new WorkflowRunner(store, List.of()));
         runtime.run(identity, "s", reply == null ? "开始" : "按钮文字", reply, new AdmittedRun(Map.of(), start), event -> {});
     }
@@ -86,11 +84,12 @@ class MemoryBatchTest {
         MemoryChange change = new MemoryChange("update", before, new MemoryItem(x, "新内容", List.of("偏好")));
         PendingToolBatch batch = new PendingToolBatch(question, List.of(),
                 message.getToolCalls().stream().map(ToolCall::name).toList(), "r1", 1, change);
-        store.checkpoint = new CheckpointState(new AgentExecutionState(List.of(message), batch), Map.of());
+        store.checkpoint = new AgentState(List.of(message));
+        store.checkpoint.setPendingToolBatch(batch);
     }
 
     private PendingQuestion pending() {
-        return store.checkpoint.executionState().pendingQuestion();
+        return store.checkpoint.pendingQuestion();
     }
 
     private void decide(String runId, String action, ToolResultPart receipt) {
@@ -179,7 +178,7 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
         runtime.run(identity, "s", "开发", null, new AdmittedRun(Map.of(),
-                new RunStartContext("r1", CheckpointState.empty(), false, null)), event -> {});
+                new RunStartContext("r1", null, null)), event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
         WorkflowBinding claimed = new WorkflowBinding("workflow", 2, store.workflow.withAnswer(answer));
@@ -187,7 +186,7 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         runtime.run(identity, "s", "继续", answer.questionReply(), new AdmittedRun(Map.of(),
-                new RunStartContext("r2", store.checkpoint, true, claimed)), event -> {});
+                new RunStartContext("r2", store.restoreChat(), claimed)), event -> {});
         assertEquals("完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         assertTrue(store.decisions.isEmpty());

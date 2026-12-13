@@ -1,5 +1,6 @@
 package com.dataagent.model.persistence;
 
+import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.workflow.WorkflowBinding;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -10,9 +11,7 @@ import lombok.RequiredArgsConstructor;
 public class RunStartContext {
     /** 本次新登记的运行 ID，后续写入均关联此 ID。 */
     private final String runId;
-    /** 最近成功调用的完整工作状态，本轮提问由 Agent 追加。 */
-    private final CheckpointState checkpointState;
-    /** 已恢复 checkpoint 时沿用快照中的系统指令。 */
-    private final boolean checkpointRestored;
-    private final WorkflowBinding workflowBinding;
+    /** 无历史快照时为空，已有快照即使消息为空也不再插入系统指令。 */
+    private final AgentState chatState;
+    private final WorkflowBinding workflow;
 }
