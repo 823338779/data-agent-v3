@@ -18,6 +18,7 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.memory.MemoryChange;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -47,11 +48,13 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        return JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
+        JSONObject stored = JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
                 "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.originRunId(),
                 "originAssistantSequence", batch.originAssistantMessageSequence());
+        if (batch.memoryChange() != null) stored.put("memoryChange", batch.memoryChange());
+        return stored;
     }
 
     /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
@@ -62,16 +65,19 @@ final class CheckpointJsonCodec {
             JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
             PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
                     allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class),
-                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
+                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
+                    stored.getObject("memoryChange", MemoryChange.class));
             return new RestoredToolBatch(messages, batch);
         }
         return restoreLegacyPending(decodeQuestion(stored), messages);
     }
 
     static JSONObject encodeQuestion(PendingQuestion question) {
-        return JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
+        JSONObject stored = JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
                 "options", question.answerOptions(), "kind", question.questionKind(),
                 "actions", question.allowedActions(), "allowFreeText", question.allowFreeText());
+        if (question.confirmationId() != null) stored.put("confirmationId", question.confirmationId());
+        return stored;
     }
 
     static PendingQuestion decodeQuestion(JSONObject question) {
@@ -79,15 +85,17 @@ final class CheckpointJsonCodec {
         boolean allowFreeText = question.get("allowFreeText") == null || question.getBooleanValue("allowFreeText");
         return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
                 question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
-                actions == null ? null : actions.toJavaList(String.class), allowFreeText);
+                actions == null ? null : actions.toJavaList(String.class), allowFreeText, question.getString("confirmationId"));
     }
 
     static JSONObject encodeReply(QuestionReply reply) {
-        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
+        JSONObject stored = JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
+        if (reply.confirmationId() != null) stored.put("confirmationId", reply.confirmationId());
+        return stored;
     }
 
     static QuestionReply decodeReply(JSONObject reply) {
-        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
+        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"), reply.getString("confirmationId"));
     }
 
     static JSONObject encodeAnswer(UserAnswer answer) {

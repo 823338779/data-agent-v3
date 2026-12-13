@@ -10,6 +10,7 @@ import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.QuestionReply;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +21,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ChatApiNamingContractTest {
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
+
+    @Test void memoryReplyIsBoundToOneProposal() {
+        List<String> actions = List.of("confirmMemoryUpdate", "cancelMemory");
+        PendingQuestion first = new PendingQuestion("call-1", "修改？", List.of(), "memory", actions, false, "p1");
+        PendingQuestion second = new PendingQuestion("call-1", "修改？", List.of(), "memory", actions, false, "p2");
+        QuestionReply reply = jsonMapper.readValue("""
+                {"toolCallId":"call-1","action":"confirmMemoryUpdate","confirmationId":"p1"}
+                """, QuestionReply.class);
+        assertTrue(first.accepts(reply, "确认修改"));
+        assertFalse(second.accepts(reply, "确认修改"));
+        assertFalse(first.accepts(new QuestionReply("call-1", null), "确认"));
+        assertFalse(first.accepts(new QuestionReply("call-1", "confirmMemoryUpdate"), "确认修改"));
+        assertFalse(first.accepts(new QuestionReply("call-1", "confirmMemoryDelete", "p1"), "确认删除"));
+        PendingQuestion ask = new PendingQuestion("call-1", "继续？", List.of());
+        assertFalse(ask.accepts(new QuestionReply("call-1", null, "p1"), "确认"));
+        assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions", "allowFreeText", "confirmationId"),
+                jsonMapper.convertValue(first, Map.class).keySet());
+    }
 
     @Test void toolAndEventKeepLegacyKeys() {
         AgentToolCall tool = new AgentToolCall("c1", "git_read", "{}", "失败", true, 5L);
