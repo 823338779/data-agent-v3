@@ -51,12 +51,13 @@ public final class ModelStreamCaller {
     }
 
     ToolCallingChatOptions options(RunExecution run, String agentName, Map<String, AgentTool> tools) {
+        RunState runState = run.state();
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(tools.values()))
-                .toolContext(run.toolContext())
+                .toolContext(runState.toolContext())
                 .toolContext(AgentTool.AGENT_NAME, agentName)
-                .toolContext(AgentTool.SESSION_ID, run.sessionId())
+                .toolContext(AgentTool.SESSION_ID, runState.sessionId())
                 .build();
     }
 
@@ -78,6 +79,7 @@ public final class ModelStreamCaller {
 
     ModelCallResult call(RunExecution run, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options) {
+        RunState runState = run.state();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
             ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
@@ -87,10 +89,15 @@ public final class ModelStreamCaller {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
             Function<Prompt, Flux<ChatResponse>> next = chain;
-            chain = prompt -> interceptor.interceptModel(run.identity(), state, tools, attributes, prompt, next);
+            chain = prompt -> interceptor.interceptModel(runState.identity(), state, tools, attributes, prompt, next);
         }
         Prompt prompt = new Prompt(state.messages(), options);
-        ChatResponse response = aggregateStream(chain.apply(prompt), run::textDelta);
+        ChatResponse response = aggregateStream(chain.apply(prompt), text -> {
+            if (!runState.inWorkflow()) {
+                runState.appendPartialText(text);
+                run.events().textDelta(runState.modelIteration(), text);
+            }
+        });
         return new ModelCallResult(requireAssistant(response), effective.get());
     }
 

@@ -304,6 +304,29 @@ class ChatRuntimeTest {
     }
 
     @Test
+    void publishesToolAndRunCompletionOnlyAfterTheirWrites() {
+        model.reply(batch(echo("first"), echo("last")));
+        model.reply(new AssistantMessage("答复"));
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), event -> {
+            if (event.getEventType() == AgentEventType.TOOL_COMPLETED) {
+                String id = event.getToolCall().getToolCallId();
+                assertTrue(store.writes.stream().anyMatch(write -> write.startsWith(id + "/")));
+            }
+            if (event.getEventType() == AgentEventType.COMPLETED) {
+                assertEquals(ConversationRunStatus.COMPLETED, store.status);
+                assertEquals("答复", store.answer.getText());
+            }
+            events.add(event);
+        }, store, null, null);
+
+        runtime.run(run, "开始", null);
+
+        assertEquals(4, run.state().nextSequence());
+        assertEquals(2, events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED).count());
+        assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
+    }
+
+    @Test
     void failedReceiptDoesNotPublishCompletionOrExecuteTheNextTool() {
         model.reply(batch(echo("first"), echo("last")));
         store.failOnReceipt = true;

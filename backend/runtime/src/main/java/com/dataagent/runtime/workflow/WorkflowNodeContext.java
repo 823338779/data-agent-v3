@@ -37,7 +37,7 @@ public final class WorkflowNodeContext {
     }
 
     public Map<String, Object> toolContext() {
-        return run.toolContext();
+        return run.state().toolContext();
     }
 
     public UserAnswer askHuman(PendingQuestion question) {

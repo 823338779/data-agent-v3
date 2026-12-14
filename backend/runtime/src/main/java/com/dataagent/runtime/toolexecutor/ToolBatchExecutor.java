@@ -13,6 +13,7 @@ import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.tool.WorkflowHandoffResult;
 import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.agent.RunExecution;
+import com.dataagent.runtime.agent.RunState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.tool.memory.MemoryTool;
 import java.util.ArrayList;
@@ -51,11 +52,18 @@ public final class ToolBatchExecutor {
             Assert.isTrue(allowed.contains(call.name()) || deniedWorkflowWrite(call),
                     () -> "工具批次包含未提供的工具：" + call.name());
         }
-        ToolBatchOrigin origin = new ToolBatchOrigin(run.runId(), run.saveToolRequest(reply));
+        RunState runState = run.state();
+        int sequence = runState.nextSequence();
+        run.persistence().appendAssistant(runState, reply);
+        runState.clearPartialText();
+        runState.advanceSequence();
+        if (!runState.inWorkflow()) run.events().modelCompleted(runState.modelIteration(), reply.getText());
+        ToolBatchOrigin origin = new ToolBatchOrigin(runState.runId(), sequence);
         return executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
     public WorkflowHandoff resume(ToolCallingChatOptions options, UserAnswer answer) {
+        RunState runState = run.state();
         PendingToolBatch pending = state.getPendingToolBatch();
         if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
@@ -82,27 +90,32 @@ public final class ToolBatchExecutor {
         state.setPendingToolBatch(null);
         ToolBatchOrigin origin = new ToolBatchOrigin(pending.originRunId(), pending.originAssistantMessageSequence());
         if (pending.originRunId() != null) {
-            run.appendTool(origin, reply, 0);
+            run.persistence().appendTool(runState, origin, reply, 0);
+            runState.advanceSequence();
         } else if (!remaining.isEmpty()) {
             // 老快照没有可关联的公开助手消息，只为尚未执行的调用补写一条。
-            int sequence = run.appendAssistant(AssistantMessage.builder().toolCalls(remaining).build());
-            origin = new ToolBatchOrigin(run.runId(), sequence);
+            int sequence = runState.nextSequence();
+            run.persistence().appendAssistant(runState, AssistantMessage.builder().toolCalls(remaining).build());
+            runState.clearPartialText();
+            runState.advanceSequence();
+            origin = new ToolBatchOrigin(runState.runId(), sequence);
         }
         return executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
     }
 
     private WorkflowHandoff executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
+        RunState runState = run.state();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
-        values.put(AgentTool.RUN_ID, run.runId());
+        values.put(AgentTool.RUN_ID, runState.runId());
         values.put(AgentTool.MODEL_ITERATION, state.getAgentIteration());
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
         ToolContext invocation = new ToolContext(values);
         WorkflowHandoff handoff = null;
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
-            run.toolStarted(call);
+            run.events().toolStarted(runState.modelIteration(), call);
             ToolExecutionResult result = invoke(call, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
                 state.setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
@@ -113,15 +126,16 @@ public final class ToolBatchExecutor {
                 List<ToolCall> tail = calls.subList(receipts.size(), calls.size());
                 List<ToolResultPart> uncommitted = handoffReceipts(tail);
                 handoff = new WorkflowHandoff(workflow, origin.originAssistantMessageSequence(), tail,
-                        uncommitted.stream().map(receipt -> run.located(receipt, origin)).toList());
+                        uncommitted.stream().map(receipt -> run.persistence().located(runState.runId(), receipt, origin)).toList());
                 receipts.addAll(uncommitted);
                 break;
             }
 
             ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            run.appendTool(origin, receipt, duration);
-            run.toolCommitted(call, receipt, duration);
+            run.persistence().appendTool(runState, origin, receipt, duration);
+            runState.advanceSequence();
+            run.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
             receipts.add(receipt);
         }
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
@@ -130,7 +144,7 @@ public final class ToolBatchExecutor {
     }
 
     private boolean deniedWorkflowWrite(ToolCall call) {
-        return run.inWorkflow() && MemoryTool.isWrite(call.name());
+        return run.state().inWorkflow() && MemoryTool.isWrite(call.name());
     }
 
     private ToolExecutionResult invoke(ToolCall call, ToolContext invocation) {

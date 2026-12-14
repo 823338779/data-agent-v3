@@ -61,10 +61,11 @@ public final class ReactAgent {
     }
 
     public WorkflowHandoff run(RunExecution run, AgentState state, UserAnswer answer) {
-        Map<String, AgentTool> tools = resolveTools(run.inWorkflow());
+        RunState runState = run.state();
+        Map<String, AgentTool> tools = resolveTools(runState.inWorkflow());
         Map<String, Object> attributes = new HashMap<>();
         try {
-            hooks.before(hook -> hook.beforeAgent(run.identity(), run.sessionId(), tools, answer, attributes));
+            hooks.before(hook -> hook.beforeAgent(runState.identity(), runState.sessionId(), tools, answer, attributes));
             WorkflowHandoff handoff = react(run, state, tools, attributes, answer);
             hooks.after(hook -> hook.afterAgent(state, handoff));
             return handoff;
@@ -76,6 +77,7 @@ public final class ReactAgent {
 
     private WorkflowHandoff react(RunExecution run, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, UserAnswer answer) {
+        RunState runState = run.state();
         ToolCallingChatOptions options = model.options(run, agentName, tools);
         ToolBatchExecutor batches = new ToolBatchExecutor(run, state, tools, executor);
         WorkflowHandoff handoff = state.getPendingToolBatch() == null ? null : batches.resume(options, answer);
@@ -85,8 +87,9 @@ public final class ReactAgent {
                 throw new ReactIterationLimitException();
             }
             state.setAgentIteration(state.getAgentIteration() + 1);
-            hooks.before(hook -> hook.beforeModel(run.identity(), state, options));
-            run.startModel();
+            hooks.before(hook -> hook.beforeModel(runState.identity(), state, options));
+            int iteration = runState.nextModelIteration();
+            if (!runState.inWorkflow()) run.events().modelStarted(iteration);
             ModelCallResult result = model.call(run, state, tools, attributes, options);
             state.appendMessage(result.reply());
             hooks.after(hook -> hook.afterModel(state));

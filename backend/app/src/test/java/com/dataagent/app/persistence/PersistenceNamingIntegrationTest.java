@@ -220,13 +220,13 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("tail", "function", "search", "{}"))).build();
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
-        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRun.runId(), 1);
+        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRun.state().runId(), 1);
         AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
-        conversationStore.finishCompleted(identity, firstRun.runId(), 1, 1, state, batch);
+        conversationStore.finishCompleted(identity, firstRun.state().runId(), 1, 1, state, batch);
 
         RunExecution claimed = begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
-        assertEquals("search", claimed.chatState().getPendingToolBatch().completedReceipts().get(0).id());
+        assertEquals("search", claimed.state().chatState().getPendingToolBatch().completedReceipts().get(0).id());
         AgentState closed = latestState(new AccountIdentity(userId), sessionId);
         assertNull(closed.getPendingToolBatch());
         assertEquals("hook note", closed.messages().get(2).getText());
@@ -242,7 +242,7 @@ class PersistenceNamingIntegrationTest {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        String runId = begin(owner, session, new UserMessage("开始"), null).runId();
+        String runId = begin(owner, session, new UserMessage("开始"), null).state().runId();
         WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
         WorkflowSnapshot current = store.startWorkflow(owner, session, runId, initial, 1, 1, 1, List.of());
 
@@ -264,44 +264,44 @@ class PersistenceNamingIntegrationTest {
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
         RunExecution firstRun = begin(identity, sessionId, new UserMessage("start"), null);
         WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
-        WorkflowSnapshot binding = conversationStore.startWorkflow(identity, sessionId, firstRun.runId(), initial, 1, 1, 1, List.of());
+        WorkflowSnapshot binding = conversationStore.startWorkflow(identity, sessionId, firstRun.state().runId(), initial, 1, 1, 1, List.of());
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("first", "function", "ask_user", "{}"),
                 new AssistantMessage.ToolCall("second", "function", "ask_user", "{}"))).build();
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
-        PendingToolBatch firstPending = new PendingToolBatch(firstQuestion, List.of(), List.of("ask_user"), firstRun.runId(), 0);
+        PendingToolBatch firstPending = new PendingToolBatch(firstQuestion, List.of(), List.of("ask_user"), firstRun.state().runId(), 0);
         AgentState firstState = new AgentState(List.of(batch, new SystemMessage("hook note")));
         firstState.setAgentIteration(1);
         firstState.setPendingToolBatch(firstPending);
         WorkflowSnapshot firstWaiting = binding.withAgent("planner", firstState);
-        conversationStore.finishWorkflow(identity, firstRun.runId(), binding, firstWaiting, new AgentState(List.of()), 5, 1, new AssistantMessage("First?"));
+        conversationStore.finishWorkflow(identity, firstRun.state().runId(), binding, firstWaiting, new AgentState(List.of()), 5, 1, new AssistantMessage("First?"));
 
         RunExecution secondRun = begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
-        WorkflowSnapshot second = secondRun.workflow();
+        WorkflowSnapshot second = secondRun.state().workflow();
         assertEquals(2L, second.instanceVersion());
         PendingToolBatch claimedFirst = second.nodeState().getPendingToolBatch();
-        assertEquals(firstRun.runId(), claimedFirst.originRunId());
+        assertEquals(firstRun.state().runId(), claimedFirst.originRunId());
         assertEquals(5, claimedFirst.originAssistantMessageSequence());
         assertFalse(second.nodeState().messages().get(0).getMetadata()
                 .containsKey("runtime.toolOriginSequence"));
         ToolResultPart firstReceipt = ConversationTranscript.toolResult(batch.getToolCalls().get(0), "one");
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
-        PendingToolBatch secondPending = new PendingToolBatch(secondQuestion, List.of(firstReceipt), List.of("ask_user"), firstRun.runId(), 5);
+        PendingToolBatch secondPending = new PendingToolBatch(secondQuestion, List.of(firstReceipt), List.of("ask_user"), firstRun.state().runId(), 5);
         AgentState secondState = new AgentState(List.of(batch));
         secondState.setAgentIteration(1);
         secondState.setPendingToolBatch(secondPending);
         WorkflowSnapshot secondWaiting = second.withAgent("planner", secondState);
-        conversationStore.finishWorkflow(identity, secondRun.runId(), second, secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
+        conversationStore.finishWorkflow(identity, secondRun.state().runId(), second, secondWaiting, new AgentState(List.of()), 2, 1, new AssistantMessage("Second?"));
 
         RunExecution thirdRun = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
-        WorkflowSnapshot third = thirdRun.workflow();
+        WorkflowSnapshot third = thirdRun.state().workflow();
         assertEquals(4L, third.instanceVersion());
         PendingToolBatch claimedSecond = third.nodeState().getPendingToolBatch();
-        assertEquals(firstRun.runId(), claimedSecond.originRunId());
+        assertEquals(firstRun.state().runId(), claimedSecond.originRunId());
         assertEquals(5, claimedSecond.originAssistantMessageSequence());
         assertEquals("first", claimedSecond.completedReceipts().get(0).id());
         AssistantMessage original = (AssistantMessage) bean(HistoryMessagePersistenceService.class).messagesByRun(userId, sessionId)
-                .get(firstRun.runId()).get(1);
+                .get(firstRun.state().runId()).get(1);
         assertEquals(List.of("first", "second"), original.getToolCalls().stream().map(AssistantMessage.ToolCall::id).toList());
     }
 
@@ -509,7 +509,7 @@ class PersistenceNamingIntegrationTest {
                         edits.incrementAndGet();
                     }
                 });
-        WorkflowSnapshot claimed = run.workflow();
+        WorkflowSnapshot claimed = run.state().workflow();
         runtime.run(run, input, reply);
         return claimed;
     }
