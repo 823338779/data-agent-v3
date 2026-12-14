@@ -7,7 +7,7 @@ import { applyAgentEvent, finishResponse, updateResponse } from './conversation'
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
-import type { AgentConfig, AssistantMessage, Conversation, MessagePart, PendingAction } from './types';
+import type { AgentConfig, AssistantMessage, Conversation, MessagePart, WorkflowAction } from './types';
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
@@ -25,13 +25,11 @@ type ActiveChatRequest = {
   controller: AbortController;
 };
 
-const actionLabels: Record<PendingAction, string> = {
+const actionLabels: Record<WorkflowAction, string> = {
   commit: '提交当前草稿', keepDraft: '保留草稿', revise: '修改草稿',
   changeSpec: '变更需求', lookupCommit: '查询提交结果',
-  confirmMemoryCreate: '确认新增', confirmMemoryUpdate: '确认修改',
-  confirmMemoryDelete: '确认删除', cancelMemory: '取消',
 };
-const requiresComment = (action?: PendingAction) => action === 'revise' || action === 'changeSpec';
+const requiresComment = (action?: WorkflowAction) => action === 'revise' || action === 'changeSpec';
 
 function newConversation(id: string = crypto.randomUUID()): Conversation {
   return { id, title: '新对话', messages: [] };
@@ -71,7 +69,6 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
     : tool.name === 'memory' ? '长期记忆'
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
-    : memoryWrite && state === 'pending' ? '等待确认'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
   return <>
     <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
@@ -158,7 +155,6 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [historyRevision, setHistoryRevision] = useState(0);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [feedbackConflicts, setFeedbackConflicts] = useState<Record<string, boolean>>({});
-  const [recentMemorySession, setRecentMemorySession] = useState<string>();
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
@@ -180,8 +176,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
   const ready = connection.state === 'ready';
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
-  const canReply = ready && !selected.unloaded && !running
-    && !(pendingQuestion?.kind === 'memory' && recentMemorySession === selected.id);
+  const canReply = ready && !selected.unloaded && !running;
   const hasActions = Boolean(pendingQuestion?.actions?.length);
   const freeTextBlocked = pendingQuestion?.allowFreeText === false;
   const hasComment = draft.trim().length > 0 && draft.length <= 16000;
@@ -201,13 +196,6 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     if (previousId && previousId !== selected.id) window.history.pushState(state, '', url);
     else window.history.replaceState(state, '', url);
   }, [selected.id, isNewConversation]);
-
-  // 同批的下一条申请可能立即出现在原按钮位置，避免双击一次批准两条。
-  useEffect(() => {
-    if (!recentMemorySession) return;
-    const timer = window.setTimeout(() => setRecentMemorySession(undefined), 500);
-    return () => window.clearTimeout(timer);
-  }, [recentMemorySession]);
 
   const loadConfig = useCallback(async () => {
     configRequest.current?.abort();
@@ -345,21 +333,19 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update, questionUpdate) }));
   }
 
-  async function send(event?: FormEvent, option?: string, action?: PendingAction) {
+  async function send(event?: FormEvent, option?: string, action?: WorkflowAction) {
     event?.preventDefault();
     if ((hasActions && !action) || (freeTextBlocked && option === undefined && !action) || (requiresComment(action) && !hasComment)) return;
     if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
     const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
     const feedback = pendingQuestion
-      ? { toolCallId: pendingQuestion.toolCallId, action,
-          confirmationId: pendingQuestion.kind === 'memory' ? pendingQuestion.confirmationId : undefined }
+      ? { toolCallId: pendingQuestion.toolCallId, action }
       : undefined;
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
     const run = { controller: new AbortController() };
     activeRequestsBySession.current.set(sessionId, run);
-    if (pendingQuestion?.kind === 'memory') setRecentMemorySession(sessionId);
     followBottom.current = true;
     setFeedbackConflicts(current => ({ ...current, [sessionId]: false }));
     if (!feedback) setDrafts(current => ({ ...current, [sessionId]: '' }));
@@ -475,9 +461,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                 : <AssistantReply key={message.id} message={message}>
                     {message === questionMessage && pendingQuestion && (
                       <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
-                        {pendingQuestion.kind === 'memory'
-                          ? <p className="memory-confirmation">{pendingQuestion.question}</p>
-                          : message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
+                        {message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
                         {pendingQuestion.actions?.map(action => (
                           <button key={action} type="button" disabled={!canReply || (requiresComment(action) && !hasComment)}
                             onClick={() => void send(undefined, undefined, action)}>

@@ -7,8 +7,7 @@ const { apiJson, apiFetch } = vi.hoisted(() => ({ apiJson: vi.fn(), apiFetch: vi
 vi.mock('./api', async importOriginal => ({ ...await importOriginal<typeof import('./api')>(), apiJson, apiFetch }));
 
 const question = '是否修改记忆？\n**金额** <img src=x>\n标签    偏好';
-const pending = { toolCallId: 'm1', confirmationId: 'p1', question, options: [], kind: 'memory',
-  actions: ['confirmMemoryUpdate', 'cancelMemory'], allowFreeText: false };
+const pending = { toolCallId: 'm1', question, options: ['确认修改', '取消'], allowFreeText: true };
 const tool = { id: 'm1', name: 'memory_upsert', arguments: '{}', result: null, error: false, durationMs: null };
 
 function history(pendingQuestion: object | null = pending, state = 'pending', result: string | null = null, name = tool.name) {
@@ -18,11 +17,10 @@ function history(pendingQuestion: object | null = pending, state = 'pending', re
   ] };
 }
 
-function stream(sessionId: string, previousCall = false) {
+function stream(sessionId: string) {
   const events = [
-    ...(previousCall ? [{ type: 'TOOL_COMPLETED', iteration: 1, status: null, tool: { ...tool, name: 'memory_search', result: '{"items":[]}' } }] : []),
-    { type: 'TOOL_STARTED', iteration: previousCall ? 2 : 1, status: null, tool },
-    { type: 'COMPLETED', iteration: previousCall ? 2 : 1, status: 'COMPLETED', pendingQuestion: pending, tool: null },
+    { type: 'TOOL_STARTED', iteration: 1, status: null, tool },
+    { type: 'COMPLETED', iteration: 1, status: 'COMPLETED', pendingQuestion: pending, tool: null },
   ];
   const body = events.map(event => 'event: ' + event.type + '\ndata: '
     + JSON.stringify({ ...event, sessionId, text: null }) + '\n\n').join('');
@@ -49,68 +47,19 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-it.each(['history', 'stream'])('rendersMemoryExactlyOnce via %s', async source => {
-  await open(history(), source === 'history');
-  if (source === 'stream') {
-    apiFetch.mockImplementationOnce(async (_, request) => stream(JSON.parse(request.body).sessionId));
-    fireEvent.change(screen.getByRole('textbox'), { target: { value: '记住偏好' } });
-    fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
-  }
-  const groups = await screen.findAllByRole('group', { name: /是否修改记忆/ });
-  expect(groups).toHaveLength(1);
-  expect(groups[0].textContent).toContain(question);
-  expect(groups[0].querySelector('strong, img')).toBeNull();
-  expect(screen.getByText('等待确认')).toBeTruthy();
-  expect(screen.getByRole('textbox').hasAttribute('disabled')).toBe(true);
-});
-
-it('keeps earlier receipts completed when a later memory proposal reuses the call ID', async () => {
-  await open(history(), false);
-  apiFetch.mockImplementationOnce(async (_, request) => stream(JSON.parse(request.body).sessionId, true));
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: '修改记忆' } });
-  fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
-  await screen.findByRole('button', { name: '确认修改' });
-  expect(screen.getByText('查询长期记忆')).toBeTruthy();
-  expect(screen.getByText('保存长期记忆')).toBeTruthy();
-  expect(screen.getAllByText('等待确认')).toHaveLength(1);
-  expect(screen.getByText('已完成')).toBeTruthy();
-});
-
-it.each([
-  ['确认新增', 'confirmMemoryCreate'], ['确认修改', 'confirmMemoryUpdate'],
-  ['确认删除', 'confirmMemoryDelete'], ['取消', 'cancelMemory'],
-])('sendsOnlyCurrentDecision %s and refreshes on 409', async (label, action) => {
-  await open(history({ ...pending, actions: [action] }));
-  const button = await screen.findByRole('button', { name: label });
+it('sends memory confirmation as an ordinary ask_user reply and refreshes on 409', async () => {
+  await open(history(pending, 'pending', null, 'ask_user'));
+  const button = await screen.findByRole('button', { name: '确认修改' });
   apiFetch.mockRejectedValueOnce(new ApiError(409, 'stale', '已过期'));
-  apiJson.mockResolvedValueOnce(history(null, 'skipped', '{"status":"cancelled"}'));
+  apiJson.mockResolvedValueOnce(history(null, 'skipped', null, 'ask_user'));
   fireEvent.click(button);
   fireEvent.click(button);
   await screen.findByText('未执行');
   expect(screen.queryByRole('group', { name: /是否修改记忆/ })).toBeNull();
   expect(apiFetch).toHaveBeenCalledTimes(1);
   const body = JSON.parse(apiFetch.mock.calls[0][1].body);
-  expect(body.message).toBe(label);
-  expect(body.feedback).toEqual({ toolCallId: 'm1', confirmationId: 'p1', action });
-});
-
-it('requires a fresh click after the next memory proposal replaces the first', async () => {
-  await open();
-  const first = await screen.findByRole('button', { name: '确认修改' });
-  const next = { ...pending, question: '第二条申请', toolCallId: 'm2', confirmationId: 'p2' };
-  apiJson.mockResolvedValueOnce(history(next)).mockResolvedValueOnce(history(null, 'success', '{"status":"updated"}'));
-  apiFetch.mockImplementation(async () => stream('s'));
-  fireEvent.click(first);
-  await screen.findByRole('group', { name: next.question });
-  const second = screen.getByRole('button', { name: '确认修改' });
-  fireEvent.click(second);
-  expect(apiFetch).toHaveBeenCalledTimes(1);
-  await waitFor(() => expect(second.hasAttribute('disabled')).toBe(false));
-  fireEvent.click(second);
-  await screen.findByText('已完成');
-  expect(apiFetch).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(apiFetch.mock.calls[1][1].body).feedback)
-    .toEqual({ toolCallId: 'm2', confirmationId: 'p2', action: 'confirmMemoryUpdate' });
+  expect(body.message).toBe('确认修改');
+  expect(body.feedback).toEqual({ toolCallId: 'm1' });
 });
 
 it('keeps the workflow feedback format', async () => {

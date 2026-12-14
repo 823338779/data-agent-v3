@@ -18,7 +18,6 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
-import com.dataagent.model.memory.MemoryChange;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -48,13 +47,11 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        JSONObject stored = JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
+        return JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
                 "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.originRunId(),
                 "originAssistantSequence", batch.originAssistantMessageSequence());
-        if (batch.memoryChange() != null) stored.put("memoryChange", batch.memoryChange());
-        return stored;
     }
 
     /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
@@ -64,54 +61,19 @@ final class CheckpointJsonCodec {
                     .map(part -> (ToolResultPart) decodePart(part)).toList();
             JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
             List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
-            if (allowed != null && allowed.remove("memory")) {
-                allowed.addAll(List.of("memory_search", "memory_upsert", "memory_delete"));
-                state.replaceMessages(restoreMemoryCalls(state.messages(), completedReceipts));
-            }
             PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
                     allowed,
-                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
-                    stored.getObject("memoryChange", MemoryChange.class));
+                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
             state.setPendingToolBatch(batch);
         } else {
             restoreLegacyPending(state, decodeQuestion(stored));
         }
     }
 
-    /** 旧版 memory 仅在恢复断点时拆分，已完成的调用与回执继续使用原名配对。 */
-    private static List<Message> restoreMemoryCalls(List<Message> messages, List<ToolResultPart> completed) {
-        List<Message> restored = new ArrayList<>(messages);
-        for (int index = restored.size() - 1; index >= 0; index--) {
-            if (!(restored.get(index) instanceof AssistantMessage batch)) continue;
-            List<MessagePart> parts = new ArrayList<>(batch.getParts());
-            for (int position = 0; position < parts.size(); position++) {
-                if (!(parts.get(position) instanceof ToolCallPart part)) continue;
-                AssistantMessage.ToolCall call = part.toolCall();
-                if (!"memory".equals(call.name()) || completed.stream().anyMatch(done -> done.id().equals(call.id()))) continue;
-                if (!JSON.isValidObject(call.arguments())) continue;
-                JSONObject input = JSON.parseObject(call.arguments(), JSONReader.Feature.DisableReferenceDetect);
-                String name = switch (String.valueOf(input.remove("action"))) {
-                    case "search" -> "memory_search";
-                    case "upsert" -> "memory_upsert";
-                    case "delete" -> "memory_delete";
-                    default -> null;
-                };
-                if (name == null) continue;
-                AssistantMessage.ToolCall updated = new AssistantMessage.ToolCall(call.id(), call.type(), name, write(input));
-                parts.set(position, new ToolCallPart(updated, part.payload(), part.attributes()));
-            }
-            restored.set(index, AssistantMessage.builder().parts(parts).properties(batch.getMetadata()).build());
-            break;
-        }
-        return restored;
-    }
-
     static JSONObject encodeQuestion(PendingQuestion question) {
-        JSONObject stored = JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
+        return JSONObject.of("toolCallId", question.toolCallId(), "question", question.questionText(),
                 "options", question.answerOptions(), "kind", question.questionKind(),
                 "actions", question.allowedActions(), "allowFreeText", question.allowFreeText());
-        if (question.confirmationId() != null) stored.put("confirmationId", question.confirmationId());
-        return stored;
     }
 
     static PendingQuestion decodeQuestion(JSONObject question) {
@@ -119,17 +81,15 @@ final class CheckpointJsonCodec {
         boolean allowFreeText = question.get("allowFreeText") == null || question.getBooleanValue("allowFreeText");
         return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
                 question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
-                actions == null ? null : actions.toJavaList(String.class), allowFreeText, question.getString("confirmationId"));
+                actions == null ? null : actions.toJavaList(String.class), allowFreeText);
     }
 
     static JSONObject encodeReply(QuestionReply reply) {
-        JSONObject stored = JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
-        if (reply.confirmationId() != null) stored.put("confirmationId", reply.confirmationId());
-        return stored;
+        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
     }
 
     static QuestionReply decodeReply(JSONObject reply) {
-        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"), reply.getString("confirmationId"));
+        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
     }
 
     static JSONObject encodeAnswer(UserAnswer answer) {

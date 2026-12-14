@@ -12,10 +12,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.memory.MemoryChange;
-import com.dataagent.model.memory.MemoryItem;
-import com.dataagent.model.memory.MemorySnapshot;
-import java.util.UUID;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.chat.PendingQuestion;
@@ -29,69 +25,6 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 class PendingToolBatchCodecTest {
-
-    @Test
-    void memoryPendingRoundTrip() {
-        UUID id = UUID.randomUUID();
-        MemorySnapshot old = new MemorySnapshot(new MemoryItem(id, "万元", List.of("金额")), 8);
-        MemoryItem next = new MemoryItem(id, "亿元", List.of("金额", "偏好"));
-        PendingQuestion question = new PendingQuestion("m1", "确认变更？", List.of(), "memory",
-                List.of("confirmMemoryUpdate", "cancelMemory"), false, "confirmation-1");
-        for (MemoryChange change : List.of(new MemoryChange("create", null, next),
-                new MemoryChange("update", old, next), new MemoryChange("delete", old, null))) {
-            String name = "delete".equals(change.operation()) ? "memory_delete" : "memory_upsert";
-            AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(
-                    new AssistantMessage.ToolCall("m1", "function", name, "{}"))).build();
-            PendingToolBatch batch = new PendingToolBatch(question, List.of(), List.of(name), "r1", 1, change);
-            JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
-            AgentState state = new AgentState(List.of(message));
-            CheckpointJsonCodec.restorePendingBatch(state, stored);
-            PendingToolBatch decoded = state.getPendingToolBatch();
-            assertEquals(batch, decoded);
-            assertEquals(change, decoded.withOriginSequence(7).memoryChange());
-            decoded.verifyAgainst(message);
-            AssistantMessage wrongName = AssistantMessage.builder().toolCalls(List.of(
-                    new AssistantMessage.ToolCall("m1", "function", "ask_user", "{}"))).build();
-            assertThrows(IllegalStateException.class, () -> decoded.verifyAgainst(wrongName));
-            assertThrows(IllegalStateException.class, () -> decoded.verifyAgainst(batchMessage(Map.of())));
-        }
-        AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(
-                new AssistantMessage.ToolCall("m1", "function", "memory_upsert", "{}"))).build();
-        PendingToolBatch missing = new PendingToolBatch(question, List.of(), List.of("memory_upsert"), "r1", 1);
-        assertThrows(IllegalStateException.class, () -> missing.verifyAgainst(message));
-    }
-
-    @Test
-    void restoresLegacyMemoryProposalAndRemainingCallsWithTheirOwnNames() {
-        PendingQuestion question = new PendingQuestion("m1", "确认新增？", List.of(), "memory",
-                List.of("confirmMemoryCreate", "cancelMemory"), false, "existing-confirmation");
-        MemoryItem item = new MemoryItem(UUID.randomUUID(), "万元", List.of("金额"));
-        PendingToolBatch old = new PendingToolBatch(question, List.of(), List.of("echo", "memory"), "r1", 1,
-                new MemoryChange("create", null, item));
-        AssistantMessage request = AssistantMessage.builder().content("原始引导语").toolCalls(List.of(
-                new AssistantMessage.ToolCall("m1", "function", "memory",
-                        "{\"action\":\"upsert\",\"content\":\"万元\",\"tags\":[\"金额\"]}"),
-                new AssistantMessage.ToolCall("m2", "function", "memory", "{\"action\":\"search\",\"tags\":[\"金额\"]}"),
-                new AssistantMessage.ToolCall("m3", "function", "memory", "{\"action\":\"delete\",\"id\":\"" + item.id() + "\"}"),
-                new AssistantMessage.ToolCall("m4", "function", "echo", "{}"))).build();
-        JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(old)));
-        AgentState restored = new AgentState(List.of(request));
-        CheckpointJsonCodec.restorePendingBatch(restored, stored);
-        AssistantMessage normalized = (AssistantMessage) restored.messages().get(0);
-        restored.getPendingToolBatch().verifyAgainst(normalized);
-        assertEquals("原始引导语", normalized.getText());
-        assertEquals(question, restored.getPendingToolBatch().pendingQuestion());
-        assertEquals(old.memoryChange(), restored.getPendingToolBatch().memoryChange());
-        assertEquals(Set.of("echo", "memory_search", "memory_upsert", "memory_delete"),
-                Set.copyOf(restored.getPendingToolBatch().allowedToolNames()));
-        assertEquals(List.of("memory_upsert", "memory_search", "memory_delete", "echo"), normalized.getToolCalls()
-                .stream().map(AssistantMessage.ToolCall::name).toList());
-        assertEquals(List.of("m1", "m2", "m3", "m4"), normalized.getToolCalls()
-                .stream().map(AssistantMessage.ToolCall::id).toList());
-        for (AssistantMessage.ToolCall call : normalized.getToolCalls()) {
-            assertFalse(CheckpointJsonCodec.readObject(call.arguments()).containsKey("action"));
-        }
-    }
 
     @Test
     void fixedWireKeysSurviveRenaming() {

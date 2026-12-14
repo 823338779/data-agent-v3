@@ -39,7 +39,7 @@ public final class ConversationTranscript {
             List<ToolResultPart> receipts = pending.completedReceipts().stream()
                     .map(ConversationTranscript::copyReceipt).toList();
             copy.setPendingToolBatch(new PendingToolBatch(pending.pendingQuestion(), receipts, pending.allowedToolNames(),
-                    pending.originRunId(), pending.originAssistantMessageSequence(), pending.memoryChange()));
+                    pending.originRunId(), pending.originAssistantMessageSequence()));
         }
         return copy;
     }

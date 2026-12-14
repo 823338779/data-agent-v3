@@ -7,8 +7,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -107,14 +105,6 @@ public final class RunExecution {
                     origin.originAssistantMessageSequence(), located(receipt, origin), durationMs);
             nextSequence++;
             return null;
-        });
-    }
-
-    public ToolResultPart resolveMemory(PendingToolBatch pending, UserAnswer answer) {
-        return runUninterruptibly(() -> {
-            ToolResultPart result = store.resolveMemory(identity, runId, nextSequence, modelIteration, pending, answer);
-            nextSequence++;
-            return result;
         });
     }
 

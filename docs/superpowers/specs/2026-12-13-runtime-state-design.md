@@ -116,7 +116,7 @@ answer             本次领取的答复
 
 `WorkflowInstanceStore` 保持 `node/visitId/data/activeReact/pending/answer` 及内部键。Agent 暂停时从同一问题生成顶层 `pending` 和批次内的问题，历史查询仍可只读顶层。旧数据没有 `pendingBatch` 时从顶层问题和助手 metadata 还原。解码时分别读取顶层 `visitId` 和 `activeReact.visitId`。保留两个值是为了让 `WorkflowNodeContext.runAgent` 仍在原来的执行阶段核对访问 ID 和 Agent 名称，发现不匹配时走原有失败流程。
 
-聊天和工作流共用原有断点解码规则。保留旧版工具名转换、回执前缀、允许的工具范围、原 Run 和消息序号、旧记忆确认及后续跳过标记。新记忆工具继续直接执行，工作流仍只读。保留 `PendingQuestion` 和 `PendingToolBatch` 的区别，前者可展示给用户，后者还包含服务端恢复信息。
+聊天和工作流共用原有断点解码规则。保留回执前缀、允许的工具范围、原 Run 和消息序号。不恢复旧版记忆确认。新记忆工具继续直接执行，工作流仍只读。保留 `PendingQuestion` 和 `PendingToolBatch` 的区别，前者可展示给用户，后者还包含服务端恢复信息。
 
 ## 实施边界与验收
 
