@@ -10,6 +10,6 @@ import org.springframework.ai.chat.prompt.Prompt;
 final class SummaryChatModel implements ChatModel {
     @Override
     public ChatResponse call(Prompt prompt) {
-        return new ChatResponse(List.of(new Generation(new AssistantMessage("{\"topic\":\"dbt\"}"))));
+        return new ChatResponse(List.of(new Generation(new AssistantMessage("用户正在讨论 dbt 模型配置。"))));
     }
 }

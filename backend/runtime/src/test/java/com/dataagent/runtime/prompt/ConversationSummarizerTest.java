@@ -30,7 +30,7 @@ class ConversationSummarizerTest {
         summarizer.beforeModel(new AccountIdentity(UUID.randomUUID()), state, ToolCallingChatOptions.builder().build());
 
         List<Message> updated = state.messages();
-        assertTrue(updated.stream().anyMatch(ConversationSummarySupport::isSummary));
+        assertTrue(updated.stream().anyMatch(ConversationSummarizer::isSummary));
         assertTrue(updated.size() < 6);
     }
 }

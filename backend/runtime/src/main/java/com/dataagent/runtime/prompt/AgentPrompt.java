@@ -20,7 +20,7 @@ final class AgentPrompt {
     static Prompt appendInstructions(Prompt prompt, String extra) {
         List<Message> messages = new ArrayList<>(prompt.getInstructions());
         for (int i = 0; i < messages.size(); i++) {
-            if (messages.get(i) instanceof SystemMessage system && !ConversationSummarySupport.isSummary(system)) {
+            if (messages.get(i) instanceof SystemMessage system && !ConversationSummarizer.isSummary(system)) {
                 messages.remove(i);
                 messages.add(0, system.mutate().text(system.getText() + "\n\n" + extra).build());
                 return new Prompt(messages, prompt.getOptions());
