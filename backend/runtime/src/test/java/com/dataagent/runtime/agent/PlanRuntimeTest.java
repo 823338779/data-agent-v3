@@ -27,6 +27,21 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlanRuntimeTest {
 
+    @Test void clearsOnlyAfterAcceptedUpdate() {
+        AgentState state = new AgentState(List.of());
+        PlanState.put(state, new ExecutionPlan("plan-r1","r1",3,"查口径",PlanStatus.RUNNING,null,
+                List.of(new PlanTodo("t1","核对",TodoStatus.IN_PROGRESS,null))));
+        PlanState.remember(state, new PlanFeedback("返工吗", "revise", "取消验证项"));
+        reply(create);
+        reply(finish);
+        model.reply(new AssistantMessage("已更新"));
+        run("r1", state, "继续", null, null);
+        assertTrue(model.requests.get(1).getInstructions().toString().contains("取消验证项"));
+        assertFalse(model.requests.get(2).getInstructions().toString().contains("取消验证项"));
+        assertTrue(PlanState.feedback(state).isEmpty());
+    }
+
+
     @Test void waitsWithoutClosingPlan() {
         reply(create);
         reply(new ToolCall("q", "function", "ask_user", "{\"question\":\"哪种口径？\"}"));

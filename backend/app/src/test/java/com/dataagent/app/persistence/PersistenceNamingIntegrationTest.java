@@ -117,6 +117,110 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
 
+    private ExecutionPlan waitForPlan(AccountIdentity owner, RunExecution execution, boolean workflow) {
+        String id = execution.state().runId();
+        AgentState state = execution.state().chatState();
+        ExecutionPlan plan = state == null ? initialPlan(id) : PlanState.current(state);
+        PendingQuestion question = new PendingQuestion("q", "请确认口径", List.of());
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        String instanceId = null;
+        if (workflow) {
+            WorkflowSnapshot current = execution.state().claimedWorkflow();
+            if (current == null) {
+                current = store.startWorkflow(owner, execution.state().sessionId(), id,
+                        WorkflowSnapshot.start("demo", 1, "review", Map.of()));
+            }
+            store.pauseWorkflow(owner, id, current, current.withAnswer(null).withDirectQuestion(question));
+            instanceId = current.instanceId();
+        }
+        if (state == null || !workflow) {
+            AssistantMessage call = workflow ? toolCall("w", "startWorkFlow", "{\"workflow\":\"demo\",\"request\":\"核对\"}")
+                    : toolCall("q", "ask_user", "{}");
+            state = new AgentState(List.of(call));
+            state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), id, 1, instanceId));
+        }
+        ExecutionPlan waiting = PlanRules.pause(plan, id);
+        PlanState.put(state, waiting);
+        store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()), waiting);
+        return waiting;
+    }
+
+    @Test void rejectsStaleRoundWithReusedToolId() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        QuestionReply old = new QuestionReply("q", null, first.waitingRunId());
+        RunExecution next = begin(owner, session, new UserMessage("第一轮"), old);
+        waitForPlan(owner, next, false);
+        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("旧答复"), old));
+        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("漏了轮次"), new QuestionReply("q", null)));
+    }
+
+    @Test void oneClaimWins() throws Exception {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        AtomicInteger accepted = new AtomicInteger();
+        java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.Callable<Boolean> claim = () -> {
+            gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+            try {
+                begin(owner, session, new UserMessage("选择"), new QuestionReply("q", null, first.waitingRunId()));
+                accepted.incrementAndGet();
+                return true;
+            } catch (com.dataagent.model.exception.ActiveConversationRunException rejected) {
+                return false;
+            }
+        };
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (java.util.concurrent.Future<Boolean> result : pool.invokeAll(List.of(claim, claim))) result.get();
+            assertEquals(1, accepted.get());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void failedAnswerDoesNotReactivateOldPlan() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        RunExecution claimed = begin(owner, session, new UserMessage("答复"), new QuestionReply("q", null, first.waitingRunId()));
+        bean(PostgresConversationStore.class).finishIncomplete(owner, claimed.state().runId(), ConversationRunStatus.FAILED,
+                "失败", 1, 1, null, PlanRules.stop(PlanState.current(claimed.state().chatState())));
+        RunExecution next = begin(owner, session, new UserMessage("新问题"), null);
+        assertNull(PlanState.current(next.state().chatState()));
+    }
+
+    @Test void carriesDecisionsAcrossTwoPauses() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
+        RunExecution next = begin(owner, session, new UserMessage("最后不用列验证项"), new QuestionReply("q", null, first.waitingRunId()));
+        ExecutionPlan second = waitForPlan(owner, next, true);
+        RunExecution last = begin(owner, session, new UserMessage("确认"), new QuestionReply("q", null, second.waitingRunId()));
+        List<PlanFeedback> feedback = PlanState.feedback(last.state().chatState());
+        assertEquals(List.of("最后不用列验证项", "确认"), feedback.stream().map(PlanFeedback::answer).toList());
+        assertFalse(bean(ChatRunPersistenceService.class).getById(last.state().runId())
+                .getExecutionPlanJson().contains("最后不用列验证项"));
+    }
+
+    @Test void restoresWaitAndAdvancesVersion() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
+        QuestionReply reply = new QuestionReply("q", null, first.waitingRunId());
+        RunExecution next = begin(owner, session, new UserMessage("答复"), reply);
+        ExecutionPlan returned = PlanRules.pause(PlanState.current(next.state().chatState()), first.waitingRunId());
+        bean(PostgresConversationStore.class).rejectWorkflowResume(owner, next.state().runId(),
+                next.state().claimedWorkflow(), "范围变更", returned);
+        assertEquals(first.waitingRunId(), returned.waitingRunId());
+        RunExecution retried = begin(owner, session, new UserMessage("重试"), reply);
+        assertEquals(5, PlanState.current(retried.state().chatState()).version());
+        assertEquals(1, PlanState.feedback(retried.state().chatState()).size());
+    }
+
+
     @Test void doesNotPublishRolledBackPlan() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();

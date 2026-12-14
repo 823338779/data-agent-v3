@@ -20,6 +20,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ChatApiNamingContractTest {
 
+    @Test void planFeedbackReadsWaitingRunId() {
+        com.dataagent.model.api.ChatRequest request = jsonMapper.readValue("""
+                {"sessionId":"s","message":"好","feedback":{"toolCallId":"q","waitingRunId":"r1"}}
+                """, com.dataagent.model.api.ChatRequest.class);
+        assertEquals("r1", request.getQuestionReply().waitingRunId());
+    }
+
+
     @Test void keepsWireContract() {
         AgentEvent event = AgentEvent.planUpdated("s", 2, new com.dataagent.model.plan.ExecutionPlan(
                 "p", "r", 1, "目标", com.dataagent.model.plan.PlanStatus.RUNNING, null, List.of()));

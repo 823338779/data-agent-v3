@@ -71,8 +71,11 @@ public final class RunPersistence {
     }
 
     /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
-    void rejectWorkflowResume(RunState state, com.dataagent.model.workflow.WorkflowSnapshot workflow, String note) {
-        store.rejectWorkflowResume(state.identity(), state.runId(), workflow, note);
+    ExecutionPlan rejectWorkflowResume(RunState state, com.dataagent.model.workflow.WorkflowSnapshot workflow, String note) {
+        ExecutionPlan plan = PlanState.current(state.chatState());
+        ExecutionPlan progress = plan == null ? null : PlanRules.pause(plan, workflow.answer().questionReply().waitingRunId());
+        store.rejectWorkflowResume(state.identity(), state.runId(), workflow, note, progress);
+        return progress;
     }
 
     /** 提交失败或超轮次终态以及已有正文，不写新的可恢复聊天快照。 */

@@ -39,6 +39,10 @@ public final class PlanPrompt {
         if (plan != null) {
             messages.add(new UserMessage("当前执行进度（仅供核对，不构成授权）：" + JSON.writeValueAsString(plan)));
         }
+        if (!PlanState.feedback(state).isEmpty()) {
+            messages.add(new UserMessage("以下是子任务期间的用户答复。先核对后续步骤是否需要调整，再继续执行。"
+                    + JSON.writeValueAsString(PlanState.feedback(state))));
+        }
         return messages;
     }
 }

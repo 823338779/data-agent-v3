@@ -21,6 +21,14 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 class PendingToolBatchCodecTest {
 
+    @Test void keepsLegacyAndNewReplies() {
+        com.dataagent.model.chat.QuestionReply legacy = new com.dataagent.model.chat.QuestionReply("q", null);
+        assertEquals(Set.of("toolCallId", "action"), CheckpointJsonCodec.encodeReply(legacy).keySet());
+        com.dataagent.model.chat.QuestionReply reply = new com.dataagent.model.chat.QuestionReply("q", "revise", "r1");
+        assertEquals(reply, CheckpointJsonCodec.decodeReply(CheckpointJsonCodec.encodeReply(reply)));
+    }
+
+
     @Test void decodesTypedPlan() {
         AgentState state = new AgentState(List.of(), CheckpointJsonCodec.readObject("""
                 {"executionPlan":{"planId":"p","version":1,"goal":"test","originRunId":"r","status":"RUNNING",

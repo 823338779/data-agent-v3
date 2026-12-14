@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.runtime.plan.PlanState;
+
 import com.dataagent.model.plan.ExecutionPlan;
 
 import com.dataagent.model.agent.AgentState;
@@ -55,6 +57,7 @@ public final class ChatRuntime {
                 state.appendMessage(new UserMessage(userInput));
             } else {
                 // 续答场景：把前端传回的按钮/选项反馈与文本打包成 UserAnswer，交给 ToolBatchExecutor.resume 消费。
+                publishPlan(runExecution, PlanState.current(state));
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());
             }
             // 统一进入主 Agent 的 ReAct 循环；若触发或恢复工作流，会在 ToolBatchExecutor 内部调用 workflows 驱动。
@@ -81,7 +84,7 @@ public final class ChatRuntime {
             try {
                 if (runState.claimedWorkflow() != null) {
                     // 若本次 Run 领取了工作流且尚未推进：将工作流归还为 WAITING 态供后续重试，仅把本次 Run 标为 FAILED。
-                    runExecution.persistence().rejectWorkflowResume(runState, runState.claimedWorkflow(), note);
+                    publishPlan(runExecution, runExecution.persistence().rejectWorkflowResume(runState, runState.claimedWorkflow(), note));
                 } else {
                     // 普通聊天批次工具范围变化：直接将本次 Run 标为 FAILED。
                     publishPlan(runExecution, runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note));

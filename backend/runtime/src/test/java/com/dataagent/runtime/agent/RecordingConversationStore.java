@@ -62,7 +62,8 @@ final class RecordingConversationStore implements ConversationStore {
     }
 
     @Override
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note, ExecutionPlan progress) {
+        this.progress = progress;
         workflow = current.withAnswer(null).withVersion(current.instanceVersion() + 1);
         workflowStatus = "WAITING";
         status = ConversationRunStatus.FAILED;

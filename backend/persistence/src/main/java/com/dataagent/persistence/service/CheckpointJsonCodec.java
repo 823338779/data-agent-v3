@@ -79,11 +79,13 @@ final class CheckpointJsonCodec {
     }
 
     static JSONObject encodeReply(QuestionReply reply) {
-        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
+        JSONObject encoded = JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
+        if (reply.waitingRunId() != null) encoded.put("waitingRunId", reply.waitingRunId());
+        return encoded;
     }
 
     static QuestionReply decodeReply(JSONObject reply) {
-        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
+        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"), reply.getString("waitingRunId"));
     }
 
     static JSONObject encodeAnswer(UserAnswer answer) {

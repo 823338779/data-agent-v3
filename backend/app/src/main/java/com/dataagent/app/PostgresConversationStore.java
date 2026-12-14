@@ -1,5 +1,9 @@
 package com.dataagent.app;
 
+import com.dataagent.runtime.plan.PlanState;
+import com.dataagent.runtime.plan.PlanRules;
+import com.dataagent.model.plan.PlanFeedback;
+
 import com.dataagent.model.plan.ExecutionPlan;
 
 import com.dataagent.model.agent.AgentEvent;
@@ -96,6 +100,11 @@ public class PostgresConversationStore implements ConversationStore {
         if (pending == null ? questionReply != null : !pending.accepts(questionReply, question.getText())) {
             throw new StaleQuestionReplyException();
         }
+        if (state != null && pendingBatch == null) PlanState.clear(state);
+        ExecutionPlan plan = state == null ? null : PlanState.current(state);
+        if (plan != null && !checkpoint.orElseThrow().getRunId().equals(questionReply.waitingRunId())) {
+            throw new StaleQuestionReplyException();
+        }
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
             // 普通 ask_user 领取后立即落盘收尾快照，防止本次 Run 失败后旧问题被重放；工作流暂停由 workflowStore 状态机防重放。
             checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question.getText()));
@@ -108,6 +117,15 @@ public class PostgresConversationStore implements ConversationStore {
                 ? workflowStore.claim(userId, sessionId, runId, waiting,
                         new UserAnswer(questionReply, question.getText(), Instant.now().toString()))
                 : null;
+        if (plan != null) {
+            ExecutionPlan latest = chatRunPersistenceService.latestPlan(userId, sessionId, plan.planId());
+            ExecutionPlan resumed = PlanRules.resume(plan, latest.version());
+            PlanState.put(state, resumed);
+            if (claimed != null) {
+                PlanState.remember(state, new PlanFeedback(pending.questionText(), questionReply.selectedAction(), question.getText()));
+            }
+            chatRunPersistenceService.savePlan(userId, sessionId, runId, resumed);
+        }
         // 将本轮用户发言写入公开历史表并刷新会话活跃时间。
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
@@ -131,6 +149,7 @@ public class PostgresConversationStore implements ConversationStore {
         }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
         claimed.setPendingToolBatch(null);
+        PlanState.clear(claimed);
         return claimed;
     }
 
@@ -232,12 +251,13 @@ public class PostgresConversationStore implements ConversationStore {
 
     /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
     @Transactional
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note, ExecutionPlan progress) {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
         // 归还的是原节点的等待快照，清掉这次领取的答复后可重新回答。
         WorkflowSnapshot waiting = current.withAnswer(null);
         if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
+        if (progress != null) chatRunPersistenceService.savePlan(identity.userId(), sessionId, runId, progress);
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
     }
 

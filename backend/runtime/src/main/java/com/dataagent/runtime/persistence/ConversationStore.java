@@ -25,7 +25,7 @@ public interface ConversationStore {
     void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
 
     /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
-    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note);
+    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note, ExecutionPlan progress);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message);
