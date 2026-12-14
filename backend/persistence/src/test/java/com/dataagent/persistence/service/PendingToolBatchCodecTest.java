@@ -21,6 +21,16 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 class PendingToolBatchCodecTest {
 
+    @Test void decodesTypedPlan() {
+        AgentState state = new AgentState(List.of(), CheckpointJsonCodec.readObject("""
+                {"executionPlan":{"planId":"p","version":1,"goal":"test","originRunId":"r","status":"RUNNING",
+                "todos":[{"id":"t","status":"IN_PROGRESS","title":"query"}]}}
+                """));
+        CheckpointJsonCodec.restorePlanData(state);
+        assertTrue(state.getBusinessData().get("executionPlan") instanceof com.dataagent.model.plan.ExecutionPlan);
+    }
+
+
     @Test
     void fixedWireKeysSurviveRenaming() {
         PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, "run-1", 3, "wf-1");

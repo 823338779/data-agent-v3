@@ -1,5 +1,7 @@
 package com.dataagent.persistence.service;
 
+import com.alibaba.fastjson2.JSON;
+import com.dataagent.model.plan.ExecutionPlan;
 import java.util.List;
 import java.util.UUID;
 
@@ -15,6 +17,24 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
     /** 结束运行时由数据库写入的时间。 */
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
     private static final String FOR_UPDATE = "FOR UPDATE";
+
+    public void savePlan(UUID userId, String sessionId, String runId, ExecutionPlan plan) {
+        boolean saved = lambdaUpdate().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId)
+                .eq(ChatRunEntity::getRunId, runId).eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .setSql("execution_plan_json = CAST({0} AS jsonb)", JSON.toJSONString(plan)).update();
+        if (!saved) throw new IllegalStateException("无法更新当前运行的计划");
+    }
+
+    public ExecutionPlan latestPlan(UUID userId, String sessionId, String planId) {
+        return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId)
+                .apply("execution_plan_json ->> 'planId' = {0}", planId)
+                .last("ORDER BY (execution_plan_json ->> 'version')::bigint DESC LIMIT 1")
+                .oneOpt().map(this::readPlan).orElse(null);
+    }
+
+    public ExecutionPlan readPlan(ChatRunEntity row) {
+        return JSON.parseObject(row.getExecutionPlanJson(), ExecutionPlan.class);
+    }
 
     public boolean hasActive(UUID userId, String sessionId) {
         return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId)

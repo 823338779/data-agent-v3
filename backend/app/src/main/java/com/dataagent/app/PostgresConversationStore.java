@@ -308,7 +308,8 @@ public class PostgresConversationStore implements ConversationStore {
         // 聊天历史从公开消息表组装，不序列化或返回内部恢复快照。
         Map<String, List<Message>> messagesByRunId = historyMessagePersistenceService.messagesByRun(userId, sessionId);
         return chatRunPersistenceService.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
-                row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
+                row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())),
+                chatRunPersistenceService.readPlan(row))).toList();
     }
 
     private String lockActiveRunAndGetSessionId(UUID userId, String runId) {

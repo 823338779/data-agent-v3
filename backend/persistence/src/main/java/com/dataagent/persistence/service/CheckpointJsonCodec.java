@@ -17,6 +17,8 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.model.plan.PlanFeedback;
 import com.dataagent.model.chat.UserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -93,6 +95,13 @@ final class CheckpointJsonCodec {
         JSONObject reply = answer.getJSONObject("feedback");
         return new UserAnswer(reply == null ? null : decodeReply(reply),
                 answer.getString("text"), answer.getString("receivedAt"));
+    }
+
+    static void restorePlanData(AgentState state) {
+        state.getBusinessData().computeIfPresent("executionPlan",
+                (key, plan) -> ((JSONObject) plan).toJavaObject(ExecutionPlan.class));
+        state.getBusinessData().computeIfPresent("executionPlanFeedback",
+                (key, items) -> ((JSONArray) items).toJavaList(PlanFeedback.class));
     }
 
     static String write(Object value) {

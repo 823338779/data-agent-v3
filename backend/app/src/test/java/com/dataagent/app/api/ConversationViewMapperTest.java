@@ -1,6 +1,7 @@
 package com.dataagent.app.api;
 
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.plan.*;
 import com.dataagent.model.persistence.*;
 import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -15,6 +16,25 @@ import tools.jackson.databind.JsonNode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConversationViewMapperTest {
+
+    @Test void showsLatestPlanOnlyAtOrigin() {
+        AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "",
+                List.of(new AssistantMessage.ToolCall("c", "function", "write_todos", "{}")), false);
+        List<PlanTodo> items = List.of(new PlanTodo("t1","查",TodoStatus.IN_PROGRESS,null));
+        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s", "计划", Instant.EPOCH), List.of(
+                new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first),
+                        new ExecutionPlan("p","r1",2,"查",PlanStatus.WAITING_USER,"r1",items)),
+                new ConversationRun("r2", ConversationRunStatus.FAILED, "失败", List.of(),
+                        new ExecutionPlan("p","r1",5,"查",PlanStatus.STOPPED,null,items)),
+                new ConversationRun("r3", ConversationRunStatus.RUNNING, null, List.of(),
+                        new ExecutionPlan("p2","r3",1,"查",PlanStatus.RUNNING,null,items))), null);
+        JsonNode view = ConversationViewMapper.from(snapshot);
+        assertEquals(5, view.at("/messages/0/plan/version").asInt());
+        assertTrue(view.at("/messages/1/plan").isMissingNode());
+        assertEquals("p2", view.at("/messages/2/plan/planId").asString());
+        assertFalse(view.toString().contains("write_todos"));
+    }
+
     @Test void receiptMatchesOriginRunAndAssistantSequence() {
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("c1", "function", "git_read", "{}");
         AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "", List.of(call), false);

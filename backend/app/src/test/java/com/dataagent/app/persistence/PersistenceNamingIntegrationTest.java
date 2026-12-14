@@ -83,6 +83,9 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.plan.*;
+import com.dataagent.runtime.plan.PlanRules;
+import com.dataagent.runtime.plan.PlanState;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
@@ -113,6 +116,42 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
+
+    private ExecutionPlan initialPlan(String id) {
+        return PlanRules.update(null, new WriteTodosArguments(null, "核算",
+                List.of(new PlanTodo("t1", "分析", TodoStatus.IN_PROGRESS, null))), id);
+    }
+
+    @Test void roundTripsPlanAndFeedback() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
+        AgentState state = new AgentState(List.of(new UserMessage("核算")));
+        ExecutionPlan plan = initialPlan(id);
+        PlanFeedback item = new PlanFeedback("修改吗", "revise", "取消验证");
+        PlanState.put(state, plan);
+        PlanState.remember(state, item);
+        bean(ChatCheckpointPersistenceService.class).put(owner.userId(), session, id, state);
+        bean(ChatRunPersistenceService.class).finish(owner.userId(), id, ConversationRunStatus.COMPLETED, null);
+        AgentState restored = latestState(owner, session);
+        assertEquals(plan, PlanState.current(restored));
+        assertEquals(List.of(item), PlanState.feedback(restored));
+        assertNull(PlanState.current(new AgentState(List.of())));
+    }
+
+    @Test void storesProgressOnlyForOwner() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
+        ExecutionPlan plan = initialPlan(id);
+        ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
+        runs.savePlan(owner.userId(), session, id, plan);
+        assertEquals(plan, runs.latestPlan(owner.userId(), session, plan.planId()));
+        assertNull(runs.latestPlan(createUser(), session, plan.planId()));
+        assertFalse(runs.getById(id).getExecutionPlanJson().contains("executionPlanFeedback"));
+        runs.finish(owner.userId(), id, ConversationRunStatus.COMPLETED, null);
+    }
+
     private static ConfigurableApplicationContext context;
     private static String jdbcUrl, dbUser, dbPassword, schema;
     private static JdbcTemplate jdbc;

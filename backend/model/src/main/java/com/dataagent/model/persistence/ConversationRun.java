@@ -1,5 +1,6 @@
 package com.dataagent.model.persistence;
 
+import com.dataagent.model.plan.ExecutionPlan;
 import java.util.List;
 
 import lombok.AllArgsConstructor;
@@ -23,4 +24,9 @@ public class ConversationRun {
     private String statusNote;
     /** 按运行内序号排列的 Spring AI 消息，每个已确认的工具调用对应一条工具回执。 */
     private List<Message> messages;
+    private ExecutionPlan plan;
+
+    public ConversationRun(String runId, ConversationRunStatus status, String note, List<Message> messages) {
+        this(runId, status, note, messages, null);
+    }
 }

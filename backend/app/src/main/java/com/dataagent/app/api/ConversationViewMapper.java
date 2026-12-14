@@ -1,5 +1,7 @@
 package com.dataagent.app.api;
 
+import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.tool.plan.WriteTodosTool;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -29,6 +31,13 @@ final class ConversationViewMapper {
         ConversationSummary session = snapshot.getConversationSummary();
         ObjectNode view = JSON_MAPPER.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
+        Map<String, ExecutionPlan> plans = new HashMap<>();
+        for (ConversationRun run : snapshot.getRuns()) {
+            ExecutionPlan plan = run.getPlan();
+            if (plan != null) {
+                plans.merge(plan.originRunId(), plan, (a, b) -> a.version() > b.version() ? a : b);
+            }
+        }
         if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON_MAPPER.valueToTree(snapshot.getPendingQuestion()));
         // 先建立全会话回执索引，因为跨 Run 恢复完成的工作流/提问回执会写在后续 Run 中。
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByOriginRunId = indexReceipts(snapshot);
@@ -63,6 +72,7 @@ final class ConversationViewMapper {
                     Map<String, ToolResponseMessage> receiptsByToolCallId = receiptsByAssistantSequence.getOrDefault(
                             assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
+                        if (WriteTodosTool.NAME.equals(call.name())) continue;
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
                         // 命中原始 Run 且调用 ID 等于挂起工具 ID 且尚未收到最终回执时，将工具卡片标为 pending 而非 unknown。
                         boolean awaitingAnswer = run.getRunId().equals(pendingToolOriginRunId)
@@ -85,9 +95,11 @@ final class ConversationViewMapper {
                 case CANCELLED, INTERRUPTED -> "stopped";
                 case ITERATION_LIMIT -> "limit";
             };
-            messages.addObject().put("id", run.getRunId() + ":assistant").put("role", "assistant")
+            ObjectNode assistantView = messages.addObject().put("id", run.getRunId() + ":assistant").put("role", "assistant")
                     .putNull("content").put("state", responseState).put("phase", hasPendingToolCall ? "tool" : "model")
                     .put("note", run.getStatusNote()).set("parts", parts);
+            ExecutionPlan plan = plans.get(run.getRunId());
+            if (plan != null) assistantView.set("plan", JSON_MAPPER.valueToTree(plan));
         }
         return view;
     }
