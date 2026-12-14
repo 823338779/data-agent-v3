@@ -44,7 +44,9 @@ public final class ReactAgent {
         toolProvider.get().forEach(tool -> {
             String name = tool.getToolDefinition().name();
             // 工作流节点执行期间禁止注入长期记忆写工具，只允许查询记忆。
-            if (inWorkflow && MemoryTool.isWrite(name)) return;
+            if (inWorkflow && MemoryTool.isWrite(name)) {
+                return;
+            }
             Assert.hasText(name, "工具名称不能为空");
             Assert.isTrue(!tool.getToolMetadata().returnDirect(), "当前版本不支持 returnDirect 工具：" + name);
             Assert.isTrue(byName.put(name, tool) == null, "工具名称重复：" + name);
