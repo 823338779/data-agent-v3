@@ -62,9 +62,9 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunExecution run = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store, store.restoreChat(), null);
+        RunExecution runExecution = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store, store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
-        runtime.run(run, reply == null ? "开始" : "确认", reply);
+        runtime.run(runExecution, reply == null ? "开始" : "确认", reply);
     }
 
     private PendingQuestion pending() {
@@ -149,8 +149,8 @@ class MemoryBatchTest {
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        RunExecution first = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store, null, null);
-        runtime.run(first, "开发", null);
+        RunExecution firstRunExecution = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store, null, null);
+        runtime.run(firstRunExecution, "开发", null);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
         WorkflowSnapshot claimed = store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
@@ -158,8 +158,8 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
-        RunExecution second = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store, store.restoreChat(), claimed);
-        runtime.run(second, "继续", answer.questionReply());
+        RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store, store.restoreChat(), claimed);
+        runtime.run(secondRunExecution, "继续", answer.questionReply());
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         for (int index = 1; index <= 4; index++) {

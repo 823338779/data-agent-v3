@@ -30,11 +30,15 @@ public record PendingQuestion(String toolCallId, @JsonProperty("question") Strin
 
     /** 业务动作必须来自本次展示的按钮；禁止自由输入时回答必须命中候选选项。 */
     public boolean accepts(QuestionReply reply, String answer) {
-        if (reply == null || !toolCallId.equals(reply.toolCallId()) || answer == null || answer.isBlank()) return false;
+        if (reply == null || !toolCallId.equals(reply.toolCallId()) || answer == null || answer.isBlank()) {
+            return false;
+        }
         if (!allowedActions.isEmpty()) {
             return allowedActions.contains(reply.selectedAction() == null ? "" : reply.selectedAction());
         }
-        if (reply.selectedAction() != null) return false;
+        if (reply.selectedAction() != null) {
+            return false;
+        }
         return allowFreeText || answerOptions.contains(answer);
     }
 }

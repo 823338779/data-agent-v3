@@ -125,16 +125,15 @@ public final class ToolBatchExecutor {
             // 加入本批次已收集回执列表，继续执行批次尾部的其余工具并插入整批 ToolResponseMessage。
             receipts.add(receipt);
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
-            return;
+        } else {
+            // 暂停点是普通 ask_user：直接把用户回答文本作为 ask_user 的工具回执落库并继续执行尾部工具。
+            ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
+            receipts.add(reply);
+            state.setPendingToolBatch(null);
+            runExecution.persistence().appendTool(runState, origin, reply, 0);
+            runState.advanceSequence();
+            executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
         }
-
-        // 暂停点是普通 ask_user：直接把用户回答文本作为 ask_user 的工具回执落库并继续执行尾部工具。
-        ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
-        receipts.add(reply);
-        state.setPendingToolBatch(null);
-        runExecution.persistence().appendTool(runState, origin, reply, 0);
-        runState.advanceSequence();
-        executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
     }
 
     private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,

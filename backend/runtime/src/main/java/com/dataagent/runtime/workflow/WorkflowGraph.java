@@ -39,8 +39,8 @@ public final class WorkflowGraph {
         return WorkflowSnapshot.start(workflowName, definitionVersion, next(START, null), data);
     }
 
-    WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution run) {
-        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, run);
+    WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
+        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, runExecution);
         try {
             nodes.get(snapshot.nodeId()).accept(context);
         } catch (WorkflowPausedException waiting) {

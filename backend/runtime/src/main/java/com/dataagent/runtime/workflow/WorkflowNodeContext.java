@@ -20,11 +20,11 @@ import org.springframework.ai.chat.messages.UserMessage;
 public final class WorkflowNodeContext {
     private static final Pattern FIELD = Pattern.compile("(?<!\\{)\\{([a-zA-Z_][a-zA-Z0-9_]*)\\}(?!\\})");
 
-    private final RunExecution run;
+    private final RunExecution runExecution;
     private WorkflowSnapshot snapshot;
 
-    WorkflowNodeContext(WorkflowSnapshot snapshot, RunExecution run) {
-        this.run = run;
+    WorkflowNodeContext(WorkflowSnapshot snapshot, RunExecution runExecution) {
+        this.runExecution = runExecution;
         this.snapshot = snapshot.withNodeState(ConversationTranscript.copyState(snapshot.nodeState()));
     }
 
@@ -37,7 +37,7 @@ public final class WorkflowNodeContext {
     }
 
     public Map<String, Object> toolContext() {
-        return run.state().toolContext();
+        return runExecution.state().toolContext();
     }
 
     public UserAnswer askHuman(PendingQuestion question) {
@@ -63,13 +63,13 @@ public final class WorkflowNodeContext {
             matcher.appendTail(rendered);
             String nodeInstruction = rendered.toString();
             state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)));
-            agent.run(run, state, null, null);
+            agent.run(runExecution, state, null, null);
         } else {
             if (!snapshot.nodeVisitId().equals(snapshot.activeVisitId()) || !snapshot.activeAgentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
             }
             if (snapshot.answer() == null) throw new WorkflowPausedException();
-            agent.run(run, state, snapshot.answer(), null);
+            agent.run(runExecution, state, snapshot.answer(), null);
         }
 
         if (state.getPendingToolBatch() != null) {

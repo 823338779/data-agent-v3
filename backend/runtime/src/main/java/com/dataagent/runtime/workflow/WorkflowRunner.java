@@ -19,8 +19,8 @@ public final class WorkflowRunner {
     private final List<WorkflowGraph> graphs;
 
     /** 启动一个新的工作流实例并推进到暂停点或终点。 */
-    public WorkflowExecutionResult start(RunExecution run, StartWorkflowResult start) {
-        RunState runState = run.state();
+    public WorkflowExecutionResult start(RunExecution runExecution, StartWorkflowResult start) {
+        RunState runState = runExecution.state();
         // 按名称查找当前运行已注册的最新版本工作流图定义。
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(start.workflowName()))
@@ -41,7 +41,7 @@ public final class WorkflowRunner {
         runState.enterWorkflow(current);
         try {
             // 逐节点推进直到暂停等待用户或到达 END。
-            return drive(run);
+            return drive(runExecution);
         } finally {
             // 无论暂停、完成还是抛异常，退出驱动期时必须恢复 inWorkflow() == false，确保主 Agent 正常输出与收尾。
             runState.exitWorkflow();
@@ -49,23 +49,23 @@ public final class WorkflowRunner {
     }
 
     /** 恢复本 Run 已领取的工作流实例并推进到下一个暂停点或终点。 */
-    public WorkflowExecutionResult resume(RunExecution run, String workflowInstanceId) {
-        RunState runState = run.state();
+    public WorkflowExecutionResult resume(RunExecution runExecution, String workflowInstanceId) {
+        RunState runState = runExecution.state();
         // 校验并取出受理事务中已行锁领取的 WAITING->RUNNING 快照（此时已携带本次 UserAnswer）。
         WorkflowSnapshot claimed = runState.requireClaimedWorkflow(workflowInstanceId);
         // 标记进入工作流驱动期。
         runState.enterWorkflow(claimed);
         try {
             // 从上次暂停的节点继续推进。
-            return drive(run);
+            return drive(runExecution);
         } finally {
             // 退出驱动期，把流式输出和完整工具权限还给主 Agent。
             runState.exitWorkflow();
         }
     }
 
-    private WorkflowExecutionResult drive(RunExecution run) {
-        RunState runState = run.state();
+    private WorkflowExecutionResult drive(RunExecution runExecution) {
+        RunState runState = runExecution.state();
         WorkflowSnapshot snapshot = runState.workflow();
         // 按实例绑定的工作流名称与定义版本精确匹配对应的图定义，防止热更新版本错位。
         WorkflowGraph graph = graphs.stream()
@@ -76,7 +76,7 @@ public final class WorkflowRunner {
         while (true) {
             // 读取当前节点快照并推进一个节点（节点内可能调用子 Agent 或 askHuman）。
             WorkflowSnapshot current = runState.workflow();
-            WorkflowSnapshot next = graph.step(current, run);
+            WorkflowSnapshot next = graph.step(current, runExecution);
             if (next.pendingQuestion() != null) {
                 // 节点需要用户交互（askHuman 或子 Agent ask_user）：先独立落库为 WAITING，再将暂停信号交回 ToolBatchExecutor。
                 store.pauseWorkflow(runState.identity(), runState.runId(), current, next);

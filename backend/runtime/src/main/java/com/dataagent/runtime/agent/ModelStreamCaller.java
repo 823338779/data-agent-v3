@@ -50,8 +50,8 @@ public final class ModelStreamCaller {
         }
     }
 
-    ToolCallingChatOptions options(RunExecution run, String agentName, Map<String, AgentTool> tools) {
-        RunState runState = run.state();
+    ToolCallingChatOptions options(RunExecution runExecution, String agentName, Map<String, AgentTool> tools) {
+        RunState runState = runExecution.state();
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(tools.values()))
@@ -77,9 +77,9 @@ public final class ModelStreamCaller {
         }
     }
 
-    ModelCallResult call(RunExecution run, AgentState state, Map<String, AgentTool> tools,
+    ModelCallResult call(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options) {
-        RunState runState = run.state();
+        RunState runState = runExecution.state();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
             ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
@@ -95,7 +95,7 @@ public final class ModelStreamCaller {
         ChatResponse response = aggregateStream(chain.apply(prompt), text -> {
             if (!runState.inWorkflow()) {
                 runState.appendPartialText(text);
-                run.events().textDelta(runState.modelIteration(), text);
+                runExecution.events().textDelta(runState.modelIteration(), text);
             }
         });
         return new ModelCallResult(requireAssistant(response), effective.get());

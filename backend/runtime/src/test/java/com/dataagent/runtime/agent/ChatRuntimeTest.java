@@ -104,13 +104,13 @@ class ChatRuntimeTest {
     }
 
     private void chat(String input) {
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
-        runtime.run(run, input, null);
+        RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
+        runtime.run(runExecution, input, null);
     }
 
     private void resume(String input, QuestionReply reply, WorkflowSnapshot workflow) {
-        RunExecution run = new RunExecution(identity, "s", "r2", Map.of(), events::add, store, store.restoreChat(), workflow);
-        runtime.run(run, input, reply);
+        RunExecution runExecution = new RunExecution(identity, "s", "r2", Map.of(), events::add, store, store.restoreChat(), workflow);
+        runtime.run(runExecution, input, reply);
     }
 
     @Test
@@ -225,12 +225,12 @@ class ChatRuntimeTest {
     @Test
     void pausesUntilTheMetricIsChosen() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
+        RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
                 events::add, store, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"GMV\"}")));
         model.reply(batch(new ToolCall("gmv-1", "function", "ask_user",
                 "{\"question\":\"财务《财务指标规范》交易额扣除退款，运营《运营指标规范》交易额包含退款，采用哪种？\"}")));
-        runtime.run(run, "支付 100 元退款 20 元的 GMV 是多少？", null);
+        runtime.run(runExecution, "支付 100 元退款 20 元的 GMV 是多少？", null);
 
         ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
         String hits = results.getResults().get(0).toToolResponse().responseData();
@@ -255,12 +255,12 @@ class ChatRuntimeTest {
     @Test
     void onlySearchesForTheQueryRequestedByTheKnowledgeTool() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
+        RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
                 events::add, store, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"退款口径\"}")));
         model.reply(new AssistantMessage("答复"));
 
-        runtime.run(run, "怎么计算退款？", null);
+        runtime.run(runExecution, "怎么计算退款？", null);
 
         assertEquals(List.of("退款口径"), knowledgeQueries);
         ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
@@ -317,7 +317,7 @@ class ChatRuntimeTest {
     void publishesToolAndRunCompletionOnlyAfterTheirWrites() {
         model.reply(batch(echo("first"), echo("last")));
         model.reply(new AssistantMessage("答复"));
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), event -> {
+        RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(), event -> {
             if (event.getEventType() == AgentEventType.TOOL_COMPLETED) {
                 String id = event.getToolCall().getToolCallId();
                 assertTrue(store.writes.stream().anyMatch(write -> write.startsWith(id + "/")));
@@ -329,9 +329,9 @@ class ChatRuntimeTest {
             events.add(event);
         }, store, null, null);
 
-        runtime.run(run, "开始", null);
+        runtime.run(runExecution, "开始", null);
 
-        assertEquals(4, run.state().nextSequence());
+        assertEquals(4, runExecution.state().nextSequence());
         assertEquals(2, events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED).count());
         assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
     }
@@ -397,18 +397,18 @@ class ChatRuntimeTest {
         assertEquals("r1", store.checkpoint.getPendingToolBatch().originRunId());
 
         UserAnswer revise = new UserAnswer(new QuestionReply("review-1", "revise"), "改一下", "2026-12-01T00:00:00Z");
-        RunExecution r2 = new RunExecution(identity, "s", "r2", Map.of(), events::add, store,
+        RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", Map.of(), events::add, store,
                 store.restoreChat(), store.workflow.withAnswer(revise).withVersion(store.workflow.instanceVersion() + 1));
-        runtime.run(r2, "改一下", revise.questionReply());
+        runtime.run(secondRunExecution, "改一下", revise.questionReply());
         assertEquals("review-2", store.checkpoint.pendingQuestion().toolCallId());
         assertEquals("r1", store.checkpoint.getPendingToolBatch().originRunId());
         assertEquals(1, store.checkpoint.getPendingToolBatch().originAssistantMessageSequence());
 
         UserAnswer commit = new UserAnswer(new QuestionReply("review-2", "commit"), "提交", "2026-12-01T00:01:00Z");
         model.reply(new AssistantMessage("已按你的修改完成提交"));
-        RunExecution r3 = new RunExecution(identity, "s", "r3", Map.of(), events::add, store,
+        RunExecution thirdRunExecution = new RunExecution(identity, "s", "r3", Map.of(), events::add, store,
                 store.restoreChat(), store.workflow.withAnswer(commit).withVersion(store.workflow.instanceVersion() + 1));
-        runtime.run(r3, "提交", commit.questionReply());
+        runtime.run(thirdRunExecution, "提交", commit.questionReply());
 
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals("已按你的修改完成提交", store.answer.getText());

@@ -71,8 +71,8 @@ class MemoryToolScopeTest {
                     assertTrue(List.of("appendAssistant", "appendToolResult").contains(method.getName()));
                     return null;
                 });
-        RunExecution run = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, store, null, null);
-        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), null, null);
+        RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, store, null, null);
+        agent.run(runExecution, new AgentState(List.of(new SystemMessage("规则"))), null, null);
     }
 
     private Flux<ChatResponse> reply(AssistantMessage message) {
