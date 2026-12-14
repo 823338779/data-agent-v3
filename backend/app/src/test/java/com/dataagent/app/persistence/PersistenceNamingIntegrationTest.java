@@ -502,14 +502,13 @@ class PersistenceNamingIntegrationTest {
             QuestionReply reply, AtomicInteger edits) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
-        RunExecution run = new RunExecution(owner, session, UUID.randomUUID().toString(),
+        RunExecution run = store.begin(owner, session, new UserMessage(input), reply,
                 Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, session), event -> {
                     if (event.getEventType() == AgentEventType.TOOL_STARTED
                             && "git_edit".equals(event.getToolCall().getToolName())) {
                         edits.incrementAndGet();
                     }
-                }, store);
-        store.begin(run, new UserMessage(input), reply);
+                });
         WorkflowSnapshot claimed = run.workflow();
         runtime.run(run, input, reply);
         return claimed;
@@ -612,9 +611,7 @@ class PersistenceNamingIntegrationTest {
 
     private RunExecution begin(AccountIdentity owner, String session, UserMessage question, QuestionReply reply) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        RunExecution run = new RunExecution(owner, session, UUID.randomUUID().toString(), Map.of(), event -> {}, store);
-        store.begin(run, question, reply);
-        return run;
+        return store.begin(owner, session, question, reply, Map.of(), event -> {});
     }
 
     private AgentState latestState(AccountIdentity owner, String session) {

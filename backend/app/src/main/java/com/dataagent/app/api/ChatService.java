@@ -83,10 +83,8 @@ public class ChatService {
             UUID userId = identity.userId();
             accountService.lock(userId);
             AccountToolContext account = accountService.toolContext(userId);
-            RunExecution admitted = new RunExecution(identity, sessionId, UUID.randomUUID().toString(),
-                    GitToolContext.forTurn(account, sessionId), eventSink::tryEmitNext, conversationStore);
-            conversationStore.begin(admitted, new UserMessage(message), request.getQuestionReply());
-            return admitted;
+            return conversationStore.begin(identity, sessionId, new UserMessage(message), request.getQuestionReply(),
+                    GitToolContext.forTurn(account, sessionId), eventSink::tryEmitNext);
         });
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {

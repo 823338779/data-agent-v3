@@ -135,7 +135,7 @@ class AgentExtensionsTest {
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
-            RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(), event -> {}, store);
+            RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(), event -> {}, store, null, null);
             runtime.run(run, "开始", null);
         }
     }

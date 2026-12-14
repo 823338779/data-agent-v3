@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
@@ -26,7 +25,6 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 一次已受理的 Run。聊天和后续工作流顺序执行，共用消息序号、模型轮次和事件流。 */
 @Slf4j
-@RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class RunExecution {
     @Getter private final AccountIdentity identity;
@@ -41,9 +39,20 @@ public final class RunExecution {
     @Getter private AgentState chatState;
     @Getter private WorkflowSnapshot workflow;
 
-    public void restore(AgentState chatState, WorkflowSnapshot workflow) {
+    public RunExecution(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
+            Consumer<AgentEvent> events, ConversationStore store, AgentState chatState, WorkflowSnapshot workflow) {
+        this.identity = identity;
+        this.sessionId = sessionId;
+        this.runId = runId;
+        this.toolContext = toolContext;
+        this.events = events;
+        this.store = store;
         this.chatState = chatState;
         this.workflow = workflow;
+    }
+
+    void initializeChatState(AgentState chatState) {
+        this.chatState = chatState;
     }
 
     public boolean inWorkflow() {

@@ -1,5 +1,6 @@
 package com.dataagent.app;
 
+import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
+import java.util.function.Consumer;
 
 import com.dataagent.model.account.AccountException;
 import com.dataagent.persistence.service.HistoryMessages;
@@ -43,6 +45,7 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,11 +65,13 @@ public class PostgresConversationStore implements ConversationStore {
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
 
+    // 返回的 Run 在异步线程中仍通过 Spring 代理写入，各次写入独立开启事务。
+    private final ObjectProvider<ConversationStore> transactionalStore;
+
     @Transactional
-    public void begin(RunExecution run, UserMessage question, QuestionReply questionReply) {
-        UUID userId = run.identity().userId();
-        String sessionId = run.sessionId();
-        String runId = run.runId();
+    public RunExecution begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
+            Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+        UUID userId = identity.userId();
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
         chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
@@ -102,6 +107,7 @@ public class PostgresConversationStore implements ConversationStore {
                 node.setPendingToolBatch(pendingToolBatch.withOriginSequence(originAssistantMessageSequence));
             }
         }
+        String runId = UUID.randomUUID().toString();
         chatRunPersistenceService.create(userId, runId, sessionId);
         // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
         WorkflowSnapshot claimed = waiting == null ? null : workflowStore.claim(userId, sessionId, runId, waiting,
@@ -109,7 +115,7 @@ public class PostgresConversationStore implements ConversationStore {
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
         // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
-        run.restore(state, claimed);
+        return new RunExecution(identity, sessionId, runId, toolContext, events, transactionalStore.getObject(), state, claimed);
     }
 
     private static AgentState closeClaimedQuestion(AgentState state, String answer) {

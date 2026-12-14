@@ -62,8 +62,7 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunExecution run = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store);
-        run.restore(store.restoreChat(), null);
+        RunExecution run = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store, store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
         runtime.run(run, reply == null ? "开始" : "确认", reply);
     }
@@ -150,7 +149,7 @@ class MemoryBatchTest {
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        RunExecution first = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store);
+        RunExecution first = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store, null, null);
         runtime.run(first, "开发", null);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
@@ -158,8 +157,7 @@ class MemoryBatchTest {
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
-        RunExecution second = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store);
-        second.restore(store.restoreChat(), claimed);
+        RunExecution second = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store, store.restoreChat(), claimed);
         runtime.run(second, "继续", answer.questionReply());
         assertEquals("完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);

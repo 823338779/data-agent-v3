@@ -41,7 +41,7 @@ public final class ChatRuntime {
                 ReactAgent agent = chatAgent.orElseThrow();
                 if (state == null) {
                     state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
-                    run.restore(state, null);
+                    run.initializeChatState(state);
                 }
                 UserAnswer answer = null;
                 if (state.getPendingToolBatch() == null) {

@@ -105,13 +105,12 @@ class ChatRuntimeTest {
     }
 
     private void chat(String input) {
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store);
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
         runtime.run(run, input, null);
     }
 
     private void resume(String input, QuestionReply reply, WorkflowSnapshot workflow) {
-        RunExecution run = new RunExecution(identity, "s", "r2", Map.of(), events::add, store);
-        run.restore(store.restoreChat(), workflow);
+        RunExecution run = new RunExecution(identity, "s", "r2", Map.of(), events::add, store, store.restoreChat(), workflow);
         runtime.run(run, input, reply);
     }
 
@@ -217,7 +216,7 @@ class ChatRuntimeTest {
     void pausesUntilTheMetricIsChosen() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
         RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
-                events::add, store);
+                events::add, store, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"GMV\"}")));
         model.reply(batch(new ToolCall("gmv-1", "function", "ask_user",
                 "{\"question\":\"财务《财务指标规范》交易额扣除退款，运营《运营指标规范》交易额包含退款，采用哪种？\"}")));
@@ -247,7 +246,7 @@ class ChatRuntimeTest {
     void onlySearchesForTheQueryRequestedByTheKnowledgeTool() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
         RunExecution run = new RunExecution(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account),
-                events::add, store);
+                events::add, store, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"退款口径\"}")));
         model.reply(new AssistantMessage("答复"));
 
@@ -340,7 +339,7 @@ class ChatRuntimeTest {
     @Test
     void returnsHandoffAfterInsertingReceipts() {
         model.reply(batch(start(), echo("tail")));
-        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store);
+        RunExecution run = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
         AgentState state = new AgentState(List.of(new UserMessage("开始")));
 
         WorkflowHandoff handoff = agent.run(run, state, null);
