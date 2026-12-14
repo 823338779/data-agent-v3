@@ -1,9 +1,10 @@
-package com.dataagent.runtime.prompt;
+package com.dataagent.runtime.interceptorImpl;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.prompt.AgentPrompt;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import java.util.List;
 import java.util.Map;

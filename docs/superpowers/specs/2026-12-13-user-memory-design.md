@@ -66,7 +66,7 @@
 
 - 参照 `SearchKnowledgeTool` 的多例作用域，每次 `ReactAgent.run` 独立创建工具，恢复执行也重新取得实例。记忆不依赖知识库开关。
 - `WorkflowRunner` 启动和恢复时都会调用 `RunExecution.enterWorkflow`。`ReactAgent` 按 `run.inWorkflow()` 排除写入工具，在 `beforeAgent` 将可信用户 ID 绑定到本次工具实例。所有工作流节点均受此限制，包括允许使用 `ask_user` 的节点。即使模型直接提交写参数，后端也返回“工作流只能查询长期记忆”，不生成待答问题，不写入，不排队延后执行。
-- 在每次 `beforeModel` 按 `context.identity().userId()` 查询所有未删除记忆的去重标签，稳定排序后用同一份结果更新本次可用的 `tags` 参数。顺序早于 `ConversationSummarizer`，让令牌估算包含最新目录。没有提供带 `tags` 参数的记忆工具时跳过。
+- 在每次 `beforeModel` 按 `context.identity().userId()` 查询所有未删除记忆的去重标签，稳定排序后用同一份结果更新本次可用的 `tags` 参数。顺序早于 `ConversationSummarizerHook`，让令牌估算包含最新目录。没有提供带 `tags` 参数的记忆工具时跳过。
 - 不把目录附加到系统消息或历史消息，不跨用户共享可变工具描述。不截断、不缓存旧目录。确实没有标签时显示 `[]`，允许提出第一条记忆。读取失败沿用运行异常处理，不能将失败解释成空目录。
 - 写入提交后，下一次模型调用即可看到变化。用户取消时，模型应停止操作，不调用写工具。
 

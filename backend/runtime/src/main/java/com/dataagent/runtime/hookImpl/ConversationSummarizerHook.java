@@ -1,4 +1,4 @@
-package com.dataagent.runtime.prompt;
+package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
@@ -30,7 +30,7 @@ import org.springframework.util.StringUtils;
 /** 在模型输入达到 token 阈值时，用一条摘要替换较早的工作消息。 */
 @Slf4j
 @Order(0)
-public final class ConversationSummarizer implements Hook {
+public final class ConversationSummarizerHook implements Hook {
     /** 驱动摘要模型合并已有摘要与新增历史、输出简洁纯文本摘要的系统提示词。 */
     private static final SystemMessage SUMMARY_INSTRUCTION = new SystemMessage(
             "将已有摘要与新增历史合并为一份简洁的纯文本历史摘要，供后续对话继续使用。"
@@ -52,7 +52,7 @@ public final class ConversationSummarizer implements Hook {
     private final int recentMessagesToKeep;
 
     /** 设置历史摘要压缩策略并校验阈值与保留条数均为正数。 */
-    public ConversationSummarizer(ChatModel summaryModel, int summaryTriggerTokenCount, int recentMessagesToKeep) {
+    public ConversationSummarizerHook(ChatModel summaryModel, int summaryTriggerTokenCount, int recentMessagesToKeep) {
         Assert.isTrue(summaryTriggerTokenCount > 0, "摘要触发阈值必须大于 0");
         Assert.isTrue(recentMessagesToKeep > 0, "至少保留一条最近消息");
         this.summaryModel = summaryModel;
@@ -151,7 +151,7 @@ public final class ConversationSummarizer implements Hook {
     /** 估算消息正文、工具参数、回执以及本轮声明的工具占用的输入 token 数。 */
     private static int estimateTokens(Prompt prompt) {
         // 先累加所有消息的 token 估算值。
-        int estimatedTokenCount = prompt.getInstructions().stream().mapToInt(ConversationSummarizer::messageTokens).sum();
+        int estimatedTokenCount = prompt.getInstructions().stream().mapToInt(ConversationSummarizerHook::messageTokens).sum();
         // 再加上当前声明给模型的工具名称、描述和 JSON Schema 占用的 token。
         if (prompt.getOptions() instanceof ToolCallingChatOptions options && options.getToolCallbacks() != null) {
             for (ToolCallback callback : options.getToolCallbacks()) {

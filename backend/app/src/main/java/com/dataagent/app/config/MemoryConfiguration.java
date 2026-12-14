@@ -1,7 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.persistence.service.UserMemoryService;
-import com.dataagent.runtime.prompt.MemoryContextHook;
+import com.dataagent.runtime.hookImpl.MemoryContextHook;
 import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemorySearchTool;
 import com.dataagent.tool.memory.MemoryUpsertTool;

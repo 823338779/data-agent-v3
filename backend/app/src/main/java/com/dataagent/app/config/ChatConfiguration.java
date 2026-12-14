@@ -10,7 +10,7 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.persistence.ConversationStore;
-import com.dataagent.runtime.prompt.ConversationSummarizer;
+import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -82,9 +82,9 @@ public class ChatConfiguration {
     }
 
     @Bean
-    ConversationSummarizer conversationSummarizer(ChatProperties properties, Optional<ChatModel> chatModel,
-            @Value("${app.chat.max-tokens-before-summary}") int summaryTriggerTokenCount,
-            @Value("${app.chat.messages-to-keep}") int recentMessagesToKeep) {
+    ConversationSummarizerHook conversationSummarizer(ChatProperties properties, Optional<ChatModel> chatModel,
+                                                      @Value("${app.chat.max-tokens-before-summary}") int summaryTriggerTokenCount,
+                                                      @Value("${app.chat.messages-to-keep}") int recentMessagesToKeep) {
         if (chatModel.isEmpty()) return null;
         SummaryModelProperties summary = properties.getSummary();
         ModelEndpoint endpoint = properties.summaryEndpoint();
@@ -92,7 +92,7 @@ public class ChatConfiguration {
         if (summary.explicitlyConfigured() || endpoint.configured()) {
             summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
         }
-        return new ConversationSummarizer(summaryModel, summaryTriggerTokenCount, recentMessagesToKeep);
+        return new ConversationSummarizerHook(summaryModel, summaryTriggerTokenCount, recentMessagesToKeep);
     }
 
     @Bean

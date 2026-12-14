@@ -9,7 +9,6 @@ import com.dataagent.model.knowledge.KnowledgeRetrievalTestRequest;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
 import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
-import com.dataagent.runtime.prompt.KnowledgeContext;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import java.util.List;
@@ -47,7 +46,7 @@ class RagComponentTest {
             MarkdownDocumentChunker chunker = spring.getBean(MarkdownDocumentChunker.class);
             List<KnowledgeChunk> chunks = chunker.chunk(userId, UUID.randomUUID(), "库", UUID.randomUUID(), "文档", "abcdefg");
             assertEquals(List.of("abcd", "defg"), chunks.stream().map(KnowledgeChunk::content).toList());
-            assertEquals(1, spring.getBeansOfType(KnowledgeContext.class).size());
+            assertEquals(1, spring.getBeansOfType(KnowledgeContextHook.class).size());
             assertNotSame(spring.getBean(SearchKnowledgeTool.class), spring.getBean(SearchKnowledgeTool.class));
         }
     }
@@ -58,7 +57,7 @@ class RagComponentTest {
             scan(spring, Map.of("app.rag.enabled", "false"));
 
             for (Class<?> type : List.of(ElasticsearchClient.class, KnowledgeIndexStore.class, EmbeddingClient.class,
-                    MarkdownDocumentChunker.class, KnowledgeRetriever.class, SearchKnowledgeTool.class, KnowledgeContext.class)) {
+                    MarkdownDocumentChunker.class, KnowledgeRetriever.class, SearchKnowledgeTool.class, KnowledgeContextHook.class)) {
                 assertTrue(spring.getBeansOfType(type).isEmpty(), type.getSimpleName());
             }
         }
@@ -67,7 +66,7 @@ class RagComponentTest {
     private void scan(AnnotationConfigApplicationContext spring, Map<String, Object> properties) {
         spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", properties));
         spring.register(RagConfiguration.class, FileSystemSkillRegistry.class);
-        spring.scan(KnowledgeBaseService.class.getPackageName(), KnowledgeContext.class.getPackageName(),
+        spring.scan(KnowledgeBaseService.class.getPackageName(), KnowledgeContextHook.class.getPackageName(),
                 SearchKnowledgeTool.class.getPackageName());
         spring.refresh();
     }

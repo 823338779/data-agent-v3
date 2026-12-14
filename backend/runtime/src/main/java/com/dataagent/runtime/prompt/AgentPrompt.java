@@ -2,6 +2,8 @@ package com.dataagent.runtime.prompt;
 
 import java.util.ArrayList;
 import java.util.List;
+
+import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import lombok.AccessLevel;
 import lombok.NoArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
@@ -20,7 +22,7 @@ final class AgentPrompt {
     static Prompt appendInstructions(Prompt prompt, String extra) {
         List<Message> messages = new ArrayList<>(prompt.getInstructions());
         for (int i = 0; i < messages.size(); i++) {
-            if (messages.get(i) instanceof SystemMessage system && !ConversationSummarizer.isSummary(system)) {
+            if (messages.get(i) instanceof SystemMessage system && !ConversationSummarizerHook.isSummary(system)) {
                 messages.remove(i);
                 messages.add(0, system.mutate().text(system.getText() + "\n\n" + extra).build());
                 return new Prompt(messages, prompt.getOptions());

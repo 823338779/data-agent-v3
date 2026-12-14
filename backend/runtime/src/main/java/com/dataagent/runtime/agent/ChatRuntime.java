@@ -35,40 +35,39 @@ public final class ChatRuntime {
         run.started();
         if (run.inWorkflow()) {
             workflows.resume(run, userInput);
-            return;
-        }
-
-        try {
-            AgentState state = run.chatState();
-            ReactAgent agent = chatAgent.orElseThrow();
-            if (state == null) {
-                state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
-                run.restore(state, null);
-            }
-            UserAnswer answer = null;
-            if (state.getPendingToolBatch() == null) {
-                state.appendMessage(new UserMessage(userInput));
-            } else {
-                answer = new UserAnswer(reply, userInput, Instant.now().toString());
-            }
-            WorkflowHandoff handoff = agent.run(run, state, answer);
-            if (handoff != null) {
-                workflows.start(run, userInput, handoff);
-                return;
-            }
-            run.finishCompleted(visibleReply(state));
-        } catch (ReactIterationLimitException limit) {
-            run.finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
-            run.iterationLimit();
-        } catch (RuntimeException failure) {
-            log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
-            String note = failure instanceof ToolScopeChangedException ? failure.getMessage() : "本轮未完成，请检查模型或对话存储后重试。";
+        } else {
             try {
-                if (!run.inWorkflow()) run.finishIncomplete(ConversationRunStatus.FAILED, note);
-            } catch (RuntimeException storageFailure) {
-                log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
+                AgentState state = run.chatState();
+                ReactAgent agent = chatAgent.orElseThrow();
+                if (state == null) {
+                    state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
+                    run.restore(state, null);
+                }
+                UserAnswer answer = null;
+                if (state.getPendingToolBatch() == null) {
+                    state.appendMessage(new UserMessage(userInput));
+                } else {
+                    answer = new UserAnswer(reply, userInput, Instant.now().toString());
+                }
+                WorkflowHandoff handoff = agent.run(run, state, answer);
+                if (handoff != null) {
+                    workflows.start(run, userInput, handoff);
+                    return;
+                }
+                run.finishCompleted(visibleReply(state));
+            } catch (ReactIterationLimitException limit) {
+                run.finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+                run.iterationLimit();
+            } catch (RuntimeException failure) {
+                log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
+                String note = failure instanceof ToolScopeChangedException ? failure.getMessage() : "本轮未完成，请检查模型或对话存储后重试。";
+                try {
+                    if (!run.inWorkflow()) run.finishIncomplete(ConversationRunStatus.FAILED, note);
+                } catch (RuntimeException storageFailure) {
+                    log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
+                }
+                run.error(note);
             }
-            run.error(note);
         }
     }
 

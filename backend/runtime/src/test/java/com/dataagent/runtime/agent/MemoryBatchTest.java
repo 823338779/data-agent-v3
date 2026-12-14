@@ -1,7 +1,6 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -10,7 +9,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
-import com.dataagent.runtime.prompt.MemoryContextHook;
+import com.dataagent.runtime.hookImpl.MemoryContextHook;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;

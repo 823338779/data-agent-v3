@@ -5,6 +5,8 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.NamedStubToolCallback;
+import com.dataagent.runtime.hookImpl.KnowledgeContextHook;
+import com.dataagent.runtime.interceptorImpl.SkillCatalogInterceptor;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
 import java.io.IOException;
@@ -50,7 +52,7 @@ class AgentPromptTest {
                 这里是技能正文
                 """);
         UUID baseId = UUID.randomUUID();
-        KnowledgeContext knowledge = new KnowledgeContext(id -> {
+        KnowledgeContextHook knowledge = new KnowledgeContextHook(id -> {
             assertEquals(userId, id);
             return List.of(new KnowledgeBaseSummary(baseId, "财务口径", "收入指标说明", 2, Instant.now()));
         });
@@ -84,7 +86,7 @@ class AgentPromptTest {
 
     @Test
     void catalogFailureLeavesTheOriginalToolSchemaUsable() {
-        KnowledgeContext knowledge = new KnowledgeContext(id -> {
+        KnowledgeContextHook knowledge = new KnowledgeContextHook(id -> {
             throw new IllegalStateException("目录不可用");
         });
         String original = search.getToolDefinition().inputSchema();

@@ -1,4 +1,4 @@
-package com.dataagent.runtime.prompt;
+package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.UserAnswer;
@@ -19,7 +19,7 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(prefix = "app.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 @Order(200)
 @RequiredArgsConstructor
-public final class KnowledgeContext implements Hook {
+public final class KnowledgeContextHook implements Hook {
     private final KnowledgeCatalogProvider catalogProvider;
 
     @Override

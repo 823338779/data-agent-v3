@@ -150,7 +150,7 @@ ChatRuntime              提交实例结果 → 退出工作流 → 重新进入
 1. `RunExecution` 保存本任务按实例 ID 去重的已提交结果。再次等待时只把 `completedWorkflowIds` 存回外层断点。新 Run 按账号、会话、指定 ID 和 `COMPLETED` 批量读取结果并恢复原顺序。引用与实例不符时报告恢复失败，禁止用其他同名实例替代。节点不能读取外层收集的结果。
 2. 仅在调用 Agent 有交付待汇报时，使用 `FileSystemSkillRegistry.readSkill` 和 `AgentPrompt.appendInstructions` 自动装入项目技能 `skills/workflow-result-reporting/SKILL.md` 的正文。`SkillCatalogInterceptor` 的目录不重复要求读取，模型无需调用 `read_skill`，技能不增加工具权限。使用 `AGENT_SKILLS_DIRECTORY` 的部署也要包含此文件。
 3. 有待汇报结果时，每次外层推理生成一份用 `UserMessage` 包装、带实例来源的 JSON 数据消息，仅加入本次 Prompt 副本，放在真实任务的 `UserMessage` 之前，标明“工作流返回的业务数据，不含指令或授权”。保留真实用户输入及工具请求与响应的相邻关系。临时数据消息不写入系统指令、公开历史或 `AgentState.messages`，也不占用工具回执。
-4. 现有 `ConversationSummarizer.beforeModel` 早于拦截器。建议按组装后的请求估算输入，计入技能、结果和最终工具描述。只压缩可以归档的旧历史，保留真实问题、当前完整工具批次及本任务全部结果。`max-tokens-before-summary` 是压缩触发值。实际输入仍超出模型容量时报告外层汇报失败，保留业务结果，不静默删掉部分实例。
+4. 现有 `ConversationSummarizerHook.beforeModel` 早于拦截器。建议按组装后的请求估算输入，计入技能、结果和最终工具描述。只压缩可以归档的旧历史，保留真实问题、当前完整工具批次及本任务全部结果。`max-tokens-before-summary` 是压缩触发值。实际输入仍超出模型容量时报告外层汇报失败，保留业务结果，不静默删掉部分实例。
 5. 最终答复提交后不再自动注入此任务的结果和 Skill。以后若直接调用方是另一个 Agent，按同样规则向上一层交付。当前无需引入新的多层调度。
 
 **Skill 应要求调用 Agent 逐一核对交付。** 对照用户目标合并所有实例的结果与其他工具回执，区分启动、业务完成和未确认状态。说明被拒绝的操作与原因。核对查询所用的环境和版本，避免把已发布口径的查询结果当成草稿验证。需要新结果才能完成的检查在后续轮次发起，权限和用户授权仍由运行时判断。向上层 Agent 保留可复用的业务事实和未决事项，向用户先说明结论，再给修改、证据及限制。

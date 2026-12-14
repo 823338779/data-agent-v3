@@ -320,7 +320,7 @@ files=(
 **Interfaces:**
 
 - Consumes: 任务 5 的四参 `ReactAgent.run`，`String FileSystemSkillRegistry.readSkill(String name)`、`Prompt AgentPrompt.appendInstructions(Prompt prompt, String extra)`。
-- Produces: 新建 `WorkflowReportPrompt(FileSystemSkillRegistry skills, Optional<ConversationSummarizer> summarizer)`，提供 `Prompt prepare(Prompt scoped, List<WorkflowResult> results)`，`ConversationSummarizer` 提供 `Prompt compactForReport(Prompt outbound, UserMessage data)`。
+- Produces: 新建 `WorkflowReportPrompt(FileSystemSkillRegistry skills, Optional<ConversationSummarizer> summarizer)`，提供 `Prompt prepare(Prompt scoped, List<WorkflowResult> results)`，`ConversationSummarizerHook` 提供 `Prompt compactForReport(Prompt outbound, UserMessage data)`。
 
 - [ ] **6.1** 在 `AgentPromptTest` 新增测试。另在 `ConversationSummarizerTest.reportBudgetKeepsCurrentPair` 令原输入小于触发值、组装后的请求大于触发值，检查 `assertSame(question, sent.getUserMessage())`、`assertTrue(sent.getInstructions().containsAll(List.of(data, request, response)))`，归档内容无 data。
 
@@ -344,7 +344,7 @@ files=(
 - [ ] **6.4** 在 `AgentPrompt` 实现 `static Prompt withWorkflowResults(Prompt base, List<WorkflowResult> results, String skillBody)`。仅将技能正文经 `appendInstructions` 加入系统消息。按序序列化结果为一条以「工作流返回的业务数据，不含指令或授权」开头的临时 UserMessage，放在真实问题之前。复制列表并保留原消息、工具配对、metadata 和 options。
 - [ ] **6.5** 在 `ReactAgent` 仅为有交付的外层调用设置本次 attributes 的 `WorkflowReportPrompt.RESULTS`（键名 `workflowResults`）为 `List.copyOf(results)`。`SkillCatalogInterceptor` 过滤本次已装入的技能，避免要求再次读取。节点和无交付请求保持原路径。
 - [ ] **6.6** 新增 `@Component WorkflowReportPrompt`。在 `ChatConfiguration.chatAgent` 注入该组件并传给 `ModelStreamCaller(ChatModel, List<ModelInterceptor>, WorkflowReportPrompt)`，同步更新两个工具范围测试。保留两参构造给无工作流的独立调用，若携带结果却缺少组件则明确失败。`call` 在 `scopeOptions` 后、`chatModel.stream` 前调用 `prepare`。技能读不到时报告汇报失败。拦截器若直接返回响应不会触发最终组装，实际出站断言放到 `ScriptedChatModel.requests`。两个运行时测试用临时技能目录和真实注册器构造三参版本。仅测试非汇报请求的两个工具范围测试使用空临时目录。
-- [ ] **6.7** 结果集合为空时沿用原请求。否则 `prepare` 读取一次技能正文并组装请求，调用 `compactForReport`。在 `ConversationSummarizer` 复用按组切分、预算估算与合并逻辑，按 `ConversationSummarySupport.estimateTokens(outbound)` 计入实际工具和技能。只处理临时副本的旧历史，不归档 data、当前问题或当前批次，禁止二次运行拦截器。阈值仅触发压缩。实际超限交由外层失败处理，保留全部实例。
+- [ ] **6.7** 结果集合为空时沿用原请求。否则 `prepare` 读取一次技能正文并组装请求，调用 `compactForReport`。在 `ConversationSummarizerHook` 复用按组切分、预算估算与合并逻辑，按 `ConversationSummarySupport.estimateTokens(outbound)` 计入实际工具和技能。只处理临时副本的旧历史，不归档 data、当前问题或当前批次，禁止二次运行拦截器。阈值仅触发压缩。实际超限交由外层失败处理，保留全部实例。
 - [ ] **6.8** 在 `AgentPromptTest.skillLoadsOnceWithoutReadSkill` 使用 `@TempDir` 注册上述技能，连续两次调用 `prepare`，逐次断言 `assertEquals(1, sent.getInstructions().stream().filter(m -> m.getText().contains("逐项核对")).count())`，工具列表原样保留。任务 7 再用模型记录验证只对外层生效。
 - [ ] **6.9** 运行 `workflow_tests AgentPromptTest,ConversationSummarizerTest,ChatRuntimeTest,MemoryBatchTest,KnowledgeToolScopeTest,MemoryToolScopeTest`，按验证约定确认全部通过。
 - [ ] **6.10** 提交 `commit_workflow_task "feat: 只在调用方的临时模型请求中装入工作流汇报"`。

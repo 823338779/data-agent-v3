@@ -12,7 +12,6 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.prompt.KnowledgeContext;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import java.time.Instant;
@@ -71,7 +70,7 @@ class KnowledgeToolScopeTest {
                     fail("加载工具目录时不应检索知识库正文"));
             spring.registerBean(KnowledgeCatalogProvider.class, () -> id -> List.of(
                     new KnowledgeBaseSummary(baseIds.get(id), "知识库-" + id, "口径", 3, Instant.EPOCH)));
-            spring.register(AgentHooks.class, KnowledgeContext.class, SearchKnowledgeTool.class);
+            spring.register(AgentHooks.class, KnowledgeContextHook.class, SearchKnowledgeTool.class);
             spring.refresh();
 
             Map<UUID, ToolCallback> seen = new ConcurrentHashMap<>();

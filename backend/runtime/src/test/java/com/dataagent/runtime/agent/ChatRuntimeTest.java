@@ -18,9 +18,9 @@ import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.prompt.ConversationSummarizer;
-import com.dataagent.runtime.prompt.KnowledgeContext;
-import com.dataagent.runtime.prompt.SkillCatalogInterceptor;
+import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
+import com.dataagent.runtime.hookImpl.KnowledgeContextHook;
+import com.dataagent.runtime.interceptorImpl.SkillCatalogInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -86,12 +86,12 @@ class ChatRuntimeTest {
             return List.of(new KnowledgeSearchHit("hit", UUID.randomUUID(), "知识库", UUID.randomUUID(),
                     "文件", "章节", "本次命中", 1, List.of()));
         };
-        KnowledgeContext knowledge = new KnowledgeContext(userId -> {
+        KnowledgeContextHook knowledge = new KnowledgeContextHook(userId -> {
             catalogLoads.add(userId);
             return List.of(new KnowledgeBaseSummary(UUID.randomUUID(), "目录" + catalogLoads.size(), "说明", 2, Instant.EPOCH));
         });
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizer(model, 100_000, 20), knowledge, recording));
+        AgentHooks hooks = new AgentHooks(List.of(new ConversationSummarizerHook(model, 100_000, 20), knowledge, recording));
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
         ModelInterceptor capture = (account, state, resolved, attributes, prompt, next) -> {
             states.add(state);
