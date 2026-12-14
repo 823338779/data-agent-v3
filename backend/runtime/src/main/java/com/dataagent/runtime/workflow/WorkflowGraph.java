@@ -39,14 +39,20 @@ public final class WorkflowGraph {
         return WorkflowSnapshot.start(workflowName, definitionVersion, next(START, null), data);
     }
 
+    /**
+     * 执行快照当前所在的节点：
+     * - 节点正常完成：根据出边计算下一跳，返回指向下一个节点（或 END）的新快照；
+     * - 节点中途暂停：捕获 WorkflowPausedException，返回仍停留在当前节点、携带待答问题的等待快照。
+     */
     WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
         WorkflowNodeContext context = new WorkflowNodeContext(snapshot, runExecution);
         try {
             nodes.get(snapshot.nodeId()).accept(context);
         } catch (WorkflowPausedException waiting) {
-            return context.waiting();
+            // 节点内通过 askHuman 或子 Agent 的 ask_user 暂停：不计算下一跳，保留当前节点与待答状态。
+            return context.snapshot();
         }
-        // 返工即使回到同名节点，也要分配新的访问 ID。
+        // 当前节点执行完成：按边/条件边算出下一个节点 ID；返工即使回到同名节点，也要分配新的访问 ID。
         String next = next(snapshot.nodeId(), context);
         return snapshot.nextNode(next, context.businessData());
     }

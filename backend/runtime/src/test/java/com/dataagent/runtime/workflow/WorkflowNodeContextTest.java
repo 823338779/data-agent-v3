@@ -38,18 +38,18 @@ class WorkflowNodeContextTest {
         WorkflowNodeContext firstVisit = new WorkflowNodeContext(initial, null);
         PendingQuestion original = new PendingQuestion("first", "Continue?", List.of());
         assertThrows(WorkflowPausedException.class, () -> firstVisit.askHuman(original));
-        assertEquals(original, firstVisit.waiting().pendingQuestion());
+        assertEquals(original, firstVisit.snapshot().pendingQuestion());
 
         UserAnswer answer = new UserAnswer(new QuestionReply("first", null), "yes", "2026-12-10T00:00:00Z");
-        WorkflowNodeContext resumed = new WorkflowNodeContext(firstVisit.waiting().withAnswer(answer), null);
+        WorkflowNodeContext resumed = new WorkflowNodeContext(firstVisit.snapshot().withAnswer(answer), null);
         PendingQuestion regenerated = new PendingQuestion("replacement", "Regenerated?", List.of());
         assertEquals(answer, resumed.askHuman(regenerated));
         assertNull(resumed.pendingQuestion());
-        assertNull(resumed.waiting().answer());
+        assertNull(resumed.snapshot().answer());
 
         PendingQuestion next = new PendingQuestion("next", "Another question?", List.of());
         assertThrows(WorkflowPausedException.class, () -> resumed.askHuman(next));
-        assertEquals(next, resumed.waiting().pendingQuestion());
+        assertEquals(next, resumed.snapshot().pendingQuestion());
     }
 
     @Test void strictOptionsRejectFreeTextAndAcceptListedChoice() {
@@ -59,11 +59,11 @@ class WorkflowNodeContextTest {
         assertThrows(WorkflowPausedException.class, () -> firstVisit.askHuman(strict));
 
         UserAnswer freeText = new UserAnswer(new QuestionReply("confirm-1", null), "随便输入", "2026-12-11T00:00:00Z");
-        WorkflowNodeContext rejected = new WorkflowNodeContext(firstVisit.waiting().withAnswer(freeText), null);
+        WorkflowNodeContext rejected = new WorkflowNodeContext(firstVisit.snapshot().withAnswer(freeText), null);
         assertThrows(IllegalStateException.class, () -> rejected.askHuman(strict));
 
         UserAnswer validChoice = new UserAnswer(new QuestionReply("confirm-1", null), "是", "2026-12-11T00:00:01Z");
-        WorkflowNodeContext accepted = new WorkflowNodeContext(firstVisit.waiting().withAnswer(validChoice), null);
+        WorkflowNodeContext accepted = new WorkflowNodeContext(firstVisit.snapshot().withAnswer(validChoice), null);
         assertEquals(validChoice, accepted.askHuman(strict));
     }
 }

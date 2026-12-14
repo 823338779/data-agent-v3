@@ -74,7 +74,7 @@ public final class WorkflowRunner {
                 .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用："
                         + snapshot.workflowName() + "@" + snapshot.definitionVersion()));
         while (true) {
-            // 读取当前节点快照并推进一个节点（节点内可能调用子 Agent 或 askHuman）。
+            // 读取当前节点快照并执行当前节点：正常完成时 next 指向下一个节点（或 END）；中途暂停时 next 仍停留在当前节点并携带待答问题。
             WorkflowSnapshot current = runState.workflow();
             WorkflowSnapshot next = graph.step(current, runExecution);
             if (next.pendingQuestion() != null) {
