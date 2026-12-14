@@ -1,5 +1,7 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.tool.plan.DelegateAgentTool;
+
 import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -32,7 +34,8 @@ public final class WorkflowRunner {
                 .reduce((previous, latest) -> latest)
                 .map(Message::getText)
                 .orElse("");
-        String request = userInput + "\n已确认的对话上下文：" + start.confirmedRequest();
+        String request = DelegateAgentTool.WORKFLOW.equals(start.workflowName())
+                ? start.confirmedRequest() : userInput + "\n已确认的对话上下文：" + start.confirmedRequest();
         // 基于图定义构造入口节点的初始快照。
         WorkflowSnapshot initial = graph.start(Map.of("request", request));
         // 在独立事务中创建 RUNNING 态工作流实例并绑定到当前 Run。

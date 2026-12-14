@@ -1,5 +1,9 @@
 package com.dataagent.app.persistence;
 
+import com.dataagent.tool.plan.WriteTodosTool;
+import com.dataagent.tool.plan.DelegateAgentTool;
+import com.dataagent.app.workflow.KnowledgeAnalystGraph;
+
 import com.alibaba.fastjson2.JSON;
 import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeSyncTarget;
@@ -116,6 +120,78 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
+
+    private ChatRuntime scriptedPlan(Queue<AssistantMessage> responses, List<String> analystPrompts, AtomicInteger searches) {
+        ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
+            if (tools.keySet().equals(Set.of("ask_user", "search_knowledge"))) {
+                analystPrompts.add(prompt.getInstructions().toString());
+            }
+            return Flux.just(new ChatResponse(List.of(new Generation(responses.remove()))));
+        };
+        SearchKnowledgeTool knowledge = new SearchKnowledgeTool((user, query, kb, limit) -> {
+            searches.incrementAndGet();
+            return List.of();
+        }, 5);
+        ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
+                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
+                        new WriteTodosTool(), new DelegateAgentTool(), bean(AskUserTool.class), knowledge,
+                        new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")), bean(GitCommitTool.class), bean(GitEditTool.class)));
+        return new ChatRuntime(Optional.of(root), new WorkflowRunner(bean(PostgresConversationStore.class),
+                List.of(KnowledgeAnalystGraph.build(root), bean(DbtModelingWorkflow.class).build(root))));
+    }
+
+    private RunExecution planTurn(AccountIdentity owner, String session, String message, QuestionReply reply, List<AgentEvent> events) {
+        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
+        return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage(message), reply,
+                Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, session), events::add);
+    }
+
+    private AssistantMessage delegate() {
+        return toolCall("d1", "delegate_agent", """
+                {"agent":"knowledge-analyst","task":"只查净额"}""");
+    }
+
+    @Test void resumesAnalystWithoutOpeningDbt() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<AgentEvent> events = new ArrayList<>();
+        String input = "仅父对话可见";
+        RunExecution first = planTurn(owner, session, input, null, events);
+        String id = first.state().runId();
+        Queue<AssistantMessage> responses = new ArrayDeque<>(List.of(toolCall("create", "write_todos", """
+                {"goal":"查净额","todos":[{"id":"t1","title":"核对","status":"IN_PROGRESS"}]}"""),
+                delegate(), toolCall("search","search_knowledge","{\"query\":\"净额\"}"),
+                toolCall("q1","ask_user","{\"question\":\"选哪个？\"}"),
+                toolCall("q2","ask_user","{\"question\":\"确认吗？\"}"),
+                new AssistantMessage("口径依据"), toolCall("finish", "write_todos", """
+                {"planId":"plan-%s","todos":[{"id":"t1","title":"核对","status":"COMPLETED","note":"净额"}]}""".formatted(id)),
+                new AssistantMessage("汇总")));
+        AtomicInteger searches = new AtomicInteger();
+        List<String> analyst = new ArrayList<>();
+        ChatRuntime runtime = scriptedPlan(responses, analyst, searches);
+        runtime.run(first, input, null);
+        AgentEvent paused = events.get(events.size() - 1);
+        assertEquals("d1", paused.getPendingToolCallId());
+        assertEquals("q1", paused.getPendingQuestion().toolCallId());
+        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
+        WorkflowSnapshot waiting = workflows.findWaiting(owner.userId(), session).orElseThrow();
+        assertEquals(DelegateAgentTool.WORKFLOW, waiting.workflowName());
+        for (String question : List.of("q1", "q2")) {
+            ExecutionPlan plan = PlanState.current(latestState(owner, session));
+            QuestionReply answer = new QuestionReply(question, null, plan.waitingRunId());
+            RunExecution next = planTurn(owner, session, "确认", answer, events);
+            assertEquals(waiting.nodeVisitId(), next.state().claimedWorkflow().nodeVisitId());
+            scriptedPlan(responses, analyst, searches).run(next, "确认", answer);
+        }
+        assertEquals(4, analyst.size()); // 检索、两次提问、最终结论
+        assertTrue(analyst.stream().allMatch(text -> text.contains("只查净额") && !text.contains(input) && !text.contains("write_todos")));
+        assertEquals(1, searches.get());
+        assertEquals(1L, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED
+                && "d1".equals(e.getToolCall().getToolCallId())).count());
+        assertEquals(PlanStatus.COMPLETED, bean(ChatRunPersistenceService.class).latestPlan(owner.userId(), session, "plan-" + id).status());
+        assertTrue(responses.isEmpty());
+    }
+
 
     @Test void rebindsOnlyAfterCompletion() {
         AccountIdentity owner = new AccountIdentity(createUser());

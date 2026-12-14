@@ -1,5 +1,10 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.runtime.workflow.WorkflowGraph;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.*;
 import com.dataagent.model.chat.QuestionReply;
@@ -26,6 +31,48 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlanRuntimeTest {
+
+    @Test void rejectsMismatchedGraph() {
+        QuestionReply answer = new QuestionReply("q1", null, "r1");
+        PendingQuestion question = new PendingQuestion("q1", "继续吗", List.of());
+        WorkflowSnapshot wrong = WorkflowSnapshot.start("demo", 1, "run", Map.of()).withDirectQuestion(question)
+                .withAnswer(new UserAnswer(answer, "是", "2026-12-01T00:00:00Z"));
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addNode("run", context -> executions.incrementAndGet());
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        ToolCall call = new ToolCall("d", "function", "delegate_agent", """
+                {"agent":"knowledge-analyst","task":"查口径"}""");
+        AgentState state = new AgentState(List.of(AssistantMessage.builder().toolCalls(List.of(call)).build()));
+        PlanState.put(state, new ExecutionPlan("plan-r1","r1",3,"查口径",PlanStatus.RUNNING,null,
+                List.of(new PlanTodo("t1","核对",TodoStatus.IN_PROGRESS,null))));
+        state.setPendingToolBatch(new PendingToolBatch(question,List.of(),List.of("delegate_agent"),"r1",1,wrong.instanceId()));
+        store.progress = PlanState.current(state);
+        run("r2", state, "是", answer, wrong);
+        assertEquals(0, executions.get());
+        assertEquals("WAITING", store.workflowStatus);
+        assertEquals("r1", store.progress.waitingRunId());
+    }
+
+    @Test void keepsDelegationPrivate() {
+        tools.add(new com.dataagent.tool.workflow.StartWorkflowTool(Map.of("demo","业务流程")));
+        WorkflowGraph graph = new WorkflowGraph(DelegateAgentTool.WORKFLOW, 1);
+        graph.addNode("step", context -> context.businessData().put("result", "口径依据"));
+        graph.addEdge(WorkflowGraph.START, "step");
+        graph.addEdge("step", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        reply(create);
+        reply(new ToolCall("d","function","delegate_agent","""
+                {"agent":"knowledge-analyst","task":"独立任务"}"""));
+        reply(finish);
+        model.reply(new AssistantMessage("汇总"));
+        run("r1", null, "仅父对话可见", null, null);
+        assertEquals("独立任务", store.workflow.businessData().get("request"));
+        assertEquals("口径依据", events.stream().map(AgentEvent::getToolCall).filter(Objects::nonNull)
+                .filter(tool -> tool.getResultText() != null).findFirst().orElseThrow().getResultText());
+        assertFalse(tools.get(tools.size()-1).getToolDefinition().inputSchema().contains(DelegateAgentTool.WORKFLOW));
+        assertEquals(3, store.progress.version());
+    }
+
 
     @Test void clearsOnlyAfterAcceptedUpdate() {
         AgentState state = new AgentState(List.of());

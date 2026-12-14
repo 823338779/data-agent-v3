@@ -26,6 +26,7 @@ import com.dataagent.runtime.agent.RunState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.memory.MemoryTool;
+import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -46,6 +47,7 @@ import org.springframework.util.Assert;
 /** 按原调用顺序提交回执。提问与工作流暂停挂起当前批次，工具执行完后交回模型继续 ReAct。 */
 @RequiredArgsConstructor
 public final class ToolBatchExecutor {
+    private static final JsonMapper ARGUMENTS = JsonMapper.builder().build();
     private final RunExecution runExecution;
     private final AgentState state;
     private final Map<String, AgentTool> tools;
@@ -125,7 +127,7 @@ public final class ToolBatchExecutor {
         // 沿用最初发起该批次的来源锚点，使跨 Run 产生的回执仍能准确关联回原 Run 的助手消息。
         ToolBatchOrigin origin = new ToolBatchOrigin(pending.originRunId(), pending.originAssistantMessageSequence());
         if (pending.isWorkflowPause()) {
-            // 暂停点是 startWorkFlow：记录恢复耗时并交由 WorkflowRunner 续跑同一个工作流实例。
+            verifyWorkflowTarget(pausedCall, runState.requireClaimedWorkflow(pending.workflowInstanceId()).workflowName());
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.workflowInstanceId());
             if (workflowResult.isPaused()) {
@@ -226,6 +228,16 @@ public final class ToolBatchExecutor {
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+    }
+
+    private void verifyWorkflowTarget(ToolCall call, String graph) {
+        tools.jackson.databind.JsonNode input = ARGUMENTS.readTree(call.arguments());
+        boolean matches = DelegateAgentTool.NAME.equals(call.name())
+                ? DelegateAgentTool.WORKFLOW.equals(graph) && DelegateAgentTool.AGENT.equals(input.path("agent").asString(""))
+                : !DelegateAgentTool.WORKFLOW.equals(graph) && graph.equals(input.path("workflow").asString(""));
+        if (!matches || !tools.containsKey(call.name())) {
+            throw new ToolScopeChangedException("原调用与当前工作流或委派目标不匹配");
+        }
     }
 
     private boolean requiresOwnTurn(ToolCall call) {

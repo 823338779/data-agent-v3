@@ -71,6 +71,12 @@ public final class ReactAgent {
         }));
     }
 
+    public ReactAgent forNodeWithTools(String name, Set<String> allowed) {
+        ReactAgent node = forNode(name);
+        return new ReactAgent(name, systemPrompt, model, hooks, executor,
+                () -> node.toolProvider.get().filter(tool -> allowed.contains(tool.getToolDefinition().name())));
+    }
+
     public void run(RunExecution runExecution, AgentState state, UserAnswer answer, WorkflowRunner workflows) {
         RunState runState = runExecution.state();
         // 根据当前是否正在工作流驱动期内解析可用工具：主 Agent 恢复时 inWorkflow() 为 false，拥有完整工具集。

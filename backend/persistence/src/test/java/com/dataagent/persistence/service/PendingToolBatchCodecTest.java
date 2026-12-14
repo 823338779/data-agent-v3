@@ -21,6 +21,16 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 class PendingToolBatchCodecTest {
 
+    @Test void restoresDelegateParent() {
+        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("delegate_agent"), "r1", 1, "wf");
+        AssistantMessage.ToolCall delegate = new AssistantMessage.ToolCall("d", "function", "delegate_agent", "{}");
+        AgentState restored = new AgentState(List.of(AssistantMessage.builder().toolCalls(List.of(delegate)).build()));
+        CheckpointJsonCodec.restorePendingBatch(restored, CheckpointJsonCodec.encodePendingBatch(batch));
+        restored.getPendingToolBatch().verifyAgainst(restored.lastAssistant());
+        assertEquals("wf", restored.getPendingToolBatch().workflowInstanceId());
+    }
+
+
     @Test void keepsLegacyAndNewReplies() {
         com.dataagent.model.chat.QuestionReply legacy = new com.dataagent.model.chat.QuestionReply("q", null);
         assertEquals(Set.of("toolCallId", "action"), CheckpointJsonCodec.encodeReply(legacy).keySet());

@@ -13,7 +13,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
  * @param allowedToolNames               暂停时模型实际可用的工具名；旧快照缺少该信息时为 null
  * @param originRunId                    原批次助手消息所在的 Run
  * @param originAssistantMessageSequence 原批次助手消息在 originRunId 内的序号
- * @param workflowInstanceId             暂停在 startWorkFlow 工具时关联的工作流实例 ID；普通 ask_user 暂停时为 null
+ * @param workflowInstanceId             暂停在工作流或委派工具时关联的工作流实例 ID；普通 ask_user 暂停时为 null
  */
 public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultPart> completedReceipts,
         List<String> allowedToolNames, String originRunId, int originAssistantMessageSequence,
@@ -33,7 +33,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         return workflowInstanceId != null;
     }
 
-    /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次暂停点（ask_user 或 startWorkFlow）。 */
+    /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次暂停点（ask_user、delegate_agent 或 startWorkFlow）。 */
     public void verifyAgainst(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         for (int index = 0; index < completedReceipts.size(); index++) {
@@ -47,7 +47,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         }
         AssistantMessage.ToolCall pausedCall = calls.get(pausedIndex);
         if (isWorkflowPause()) {
-            if (!"startWorkFlow".equals(pausedCall.name())) {
+            if (!"startWorkFlow".equals(pausedCall.name()) && !"delegate_agent".equals(pausedCall.name())) {
                 throw new IllegalStateException("工作流断点与原调用不匹配");
             }
         } else if (!pausedCall.id().equals(pendingQuestion.toolCallId()) || !"ask_user".equals(pausedCall.name())) {
