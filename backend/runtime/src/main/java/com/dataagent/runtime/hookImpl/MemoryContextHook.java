@@ -9,6 +9,8 @@ import com.dataagent.runtime.hook.Hook;
 import com.dataagent.tool.memory.MemoryTool;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
@@ -31,12 +33,15 @@ public final class MemoryContextHook implements Hook {
     @Override
     public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {
         List<String> tags = null;
-        for (ToolCallback tool : options.getToolCallbacks()) {
-            if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
-            if (tags == null) {
-                tags = userMemoryService.listTags(identity.userId());
+        List<ToolCallback> toolCallbacks = options.getToolCallbacks();
+        if (toolCallbacks != null) {
+            for (ToolCallback tool : toolCallbacks) {
+                if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
+                if (tags == null) {
+                    tags = userMemoryService.listTags(identity.userId());
+                }
+                memory.refreshTags(tags);
             }
-            memory.refreshTags(tags);
         }
     }
 }

@@ -1,6 +1,6 @@
 package com.dataagent.tool.workflow;
 
-import com.dataagent.model.tool.WorkflowHandoffResult;
+import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 import com.dataagent.tool.AbstractTool;
 import com.dataagent.tool.ToolSchemaGenerator;
@@ -16,7 +16,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 在当前聊天 Run 中启动一个已注册的工作流。 */
-public final class StartWorkflowTool extends AbstractTool<StartWorkflowArguments, WorkflowHandoffResult> {
+public final class StartWorkflowTool extends AbstractTool<StartWorkflowArguments, StartWorkflowResult> {
     public static final String NAME = "startWorkFlow";
     private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
     private final Set<String> workflowNames;
@@ -49,13 +49,13 @@ public final class StartWorkflowTool extends AbstractTool<StartWorkflowArguments
     }
 
     @Override
-    public WorkflowHandoffResult execute(StartWorkflowArguments input, ToolContext context) {
+    public StartWorkflowResult execute(StartWorkflowArguments input, ToolContext context) {
         if (input.workflow() == null || !workflowNames.contains(input.workflow())) {
             throw new IllegalArgumentException("请选择已注册的工作流");
         }
         if (input.request() == null || input.request().isBlank()) {
             throw new IllegalArgumentException("工作流请求不能为空");
         }
-        return new WorkflowHandoffResult(input.workflow(), input.request());
+        return new StartWorkflowResult(input.workflow(), input.request());
     }
 }

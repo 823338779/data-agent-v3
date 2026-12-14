@@ -4,7 +4,7 @@ import com.dataagent.model.chat.AskUserArguments;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.AwaitUserInputResult;
 import com.dataagent.model.tool.ToolReceiptResult;
-import com.dataagent.model.tool.WorkflowHandoffResult;
+import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 import java.util.Map;
 import org.springframework.ai.chat.model.ToolContext;
@@ -139,10 +139,10 @@ class ToolSchemaContractTest {
     }
 
     @Test void workflowSelectionReadsLegacyArguments() {
-        AbstractTool<StartWorkflowArguments, WorkflowHandoffResult> tool = new StartWorkflowTool(Map.of("dbt", "建模"));
+        AbstractTool<StartWorkflowArguments, StartWorkflowResult> tool = new StartWorkflowTool(Map.of("dbt", "建模"));
         String input = "{\"workflow\":\"dbt\",\"request\":\"建模\"}";
         ToolCall call = new ToolCall("id", "function", StartWorkflowTool.NAME, input);
-        WorkflowHandoffResult selection = assertInstanceOf(WorkflowHandoffResult.class,
+        StartWorkflowResult selection = assertInstanceOf(StartWorkflowResult.class,
                 tool.invoke(call, new ToolContext(Map.of())));
         assertEquals("dbt", selection.workflowName());
         assertEquals("建模", selection.confirmedRequest());

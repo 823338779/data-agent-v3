@@ -20,4 +20,14 @@ public class ConversationSnapshot {
     /** 该会话的所有运行，包含读取时仍在进行的运行。 */
     private List<ConversationRun> runs;
     private PendingQuestion pendingQuestion;
+    /** 当前暂停中的父工具调用 ID（ask_user 或 startWorkFlow 的调用 ID）。 */
+    private String pendingToolCallId;
+    /** 发起当前暂停工具调用的 Run ID。 */
+    private String pendingToolOriginRunId;
+
+    public ConversationSnapshot(ConversationSummary conversationSummary, List<ConversationRun> runs,
+            PendingQuestion pendingQuestion) {
+        this(conversationSummary, runs, pendingQuestion,
+                pendingQuestion == null ? null : pendingQuestion.toolCallId(), null);
+    }
 }
