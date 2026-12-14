@@ -1,5 +1,9 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.runtime.plan.PlanRules;
+import com.dataagent.runtime.plan.PlanState;
+
 import com.dataagent.model.plan.ExecutionPlan;
 
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -48,9 +52,22 @@ public final class RunPersistence {
     }
 
     /** 普通聊天回答或待答时，一并提交公开回复、聊天快照和 Run 成功终态。 */
-    void finishCompleted(RunState state, AssistantMessage visible) {
-        store.finishCompleted(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(),
-                state.chatState(), visible);
+    ExecutionPlan finishCompleted(RunState state, AssistantMessage visible) {
+        AgentState checkpoint = state.chatState();
+        ExecutionPlan plan = PlanState.current(checkpoint);
+        ExecutionPlan progress = null;
+        if (plan != null) {
+            checkpoint = ConversationTranscript.copyChatState(checkpoint);
+            if (checkpoint.getPendingToolBatch() != null) {
+                progress = PlanRules.pause(plan, state.runId());
+                PlanState.put(checkpoint, progress);
+            } else {
+                progress = PlanRules.finish(plan);
+                PlanState.clear(checkpoint);
+            }
+        }
+        store.finishCompleted(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(), checkpoint, visible, progress);
+        return progress;
     }
 
     /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
@@ -59,12 +76,14 @@ public final class RunPersistence {
     }
 
     /** 提交失败或超轮次终态以及已有正文，不写新的可恢复聊天快照。 */
-    void finishIncomplete(RunState state, ConversationRunStatus status, String note) {
+    ExecutionPlan finishIncomplete(RunState state, ConversationRunStatus status, String note) {
+        ExecutionPlan plan = state.chatState() == null ? null : PlanState.current(state.chatState());
+        ExecutionPlan progress = plan == null ? null : PlanRules.stop(plan);
         AssistantMessage partial = state.partialAssistantMessage();
-        runUninterruptibly(() -> {
+        return runUninterruptibly(() -> {
             store.finishIncomplete(state.identity(), state.runId(), status, note, state.nextSequence(),
-                    state.modelIteration(), partial);
-            return null;
+                    state.modelIteration(), partial, progress);
+            return progress;
         });
     }
 

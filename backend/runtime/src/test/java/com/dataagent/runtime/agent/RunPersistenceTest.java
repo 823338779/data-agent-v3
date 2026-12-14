@@ -1,5 +1,8 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.plan.*;
+import com.dataagent.runtime.plan.PlanState;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -16,6 +19,21 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RunPersistenceTest {
+
+    @Test void stopsWithoutReplacingCheckpoint() {
+        RecordingConversationStore store = new RecordingConversationStore();
+        AgentState previous = new AgentState(List.of());
+        store.checkpoint = previous;
+        PlanState.put(state.chatState(), new ExecutionPlan("p","r",1,"核对",PlanStatus.RUNNING,null,
+                List.of(new PlanTodo("t1","核对",TodoStatus.IN_PROGRESS,null))));
+        for (ConversationRunStatus status : List.of(ConversationRunStatus.FAILED, ConversationRunStatus.CANCELLED,
+                ConversationRunStatus.ITERATION_LIMIT)) {
+            new RunPersistence(store).finishIncomplete(state, status, "未完成");
+            assertSame(previous, store.checkpoint);
+            assertEquals(PlanStatus.STOPPED, store.progress.status());
+        }
+    }
+
     private final RunState state = new RunState(new AccountIdentity(UUID.randomUUID()), "s", "r2", Map.of(),
             new AgentState(List.of()), null);
     private final ToolBatchOrigin origin = new ToolBatchOrigin("r1", 5);

@@ -36,9 +36,9 @@ public interface ConversationStore {
 
     /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer);
+            AgentState state, AssistantMessage answer, ExecutionPlan progress);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage);
+            int messageSequence, int modelIteration, AssistantMessage partialMessage, ExecutionPlan progress);
 }

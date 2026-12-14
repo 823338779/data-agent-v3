@@ -284,7 +284,7 @@ class PersistenceNamingIntegrationTest {
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRunExecution.state().runId(), 1);
         AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch);
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch, null);
 
         RunExecution claimedRunExecution = begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
         assertEquals("search", claimedRunExecution.state().chatState().getPendingToolBatch().completedReceipts().get(0).id());
@@ -335,7 +335,7 @@ class PersistenceNamingIntegrationTest {
         AgentState firstChat = new AgentState(List.of(new UserMessage("start"), parentBatch));
         firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow"),
                 firstRunExecution.state().runId(), 1, binding.instanceId()));
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"));
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"), null);
 
         ConversationSnapshot snap = conversationStore.snapshot(identity, sessionId).orElseThrow();
         assertEquals(firstQuestion, snap.getPendingQuestion());
@@ -351,13 +351,13 @@ class PersistenceNamingIntegrationTest {
         conversationStore.pauseWorkflow(identity, secondRunExecution.state().runId(), second, secondWaiting);
         AgentState secondChat = secondRunExecution.state().chatState();
         secondChat.setPendingToolBatch(secondChat.getPendingToolBatch().withWorkflowQuestion(secondQuestion));
-        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat, new AssistantMessage("Second?"));
+        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat, new AssistantMessage("Second?"), null);
 
         RunExecution thirdRunExecution = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
         WorkflowSnapshot third = thirdRunExecution.state().requireClaimedWorkflow(binding.instanceId());
         assertEquals(4L, third.instanceVersion());
         conversationStore.completeWorkflow(identity, thirdRunExecution.state().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")));
-        conversationStore.finishIncomplete(identity, thirdRunExecution.state().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null);
+        conversationStore.finishIncomplete(identity, thirdRunExecution.state().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null, null);
 
         WorkflowInstanceEntity completedRow = bean(WorkflowInstanceStore.class).getById(binding.instanceId());
         assertEquals("COMPLETED", completedRow.getWorkflowStatus());

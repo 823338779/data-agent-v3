@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -60,7 +62,7 @@ public final class ChatRuntime {
             // 构造面向用户的公开助手回复：若主 Agent 或工作流中途暂停，则展示待答问题正文；否则展示主 Agent 最终汇总回复。
             AssistantMessage visible = visibleReply(state);
             // 在同一事务内落库公开助手消息、更新最新可恢复的 ChatCheckpoint，并将本次 Run 标为 COMPLETED。
-            runExecution.persistence().finishCompleted(runState, visible);
+            publishPlan(runExecution, runExecution.persistence().finishCompleted(runState, visible));
             // 读取最终的模型迭代轮次，供完成事件对齐前端消息分片。
             int iteration = runState.modelIteration();
             // 推送本轮完整正文事件，校正前端流式展示内容。
@@ -69,7 +71,7 @@ public final class ChatRuntime {
             runExecution.events().complete(iteration, visible.getText(), state.pendingQuestion(), pendingToolCallId(state));
         } catch (ReactIterationLimitException limit) {
             // 超过最大模型迭代次数：将 Run 及仍在 RUNNING/WAITING 的工作流标为 ITERATION_LIMIT（已 COMPLETED 的工作流不受影响）。
-            runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            publishPlan(runExecution, runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage()));
             // 通知前端本次运行达到迭代上限。
             runExecution.events().iterationLimit(runState.modelIteration());
         } catch (ToolScopeChangedException failure) {
@@ -82,7 +84,7 @@ public final class ChatRuntime {
                     runExecution.persistence().rejectWorkflowResume(runState, runState.claimedWorkflow(), note);
                 } else {
                     // 普通聊天批次工具范围变化：直接将本次 Run 标为 FAILED。
-                    runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note);
+                    publishPlan(runExecution, runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note));
                 }
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
@@ -95,13 +97,17 @@ public final class ChatRuntime {
             String note = "本轮未完成，请检查模型或对话存储后重试。";
             try {
                 // 写入 FAILED 终态并保留已有部分正文；若工作流此前已 completeWorkflow，则工作流维持 COMPLETED 不回退。
-                runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note);
+                publishPlan(runExecution, runExecution.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note));
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
             // 向前端推送通用失败事件。
             runExecution.events().error(runState.modelIteration(), note);
         }
+    }
+
+    private void publishPlan(RunExecution execution, ExecutionPlan progress) {
+        if (progress != null) execution.events().planUpdated(execution.state().modelIteration(), progress);
     }
 
     /** 提问只展示正文，断点内仍保留原始调用批次。 */

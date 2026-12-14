@@ -27,6 +27,39 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class PlanRuntimeTest {
 
+    @Test void waitsWithoutClosingPlan() {
+        reply(create);
+        reply(new ToolCall("q", "function", "ask_user", "{\"question\":\"哪种口径？\"}"));
+        run("r1", null, "核对", null, null);
+        assertEquals("r1", store.progress.waitingRunId());
+        assertEquals(PlanStatus.WAITING_USER, PlanState.current(store.checkpoint).status());
+        AgentEvent last = events.get(events.size() - 1);
+        assertEquals(AgentEventType.COMPLETED, last.getEventType());
+        assertNotNull(last.getPendingQuestion());
+        assertEquals(PlanStatus.WAITING_USER, events.stream().map(AgentEvent::getPlan).filter(Objects::nonNull)
+                .reduce((a, b) -> b).orElseThrow().status());
+    }
+
+    @Test void commitsSummaryOnce() {
+        reply(create);
+        reply(finish);
+        model.reply(new AssistantMessage("结果"));
+        run("r1", null, "核对", null, null);
+        assertNull(PlanState.current(store.checkpoint));
+        assertEquals(PlanStatus.COMPLETED, store.progress.status());
+        assertEquals(3L, store.progress.version());
+    }
+
+    @Test void keepsCompletedWorkflowOnSummaryFailure() {
+        store.workflowStatus = "COMPLETED";
+        reply(create);
+        reply(finish);
+        run("r1", null, "核对", null, null);
+        assertEquals("COMPLETED", store.workflowStatus);
+        assertEquals(PlanStatus.STOPPED, store.progress.status());
+    }
+
+
     private List<String> names(int index) {
         org.springframework.ai.model.tool.ToolCallingChatOptions options =
                 (org.springframework.ai.model.tool.ToolCallingChatOptions) model.requests.get(index).getOptions();

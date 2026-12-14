@@ -85,8 +85,9 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer) {
+            AgentState state, AssistantMessage answer, ExecutionPlan progress) {
         writes.add("finish/" + messageSequence + "/" + modelIteration);
+        this.progress = progress;
         this.checkpoint = ConversationTranscript.copyChatState(state);
         this.answer = answer;
         status = ConversationRunStatus.COMPLETED;
@@ -94,7 +95,8 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
+            int messageSequence, int modelIteration, AssistantMessage partialMessage, ExecutionPlan progress) {
+        this.progress = progress;
         this.status = status;
         if ("RUNNING".equals(workflowStatus)) {
             workflowStatus = status == ConversationRunStatus.ITERATION_LIMIT ? status.name() : "FAILED";

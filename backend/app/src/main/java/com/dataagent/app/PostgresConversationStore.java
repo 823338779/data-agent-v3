@@ -197,19 +197,20 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer) {
+            AgentState state, AssistantMessage answer, ExecutionPlan progress) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, answer, false);
         // 普通聊天最后的回复、快照和成功终态需要同时提交。
         checkpoints.put(userId, sessionId, runId, state);
+        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
     @Override
     @Transactional
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
+            int messageSequence, int modelIteration, AssistantMessage partialMessage, ExecutionPlan progress) {
         UUID userId = identity.userId();
         if (status == ConversationRunStatus.RUNNING || status == ConversationRunStatus.COMPLETED) {
             throw new IllegalArgumentException("必须提交未完成运行的终态");
@@ -220,6 +221,7 @@ public class PostgresConversationStore implements ConversationStore {
         }
         // 失败只记录状态和可见正文，不把未完成的消息覆盖为新的可恢复快照。
         workflowStore.finishIncomplete(userId, runId, status);
+        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
         finishRun(userId, sessionId, runId, status, note);
     }
 
