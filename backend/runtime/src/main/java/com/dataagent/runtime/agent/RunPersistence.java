@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -26,9 +28,13 @@ public final class RunPersistence {
 
     /** 提交一条公开工具回执；调用方负责在写入成功后推进消息序号。 */
     public void appendTool(RunState state, ToolBatchOrigin origin, ToolResultPart receipt, long durationMs) {
+        appendTool(state, origin, receipt, durationMs, null);
+    }
+
+    public void appendTool(RunState state, ToolBatchOrigin origin, ToolResultPart receipt, long durationMs, ExecutionPlan progress) {
         runUninterruptibly(() -> {
             store.appendToolResult(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(),
-                    origin.originAssistantMessageSequence(), located(state.runId(), receipt, origin), durationMs);
+                    origin.originAssistantMessageSequence(), located(state.runId(), receipt, origin), durationMs, progress);
             return null;
         });
     }

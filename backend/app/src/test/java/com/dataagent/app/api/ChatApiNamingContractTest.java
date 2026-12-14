@@ -19,6 +19,17 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatApiNamingContractTest {
+
+    @Test void keepsWireContract() {
+        AgentEvent event = AgentEvent.planUpdated("s", 2, new com.dataagent.model.plan.ExecutionPlan(
+                "p", "r", 1, "目标", com.dataagent.model.plan.PlanStatus.RUNNING, null, List.of()));
+        Map<?, ?> json = jsonMapper.convertValue(event, Map.class);
+        assertEquals("PLAN_UPDATED", json.get("type"));
+        assertTrue(json.containsKey("status"));
+        assertNull(json.get("status"));
+        assertEquals("p", ((Map<?, ?>) json.get("plan")).get("planId"));
+    }
+
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
 
     @Test void toolAndEventKeepLegacyKeys() {

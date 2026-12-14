@@ -1,5 +1,7 @@
 package com.dataagent.runtime.persistence;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -30,7 +32,7 @@ public interface ConversationStore {
 
     /** 独立提交单个工具回执，关联发起调用的助手消息，并记录耗时（毫秒）。 */
     void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
-            ToolResultPart result, long durationMs);
+            ToolResultPart result, long durationMs, ExecutionPlan progress);
 
     /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,

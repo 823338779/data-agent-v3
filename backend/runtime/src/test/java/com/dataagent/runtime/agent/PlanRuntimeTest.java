@@ -1,0 +1,100 @@
+package com.dataagent.runtime.agent;
+
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.*;
+import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.plan.*;
+import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.interceptor.ToolInterceptor;
+import com.dataagent.runtime.plan.PlanState;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.runtime.workflow.WorkflowRunner;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.plan.DelegateAgentTool;
+import com.dataagent.tool.plan.WriteTodosTool;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PlanRuntimeTest {
+    private final ScriptedChatModel model = new ScriptedChatModel();
+    private final RecordingConversationStore store = new RecordingConversationStore();
+    private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());
+    private final List<AgentEvent> events = new ArrayList<>();
+    private final AtomicInteger executions = new AtomicInteger();
+    private final List<AgentTool> tools = new ArrayList<>(List.of(new WriteTodosTool(), new DelegateAgentTool(),
+            new AskUserTool(), new NamedStubToolCallback("echo")));
+    private final AgentHooks hooks = new AgentHooks(List.of());
+    private final ToolInterceptor counter = (state, call, next) -> {
+        if ("echo".equals(call.name())) executions.incrementAndGet();
+        return next.apply(call);
+    };
+    private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks,
+            new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of(counter)), tools::stream);
+    private ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
+    private boolean breakStream;
+    private final ToolCall create = new ToolCall("create", "function", "write_todos", """
+            {"goal":"查口径","todos":[{"id":"t1","title":"核对","status":"IN_PROGRESS"}]}""");
+    private final ToolCall finish = new ToolCall("finish", "function", "write_todos", """
+            {"planId":"plan-r1","todos":[{"id":"t1","title":"核对","status":"COMPLETED","note":"已核对"}]}""");
+    private final ToolCall echo = new ToolCall("echo", "function", "echo", "{}");
+
+    private void reply(ToolCall... calls) {
+        model.reply(AssistantMessage.builder().toolCalls(List.of(calls)).build());
+    }
+
+    private void run(String runId, AgentState state, String input, QuestionReply reply, WorkflowSnapshot claimed) {
+        RunExecution execution = new RunExecution(identity, "s", runId, Map.of(), event -> {
+            events.add(event);
+            if (event.getPlan() != null) {
+                assertEquals(store.progress, event.getPlan());
+                if (breakStream) throw new IllegalStateException("断线");
+            }
+        }, store, state, claimed);
+        runtime.run(execution, input, reply);
+    }
+
+    @Test void rejectsMixedBatchBeforeAnyEffect() {
+        reply(echo, create);
+        model.reply(new AssistantMessage("纠正"));
+        run("r1", null, "核对", null, null);
+        assertEquals(0, executions.get());
+        ToolResponseMessage result = (ToolResponseMessage) model.requests.get(1).getInstructions().stream()
+                .filter(ToolResponseMessage.class::isInstance).findFirst().orElseThrow();
+        assertEquals(2, result.getResults().size());
+        assertTrue(result.getResults().stream().allMatch(r -> r.isError()));
+    }
+
+    @Test void storesBeforePublishing() {
+        reply(create);
+        reply(finish);
+        model.reply(new AssistantMessage("总结"));
+        run("r1", null, "核对", null, null);
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals(1L, events.stream().filter(e -> e.getPlan() != null).findFirst().orElseThrow().getPlan().version());
+        assertTrue(events.stream().noneMatch(e -> e.getToolCall() != null));
+    }
+
+    @Test void doesNotReplayOnBrokenSink() {
+        breakStream = true;
+        storesBeforePublishing();
+        assertEquals(1L, store.writes.stream().filter(s -> s.startsWith("create/")).count());
+    }
+
+    @Test void noUpdateAfterFailedReceipt() {
+        store.failOnReceipt = true;
+        reply(create);
+        run("r1", null, "核对", null, null);
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertTrue(events.stream().noneMatch(e -> e.getPlan() != null));
+    }
+}

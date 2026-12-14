@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
@@ -16,6 +18,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 final class RecordingConversationStore implements ConversationStore {
     final List<String> writes = new ArrayList<>();
     AgentState checkpoint;
+    ExecutionPlan progress;
     WorkflowSnapshot workflow;
     AssistantMessage answer;
     ConversationRunStatus status;
@@ -72,9 +75,10 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            int assistantMessageSequence, ToolResultPart result, long durationMs) {
+            int assistantMessageSequence, ToolResultPart result, long durationMs, ExecutionPlan progress) {
         interruptedDuringReceipt = Thread.currentThread().isInterrupted();
         if (failOnReceipt) throw new IllegalStateException("storage unavailable");
+        if (progress != null) this.progress = progress;
         String origin = result.attributes().getOrDefault("runtime.toolOriginRun", runId);
         writes.add(result.id() + "/" + messageSequence + "/" + modelIteration + "/" + origin + "/" + assistantMessageSequence);
     }

@@ -117,6 +117,27 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
 
+    @Test void doesNotPublishRolledBackPlan() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        AssistantMessage call = toolCall("write", "write_todos", "{}");
+        store.appendAssistant(owner, id, 1, 1, call);
+        ToolResultPart receipt = ConversationTranscript.toolResult(call.getToolCalls().get(0), "ok");
+        jdbc.execute("alter table chat_run add constraint reject_progress check (execution_plan_json is null) not valid");
+        try {
+            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
+                    () -> store.appendToolResult(owner, id, 2, 1, 1, receipt, 0, initialPlan(id)));
+        } finally {
+            jdbc.execute("alter table chat_run drop constraint reject_progress");
+        }
+        assertTrue(bean(HistoryMessagePersistenceService.class).messagesByRun(owner.userId(), session)
+                .get(id).stream().noneMatch(ToolResponseMessage.class::isInstance));
+        bean(ChatRunPersistenceService.class).finish(owner.userId(), id, ConversationRunStatus.FAILED, "模拟写失败");
+    }
+
+
     private ExecutionPlan initialPlan(String id) {
         return PlanRules.update(null, new WriteTodosArguments(null, "核算",
                 List.of(new PlanTodo("t1", "分析", TodoStatus.IN_PROGRESS, null))), id);

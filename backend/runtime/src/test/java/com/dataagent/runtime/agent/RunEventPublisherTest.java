@@ -14,6 +14,15 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RunEventPublisherTest {
+
+    @Test void planEventIsNotTerminal() {
+        List<AgentEvent> events = new ArrayList<>();
+        new RunEventPublisher("s", events::add).planUpdated(0, new com.dataagent.model.plan.ExecutionPlan(
+                "p", "r", 1, "目标", com.dataagent.model.plan.PlanStatus.RUNNING, null, List.of()));
+        assertNull(events.get(0).getTerminalStatus());
+        assertEquals("p", events.get(0).getPlan().planId());
+    }
+
     private final ToolCall call = new ToolCall("c1", "function", "echo", "{}");
     private final ToolResultPart receipt = ConversationTranscript.toolResult(call, "ok");
 

@@ -1,5 +1,7 @@
 package com.dataagent.app;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
@@ -183,12 +185,13 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
-            ToolResultPart result, long durationMs) {
+            ToolResultPart result, long durationMs, ExecutionPlan progress) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
         historyMessagePersistenceService.append(userId, sessionId, runId, HistoryMessages.restoreToolReceipt(
                 messageSequence, modelIteration, assistantMessageSequence, result, durationMs));
+        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
     }
 
     @Override

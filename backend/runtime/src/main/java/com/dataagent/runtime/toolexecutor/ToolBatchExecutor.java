@@ -1,5 +1,14 @@
 package com.dataagent.runtime.toolexecutor;
 
+import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.model.tool.UpdatePlanResult;
+import com.dataagent.runtime.plan.PlanState;
+import com.dataagent.runtime.plan.PlanRules;
+import com.dataagent.tool.plan.WriteTodosTool;
+import com.dataagent.tool.plan.DelegateAgentTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
+import com.dataagent.tool.chat.AskUserTool;
+
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
@@ -67,6 +76,18 @@ public final class ToolBatchExecutor {
         if (!runState.inWorkflow()) runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
         // 构造本批次的来源锚点（originRunId + originAssistantMessageSequence）。
         ToolBatchOrigin origin = new ToolBatchOrigin(runState.runId(), sequence);
+        if (reply.getToolCalls().size() > 1 && reply.getToolCalls().stream().anyMatch(this::requiresOwnTurn)) {
+            List<ToolResultPart> rejected = new ArrayList<>();
+            for (ToolCall call : reply.getToolCalls()) {
+                ToolResultPart error = invalid(call, "本批未执行。计划更新、提问、委派、工作流需各自单独调用");
+                runExecution.persistence().appendTool(runState, origin, error, 0);
+                runState.advanceSequence();
+                runExecution.events().toolCommitted(runState.modelIteration(), call, error, 0L);
+                rejected.add(error);
+            }
+            state.insertToolResponse(ToolResponseMessage.builder().results(rejected).build());
+            return;
+        }
         // 从第 0 个调用开始顺序执行整批工具。
         executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
@@ -178,17 +199,43 @@ public final class ToolBatchExecutor {
                 continue;
             }
 
-            // 普通工具回执：计算耗时、落库、推进序号、发完成事件并收集到本批次结果中。
-            ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
+            ExecutionPlan progress = null;
+            ToolResultPart receipt;
+            if (result instanceof UpdatePlanResult update) {
+                try {
+                    progress = PlanRules.update(PlanState.current(state), update.change(), runState.runId());
+                    String ack = "{\"planId\":\"" + progress.planId() + "\",\"version\":" + progress.version() + "}";
+                    receipt = ConversationTranscript.toolResult(call, ack);
+                } catch (IllegalArgumentException rejected) {
+                    receipt = invalid(call, rejected.getMessage());
+                }
+            } else {
+                receipt = ((ToolReceiptResult) result).receipt();
+            }
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            runExecution.persistence().appendTool(runState, origin, receipt, duration);
+            runExecution.persistence().appendTool(runState, origin, receipt, duration, progress);
             runState.advanceSequence();
+            if (progress != null) {
+                PlanState.put(state, progress);
+                PlanState.clearFeedback(state);
+                runExecution.events().planUpdated(runState.modelIteration(), progress);
+            }
             runExecution.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
             receipts.add(receipt);
         }
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+    }
+
+    private boolean requiresOwnTurn(ToolCall call) {
+        if (WriteTodosTool.NAME.equals(call.name())) return true;
+        return state == runExecution.state().chatState() && PlanState.current(state) != null
+                && Set.of(AskUserTool.NAME, DelegateAgentTool.NAME, StartWorkflowTool.NAME).contains(call.name());
+    }
+
+    private static ToolResultPart invalid(ToolCall call, String reason) {
+        return new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(reason)), true, null, Map.of());
     }
 
     private boolean deniedWorkflowWrite(ToolCall call) {

@@ -1,5 +1,7 @@
 package com.dataagent.model.agent;
 
+import com.dataagent.model.plan.ExecutionPlan;
+
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.dataagent.model.chat.PendingQuestion;
@@ -32,6 +34,17 @@ public class AgentEvent {
     private PendingQuestion pendingQuestion;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String pendingToolCallId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ExecutionPlan plan;
+
+    public AgentEvent(AgentEventType type, String session, int iteration, String text, AgentToolCall tool,
+            AgentTerminalStatus status, PendingQuestion question, String callId) {
+        this(type, session, iteration, text, tool, status, question, callId, null);
+    }
+
+    public static AgentEvent planUpdated(String sessionId, int iteration, ExecutionPlan plan) {
+        return new AgentEvent(AgentEventType.PLAN_UPDATED, sessionId, iteration, null, null, null, null, null, plan);
+    }
 
     public static AgentEvent started(String sessionId) {
         return new AgentEvent(AgentEventType.STARTED, sessionId, 0, null, null, null, null, null);
