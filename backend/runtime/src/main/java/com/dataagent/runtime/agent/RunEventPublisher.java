@@ -66,8 +66,9 @@ public final class RunEventPublisher {
     }
 
     /** 收尾事务成功后通知前端本次 Run 已结束；带待答问题时，仍可在同一会话另开 Run 续答。这里不写库。 */
-    public void complete(int modelIteration, String text, PendingQuestion question) {
-        events.accept(AgentEvent.completed(sessionId, modelIteration, text, AgentTerminalStatus.COMPLETED, question));
+    public void complete(int modelIteration, String text, PendingQuestion question, String pendingToolCallId) {
+        events.accept(AgentEvent.completed(sessionId, modelIteration, text, AgentTerminalStatus.COMPLETED,
+                question, pendingToolCallId));
     }
 
     /** 超出模型轮次上限后发送对应的终态事件；调用方负责先写入未完成终态。 */

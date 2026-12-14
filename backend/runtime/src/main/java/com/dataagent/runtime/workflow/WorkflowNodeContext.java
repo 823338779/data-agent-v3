@@ -63,13 +63,13 @@ public final class WorkflowNodeContext {
             matcher.appendTail(rendered);
             String nodeInstruction = rendered.toString();
             state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(nodeInstruction)));
-            agent.run(run, state, null);
+            agent.run(run, state, null, null);
         } else {
             if (!snapshot.nodeVisitId().equals(snapshot.activeVisitId()) || !snapshot.activeAgentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前访问不匹配");
             }
             if (snapshot.answer() == null) throw new WorkflowPausedException();
-            agent.run(run, state, snapshot.answer());
+            agent.run(run, state, snapshot.answer(), null);
         }
 
         if (state.getPendingToolBatch() != null) {

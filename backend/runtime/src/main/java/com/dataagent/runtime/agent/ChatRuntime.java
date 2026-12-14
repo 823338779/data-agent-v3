@@ -2,12 +2,12 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.time.Instant;
 import java.util.List;
@@ -19,7 +19,7 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Component;
 
-/** 已受理聊天的唯一入口。工作流一旦接管，由工作流负责提交终态。 */
+/** 已受理聊天的唯一入口。工作流作为主 Agent 的可暂停工具执行，终态统一由主 Agent 提交。 */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -34,47 +34,50 @@ public final class ChatRuntime {
     public void run(RunExecution run, String userInput, QuestionReply reply) {
         RunState runState = run.state();
         run.events().started();
-        if (runState.inWorkflow()) {
-            workflows.resume(run, userInput);
-        } else {
-            try {
-                AgentState state = runState.chatState();
-                ReactAgent agent = chatAgent.orElseThrow();
-                if (state == null) {
-                    state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
-                    runState.initializeChatState(state);
-                }
-                UserAnswer answer = null;
-                if (state.getPendingToolBatch() == null) {
-                    state.appendMessage(new UserMessage(userInput));
-                } else {
-                    answer = new UserAnswer(reply, userInput, Instant.now().toString());
-                }
-                WorkflowHandoff handoff = agent.run(run, state, answer);
-                if (handoff != null) {
-                    workflows.start(run, userInput, handoff);
-                    return;
-                }
-                AssistantMessage visible = visibleReply(state);
-                run.persistence().finishCompleted(runState, visible);
-                int iteration = runState.modelIteration();
-                run.events().modelCompleted(iteration, visible.getText());
-                run.events().complete(iteration, visible.getText(), state.pendingQuestion());
-            } catch (ReactIterationLimitException limit) {
-                run.persistence().finishIncomplete(runState, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
-                run.events().iterationLimit(runState.modelIteration());
-            } catch (RuntimeException failure) {
-                log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
-                String note = failure instanceof ToolScopeChangedException ? failure.getMessage() : "本轮未完成，请检查模型或对话存储后重试。";
-                try {
-                    if (!runState.inWorkflow()) {
-                        run.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note);
-                    }
-                } catch (RuntimeException storageFailure) {
-                    log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
-                }
-                run.events().error(runState.modelIteration(), note);
+        try {
+            AgentState state = runState.chatState();
+            ReactAgent agent = chatAgent.orElseThrow();
+            if (state == null) {
+                state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
+                runState.initializeChatState(state);
             }
+            UserAnswer answer = null;
+            if (state.getPendingToolBatch() == null) {
+                state.appendMessage(new UserMessage(userInput));
+            } else {
+                answer = new UserAnswer(reply, userInput, Instant.now().toString());
+            }
+            agent.run(run, state, answer, workflows);
+            AssistantMessage visible = visibleReply(state);
+            run.persistence().finishCompleted(runState, visible);
+            int iteration = runState.modelIteration();
+            run.events().modelCompleted(iteration, visible.getText());
+            run.events().complete(iteration, visible.getText(), state.pendingQuestion(), pendingToolCallId(state));
+        } catch (ReactIterationLimitException limit) {
+            run.persistence().finishIncomplete(runState, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            run.events().iterationLimit(runState.modelIteration());
+        } catch (ToolScopeChangedException failure) {
+            log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
+            String note = failure.getMessage();
+            try {
+                if (runState.claimedWorkflow() != null) {
+                    run.persistence().rejectWorkflowResume(runState, runState.claimedWorkflow(), note);
+                } else {
+                    run.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note);
+                }
+            } catch (RuntimeException storageFailure) {
+                log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
+            }
+            run.events().error(runState.modelIteration(), note);
+        } catch (RuntimeException failure) {
+            log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
+            String note = "本轮未完成，请检查模型或对话存储后重试。";
+            try {
+                run.persistence().finishIncomplete(runState, ConversationRunStatus.FAILED, note);
+            } catch (RuntimeException storageFailure) {
+                log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
+            }
+            run.events().error(runState.modelIteration(), note);
         }
     }
 
@@ -87,5 +90,14 @@ public final class ChatRuntime {
         }
         String prefix = reply.getText().isBlank() ? "" : reply.getText() + "\n";
         return new AssistantMessage(prefix + question.questionText());
+    }
+
+    /** 解析当前挂起批次对应的父工具调用 ID（ask_user 或 startWorkFlow）。 */
+    private String pendingToolCallId(AgentState state) {
+        PendingToolBatch pending = state.getPendingToolBatch();
+        if (pending == null) {
+            return null;
+        }
+        return state.lastAssistant().getToolCalls().get(pending.completedReceipts().size()).id();
     }
 }

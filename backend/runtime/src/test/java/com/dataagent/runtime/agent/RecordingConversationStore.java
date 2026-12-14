@@ -23,41 +23,45 @@ final class RecordingConversationStore implements ConversationStore {
     boolean interruptedDuringReceipt;
     boolean interruptedDuringIncomplete;
 
+    String workflowStatus;
+
     AgentState restoreChat() {
         return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
     }
 
     @Override
-    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial,
-            int messageSequence, int modelIteration, int assistantMessageSequence, List<ToolResultPart> receipts) {
-        for (ToolResultPart receipt : receipts) {
-            appendToolResult(identity, runId, messageSequence++, modelIteration, assistantMessageSequence, receipt, 0);
-        }
+    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+        workflow = initial;
+        workflowStatus = "RUNNING";
         return initial;
     }
 
     @Override
     public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
-        return next.withVersion(current.instanceVersion() + 1);
+        workflow = next.withVersion(current.instanceVersion() + 1);
+        return workflow;
     }
 
     @Override
-    public void finishWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
-            AgentState publicState, int messageSequence, int modelIteration, AssistantMessage publicAnswer) {
+    public void pauseWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        writes.add("wf-pause/" + next.instanceId());
         workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
                 .withVersion(current.instanceVersion() + 1);
-        finishCompleted(identity, runId, messageSequence, modelIteration, publicState, publicAnswer);
+        workflowStatus = "WAITING";
     }
 
     @Override
-    public void finishWorkflowIncomplete(AccountIdentity identity, String runId, WorkflowSnapshot current,
-            ConversationRunStatus status, String note, int messageSequence, int modelIteration) {
-        this.status = status;
+    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        writes.add("wf-complete/" + next.instanceId());
+        workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
+                .withVersion(current.instanceVersion() + 1);
+        workflowStatus = "COMPLETED";
     }
 
     @Override
     public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
         workflow = current.withAnswer(null).withVersion(current.instanceVersion() + 1);
+        workflowStatus = "WAITING";
         status = ConversationRunStatus.FAILED;
     }
 
@@ -88,6 +92,9 @@ final class RecordingConversationStore implements ConversationStore {
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
             int messageSequence, int modelIteration, AssistantMessage partialMessage) {
         this.status = status;
+        if ("RUNNING".equals(workflowStatus)) {
+            workflowStatus = status == ConversationRunStatus.ITERATION_LIMIT ? status.name() : "FAILED";
+        }
         interruptedDuringIncomplete = Thread.currentThread().isInterrupted();
         answer = partialMessage;
     }

@@ -30,27 +30,23 @@ class RunStateTest {
     }
 
     @Test
-    void enterWorkflowCopiesChatStateOnlyOnFirstHandoff() {
+    void claimedWorkflowDoesNotEnterWorkflowUntilDriven() {
         AgentState original = new AgentState(List.of(new UserMessage("初始")));
-        RunState state = state(original);
-        WorkflowSnapshot first = WorkflowSnapshot.start("demo", 1, "first", Map.of());
-        state.enterWorkflow(first, 4, 2);
-        assertTrue(state.inWorkflow());
-        assertEquals(4, state.nextSequence());
-        assertEquals(2, state.modelIteration());
-        AgentState copied = state.chatState();
-        assertNotSame(original, copied);
-        copied.appendMessage(new UserMessage("新文本"));
-        assertEquals(1, original.messages().size());
+        WorkflowSnapshot claimed = WorkflowSnapshot.start("demo", 1, "first", Map.of());
+        RunState state = new RunState(new AccountIdentity(UUID.randomUUID()), "s", "r1", Map.of(), original, claimed);
+        assertFalse(state.inWorkflow());
+        assertSame(claimed, state.requireClaimedWorkflow(claimed.instanceId()));
 
-        WorkflowSnapshot second = first.withVersion(1);
-        state.enterWorkflow(second, 1, 1);
-        assertSame(copied, state.chatState());
-        assertEquals(1, state.nextSequence());
-        assertEquals(1, state.modelIteration());
-        WorkflowSnapshot advanced = second.withVersion(2);
+        state.enterWorkflow(claimed);
+        assertTrue(state.inWorkflow());
+        assertSame(original, state.chatState());
+        WorkflowSnapshot advanced = claimed.withVersion(1);
         state.advanceWorkflow(advanced);
         assertSame(advanced, state.workflow());
+
+        state.exitWorkflow();
+        assertFalse(state.inWorkflow());
+        assertNull(state.workflow());
     }
 
     private RunState state(AgentState chat) {

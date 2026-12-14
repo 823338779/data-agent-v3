@@ -25,7 +25,7 @@ class RunEventPublisherTest {
         publisher.modelStarted(1);
         publisher.textDelta(1, "hi");
         publisher.modelCompleted(1, "hi");
-        publisher.complete(1, "hi", null);
+        publisher.complete(1, "hi", null, null);
         publisher.iterationLimit(2);
         publisher.error(2, "boom");
         assertEquals(List.of(

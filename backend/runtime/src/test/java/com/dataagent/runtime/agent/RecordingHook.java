@@ -5,7 +5,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
-import com.dataagent.model.workflow.WorkflowHandoff;
 import com.dataagent.runtime.hook.Hook;
 import java.util.ArrayList;
 import java.util.List;
@@ -51,7 +50,7 @@ final class RecordingHook implements Hook, Ordered {
     }
 
     @Override
-    public void afterAgent(AgentState state, WorkflowHandoff handoff) {
+    public void afterAgent(AgentState state) {
         trace.add(order + "-agent");
     }
 

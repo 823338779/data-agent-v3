@@ -1,7 +1,6 @@
 package com.dataagent.runtime.helper;
 
 import com.dataagent.model.agent.AgentState;
-import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,13 +15,10 @@ import org.springframework.ai.chat.messages.part.MediaPart;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.content.Media;
-import tools.jackson.databind.json.JsonMapper;
 
 /** 构造运行历史、配对工具回执，并复制模型工作状态。 */
 public final class ConversationTranscript {
-    /** 序列化工作流提问参数使用的共享 JSON 映射器。 */
-    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
-    /** 标记某条工具回执实际未执行（如被工作流接管跳过）的属性键。 */
+    /** 标记某条工具回执实际未执行（如被跳过）的属性键。 */
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
     /** 跨 Run 恢复时标记工具回执对应原始 Run 的属性键。 */
     public static final String TOOL_ORIGIN_RUN = "runtime.toolOriginRun";
@@ -39,7 +35,7 @@ public final class ConversationTranscript {
             List<ToolResultPart> receipts = pending.completedReceipts().stream()
                     .map(ConversationTranscript::copyReceipt).toList();
             copy.setPendingToolBatch(new PendingToolBatch(pending.pendingQuestion(), receipts, pending.allowedToolNames(),
-                    pending.originRunId(), pending.originAssistantMessageSequence()));
+                    pending.originRunId(), pending.originAssistantMessageSequence(), pending.workflowInstanceId()));
         }
         return copy;
     }
@@ -54,16 +50,6 @@ public final class ConversationTranscript {
     /** 为指定调用生成一条成功的文本回执。 */
     public static ToolResultPart toolResult(AssistantMessage.ToolCall call, String text) {
         return ToolResultPart.of(new ToolResponseMessage.ToolResponse(call.id(), call.name(), text));
-    }
-
-    /** 工作流等待点公开为提问工具，调用 ID 与恢复现场中的待答问题一致。 */
-    public static AssistantMessage workflowQuestion(PendingQuestion question) {
-        // 将问题文本与可选项序列化为 ask_user 工具的标准入参 JSON。
-        String arguments = JSON_MAPPER.writeValueAsString(
-                Map.of("question", question.questionText(), "options", question.answerOptions()));
-        // 构造一条包含单个 ask_user 工具调用的助手消息，供聊天记录与恢复逻辑复用。
-        return AssistantMessage.builder().toolCalls(List.of(new AssistantMessage.ToolCall(
-                question.toolCallId(), "function", "ask_user", arguments))).build();
     }
 
     /** 复制本轮工作消息，保留工具回执的元数据。 */

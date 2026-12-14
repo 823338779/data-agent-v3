@@ -47,6 +47,11 @@ public final class RunPersistence {
                 state.chatState(), visible);
     }
 
+    /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
+    void rejectWorkflowResume(RunState state, com.dataagent.model.workflow.WorkflowSnapshot workflow, String note) {
+        store.rejectWorkflowResume(state.identity(), state.runId(), workflow, note);
+    }
+
     /** 提交失败或超轮次终态以及已有正文，不写新的可恢复聊天快照。 */
     void finishIncomplete(RunState state, ConversationRunStatus status, String note) {
         AssistantMessage partial = state.partialAssistantMessage();

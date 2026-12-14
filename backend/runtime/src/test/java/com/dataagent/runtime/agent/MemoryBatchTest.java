@@ -79,7 +79,7 @@ class MemoryBatchTest {
     @Test
     void pendingQuestionAndReplyCarryNoMemoryConfirmationSnapshot() {
         assertEquals(List.of("pendingQuestion", "completedReceipts", "allowedToolNames", "originRunId",
-                        "originAssistantMessageSequence"),
+                        "originAssistantMessageSequence", "workflowInstanceId"),
                 java.util.Arrays.stream(PendingToolBatch.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
         assertEquals(List.of("toolCallId", "selectedAction"),
@@ -157,13 +157,16 @@ class MemoryBatchTest {
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
+        model.reply(new AssistantMessage("主助手汇总完成"));
         RunExecution second = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store, store.restoreChat(), claimed);
         runtime.run(second, "继续", answer.questionReply());
-        assertEquals("完成", store.answer.getText());
+        assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         for (int index = 1; index <= 4; index++) {
             assertEquals(List.of("memory_search"), memoryTools(index));
         }
+        // 工作流结束回到主 Agent 汇总时，主 Agent 拥有完整记忆读写工具。
+        assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(5));
         for (int index : List.of(2, 4)) {
             ToolResponseMessage response = model.requests.get(index).getInstructions().stream()
                     .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
@@ -175,7 +178,7 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
         model.reply(new AssistantMessage("已更新"));
         chat("r3", null);
-        assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(5));
+        assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(6));
         assertNull(pending());
         assertEquals(1, userMemoryService.updateCount);
     }

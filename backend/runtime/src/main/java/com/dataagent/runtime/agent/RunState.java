@@ -3,7 +3,6 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.runtime.helper.ConversationTranscript;
 import java.util.Map;
 import lombok.Getter;
 import lombok.experimental.Accessors;
@@ -27,18 +26,20 @@ public final class RunState {
     private final StringBuffer partialText = new StringBuffer();
     /** 已恢复的聊天上下文；新会话在进入模型循环前初始化。 */
     @Getter private AgentState chatState;
-    /** 已绑定的工作流快照；普通聊天未绑定工作流。 */
+    /** 受理时领取、待本次 Run 恢复的工作流快照；不代表当前已进入工作流执行。 */
+    @Getter private WorkflowSnapshot claimedWorkflow;
+    /** 当前正在工作流节点内执行的活动快照；仅在 WorkflowRunner.drive 期间非空。 */
     @Getter private WorkflowSnapshot workflow;
 
     /** 从刚受理的 Run 建立内存状态。 */
     public RunState(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            AgentState chatState, WorkflowSnapshot workflow) {
+            AgentState chatState, WorkflowSnapshot claimedWorkflow) {
         this.identity = identity;
         this.sessionId = sessionId;
         this.runId = runId;
         this.toolContext = toolContext;
         this.chatState = chatState;
-        this.workflow = workflow;
+        this.claimedWorkflow = claimedWorkflow;
     }
 
     /** 没有可恢复的聊天快照时，在第一次调用模型前装入初始状态。 */
@@ -46,17 +47,32 @@ public final class RunState {
         this.chatState = chatState;
     }
 
-    /** 判断本 Run 是否绑定了工作流，不代表实例已到达终点。 */
+    /** 判断当前是否正处于工作流节点执行期（用于屏蔽子节点流式正文与写记忆）。 */
     public boolean inWorkflow() {
         return workflow != null;
     }
 
-    /** 启动或恢复工作流后同步当前快照和游标；首次接管保留独立的聊天状态副本。 */
-    public void enterWorkflow(WorkflowSnapshot workflow, int nextSequence, int modelIteration) {
-        if (!inWorkflow()) chatState = ConversationTranscript.copyChatState(chatState);
+    /** 校验并返回受理时领取的工作流快照；在推进或结束前保留引用，便于范围校验失败时归还待答。 */
+    public WorkflowSnapshot requireClaimedWorkflow(String instanceId) {
+        if (claimedWorkflow == null || !claimedWorkflow.instanceId().equals(instanceId)) {
+            throw new IllegalStateException("未找到待恢复的工作流实例：" + instanceId);
+        }
+        return claimedWorkflow;
+    }
+
+    /** 工作流推进或落库后清除待归还引用。 */
+    public void clearClaimedWorkflow() {
+        claimedWorkflow = null;
+    }
+
+    /** 进入工作流驱动期。 */
+    public void enterWorkflow(WorkflowSnapshot workflow) {
         this.workflow = workflow;
-        this.nextSequence = nextSequence;
-        this.modelIteration = modelIteration;
+    }
+
+    /** 退出工作流驱动期，恢复主 Agent 的流式输出与完整工具范围。 */
+    public void exitWorkflow() {
+        this.workflow = null;
     }
 
     /** 节点推进事务成功后同步存储层返回的快照。 */

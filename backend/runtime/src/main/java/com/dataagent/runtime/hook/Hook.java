@@ -5,7 +5,6 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
-import com.dataagent.model.workflow.WorkflowHandoff;
 import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -18,7 +17,7 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 public interface Hook {
     default void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
             UserAnswer answer, Map<String, Object> attributes) {}
-    default void afterAgent(AgentState state, WorkflowHandoff handoff) {}
+    default void afterAgent(AgentState state) {}
 
     default void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {}
     default void afterModel(AgentState state) {}
