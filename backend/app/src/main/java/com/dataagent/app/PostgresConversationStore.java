@@ -77,34 +77,39 @@ public class PostgresConversationStore implements ConversationStore {
         chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
         if (!chatSessionPersistenceService.lock(userId, sessionId)) throw new AccountException(404, "NOT_FOUND", "会话不存在");
         if (chatRunPersistenceService.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
-        // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的对话快照开始。
+        // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的主对话快照开始。
         Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
+        // 行锁查询当前会话处于 WAITING 态的工作流实例（防止并发两个回复同时领取执行权）。
         WorkflowSnapshot waiting = workflowStore.waiting(userId, sessionId).orElse(null);
+        // 读取主对话快照中挂起的工具批次断点（可能是普通 ask_user 或 startWorkFlow）。
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
         if (pendingBatch != null && pendingBatch.isWorkflowPause() && !matchesWaitingWorkflow(pendingBatch, waiting)) {
-            // 上一轮在工作流已结束、失败或断点失配后异常中断，清理残留的工作流暂停断点后再受理新消息。
+            // 上一轮在工作流已结束、失败或断点失配后异常中断：用兜底回执关闭残留的工作流断点，避免阻断用户新提问。
             state = closeClaimedQuestion(state, null);
             pendingBatch = null;
         }
+        // 统一从主对话断点取出当前待答问题，校验前端提交的 QuestionReply 与正文是否合法。
         PendingQuestion pending = pendingBatch == null ? null : pendingBatch.pendingQuestion();
         if (pending == null ? questionReply != null : !pending.accepts(questionReply, question.getText())) {
             throw new StaleQuestionReplyException();
         }
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
-            // 领取后的失败不能让旧 ask_user 问题重新可用；完整回复成功时新 checkpoint 覆盖这份收尾状态。
+            // 普通 ask_user 领取后立即落盘收尾快照，防止本次 Run 失败后旧问题被重放；工作流暂停由 workflowStore 状态机防重放。
             checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question.getText()));
         }
+        // 创建本次受理的新 Run 记录。
         String runId = UUID.randomUUID().toString();
         chatRunPersistenceService.create(userId, runId, sessionId);
-        // 新 Run、工作流答复领取和用户消息处于同一个受理事务。
+        // 若本次是恢复挂起的工作流：在同一受理事务内将 WAITING 工作流领取为 RUNNING 并写入本次 UserAnswer。
         WorkflowSnapshot claimed = pendingBatch != null && pendingBatch.isWorkflowPause()
                 ? workflowStore.claim(userId, sessionId, runId, waiting,
                         new UserAnswer(questionReply, question.getText(), Instant.now().toString()))
                 : null;
+        // 将本轮用户发言写入公开历史表并刷新会话活跃时间。
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
-        // 内存保留领取前的原始断点供本次执行；落库的旧待答已被消费。
+        // 内存中保留领取前的原始断点 state 与已领取快照 claimed；RunState 初始保持 inWorkflow() == false。
         return new RunExecution(identity, sessionId, runId, toolContext, events, transactionalStore.getObject(), state, claimed);
     }
 
@@ -115,7 +120,7 @@ public class PostgresConversationStore implements ConversationStore {
         pending.verifyAgainst(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        // 备用快照补齐模型协议：未确认的工具结果明确标未知，不能把它解释为回执成功。
+        // 备用快照补齐模型协议：普通 ask_user 写入用户答复，工作流调用与尾部未执行工具统一标为“结果未确认”。
         for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
             boolean answered = answer != null && !pending.isWorkflowPause()
                     && call.id().equals(pending.pendingQuestion().toolCallId());
@@ -130,6 +135,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+        // 校验当前 Run 仍处于活动态且归属目标会话后，创建 RUNNING 态工作流实例（不写假回执）。
         if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
@@ -139,6 +145,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        // 锁定活动 Run 后按乐观锁推进工作流到下一个节点的 RUNNING 快照。
         lockActiveRunAndGetSessionId(identity.userId(), runId);
         return workflowStore.advance(identity, runId, current, next);
     }
@@ -146,6 +153,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void pauseWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        // 工作流中途需要人工交互：仅将工作流实例提交为 WAITING，Run 终态留给 ChatRuntime 落盘主对话断点后统一提交。
         if (next.pendingQuestion() == null) {
             throw new IllegalArgumentException("工作流尚未到达等待点");
         }
@@ -156,6 +164,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        // 工作流到达 END：先独立提交工作流为 COMPLETED，确保后续主 Agent 汇总即使失败也不会把已完成的工作流回退。
         if (next.pendingQuestion() != null || !WorkflowGraph.END.equals(next.nodeId())) {
             throw new IllegalArgumentException("工作流尚未到达结束节点");
         }
@@ -232,6 +241,7 @@ public class PostgresConversationStore implements ConversationStore {
         return chatSessionPersistenceService.recent(userId).stream().map(PostgresConversationStore::summary).toList();
     }
 
+    /** 校验主对话断点记录的工作流实例与问题 ID 是否与库中 WAITING 实例严格一致。 */
     static boolean matchesWaitingWorkflow(PendingToolBatch pendingBatch, WorkflowSnapshot waiting) {
         return waiting != null
                 && pendingBatch.workflowInstanceId().equals(waiting.instanceId())
@@ -244,12 +254,15 @@ public class PostgresConversationStore implements ConversationStore {
         UUID userId = identity.userId();
         return Optional.ofNullable(chatSessionPersistenceService.find(userId, sessionId))
                 .map(session -> {
+                    // 读取最近一次成功提交的主对话快照，从中提取待答问题与挂起的父工具调用锚点。
                     AgentState latest = checkpoints.getLatestCompleted(userId, sessionId).map(checkpoints::decode).orElse(null);
                     PendingToolBatch pendingBatch = latest == null ? null : latest.getPendingToolBatch();
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
+                            // 只读事务必须调用无锁 findWaiting，确认对应工作流仍处于 WAITING 且问题 ID 一致；否则不展示过期问题。
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
                         return new ConversationSnapshot(summary(session), readRuns(userId, sessionId), null, null, null);
                     }
+                    // 透出前端展示所需的待答问题、暂停中的父工具调用 ID（如 startWorkFlow）及其原始发起 Run ID。
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
                     String pendingToolCallId = pendingBatch == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();

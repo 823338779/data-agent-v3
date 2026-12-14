@@ -30,11 +30,13 @@ final class ConversationViewMapper {
         ObjectNode view = JSON_MAPPER.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
         if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON_MAPPER.valueToTree(snapshot.getPendingQuestion()));
-        // 先建立全会话回执索引，因为恢复后的回执可能写在另一个 Run。
+        // 先建立全会话回执索引，因为跨 Run 恢复完成的工作流/提问回执会写在后续 Run 中。
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByOriginRunId = indexReceipts(snapshot);
+        // 优先使用快照中记录的父挂起工具调用 ID（如 startWorkFlow 的 callId），未显式提供时回退到 pendingQuestion.toolCallId。
         String pendingToolCallId = snapshot.getPendingToolCallId() != null
                 ? snapshot.getPendingToolCallId()
                 : snapshot.getPendingQuestion() == null ? null : snapshot.getPendingQuestion().toolCallId();
+        // 定位发起该挂起工具调用的原始 Run ID，确保跨多轮暂停后原 Run 中的 startWorkFlow 卡片仍显示为 pending。
         String pendingToolOriginRunId = snapshot.getPendingToolOriginRunId();
         if (pendingToolOriginRunId == null && pendingToolCallId != null) {
             pendingToolOriginRunId = snapshot.getRuns().stream().filter(run -> run.getMessages().stream()
@@ -62,6 +64,7 @@ final class ConversationViewMapper {
                             assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
+                        // 命中原始 Run 且调用 ID 等于挂起工具 ID 且尚未收到最终回执时，将工具卡片标为 pending 而非 unknown。
                         boolean awaitingAnswer = run.getRunId().equals(pendingToolOriginRunId)
                                 && pendingToolCallId != null && pendingToolCallId.equals(call.id()) && receipt == null;
                         String toolDisplayState = awaitingAnswer ? "pending" : toolState(run.getRunStatus(), receipt);
