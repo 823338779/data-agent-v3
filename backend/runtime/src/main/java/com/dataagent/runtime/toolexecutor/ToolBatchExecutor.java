@@ -37,7 +37,7 @@ import org.springframework.util.Assert;
 /** 按原调用顺序提交回执。提问与工作流暂停挂起当前批次，工具执行完后交回模型继续 ReAct。 */
 @RequiredArgsConstructor
 public final class ToolBatchExecutor {
-    private final RunExecution run;
+    private final RunExecution runExecution;
     private final AgentState state;
     private final Map<String, AgentTool> tools;
     private final ToolExecutor executor;
@@ -55,16 +55,16 @@ public final class ToolBatchExecutor {
             Assert.isTrue(allowed.contains(call.name()) || deniedWorkflowWrite(call),
                     () -> "工具批次包含未提供的工具：" + call.name());
         }
-        RunState runState = run.state();
+        RunState runState = runExecution.state();
         // 记录这条包含工具调用的助手消息在当前 Run 内的序号，作为后续所有工具回执的关联锚点。
         int sequence = runState.nextSequence();
         // 先将助手的工具调用请求写入公开历史表。
-        run.persistence().appendAssistant(runState, reply);
+        runExecution.persistence().appendAssistant(runState, reply);
         // 清空本轮流式正文缓存并推进公开消息序号。
         runState.clearPartialText();
         runState.advanceSequence();
         // 主 Agent 发起工具调用时推送本轮完整引导正文；工作流子节点屏蔽该事件。
-        if (!runState.inWorkflow()) run.events().modelCompleted(runState.modelIteration(), reply.getText());
+        if (!runState.inWorkflow()) runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
         // 构造本批次的来源锚点（originRunId + originAssistantMessageSequence）。
         ToolBatchOrigin origin = new ToolBatchOrigin(runState.runId(), sequence);
         // 从第 0 个调用开始顺序执行整批工具。
@@ -72,7 +72,7 @@ public final class ToolBatchExecutor {
     }
 
     public void resume(ToolCallingChatOptions options, UserAnswer answer) {
-        RunState runState = run.state();
+        RunState runState = runExecution.state();
         // 取出上一轮暂停时保存在状态里的批次断点。
         PendingToolBatch pending = state.getPendingToolBatch();
         // 校验用户的回答（按钮/选项/文本）是否匹配当前挂起的待答问题。
@@ -106,7 +106,7 @@ public final class ToolBatchExecutor {
         if (pending.isWorkflowPause()) {
             // 暂停点是 startWorkFlow：记录恢复耗时并交由 WorkflowRunner 续跑同一个工作流实例。
             long started = System.nanoTime();
-            WorkflowExecutionResult workflowResult = workflows.resume(run, pending.workflowInstanceId());
+            WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.workflowInstanceId());
             if (workflowResult.isPaused()) {
                 // 工作流在后续节点再次暂停（如 revise 后重新审阅）：保留原批次锚点与 workflowInstanceId，仅替换为最新的待答问题。
                 state.setPendingToolBatch(pending.withWorkflowQuestion(workflowResult.pendingQuestion()));
@@ -118,10 +118,10 @@ public final class ToolBatchExecutor {
             // 清除批次挂起态，恢复主 Agent 正常 ReAct 流转。
             state.setPendingToolBatch(null);
             // 将跨 Run 工具回执写入公开历史（自动携带 runtime.toolOriginRun 指向原 Run）并推进消息序号。
-            run.persistence().appendTool(runState, origin, receipt, duration);
+            runExecution.persistence().appendTool(runState, origin, receipt, duration);
             runState.advanceSequence();
             // 向前端推送 startWorkFlow 的 TOOL_COMPLETED 事件。
-            run.events().toolCommitted(runState.modelIteration(), pausedCall, receipt, duration);
+            runExecution.events().toolCommitted(runState.modelIteration(), pausedCall, receipt, duration);
             // 加入本批次已收集回执列表，继续执行批次尾部的其余工具并插入整批 ToolResponseMessage。
             receipts.add(receipt);
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
@@ -132,14 +132,14 @@ public final class ToolBatchExecutor {
         ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
         receipts.add(reply);
         state.setPendingToolBatch(null);
-        run.persistence().appendTool(runState, origin, reply, 0);
+        runExecution.persistence().appendTool(runState, origin, reply, 0);
         runState.advanceSequence();
         executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
     }
 
     private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
-        RunState runState = run.state();
+        RunState runState = runExecution.state();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         // 为本批次工具组装运行上下文（包含当前 Run ID、迭代轮次和原助手消息序号）。
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
@@ -151,7 +151,7 @@ public final class ToolBatchExecutor {
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
             // 通知前端该工具已开始执行。
-            run.events().toolStarted(runState.modelIteration(), call);
+            runExecution.events().toolStarted(runState.modelIteration(), call);
             // 调用工具执行器（含 Hook、拦截器与参数校验，非法参数会被包装为错误 ToolReceiptResult）。
             ToolExecutionResult result = invoke(call, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
@@ -162,7 +162,7 @@ public final class ToolBatchExecutor {
             }
             if (result instanceof StartWorkflowResult start) {
                 // 命中有参校验通过的 startWorkFlow：交由 WorkflowRunner 启动并同步推进工作流。
-                WorkflowExecutionResult workflowResult = workflows.start(run, start);
+                WorkflowExecutionResult workflowResult = workflows.start(runExecution, start);
                 if (workflowResult.isPaused()) {
                     // 工作流中途暂停：在 PendingToolBatch 中记录 workflowInstanceId 与工作流当前待答问题，挂起当前批次并退出（不写假回执）。
                     state.setPendingToolBatch(new PendingToolBatch(workflowResult.pendingQuestion(), receipts, allowed,
@@ -172,9 +172,9 @@ public final class ToolBatchExecutor {
                 // 工作流一次运行即到达 END：将最终产出作为 startWorkFlow 的真实工具回执落库、发事件，并继续执行后续工具。
                 ToolResultPart receipt = ConversationTranscript.toolResult(call, workflowResult.result());
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                run.persistence().appendTool(runState, origin, receipt, duration);
+                runExecution.persistence().appendTool(runState, origin, receipt, duration);
                 runState.advanceSequence();
-                run.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
+                runExecution.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
                 receipts.add(receipt);
                 continue;
             }
@@ -182,9 +182,9 @@ public final class ToolBatchExecutor {
             // 普通工具回执：计算耗时、落库、推进序号、发完成事件并收集到本批次结果中。
             ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            run.persistence().appendTool(runState, origin, receipt, duration);
+            runExecution.persistence().appendTool(runState, origin, receipt, duration);
             runState.advanceSequence();
-            run.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
+            runExecution.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
             receipts.add(receipt);
         }
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。
@@ -193,7 +193,7 @@ public final class ToolBatchExecutor {
     }
 
     private boolean deniedWorkflowWrite(ToolCall call) {
-        return run.state().inWorkflow() && MemoryTool.isWrite(call.name());
+        return runExecution.state().inWorkflow() && MemoryTool.isWrite(call.name());
     }
 
     private ToolExecutionResult invoke(ToolCall call, ToolContext invocation) {

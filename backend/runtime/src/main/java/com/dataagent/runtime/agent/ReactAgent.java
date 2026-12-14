@@ -62,8 +62,8 @@ public final class ReactAgent {
         }));
     }
 
-    public void run(RunExecution run, AgentState state, UserAnswer answer, WorkflowRunner workflows) {
-        RunState runState = run.state();
+    public void run(RunExecution runExecution, AgentState state, UserAnswer answer, WorkflowRunner workflows) {
+        RunState runState = runExecution.state();
         // 根据当前是否正在工作流驱动期内解析可用工具：主 Agent 恢复时 inWorkflow() 为 false，拥有完整工具集。
         Map<String, AgentTool> tools = resolveTools(runState.inWorkflow());
         // 本次 Agent 访问共享的扩展属性容器，供 Hook 和拦截器传递上下文。
@@ -72,7 +72,7 @@ public final class ReactAgent {
             // 触发所有 Hook 的进入回调（如刷新知识库目录、注入长期记忆上下文）。
             hooks.before(hook -> hook.beforeAgent(runState.identity(), runState.sessionId(), tools, answer, attributes));
             // 执行核心 ReAct 循环（包含挂起批次恢复与后续模型迭代）。
-            react(run, state, tools, attributes, answer, workflows);
+            react(runExecution, state, tools, attributes, answer, workflows);
             // 正常退出（含暂停等待或生成最终回复）时按逆序触发 Hook 退出回调。
             hooks.after(hook -> hook.afterAgent(state));
         } catch (RuntimeException failure) {
@@ -82,13 +82,13 @@ public final class ReactAgent {
         }
     }
 
-    private void react(RunExecution run, AgentState state, Map<String, AgentTool> tools,
+    private void react(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, UserAnswer answer, WorkflowRunner workflows) {
-        RunState runState = run.state();
+        RunState runState = runExecution.state();
         // 构造当前模型调用的工具配置与上下文。
-        ToolCallingChatOptions options = model.options(run, agentName, tools);
+        ToolCallingChatOptions options = model.options(runExecution, agentName, tools);
         // 构造工具批次执行器；主 Agent 传入 workflows 以驱动 startWorkFlow，工作流子节点传入 null。
-        ToolBatchExecutor batches = new ToolBatchExecutor(run, state, tools, executor, workflows);
+        ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, workflows);
         if (state.getPendingToolBatch() != null) {
             // 存在上一轮挂起的工具批次（ask_user 或 startWorkFlow）：先用本次用户答复恢复执行该批次。
             batches.resume(options, answer);
@@ -107,9 +107,11 @@ public final class ReactAgent {
             // 推进本次 Run 的全局模型轮次游标。
             int iteration = runState.nextModelIteration();
             // 仅主 Agent（非工作流节点执行期）向前端推送 MODEL_STARTED 事件。
-            if (!runState.inWorkflow()) run.events().modelStarted(iteration);
+            if (!runState.inWorkflow()) {
+                runExecution.events().modelStarted(iteration);
+            }
             // 流式调用底层大模型；工作流结果已作为 ToolResponseMessage 进入 state，主 Agent 在此看到并汇总。
-            ModelCallResult result = model.call(run, state, tools, attributes, options);
+            ModelCallResult result = model.call(runExecution, state, tools, attributes, options);
             // 将模型本轮回复写入工作状态。
             state.appendMessage(result.reply());
             // 模型返回后触发 Hook。

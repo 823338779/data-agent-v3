@@ -79,7 +79,7 @@ public class ChatService {
         String message = request.getMessage();
         // 第一步：在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
         Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
-        RunExecution run = transactionTemplate.execute(status -> {
+        RunExecution runExecution = transactionTemplate.execute(status -> {
             UUID userId = identity.userId();
             accountService.lock(userId);
             AccountToolContext account = accountService.toolContext(userId);
@@ -89,7 +89,7 @@ public class ChatService {
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {
             try {
-                runtime.run(run, message, request.getQuestionReply());
+                runtime.run(runExecution, message, request.getQuestionReply());
             } finally {
                 eventSink.tryEmitComplete();
             }

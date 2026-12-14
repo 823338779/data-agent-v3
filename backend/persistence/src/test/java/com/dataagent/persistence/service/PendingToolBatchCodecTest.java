@@ -2,16 +2,13 @@ package com.dataagent.persistence.service;
 
 import com.dataagent.model.agent.AgentState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import com.dataagent.model.chat.QuestionReply;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.chat.PendingQuestion;
@@ -19,8 +16,6 @@ import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
@@ -126,24 +121,9 @@ class PendingToolBatchCodecTest {
         return new PendingQuestion("call-2", "选哪个分支？", List.of("main", "dev"), "review", List.of("commit", "revise"));
     }
 
-    private static JSONObject legacyQuestionJson() {
-        return JSONObject.of("toolCallId", "call-2", "question", "选哪个分支？",
-                "options", List.of("main", "dev"), "kind", "review", "actions", List.of("commit", "revise"));
-    }
-
     private static AssistantMessage batchMessage(Map<String, Object> metadata) {
         Map<String, Object> properties = new LinkedHashMap<>(metadata);
         properties.put("custom", "keep");
         return AssistantMessage.builder().toolCalls(List.of(SEARCH_CALL, ASK_USER_CALL, READ_CALL)).properties(properties).build();
-    }
-
-    private static Map<String, Object> legacyMetadata() {
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        metadata.put("runtime.completedToolPrefix",
-                List.of(Map.of("id", "call-1", "name", "git_search", "text", "找到 3 个文件", "error", false)));
-        metadata.put("runtime.allowedToolNames", List.of("git_search", "ask_user", "git_read"));
-        metadata.put("runtime.toolOriginRun", "run-0");
-        metadata.put("runtime.toolOriginSequence", 1);
-        return metadata;
     }
 }
