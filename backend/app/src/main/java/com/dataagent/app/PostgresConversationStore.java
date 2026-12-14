@@ -82,9 +82,8 @@ public class PostgresConversationStore implements ConversationStore {
         AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
         WorkflowSnapshot waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
-        if (pendingBatch != null && pendingBatch.isWorkflowPause()
-                && (waiting == null || !pendingBatch.workflowInstanceId().equals(waiting.instanceId()))) {
-            // 上一轮在工作流已结束或失败后异常中断，清理残留的工作流暂停断点后再受理新消息。
+        if (pendingBatch != null && pendingBatch.isWorkflowPause() && !matchesWaitingWorkflow(pendingBatch, waiting)) {
+            // 上一轮在工作流已结束、失败或断点失配后异常中断，清理残留的工作流暂停断点后再受理新消息。
             state = closeClaimedQuestion(state, null);
             pendingBatch = null;
         }
@@ -233,6 +232,13 @@ public class PostgresConversationStore implements ConversationStore {
         return chatSessionPersistenceService.recent(userId).stream().map(PostgresConversationStore::summary).toList();
     }
 
+    static boolean matchesWaitingWorkflow(PendingToolBatch pendingBatch, WorkflowSnapshot waiting) {
+        return waiting != null
+                && pendingBatch.workflowInstanceId().equals(waiting.instanceId())
+                && waiting.pendingQuestion() != null
+                && waiting.pendingQuestion().toolCallId().equals(pendingBatch.pendingQuestion().toolCallId());
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();
@@ -241,8 +247,7 @@ public class PostgresConversationStore implements ConversationStore {
                     AgentState latest = checkpoints.getLatestCompleted(userId, sessionId).map(checkpoints::decode).orElse(null);
                     PendingToolBatch pendingBatch = latest == null ? null : latest.getPendingToolBatch();
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
-                            && workflowStore.waiting(userId, sessionId)
-                                    .filter(w -> pendingBatch.workflowInstanceId().equals(w.instanceId())).isEmpty()) {
+                            && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
                         return new ConversationSnapshot(summary(session), readRuns(userId, sessionId), null, null, null);
                     }
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();

@@ -25,6 +25,8 @@ import java.util.UUID;
 public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowInstanceEntity> {
     private static final String BUMP_VERSION = "version = version + 1";
     private static final String FOR_UPDATE = "FOR UPDATE";
+    /** Run 失败或超轮次时需要收尾的工作流状态；已 COMPLETED 的实例不受影响。 */
+    public static final List<String> INCOMPLETE_TARGET_STATUSES = List.of("RUNNING", "WAITING");
     private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
@@ -50,6 +52,16 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
                 .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
                 .last(FOR_UPDATE)
+                .oneOpt()
+                .map(this::decode);
+    }
+
+    // 只读查询场景（如会话详情快照）不加行锁，避免在 PostgreSQL readOnly 事务中触发 FOR UPDATE 异常。
+    public Optional<WorkflowSnapshot> findWaiting(UUID userId, String sessionId) {
+        return lambdaQuery()
+                .eq(WorkflowInstanceEntity::getUserId, userId)
+                .eq(WorkflowInstanceEntity::getSessionId, sessionId)
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
                 .oneOpt()
                 .map(this::decode);
     }
@@ -112,7 +124,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         String status = runStatus == ConversationRunStatus.ITERATION_LIMIT ? runStatus.name() : "FAILED";
         lambdaUpdate().eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
-                .eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
+                .in(WorkflowInstanceEntity::getWorkflowStatus, INCOMPLETE_TARGET_STATUSES)
                 .set(WorkflowInstanceEntity::getWorkflowStatus, status)
                 .setSql(BUMP_VERSION)
                 .update();

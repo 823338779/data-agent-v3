@@ -507,7 +507,7 @@ class PersistenceNamingIntegrationTest {
                         edits.incrementAndGet();
                     }
                 });
-        WorkflowSnapshot claimed = run.state().workflow();
+        WorkflowSnapshot claimed = run.state().claimedWorkflow();
         runtime.run(run, input, reply);
         return claimed;
     }
