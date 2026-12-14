@@ -1,6 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.app.account.AccountService;
+import com.dataagent.app.workflow.KnowledgeAnalystGraph;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.config.SummaryModelProperties;
@@ -18,6 +19,8 @@ import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;
+import com.dataagent.tool.plan.DelegateAgentTool;
+import com.dataagent.tool.plan.WriteTodosTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.time.Duration;
 import java.util.Comparator;
@@ -25,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
@@ -57,6 +61,16 @@ public class ChatConfiguration {
     QuerySqlTool querySqlTool(@Value("${app.metric-platform.url:http://127.0.0.1:8090}") String platformUrl,
             AccountService accountService, GiteaClient giteaClient) {
         return new QuerySqlTool(platformUrl, accountService::platformToken, giteaClient);
+    }
+
+    @Bean
+    WriteTodosTool writeTodosTool() {
+        return new WriteTodosTool();
+    }
+
+    @Bean
+    DelegateAgentTool delegateAgentTool() {
+        return new DelegateAgentTool();
     }
 
     @Bean
@@ -112,8 +126,10 @@ public class ChatConfiguration {
     @Bean
     WorkflowRunner workflowRunner(ConversationStore store, List<AbstractWorkflowDefinition> definitions,
             Optional<ReactAgent> chatAgent) {
-        List<WorkflowGraph> graphs = chatAgent.stream()
-                .flatMap(agent -> definitions.stream().map(definition -> definition.build(agent))).toList();
+        // 独立委派复用运行器，不进入 startWorkFlow 的公开业务定义。
+        List<WorkflowGraph> graphs = chatAgent.stream().flatMap(agent -> Stream.concat(
+                definitions.stream().map(definition -> definition.build(agent)),
+                Stream.of(KnowledgeAnalystGraph.build(agent)))).toList();
         return new WorkflowRunner(store, graphs);
     }
 

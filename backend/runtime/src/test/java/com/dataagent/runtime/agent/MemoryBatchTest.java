@@ -82,7 +82,7 @@ class MemoryBatchTest {
                         "originAssistantMessageSequence", "workflowInstanceId"),
                 java.util.Arrays.stream(PendingToolBatch.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
-        assertEquals(List.of("toolCallId", "selectedAction"),
+        assertEquals(List.of("toolCallId", "selectedAction", "waitingRunId"),
                 java.util.Arrays.stream(QuestionReply.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
     }

@@ -13,6 +13,7 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.tool.git.GitCommitTool;
+import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GitDiscardTool;
 import com.dataagent.tool.git.GitEditTool;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
@@ -35,6 +36,7 @@ import org.springframework.dao.DuplicateKeyException;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.api.ChatRequest;
@@ -105,6 +107,7 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
@@ -121,8 +124,98 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
 
+    @Test
+    void runsPlanAcrossAnalystAndDbtReview() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String input = "核对口径，修改并审阅模型，列出验证项";
+        List<AgentEvent> events = new ArrayList<>();
+        RunExecution first = planTurn(owner, session, input, null, events);
+        String id = "plan-" + first.state().runId();
+        GitChangeSet draft = new GitChangeSet();
+        draft.setChangeSetId(UUID.randomUUID().toString());
+        draft.setSessionId(session);
+        draft.setRepositoryName("repo");
+        draft.setBranchName("main");
+        draft.setBaseCommitSha("base");
+        draft.getFileChangesByPath().put("model.sql", new GitFileChange(null, null, "select 1"));
+        bean(GitChangeSetRepository.class).save(owner.userId(), draft);
+
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("create", "write_todos", """
+                        {"goal":"修改模型","todos":[{"id":"t1","title":"核对口径","status":"IN_PROGRESS"},
+                        {"id":"t2","title":"修改并审阅模型","status":"PENDING"},
+                        {"id":"t3","title":"列出验证项","status":"PENDING"}]}"""),
+                delegate(), toolCall("q1", "ask_user", """
+                        {"question":"确认净额口径？"}"""),
+                new AssistantMessage("按净额"),
+                toolCall("next", "write_todos", """
+                        {"planId":"%s","todos":[{"id":"t1","title":"核对口径","status":"COMPLETED","note":"按净额"},
+                        {"id":"t2","title":"修改并审阅模型","status":"IN_PROGRESS"},
+                        {"id":"t3","title":"列出验证项","status":"PENDING"}]}""".formatted(id)),
+                toolCall("dbt", "startWorkFlow", """
+                        {"workflow":"dbt-modeling","request":"按净额修改模型"}"""),
+                new AssistantMessage("需求"), new AssistantMessage("dbt 内部计划"), new AssistantMessage("初稿"),
+                new AssistantMessage("修改日期"), new AssistantMessage("修改粒度"),
+                toolCall("finish", "write_todos", """
+                        {"planId":"%s","todos":[{"id":"t1","title":"核对口径","status":"COMPLETED","note":"按净额"},
+                        {"id":"t2","title":"修改并审阅模型","status":"COMPLETED","note":"保留草稿"},
+                        {"id":"t3","title":"列出验证项","status":"SKIPPED","note":"用户取消"}]}""".formatted(id)),
+                new AssistantMessage("保留草稿，未提交")));
+        List<String> rootInstructions = new ArrayList<>();
+        List<String> analyst = new ArrayList<>();
+        AtomicInteger searches = new AtomicInteger();
+        scriptedPlan(script, analyst, searches, rootInstructions).run(first, input, null);
+        List<String> inputs = List.of("按净额", "改用支付日期，最后不用列验证项", "修改粒度", "保留草稿");
+        List<String> actions = List.of("", "revise", "revise", "keepDraft");
+        for (int i = 0; i < inputs.size(); i++) {
+            AgentState checkpoint = latestState(owner, session);
+            ExecutionPlan waiting = PlanState.current(checkpoint);
+            assertEquals(PlanStatus.WAITING_USER, waiting.status());
+            assertEquals(TodoStatus.IN_PROGRESS, waiting.todos().get(i == 0 ? 0 : 1).status());
+            if (i > 0) {
+                WorkflowSnapshot dbt = bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).orElseThrow();
+                assertEquals("dbt 内部计划", dbt.businessData().get("plan"));
+                assertTrue(checkpoint.pendingQuestion().allowedActions().contains("commit"));
+            }
+            QuestionReply answer = new QuestionReply(checkpoint.pendingQuestion().toolCallId(),
+                    i == 0 ? null : actions.get(i), waiting.waitingRunId());
+            RunExecution next = planTurn(owner, session, inputs.get(i), answer, events);
+            scriptedPlan(script, analyst, searches, rootInstructions).run(next, inputs.get(i), answer);
+            assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
+        }
+        assertTrue(script.isEmpty());
+        assertTrue(rootInstructions.stream().anyMatch(text -> text.contains("最后不用列验证项")));
+        List<ExecutionPlan> plans = events.stream().filter(e -> e.getEventType() == AgentEventType.PLAN_UPDATED)
+                .map(AgentEvent::getPlan).toList();
+        ExecutionPlan lastPlan = plans.get(plans.size() - 1);
+        assertEquals(1L, plans.stream().map(ExecutionPlan::planId).distinct().count());
+        assertEquals(PlanStatus.PARTIAL, lastPlan.status());
+        assertEquals(LongStream.rangeClosed(1, 12).boxed().toList(), plans.stream().map(ExecutionPlan::version).toList());
+        JsonNode history = bean(ChatService.class).history(owner, session).orElseThrow();
+        JsonNode historyPlan = history.at("/messages/1/plan");
+        assertEquals(lastPlan, JsonMapper.builder().build().treeToValue(historyPlan, ExecutionPlan.class));
+        assertFalse(historyPlan.toString().contains("最后不用列验证项"));
+        List<AgentToolCall> receipts = events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED)
+                .map(AgentEvent::getToolCall).toList();
+        assertEquals(1L, receipts.stream().filter(t -> "d1".equals(t.getToolCallId())).count());
+        List<AgentToolCall> workflowReceipts = receipts.stream().filter(t -> "dbt".equals(t.getToolCallId())).toList();
+        assertEquals(1, workflowReceipts.size());
+        assertTrue(workflowReceipts.get(0).getResultText().contains("已保留草稿"));
+        assertFalse(events.stream().anyMatch(e -> e.getToolCall() != null && "git_commit".equals(e.getToolCall().getToolName())));
+    }
+
     private ChatRuntime scriptedPlan(Queue<AssistantMessage> responses, List<String> analystPrompts, AtomicInteger searches) {
+        return scriptedPlan(responses, analystPrompts, searches, new ArrayList<>());
+    }
+
+    private ChatRuntime scriptedPlan(Queue<AssistantMessage> responses, List<String> analystPrompts,
+            AtomicInteger searches, List<String> rootInstructions) {
         ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
+            if (tools.containsKey("write_todos")) {
+                prompt.getInstructions().stream().filter(UserMessage.class::isInstance)
+                        .map(Message::getText).forEach(rootInstructions::add);
+            }
             if (tools.keySet().equals(Set.of("ask_user", "search_knowledge"))) {
                 analystPrompts.add(prompt.getInstructions().toString());
             }
@@ -134,8 +227,8 @@ class PersistenceNamingIntegrationTest {
         }, 5);
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
                 bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
-                        new WriteTodosTool(), new DelegateAgentTool(), bean(AskUserTool.class), knowledge,
-                        new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")), bean(GitCommitTool.class), bean(GitEditTool.class)));
+                        bean(WriteTodosTool.class), bean(DelegateAgentTool.class), bean(AskUserTool.class), knowledge,
+                        bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class)));
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(bean(PostgresConversationStore.class),
                 List.of(KnowledgeAnalystGraph.build(root), bean(DbtModelingWorkflow.class).build(root))));
     }
@@ -143,7 +236,7 @@ class PersistenceNamingIntegrationTest {
     private RunExecution planTurn(AccountIdentity owner, String session, String message, QuestionReply reply, List<AgentEvent> events) {
         AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
         return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage(message), reply,
-                Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, session), events::add);
+                GitToolContext.forTurn(account, session), events::add);
     }
 
     private AssistantMessage delegate() {

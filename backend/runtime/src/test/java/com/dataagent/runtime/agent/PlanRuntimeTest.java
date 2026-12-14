@@ -15,6 +15,8 @@ import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.plan.PlanState;
+import com.dataagent.runtime.plan.PlanRules;
+import com.dataagent.tool.workflow.StartWorkflowTool;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
@@ -31,6 +33,88 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlanRuntimeTest {
+    @Test
+    void doesNotEscalateDraftAuthority() {
+        workflowResult("保留草稿", false);
+        assertEquals(0, executions.get());
+    }
+
+    @Test
+    void looksUpTheOriginalCommitWithoutResubmitting() {
+        workflowResult("UNKNOWN", false);
+        assertEquals(1, executions.get());
+    }
+
+    @Test
+    void rejectionDoesNotTriggerAnotherSubmission() {
+        workflowResult("REJECTED", false);
+        assertEquals(1, executions.get());
+    }
+
+    @Test
+    void keepsCommittedResultWhenParentFails() {
+        workflowResult("COMMITTED", true);
+        assertEquals(1, executions.get());
+    }
+
+    private void workflowResult(String decision, boolean summaryFails) {
+        tools.add(new NamedStubToolCallback("git_commit"));
+        tools.add(new StartWorkflowTool(Map.of("demo", "审阅")));
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addNode("review", context -> {
+            if ("保留草稿".equals(decision)) {
+                context.businessData().put("result", decision);
+                return;
+            }
+            if (context.pendingQuestion() == null) executions.incrementAndGet();
+            if ("UNKNOWN".equals(decision)) {
+                context.askHuman(new PendingQuestion("lookup", "查询原提交", List.of(), "lookup", List.of("lookupCommit")));
+                context.businessData().put("result", "COMMITTED");
+            } else {
+                context.businessData().put("result", decision);
+            }
+        });
+        graph.addEdge(WorkflowGraph.START, "review");
+        graph.addEdge("review", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        reply(create);
+        reply(new ToolCall("dbt", "function", "startWorkFlow", """
+                {"workflow":"demo","request":"核对审阅结果"}"""));
+        reply(finish);
+        if (!summaryFails) model.reply(new AssistantMessage("已核对审阅结果"));
+        run("r1", null, "核对", null, null);
+        if ("UNKNOWN".equals(decision)) {
+            assertEquals(PlanStatus.WAITING_USER, store.progress.status());
+            assertTrue(events.stream().noneMatch(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED));
+            QuestionReply reply = new QuestionReply("lookup", "lookupCommit", "r1");
+            AgentState restored = store.restoreChat();
+            store.progress = PlanRules.resume(store.progress, store.progress.version());
+            PlanState.put(restored, store.progress);
+            run("r2", restored, "查询", reply, store.workflow.withAnswer(new UserAnswer(reply, "查询", "2026-12-01T00:00:00Z")));
+        }
+        List<String> receipts = events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED)
+                .map(e -> e.getToolCall().getResultText()).toList();
+        assertEquals(List.of("UNKNOWN".equals(decision) ? "COMMITTED" : decision), receipts);
+        assertEquals("COMPLETED", store.workflowStatus);
+        assertEquals(summaryFails ? PlanStatus.STOPPED : PlanStatus.COMPLETED, store.progress.status());
+    }
+
+    @Test
+    void preservesOrdinaryConversationAndExplicitDraftSubmission() {
+        tools.add(new NamedStubToolCallback("git_commit"));
+        model.reply(new AssistantMessage("回答"));
+        run("r1", null, "净额是什么", null, null);
+        model.reply(new AssistantMessage("这是方案"));
+        run("r2", store.restoreChat(), "只讨论方案", null, null);
+        reply(new ToolCall("submit", "function", "git_commit", "{}"));
+        model.reply(new AssistantMessage("提交结果"));
+        run("r3", store.restoreChat(), "请提交已有草稿", null, null);
+        assertTrue(names(2).contains("git_commit"));
+        assertTrue(events.stream().anyMatch(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED
+                && "submit".equals(e.getToolCall().getToolCallId())));
+        assertTrue(events.stream().noneMatch(e -> e.getPlan() != null));
+    }
+
 
     @Test void rejectsMismatchedGraph() {
         QuestionReply answer = new QuestionReply("q1", null, "r1");
@@ -54,7 +138,7 @@ class PlanRuntimeTest {
     }
 
     @Test void keepsDelegationPrivate() {
-        tools.add(new com.dataagent.tool.workflow.StartWorkflowTool(Map.of("demo","业务流程")));
+        tools.add(new StartWorkflowTool(Map.of("demo","业务流程")));
         WorkflowGraph graph = new WorkflowGraph(DelegateAgentTool.WORKFLOW, 1);
         graph.addNode("step", context -> context.businessData().put("result", "口径依据"));
         graph.addEdge(WorkflowGraph.START, "step");
