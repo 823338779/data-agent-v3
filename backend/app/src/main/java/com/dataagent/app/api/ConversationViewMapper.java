@@ -32,22 +32,19 @@ final class ConversationViewMapper {
         if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON_MAPPER.valueToTree(snapshot.getPendingQuestion()));
         // 先建立全会话回执索引，因为恢复后的回执可能写在另一个 Run。
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByOriginRunId = indexReceipts(snapshot);
-        ConversationRun pendingQuestionRun = snapshot.getRuns().stream()
-                .filter(run -> run.getRunStatus() == ConversationRunStatus.COMPLETED)
-                .reduce((previous, latest) -> latest).orElse(null);
-        if (snapshot.getPendingQuestion() != null) {
-            pendingQuestionRun = snapshot.getRuns().stream().filter(run -> run.getMessages().stream()
+        String pendingToolCallId = snapshot.getPendingToolCallId() != null
+                ? snapshot.getPendingToolCallId()
+                : snapshot.getPendingQuestion() == null ? null : snapshot.getPendingQuestion().toolCallId();
+        String pendingToolOriginRunId = snapshot.getPendingToolOriginRunId();
+        if (pendingToolOriginRunId == null && pendingToolCallId != null) {
+            pendingToolOriginRunId = snapshot.getRuns().stream().filter(run -> run.getMessages().stream()
                     .filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
                     .flatMap(message -> message.getToolCalls().stream())
-                    .anyMatch(call -> call.id().equals(snapshot.getPendingQuestion().toolCallId())))
-                    .reduce((previous, latest) -> latest).orElse(pendingQuestionRun);
+                    .anyMatch(call -> call.id().equals(pendingToolCallId)))
+                    .reduce((previous, latest) -> latest).map(ConversationRun::getRunId).orElse(null);
         }
         for (ConversationRun run : snapshot.getRuns()) {
             ArrayNode parts = JSON_MAPPER.createArrayNode();
-            boolean containsPendingQuestionCall = snapshot.getPendingQuestion() != null && run.getMessages().stream()
-                    .filter(AssistantMessage.class::isInstance).map(AssistantMessage.class::cast)
-                    .flatMap(message -> message.getToolCalls().stream())
-                    .anyMatch(call -> call.id().equals(snapshot.getPendingQuestion().toolCallId()));
             Map<Integer, Map<String, ToolResponseMessage>> receiptsByAssistantSequence = receiptsByOriginRunId.getOrDefault(run.getRunId(), Map.of());
             boolean hasPendingToolCall = false;
             for (Message message : run.getMessages()) {
@@ -56,13 +53,6 @@ final class ConversationViewMapper {
                             .put("content", user.getText()).putNull("parts").putNull("state")
                             .putNull("phase").putNull("note");
                 } else if (message instanceof AssistantMessage assistant) {
-                    // 兼容升级前以正文保存的工作流待答问题，回复时再补齐原位置的落库调用。
-                    if (run == pendingQuestionRun && !containsPendingQuestionCall && snapshot.getPendingQuestion() != null
-                            && assistant.getText().equals(snapshot.getPendingQuestion().questionText()) && !assistant.hasToolCalls()) {
-                        assistant = AssistantMessage.builder()
-                                .toolCalls(ConversationTranscript.workflowQuestion(snapshot.getPendingQuestion()).getToolCalls())
-                                .properties(assistant.getMetadata()).build();
-                    }
                     int modelIteration = (int) assistant.getMetadata().get(HistoryMessages.MODEL_ITERATION);
                     if (!assistant.getText().isEmpty()) {
                         parts.addObject().put("kind", "text").put("iteration", modelIteration)
@@ -72,8 +62,8 @@ final class ConversationViewMapper {
                             assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
-                        boolean awaitingAnswer = run == pendingQuestionRun && snapshot.getPendingQuestion() != null
-                                && snapshot.getPendingQuestion().toolCallId().equals(call.id()) && receipt == null;
+                        boolean awaitingAnswer = run.getRunId().equals(pendingToolOriginRunId)
+                                && pendingToolCallId != null && pendingToolCallId.equals(call.id()) && receipt == null;
                         String toolDisplayState = awaitingAnswer ? "pending" : toolState(run.getRunStatus(), receipt);
                         hasPendingToolCall |= "pending".equals(toolDisplayState);
                         AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),

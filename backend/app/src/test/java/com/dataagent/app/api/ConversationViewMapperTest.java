@@ -31,14 +31,22 @@ class ConversationViewMapperTest {
         assertEquals("unknown", messages.get(1).path("parts").get(0).path("state").asString());
     }
 
-    @Test void legacyPlainTextQuestionStillDisplaysAsPendingTool() {
-        PendingQuestion question = new PendingQuestion("q1", "继续？", List.of("是"));
-        AssistantMessage message = HistoryMessages.restoreAssistant(1, 1, "继续？", List.of(), false);
-        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(message))), question);
-        JsonNode part = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts").get(0);
-        assertEquals("pending", part.path("state").asString());
-        assertEquals("q1", part.path("tool").path("id").asString());
-        assertEquals("ask_user", part.path("tool").path("name").asString());
+    @Test void pausedStartWorkflowToolDisplaysAsPendingWithInnerQuestion() {
+        AssistantMessage.ToolCall wfCall = new AssistantMessage.ToolCall("call-wf-1", "function", "startWorkFlow",
+                "{\"workflow\":\"dbt-modeling\",\"request\":\"改模型\"}");
+        AssistantMessage toolMessage = HistoryMessages.restoreAssistant(1, 1, "", List.of(wfCall), false);
+        AssistantMessage questionText = HistoryMessages.restoreAssistant(2, 1, "请审阅草稿", List.of(), false);
+        PendingQuestion innerQuestion = new PendingQuestion("inner-review-1", "请审阅草稿", List.of(), "review", List.of("commit"), true);
+        ConversationSnapshot snapshot = new ConversationSnapshot(
+                new ConversationSummary("s1", "test", Instant.EPOCH),
+                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),
+                innerQuestion, "call-wf-1", "r1");
+
+        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        assertEquals("tool", parts.get(0).path("kind").asString());
+        assertEquals("call-wf-1", parts.get(0).path("tool").path("id").asString());
+        assertEquals("pending", parts.get(0).path("state").asString());
+        assertEquals("text", parts.get(1).path("kind").asString());
+        assertEquals("请审阅草稿", parts.get(1).path("text").asString());
     }
 }

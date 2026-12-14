@@ -27,7 +27,7 @@ class ChatApiNamingContractTest {
         assertEquals(Set.of("id", "name", "arguments", "result", "error", "durationMs"), toolJson.keySet());
         assertEquals("失败", toolJson.get("result"));
         assertEquals(Boolean.TRUE, toolJson.get("error"));
-        AgentEvent event = new AgentEvent(AgentEventType.TOOL_COMPLETED, "s1", 1, null, tool, null, null);
+        AgentEvent event = new AgentEvent(AgentEventType.TOOL_COMPLETED, "s1", 1, null, tool, null, null, null);
         Map<?, ?> eventJson = jsonMapper.convertValue(event, Map.class);
         assertEquals(Set.of("type", "sessionId", "iteration", "text", "tool", "status"), eventJson.keySet());
         assertEquals("TOOL_COMPLETED", eventJson.get("type"));
