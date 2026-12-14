@@ -26,6 +26,57 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlanRuntimeTest {
+
+    private List<String> names(int index) {
+        org.springframework.ai.model.tool.ToolCallingChatOptions options =
+                (org.springframework.ai.model.tool.ToolCallingChatOptions) model.requests.get(index).getOptions();
+        return options.getToolCallbacks().stream().map(t -> t.getToolDefinition().name()).toList();
+    }
+
+    @Test void refusesEarlyTextThenFinishes() {
+        reply(create);
+        model.reply(new AssistantMessage("已经完成"));
+        model.reply(AssistantMessage.builder().content("已全部完成").toolCalls(List.of(echo)).build());
+        reply(finish);
+        model.reply(new AssistantMessage("最终汇总"));
+        run("r1", null, "核对", null, null);
+        assertEquals(5, model.requests.size());
+        assertFalse(events.stream().anyMatch(e -> "已经完成".equals(e.getText()) || "已全部完成".equals(e.getText())));
+        assertEquals("最终汇总", store.answer.getText());
+        assertTrue(model.requests.get(2).getInstructions().toString().contains("t1"));
+        assertEquals(1, executions.get());
+    }
+
+    @Test void changesToolsPerTurn() {
+        reply(create);
+        reply(finish);
+        model.reply(new AssistantMessage("总结"));
+        run("r1", null, "核对", null, null);
+        assertFalse(names(0).contains("delegate_agent"));
+        assertTrue(names(1).contains("delegate_agent"));
+        assertTrue(names(2).isEmpty());
+    }
+
+    @Test void survivesSummaryAndLimit() {
+        AgentState state = new AgentState(List.of(new org.springframework.ai.chat.messages.SystemMessage("压缩后")));
+        PlanState.put(state, new ExecutionPlan("plan-r1","r1",1,"核对",PlanStatus.RUNNING,null,
+                List.of(new PlanTodo("t1","核对",TodoStatus.IN_PROGRESS,null))));
+        for (int i = 0; i < 100; i++) model.reply(new AssistantMessage("错误收尾"));
+        run("r1", state, "继续", null, null);
+        assertTrue(model.requests.get(0).getInstructions().toString().contains("plan-r1"));
+        assertEquals(ConversationRunStatus.ITERATION_LIMIT, store.status);
+        assertFalse(state.messages().toString().contains("错误收尾"));
+    }
+
+    @Test void keepsNodesIndependent() {
+        model.reply(new AssistantMessage("节点返回"));
+        AgentState node = new AgentState(List.of(new org.springframework.ai.chat.messages.UserMessage("节点任务")));
+        RunExecution execution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
+        agent.forNode("test").run(execution, node, null, null);
+        assertTrue(Collections.disjoint(names(0), Set.of("write_todos", "delegate_agent", "startWorkFlow")));
+        assertFalse(model.requests.get(0).getInstructions().toString().contains("write_todos"));
+    }
+
     private final ScriptedChatModel model = new ScriptedChatModel();
     private final RecordingConversationStore store = new RecordingConversationStore();
     private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());

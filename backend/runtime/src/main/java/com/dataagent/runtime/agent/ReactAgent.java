@@ -1,5 +1,11 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.model.plan.PlanStatus;
+import com.dataagent.runtime.plan.PlanState;
+import com.dataagent.tool.plan.DelegateAgentTool;
+import com.dataagent.tool.plan.WriteTodosTool;
+
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.chat.UserAnswer;
@@ -60,7 +66,8 @@ public final class ReactAgent {
         return new ReactAgent(name, systemPrompt, model, hooks, executor, () -> toolProvider.get().filter(tool -> {
             String toolName = tool.getToolDefinition().name();
             // 工作流子节点强制排除 startWorkFlow，防止工作流内嵌套启动新工作流。
-            return !StartWorkflowTool.NAME.equals(toolName) && !excluded.contains(toolName);
+            return !StartWorkflowTool.NAME.equals(toolName) && !WriteTodosTool.NAME.equals(toolName)
+                    && !DelegateAgentTool.NAME.equals(toolName) && !excluded.contains(toolName);
         }));
     }
 
@@ -84,16 +91,25 @@ public final class ReactAgent {
         }
     }
 
+    private Map<String, AgentTool> turnTools(Map<String, AgentTool> tools, AgentState state) {
+        ExecutionPlan plan = PlanState.current(state);
+        if (plan != null) return plan.status() == PlanStatus.RUNNING ? tools : Map.of();
+        if (!tools.containsKey(DelegateAgentTool.NAME)) return tools;
+        Map<String, AgentTool> available = new LinkedHashMap<>(tools);
+        available.remove(DelegateAgentTool.NAME);
+        return Collections.unmodifiableMap(available);
+    }
+
     private void react(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, UserAnswer answer, WorkflowRunner workflows) {
         RunState runState = runExecution.state();
-        // 构造当前模型调用的工具配置与上下文。
-        ToolCallingChatOptions options = model.options(runExecution, agentName, tools);
+        boolean root = state == runState.chatState();
+        String correction = null;
         // 构造工具批次执行器；主 Agent 传入 workflows 以驱动 startWorkFlow，工作流子节点传入 null。
         ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, workflows);
         if (state.getPendingToolBatch() != null) {
             // 存在上一轮挂起的工具批次（ask_user 或 startWorkFlow）：先用本次用户答复恢复执行该批次。
-            batches.resume(options, answer);
+            batches.resume(model.options(runExecution, agentName, tools), answer);
         }
 
         // 若恢复后批次仍处于暂停态（如工作流再次要求审阅），直接退出循环；否则继续 ReAct 迭代直到模型给出纯文本答复。
@@ -104,6 +120,8 @@ public final class ReactAgent {
             }
             // 推进当前 Agent 的本地迭代计数。
             state.setAgentIteration(state.getAgentIteration() + 1);
+            Map<String, AgentTool> available = root ? turnTools(tools, state) : tools;
+            ToolCallingChatOptions options = model.options(runExecution, agentName, available);
             // 调用模型前触发 Hook（例如历史消息超阈值时触发 ConversationSummarizerHook 压缩）。
             hooks.before(hook -> hook.beforeModel(runState.identity(), state, options));
             // 推进本次 Run 的全局模型轮次游标。
@@ -113,9 +131,20 @@ public final class ReactAgent {
                 runExecution.events().modelStarted(iteration);
             }
             // 流式调用底层大模型；工作流结果已作为 ToolResponseMessage 进入 state，主 Agent 在此看到并汇总。
-            ModelCallResult result = model.call(runExecution, state, tools, attributes, options);
-            // 将模型本轮回复写入工作状态。
-            state.appendMessage(result.reply());
+            ModelCallResult result = model.call(runExecution, state, available, attributes, options, correction);
+            correction = null;
+            AssistantMessage response = result.reply();
+            ExecutionPlan plan = root ? PlanState.current(state) : null;
+            if (plan != null && plan.status() == PlanStatus.RUNNING) {
+                if (!response.hasToolCalls()) {
+                    correction = "当前进行中项尚未结束。请继续执行或用 write_todos 记录结果并更新清单。";
+                    continue;
+                }
+                response = AssistantMessage.builder().properties(response.getMetadata())
+                        .parts(response.getParts().stream().filter(part ->
+                                !(part instanceof org.springframework.ai.chat.messages.part.TextPart)).toList()).build();
+            }
+            state.appendMessage(response);
             // 模型返回后触发 Hook。
             hooks.after(hook -> hook.afterModel(state));
 
