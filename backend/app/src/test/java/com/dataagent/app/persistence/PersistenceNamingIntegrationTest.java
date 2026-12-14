@@ -296,7 +296,7 @@ class PersistenceNamingIntegrationTest {
         RunExecution thirdRunExecution = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
         WorkflowSnapshot third = thirdRunExecution.state().requireClaimedWorkflow(binding.instanceId());
         assertEquals(4L, third.instanceVersion());
-        conversationStore.completeWorkflow(identity, thirdRunExecution.state().runId(), third, third.nextNode("END", Map.of("result", "ok")));
+        conversationStore.completeWorkflow(identity, thirdRunExecution.state().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")));
         conversationStore.finishIncomplete(identity, thirdRunExecution.state().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null);
 
         WorkflowInstanceEntity completedRow = bean(WorkflowInstanceStore.class).getById(binding.instanceId());
