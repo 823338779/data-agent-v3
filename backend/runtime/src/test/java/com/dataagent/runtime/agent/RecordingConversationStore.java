@@ -20,6 +20,8 @@ final class RecordingConversationStore implements ConversationStore {
     AssistantMessage answer;
     ConversationRunStatus status;
     boolean failOnReceipt;
+    boolean interruptedDuringReceipt;
+    boolean interruptedDuringIncomplete;
 
     AgentState restoreChat() {
         return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
@@ -67,6 +69,7 @@ final class RecordingConversationStore implements ConversationStore {
     @Override
     public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
             int assistantMessageSequence, ToolResultPart result, long durationMs) {
+        interruptedDuringReceipt = Thread.currentThread().isInterrupted();
         if (failOnReceipt) throw new IllegalStateException("storage unavailable");
         String origin = result.attributes().getOrDefault("runtime.toolOriginRun", runId);
         writes.add(result.id() + "/" + messageSequence + "/" + modelIteration + "/" + origin + "/" + assistantMessageSequence);
@@ -85,6 +88,7 @@ final class RecordingConversationStore implements ConversationStore {
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
             int messageSequence, int modelIteration, AssistantMessage partialMessage) {
         this.status = status;
+        interruptedDuringIncomplete = Thread.currentThread().isInterrupted();
         answer = partialMessage;
     }
 }
