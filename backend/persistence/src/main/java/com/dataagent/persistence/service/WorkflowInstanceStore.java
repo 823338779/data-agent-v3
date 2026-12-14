@@ -54,18 +54,6 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .map(this::decode);
     }
 
-    // 历史接口只投影 WAITING 实例的待答问题，不读取公开接口不需要的内部帧。
-    public Optional<PendingQuestion> publicQuestion(UUID userId, String sessionId) {
-        return lambdaQuery()
-                .select(WorkflowInstanceEntity::getWorkflowSnapshotJson)
-                .eq(WorkflowInstanceEntity::getUserId, userId)
-                .eq(WorkflowInstanceEntity::getSessionId, sessionId)
-                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
-                .oneOpt()
-                .map(row -> CheckpointJsonCodec.readObject(row.getWorkflowSnapshotJson()).getJSONObject("pending"))
-                .map(CheckpointJsonCodec::decodeQuestion);
-    }
-
     @Transactional
     public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting, UserAnswer answer) {
         // 领取保留原节点和访问；在同一写入里记录答复并切换拥有它的 Run。
@@ -172,9 +160,6 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
             JSONObject storedBatch = react.getJSONObject("pendingBatch");
             if (storedBatch != null) {
                 CheckpointJsonCodec.restorePendingBatch(state, storedBatch);
-            } else {
-                // 旧快照把节点内断点写在末尾批次的 metadata 里。
-                CheckpointJsonCodec.restoreLegacyPending(state, pending);
             }
         }
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,

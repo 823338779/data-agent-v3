@@ -38,36 +38,28 @@ import org.springframework.util.MimeType;
 
 /** 快照和历史记录共用的 JSON 编解码，消息和片段按声明的类型恢复。 */
 final class CheckpointJsonCodec {
-    /** 旧版本把断点写在原批次助手消息的 metadata 里，读取时迁到 PendingToolBatch。 */
-    private static final String LEGACY_PREFIX = "runtime.completedToolPrefix";
-    private static final String LEGACY_ALLOWED_TOOL_NAMES = "runtime.allowedToolNames";
-    private static final String LEGACY_ORIGIN_RUN = "runtime.toolOriginRun";
-    private static final String LEGACY_ORIGIN_SEQUENCE = "runtime.toolOriginSequence";
-
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        return JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
+        JSONObject encoded = JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
                 "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.originRunId(),
                 "originAssistantSequence", batch.originAssistantMessageSequence());
+        encoded.put("workflowInstanceId", batch.workflowInstanceId());
+        return encoded;
     }
 
-    /** 新格式的 question 是对象；旧格式存的是扁平 PendingQuestion，断点在末尾助手消息的 metadata 里。 */
     static void restorePendingBatch(AgentState state, JSONObject stored) {
-        if (stored.get("question") instanceof JSONObject question) {
-            List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
-                    .map(part -> (ToolResultPart) decodePart(part)).toList();
-            JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
-            List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
-            PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
-                    allowed,
-                    stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
-            state.setPendingToolBatch(batch);
-        } else {
-            restoreLegacyPending(state, decodeQuestion(stored));
-        }
+        JSONObject question = stored.getJSONObject("question");
+        List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
+                .map(part -> (ToolResultPart) decodePart(part)).toList();
+        JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
+        List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
+        PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
+                allowed, stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
+                stored.getString("workflowInstanceId"));
+        state.setPendingToolBatch(batch);
     }
 
     static JSONObject encodeQuestion(PendingQuestion question) {
@@ -101,29 +93,6 @@ final class CheckpointJsonCodec {
         JSONObject reply = answer.getJSONObject("feedback");
         return new UserAnswer(reply == null ? null : decodeReply(reply),
                 answer.getString("text"), answer.getString("receivedAt"));
-    }
-
-    static void restoreLegacyPending(AgentState state, PendingQuestion question) {
-        List<Message> restoredMessages = new ArrayList<>(state.messages());
-        AssistantMessage legacyToolCallMessage = (AssistantMessage) restoredMessages.get(restoredMessages.size() - 1);
-        Map<String, Object> metadata = new LinkedHashMap<>(legacyToolCallMessage.getMetadata());
-        List<ToolResultPart> completedReceipts = new ArrayList<>();
-        if (metadata.remove(LEGACY_PREFIX) instanceof List<?> entries) {
-            for (Object item : entries) {
-                Map<?, ?> entry = (Map<?, ?>) item;
-                completedReceipts.add(new ToolResultPart((String) entry.get("id"), (String) entry.get("name"),
-                        List.of(TextPart.of((String) entry.get("text"))), Boolean.TRUE.equals(entry.get("error")), null, Map.of()));
-            }
-        }
-        List<String> allowedToolNames = metadata.remove(LEGACY_ALLOWED_TOOL_NAMES) instanceof List<?> names
-                ? names.stream().map(String.class::cast).toList() : null;
-        String originRunId = (String) metadata.remove(LEGACY_ORIGIN_RUN);
-        Object originAssistantMessageSequence = metadata.remove(LEGACY_ORIGIN_SEQUENCE);
-        restoredMessages.set(restoredMessages.size() - 1, AssistantMessage.builder().parts(legacyToolCallMessage.getParts()).properties(metadata).build());
-        PendingToolBatch batch = new PendingToolBatch(question, completedReceipts, allowedToolNames, originRunId,
-                originAssistantMessageSequence == null ? 0 : ((Number) originAssistantMessageSequence).intValue());
-        state.replaceMessages(restoredMessages);
-        state.setPendingToolBatch(batch);
     }
 
     static String write(Object value) {

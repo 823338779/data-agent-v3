@@ -53,30 +53,4 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
         }
         return messagesByRunId;
     }
-
-    /** 旧版本把工作流问题存成纯文本，回复前在原位置补齐调用，保留原消息序号。 */
-    public AssistantMessage workflowQuestion(UUID userId, String sessionId, String runId, PendingQuestion question,
-            AssistantMessage batch, List<ToolResultPart> completedReceipts) {
-        HistoryMessageEntity row = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId)
-                .eq(HistoryMessageEntity::getSessionId, sessionId).apply("run_id = {0}", runId)
-                .eq(HistoryMessageEntity::getMessageType, MessageType.ASSISTANT.name())
-                .orderByDesc(HistoryMessageEntity::getHistorySequence).last("LIMIT 1").one();
-        AssistantMessage message = (AssistantMessage) CheckpointJsonCodec.decodeMessage(MessageType.ASSISTANT,
-                CheckpointJsonCodec.readObject(row.getMessagePayloadJson()));
-        if (!message.hasToolCalls()) {
-            message = AssistantMessage.builder().content(batch.getText()).toolCalls(batch.getToolCalls())
-                    .properties(message.getMetadata()).build();
-            lambdaUpdate().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getMessageId, row.getMessageId())
-                    .set(HistoryMessageEntity::getMessagePayloadJson, CheckpointJsonCodec.write(CheckpointJsonCodec.encodeMessageBody(message))).update();
-            int sequence = ((Number) message.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE)).intValue();
-            int iteration = ((Number) message.getMetadata().get(HistoryMessages.MODEL_ITERATION)).intValue();
-            int receiptSequence = sequence + 1;
-            for (ToolResultPart receipt : completedReceipts) {
-                append(userId, sessionId, runId, HistoryMessages.restoreToolReceipt(
-                        receiptSequence++, iteration, sequence, receipt, 0));
-            }
-        }
-        question.verifyAgainst(message);
-        return message;
-    }
 }
