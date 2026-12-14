@@ -130,6 +130,23 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .update();
     }
 
+    public List<WorkflowInstanceEntity> waitingWithAbnormalOwner() {
+        return lambdaQuery().eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
+                .exists("""
+                        SELECT 1 FROM chat_run r WHERE r.run_id = workflow_instance.owner_run_id
+                        AND r.user_id = workflow_instance.user_id AND r.session_id = workflow_instance.session_id
+                        AND r.status NOT IN ('RUNNING', 'COMPLETED') AND NOT r.is_deleted
+                        """).list();
+    }
+
+    public void interruptWaiting(UUID userId, String instanceId, long version) {
+        lambdaUpdate().eq(WorkflowInstanceEntity::getUserId, userId)
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, instanceId)
+                .eq(WorkflowInstanceEntity::getInstanceVersion, version)
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
+                .set(WorkflowInstanceEntity::getWorkflowStatus, "INTERRUPTED").setSql(BUMP_VERSION).update();
+    }
+
     // 冷启动只把原来运行中的实例标为中断，不重放外部操作；等待实例保留。
     public void interruptActive() {
         lambdaUpdate().eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")

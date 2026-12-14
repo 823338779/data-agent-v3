@@ -117,6 +117,62 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
 
+    @Test void rebindsOnlyAfterCompletion() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String runId = begin(owner, session, new UserMessage("开始"), null).state().runId();
+        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        WorkflowSnapshot first = store.startWorkflow(owner, session, runId, WorkflowSnapshot.start("first", 1, "a", Map.of()));
+        store.completeWorkflow(owner, runId, first, first.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()));
+        WorkflowSnapshot second = store.startWorkflow(owner, session, runId, WorkflowSnapshot.start("second", 1, "b", Map.of()));
+        assertEquals(second.instanceId(), bean(ChatRunPersistenceService.class).getById(runId).getWorkflowInstanceId());
+        assertEquals("COMPLETED", workflows.getById(first.instanceId()).getWorkflowStatus());
+        store.completeWorkflow(owner, runId, second, second.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()));
+        bean(ChatRunPersistenceService.class).finish(owner.userId(), runId, ConversationRunStatus.COMPLETED, null);
+    }
+
+    @Test void protectsRunningAndWaitingBindings() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String id = begin(owner, session, new UserMessage("开始"), null).state().runId();
+        ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        WorkflowSnapshot first = store.startWorkflow(owner, session, id, WorkflowSnapshot.start("demo", 1, "a", Map.of()));
+        String other = UUID.randomUUID().toString();
+        assertFalse(runs.bindWorkflowInstance(owner.userId(), session, id, other));
+        store.pauseWorkflow(owner, id, first, first.withDirectQuestion(new PendingQuestion("q", "继续?", List.of())));
+        assertFalse(runs.bindWorkflowInstance(owner.userId(), session, id, other));
+        assertFalse(runs.bindWorkflowInstance(createUser(), session, id, other));
+        assertFalse(runs.bindWorkflowInstance(owner.userId(), "other", id, other));
+        store.finishIncomplete(owner, id, ConversationRunStatus.FAILED, "模拟失败", 1, 1, null, null);
+    }
+
+    @Test void interruptsOnlyOrphans() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        String valid = UUID.randomUUID().toString();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
+        ExecutionPlan retained = waitForPlan(owner, begin(owner, valid, new UserMessage("保留"), null), true);
+        ExecutionPlan original = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
+        RunExecution second = begin(owner, session, new UserMessage("继续"), new QuestionReply("q", null, original.waitingRunId()));
+        WorkflowSnapshot claimed = second.state().claimedWorkflow();
+        store.pauseWorkflow(owner, second.state().runId(), claimed,
+                claimed.withAnswer(null).withDirectQuestion(new PendingQuestion("q","重复 ID 的新问题", List.of())));
+        store.interruptActive();
+        assertEquals("INTERRUPTED", workflows.getById(claimed.instanceId()).getWorkflowStatus());
+        assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
+        ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
+        ExecutionPlan stopped = runs.latestPlan(owner.userId(), session, original.planId());
+        assertEquals(PlanStatus.STOPPED, stopped.status());
+        store.interruptActive();
+        assertEquals(stopped, runs.latestPlan(owner.userId(), session, original.planId()));
+        assertEquals(retained, runs.latestPlan(owner.userId(), valid, retained.planId()));
+        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null, retained.waitingRunId())).state().claimedWorkflow());
+    }
+
+
     private ExecutionPlan waitForPlan(AccountIdentity owner, RunExecution execution, boolean workflow) {
         String id = execution.state().runId();
         AgentState state = execution.state().chatState();

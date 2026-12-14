@@ -67,7 +67,14 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
                 .eq(ChatRunEntity::getSessionId, sessionId)
                 .eq(ChatRunEntity::getRunId, runId)
                 .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
-                .isNull(ChatRunEntity::getWorkflowInstanceId)
+                .and(binding -> binding.isNull(ChatRunEntity::getWorkflowInstanceId)
+                        .or().exists("""
+                                SELECT 1 FROM workflow_instance previous
+                                WHERE previous.instance_id = chat_run.workflow_instance_id
+                                  AND previous.user_id = chat_run.user_id AND previous.session_id = chat_run.session_id
+                                  AND previous.owner_run_id = chat_run.run_id
+                                  AND previous.status = 'COMPLETED' AND NOT previous.is_deleted
+                                """))
                 .set(ChatRunEntity::getWorkflowInstanceId, instanceId)
                 .update();
     }
@@ -99,6 +106,11 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
 
     public List<ChatRunEntity> forSession(UUID userId, String sessionId) {
         return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId).orderByAsc(ChatRunEntity::getRunSequence).list();
+    }
+
+    public List<ChatRunEntity> activeWithPlan() {
+        return lambdaQuery().eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .isNotNull(ChatRunEntity::getExecutionPlanJson).last(FOR_UPDATE).list();
     }
 
     public void interruptActive(String note) {

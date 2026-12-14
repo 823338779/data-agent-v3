@@ -1,5 +1,8 @@
 package com.dataagent.app;
 
+import com.dataagent.persistence.entity.WorkflowInstanceEntity;
+import com.dataagent.persistence.entity.ChatRunEntity;
+
 import com.dataagent.runtime.plan.PlanState;
 import com.dataagent.runtime.plan.PlanRules;
 import com.dataagent.model.plan.PlanFeedback;
@@ -318,8 +321,26 @@ public class PostgresConversationStore implements ConversationStore {
     @Transactional
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
+        for (ChatRunEntity run : chatRunPersistenceService.activeWithPlan()) {
+            chatRunPersistenceService.savePlan(run.getUserId(), run.getSessionId(), run.getRunId(),
+                    PlanRules.stop(chatRunPersistenceService.readPlan(run)));
+        }
         workflowStore.interruptActive();
         chatRunPersistenceService.interruptActive(ConversationRun.RESTART_NOTE);
+        for (WorkflowInstanceEntity row : workflowStore.waitingWithAbnormalOwner()) {
+            ChatRunEntity owner = chatRunPersistenceService.getById(row.getOwnerRunId());
+            // 新等待尚未随 Run 结束提交。旧断点即使复用同一个问题 ID，也不能领取这次等待。
+            if (ConversationRunStatus.INTERRUPTED.name().equals(owner.getRunStatus()) || !hasMatchingCheckpoint(row)) {
+                workflowStore.interruptWaiting(row.getUserId(), row.getWorkflowInstanceId(), row.getInstanceVersion());
+            }
+        }
+    }
+
+    private boolean hasMatchingCheckpoint(WorkflowInstanceEntity row) {
+        PendingToolBatch pending = checkpoints.getLatestCompleted(row.getUserId(), row.getSessionId())
+                .map(checkpoints::decode).map(AgentState::getPendingToolBatch).orElse(null);
+        return pending != null && pending.isWorkflowPause() && matchesWaitingWorkflow(pending,
+                workflowStore.findWaiting(row.getUserId(), row.getSessionId()).orElse(null));
     }
 
     private void appendAssistantMessage(UUID userId, String sessionId, String runId, int messageSequence, int modelIteration,
