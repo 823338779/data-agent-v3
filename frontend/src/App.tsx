@@ -249,8 +249,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         setWorkspace(current => ({
           ...current, conversations: mergeHistory(current.conversations, snapshot, activeRequestsBySession.current.has(id)),
         }));
-        const last = snapshot.messages.at(-1);
-        if (last?.role === 'assistant' && last.state === 'streaming') timer = setTimeout(() => void load(), 1000);
+        // 历史版本落后时仍处于加载或运行中。合入最新终态或切换会话后，effect 清理会取消重读。
+        timer = setTimeout(() => void load(), 1000);
       } catch (error) {
         if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : '无法读取对话记录。');
       }

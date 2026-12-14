@@ -140,17 +140,21 @@ class PlanRuntimeTest {
     @Test void keepsDelegationPrivate() {
         tools.add(new StartWorkflowTool(Map.of("demo","业务流程")));
         WorkflowGraph graph = new WorkflowGraph(DelegateAgentTool.WORKFLOW, 1);
-        graph.addNode("step", context -> context.businessData().put("result", "口径依据"));
+        ReactAgent analyst = agent.forNodeWithTools(DelegateAgentTool.AGENT, Set.of("ask_user"));
+        graph.addNode("step", context -> context.runAgent(analyst, "分析 {request}", "result"));
         graph.addEdge(WorkflowGraph.START, "step");
         graph.addEdge("step", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
         reply(create);
         reply(new ToolCall("d","function","delegate_agent","""
                 {"agent":"knowledge-analyst","task":"独立任务"}"""));
+        model.reply(new AssistantMessage("口径依据"));
         reply(finish);
         model.reply(new AssistantMessage("汇总"));
         run("r1", null, "仅父对话可见", null, null);
         assertEquals("独立任务", store.workflow.businessData().get("request"));
+        assertEquals(List.of(2, 2), events.stream().filter(e -> e.getToolCall() != null
+                && "d".equals(e.getToolCall().getToolCallId())).map(AgentEvent::getModelIteration).toList());
         assertEquals("口径依据", events.stream().map(AgentEvent::getToolCall).filter(Objects::nonNull)
                 .filter(tool -> tool.getResultText() != null).findFirst().orElseThrow().getResultText());
         assertFalse(tools.get(tools.size()-1).getToolDefinition().inputSchema().contains(DelegateAgentTool.WORKFLOW));

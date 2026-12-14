@@ -20,6 +20,21 @@ it('updates the origin once', () => {
 });
 
 describe('applyAgentEvent', () => {
+  it('marks both delegation and the question awaiting an answer as pending', () => {
+    const initial: AssistantMessage = {
+      id: 'm', role: 'assistant', parts: [], state: 'streaming', phase: 'model', note: null,
+    };
+    const base = { sessionId: 's', text: null, status: null };
+    const tool = { arguments: '{}', result: null, error: false, durationMs: null };
+    const delegated = applyAgentEvent(initial, { ...base, type: 'TOOL_STARTED', iteration: 1,
+      tool: { ...tool, id: 'parent', name: 'delegate_agent' } });
+    const asked = applyAgentEvent(delegated, { ...base, type: 'TOOL_STARTED', iteration: 2,
+      tool: { ...tool, id: 'q', name: 'ask_user' } });
+    const paused = applyAgentEvent(asked, { ...base, type: 'COMPLETED', iteration: 2, tool: null, status: 'COMPLETED',
+      pendingToolCallId: 'parent', pendingQuestion: { toolCallId: 'q', question: '哪种口径？', options: [] } });
+    expect(paused.parts.map(item => item.kind === 'tool' && item.state)).toEqual(['pending', 'pending']);
+  });
+
   it('marks paused startWorkFlow tool card as pending across iterations on COMPLETED', () => {
     const initial: AssistantMessage = {
       id: 'm1',

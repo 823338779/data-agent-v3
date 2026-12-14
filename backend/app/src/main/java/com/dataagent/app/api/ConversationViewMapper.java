@@ -1,6 +1,7 @@
 package com.dataagent.app.api;
 
 import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.plan.WriteTodosTool;
 import java.util.HashMap;
 import java.util.Map;
@@ -32,7 +33,12 @@ final class ConversationViewMapper {
         ObjectNode view = JSON_MAPPER.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
         ArrayNode messages = view.putArray("messages");
         Map<String, ExecutionPlan> plans = new HashMap<>();
+        String questionRunId = null;
         for (ConversationRun run : snapshot.getRuns()) {
+            // 待答问题属于最近提交检查点的 Run，父工具可能在更早的 Run 发起。
+            if (snapshot.getPendingQuestion() != null && run.getRunStatus() == ConversationRunStatus.COMPLETED) {
+                questionRunId = run.getRunId();
+            }
             ExecutionPlan plan = run.getPlan();
             if (plan != null) {
                 plans.merge(plan.originRunId(), plan, (a, b) -> a.version() > b.version() ? a : b);
@@ -74,9 +80,10 @@ final class ConversationViewMapper {
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
                         if (WriteTodosTool.NAME.equals(call.name())) continue;
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
-                        // 命中原始 Run 且调用 ID 等于挂起工具 ID 且尚未收到最终回执时，将工具卡片标为 pending 而非 unknown。
-                        boolean awaitingAnswer = run.getRunId().equals(pendingToolOriginRunId)
-                                && pendingToolCallId != null && pendingToolCallId.equals(call.id()) && receipt == null;
+                        boolean pendingParent = run.getRunId().equals(pendingToolOriginRunId) && call.id().equals(pendingToolCallId);
+                        boolean pendingQuestion = run.getRunId().equals(questionRunId) && AskUserTool.NAME.equals(call.name())
+                                && call.id().equals(snapshot.getPendingQuestion().toolCallId());
+                        boolean awaitingAnswer = receipt == null && (pendingParent || pendingQuestion);
                         String toolDisplayState = awaitingAnswer ? "pending" : toolState(run.getRunStatus(), receipt);
                         hasPendingToolCall |= "pending".equals(toolDisplayState);
                         AgentToolCall tool = new AgentToolCall(call.id(), call.name(), call.arguments(),

@@ -172,8 +172,9 @@ public final class ToolBatchExecutor {
         // 从已完成前缀之后开始，按原顺序逐个执行剩余工具调用。
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
             long started = System.nanoTime();
-            // 通知前端该工具已开始执行。
-            runExecution.events().toolStarted(runState.modelIteration(), call);
+            // 子 Agent 会推进全局轮次，同一次调用的开始和完成事件仍属于发起轮次。
+            int callIteration = runState.modelIteration();
+            runExecution.events().toolStarted(callIteration, call);
             // 调用工具执行器（含 Hook、拦截器与参数校验，非法参数会被包装为错误 ToolReceiptResult）。
             ToolExecutionResult result = invoke(call, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
@@ -196,7 +197,7 @@ public final class ToolBatchExecutor {
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
                 runExecution.persistence().appendTool(runState, origin, receipt, duration);
                 runState.advanceSequence();
-                runExecution.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
+                runExecution.events().toolCommitted(callIteration, call, receipt, duration);
                 receipts.add(receipt);
                 continue;
             }
@@ -222,7 +223,7 @@ public final class ToolBatchExecutor {
                 PlanState.clearFeedback(state);
                 runExecution.events().planUpdated(runState.modelIteration(), progress);
             }
-            runExecution.events().toolCommitted(runState.modelIteration(), call, receipt, duration);
+            runExecution.events().toolCommitted(callIteration, call, receipt, duration);
             receipts.add(receipt);
         }
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。

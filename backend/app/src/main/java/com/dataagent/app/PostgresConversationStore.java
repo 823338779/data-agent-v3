@@ -29,6 +29,7 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
@@ -105,7 +106,9 @@ public class PostgresConversationStore implements ConversationStore {
         }
         if (state != null && pendingBatch == null) PlanState.clear(state);
         ExecutionPlan plan = state == null ? null : PlanState.current(state);
-        if (plan != null && !checkpoint.orElseThrow().getRunId().equals(questionReply.waitingRunId())) {
+        // 计划结束后普通问题也可能复用调用 ID，不能领取带旧计划轮次的答复。
+        String waitingRunId = plan == null ? null : checkpoint.orElseThrow().getRunId();
+        if (pending != null && !Objects.equals(waitingRunId, questionReply.waitingRunId())) {
             throw new StaleQuestionReplyException();
         }
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
@@ -125,7 +128,10 @@ public class PostgresConversationStore implements ConversationStore {
             ExecutionPlan resumed = PlanRules.resume(plan, latest.version());
             PlanState.put(state, resumed);
             if (claimed != null) {
-                PlanState.remember(state, new PlanFeedback(pending.questionText(), questionReply.selectedAction(), question.getText()));
+                // 审阅正文附带完整修改集，主计划只需审阅问题、动作和用户原话。
+                String prompt = "review".equals(pending.questionKind())
+                        ? pending.questionText().lines().findFirst().orElseThrow() : pending.questionText();
+                PlanState.remember(state, new PlanFeedback(prompt, questionReply.selectedAction(), question.getText()));
             }
             chatRunPersistenceService.savePlan(userId, sessionId, runId, resumed);
         }

@@ -185,7 +185,9 @@ class PersistenceNamingIntegrationTest {
             assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
         }
         assertTrue(script.isEmpty());
-        assertTrue(rootInstructions.stream().anyMatch(text -> text.contains("最后不用列验证项")));
+        assertTrue(rootInstructions.stream().anyMatch(text -> text.contains("最后不用列验证项")
+                && text.contains("请审阅本次 dbt 建模草稿") && text.contains("keepDraft")));
+        assertFalse(rootInstructions.stream().anyMatch(text -> text.contains("**完整修改集**")));
         List<ExecutionPlan> plans = events.stream().filter(e -> e.getEventType() == AgentEventType.PLAN_UPDATED)
                 .map(AgentEvent::getPlan).toList();
         ExecutionPlan lastPlan = plans.get(plans.size() - 1);
@@ -379,6 +381,36 @@ class PersistenceNamingIntegrationTest {
         waitForPlan(owner, next, false);
         assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("旧答复"), old));
         assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("漏了轮次"), new QuestionReply("q", null)));
+    }
+
+    @Test
+    void rejectsPlanReplyWhenOrdinaryQuestionReusesTheId() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<AgentEvent> events = new ArrayList<>();
+        RunExecution first = planTurn(owner, session, "开始", null, events);
+        String id = first.state().runId();
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("create", "write_todos", """
+                        {"goal":"核算","todos":[{"id":"t1","title":"分析","status":"IN_PROGRESS"}]}"""),
+                toolCall("q", "ask_user", """
+                        {"question":"确认口径？"}"""),
+                toolCall("finish", "write_todos", """
+                        {"planId":"plan-%s","todos":[{"id":"t1","title":"分析","status":"COMPLETED","note":"已确认"}]}"""
+                        .formatted(id)),
+                new AssistantMessage("完成"),
+                toolCall("q", "ask_user", """
+                        {"question":"新的问题？"}""")));
+        ChatRuntime runtime = scriptedPlan(script, new ArrayList<>(), new AtomicInteger());
+        runtime.run(first, "开始", null);
+        QuestionReply old = new QuestionReply("q", null, id);
+        runtime.run(planTurn(owner, session, "确认", old, events), "确认", old);
+        runtime.run(planTurn(owner, session, "其他问题", null, events), "其他问题", null);
+        AgentState ordinary = latestState(owner, session);
+        assertNull(PlanState.current(ordinary));
+        assertEquals("q", ordinary.pendingQuestion().toolCallId());
+        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("旧答复"), old));
+        assertNotNull(begin(owner, session, new UserMessage("新答复"), new QuestionReply("q", null)));
     }
 
     @Test void oneClaimWins() throws Exception {

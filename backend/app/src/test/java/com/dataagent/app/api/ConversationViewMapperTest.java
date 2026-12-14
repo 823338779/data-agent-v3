@@ -16,6 +16,23 @@ import tools.jackson.databind.JsonNode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConversationViewMapperTest {
+    @Test
+    void linksDelegationAndQuestionToTheirOwnRuns() {
+        AssistantMessage parent = HistoryMessages.restoreAssistant(1, 2, "",
+                List.of(new AssistantMessage.ToolCall("parent", "function", "delegate_agent", "{}")), false);
+        AssistantMessage question = HistoryMessages.restoreAssistant(1, 1, "",
+                List.of(new AssistantMessage.ToolCall("q", "function", "ask_user", "{}")), false);
+        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s", "口径", Instant.EPOCH), List.of(
+                new ConversationRun("old", ConversationRunStatus.FAILED, "中断", List.of(question)),
+                new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(parent)),
+                new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(question))),
+                new PendingQuestion("q", "核对口径", List.of()), "parent", "r1");
+        JsonNode view = ConversationViewMapper.from(snapshot);
+        assertEquals("unknown", view.at("/messages/0/parts/0/state").asString());
+        assertEquals("pending", view.at("/messages/1/parts/0/state").asString());
+        assertEquals("pending", view.at("/messages/2/parts/0/state").asString());
+    }
+
 
     @Test void showsLatestPlanOnlyAtOrigin() {
         AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "",

@@ -99,6 +99,28 @@ it('reloads history without resending', async () => {
   expect(screen.getAllByText('核对净销售额口径')).toHaveLength(1);
 });
 
+it('retries a stale history read after a reply without resubmitting', async () => {
+  snapshot = { ...history(plan), pendingQuestion: review };
+  const nextPlan = { ...plan, version: 7, waitingRunId: 'run-3' };
+  const nextQuestion = { toolCallId: 'q3', question: '新的问题', options: ['使用新口径'] };
+  const events = [
+    { type: 'PLAN_UPDATED', plan: { ...plan, version: 6, status: 'RUNNING', waitingRunId: null } },
+    { type: 'PLAN_UPDATED', plan: nextPlan },
+    { type: 'COMPLETED', pendingQuestion: nextQuestion, text: '新的问题', status: 'COMPLETED' },
+  ];
+  const stream = events.map(e => 'event: ' + e.type + '\ndata: ' +
+    JSON.stringify({ sessionId: 's', iteration: 3, status: null, tool: null, text: null, ...e }) + '\n\n').join('');
+  vi.mocked(apiFetch).mockResolvedValue(new Response(stream, { headers }));
+  await open();
+  const button = await screen.findByRole('button', { name: '修改草稿' });
+  vi.mocked(apiJson).mockResolvedValueOnce(snapshot);
+  snapshot = { ...history(nextPlan), pendingQuestion: nextQuestion };
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '改日期' } });
+  fireEvent.click(button);
+  expect(await screen.findByRole('button', { name: '使用新口径' }, { timeout: 2400 })).toBeTruthy();
+  expect(apiFetch).toHaveBeenCalledTimes(1);
+});
+
 it('keeps the legacy question protocol', async () => {
   snapshot = { ...history(), pendingQuestion: { question: '确定？', options: ['是'], toolCallId: 'old' } };
   vi.mocked(apiFetch).mockRejectedValue(new Error('结束'));

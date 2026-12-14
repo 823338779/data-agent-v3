@@ -87,16 +87,16 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
         ...message,
         parts: event.text === null ? message.parts : setRoundText(message.parts, event.iteration, event.text),
       }, 'completed', null);
-      // 优先匹配后端下发的父挂起工具调用 ID（工作流暂停时为 startWorkFlow 的调用 ID，且工作流内部可能已推进 iteration）。
-      const pendingCallId = event.pendingToolCallId ?? event.pendingQuestion?.toolCallId ?? null;
       return {
         ...finished,
-        // 将 finishResponse 中刚被暂标为 unknown 的挂起工具卡片恢复为 pending（等待用户回复）。
-        parts: finished.parts.map(part => part.kind === 'tool' && part.state === 'unknown'
-          && pendingCallId !== null && part.tool.id === pendingCallId
-          // 显式携带 pendingToolCallId 时跨轮次匹配；仅回退到 pendingQuestion.toolCallId 时保持同轮次校验。
-          && (event.pendingToolCallId != null || part.iteration === event.iteration)
-          ? { ...part, state: 'pending' } : part),
+        // 父调用可能在前一轮发起，本轮 ask_user 也在等同一份答复。
+        parts: finished.parts.map(part => {
+          if (part.kind !== 'tool' || part.state !== 'unknown') return part;
+          const parent = part.tool.id === event.pendingToolCallId;
+          const question = part.tool.name === 'ask_user' && part.iteration === event.iteration
+            && part.tool.id === event.pendingQuestion?.toolCallId;
+          return parent || question ? { ...part, state: 'pending' } : part;
+        }),
       };
   }
 }
