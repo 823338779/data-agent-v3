@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.runtime.hookImpl.KnowledgeContextHook;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentState;

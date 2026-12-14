@@ -13,13 +13,13 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 /** 只改本次推理的主系统提示词，保留历史摘要和持久化消息。 */
 @NoArgsConstructor(access = AccessLevel.PRIVATE)
-final class AgentPrompt {
-    static boolean hasTool(Prompt prompt, String name) {
+public final class AgentPrompt {
+    public static boolean hasTool(Prompt prompt, String name) {
         return prompt.getOptions() instanceof ToolCallingChatOptions options && options.getToolCallbacks() != null
                 && options.getToolCallbacks().stream().anyMatch(tool -> name.equals(tool.getToolDefinition().name()));
     }
 
-    static Prompt appendInstructions(Prompt prompt, String extra) {
+    public static Prompt appendInstructions(Prompt prompt, String extra) {
         List<Message> messages = new ArrayList<>(prompt.getInstructions());
         for (int i = 0; i < messages.size(); i++) {
             if (messages.get(i) instanceof SystemMessage system && !ConversationSummarizerHook.isSummary(system)) {

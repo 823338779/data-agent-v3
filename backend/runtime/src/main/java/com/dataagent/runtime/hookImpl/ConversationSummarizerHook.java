@@ -112,7 +112,7 @@ public final class ConversationSummarizerHook implements Hook {
     }
 
     /** 判断给定消息是否是由运行时生成的历史摘要系统消息。 */
-    static boolean isSummary(Message message) {
+    public static boolean isSummary(Message message) {
         return Boolean.TRUE.equals(message.getMetadata().get(SUMMARY_MARKER));
     }
 

@@ -1,5 +1,6 @@
 package com.dataagent.app.knowledge;
 
+import com.dataagent.runtime.hookImpl.KnowledgeContextHook;
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
 import com.dataagent.app.config.RagConfiguration;
 import com.dataagent.model.account.AccountPrincipal;
