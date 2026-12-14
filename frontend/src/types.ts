@@ -41,6 +41,7 @@ export interface AgentEvent {
   /** 整次运行的终态，过程事件中为 null。 */
   status: 'COMPLETED' | 'ITERATION_LIMIT' | 'FAILED' | 'CANCELLED' | null;
   pendingQuestion?: PendingQuestion | null;
+  pendingToolCallId?: string | null;
 }
 
 /** 配置接口返回的公开模型设置。 */

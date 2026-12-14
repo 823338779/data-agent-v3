@@ -57,10 +57,12 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
         ...message,
         parts: event.text === null ? message.parts : setRoundText(message.parts, event.iteration, event.text),
       }, 'completed', null);
+      const pendingCallId = event.pendingToolCallId ?? event.pendingQuestion?.toolCallId ?? null;
       return {
         ...finished,
         parts: finished.parts.map(part => part.kind === 'tool' && part.state === 'unknown'
-          && part.iteration === event.iteration && part.tool.id === event.pendingQuestion?.toolCallId
+          && pendingCallId !== null && part.tool.id === pendingCallId
+          && (event.pendingToolCallId != null || part.iteration === event.iteration)
           ? { ...part, state: 'pending' } : part),
       };
   }
