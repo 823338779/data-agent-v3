@@ -1,4 +1,5 @@
-import type { Conversation } from './types';
+import { isExecutionPlan } from './conversation';
+import type { AssistantMessage, Conversation } from './types';
 import { apiJson } from './api';
 
 const CONVERSATIONS = '/api/conversations';
@@ -22,6 +23,9 @@ export async function fetchHistory(sessionId: string, signal: AbortSignal): Prom
   if (!entry || entry.id !== sessionId || typeof entry.title !== 'string' || !Array.isArray(entry.messages)) {
     throw new Error('对话记录格式无效。');
   }
+  if (entry.messages.some((message: AssistantMessage) => message.plan != null && !isExecutionPlan(message.plan))) {
+    throw new Error('计划进度格式无效。');
+  }
   return entry;
 }
 
@@ -42,5 +46,12 @@ export function mergeRecent(current: Conversation[], recent: RecentConversation[
 /** 历史请求可能晚于实时回复返回，活动请求保留已经接收的内容。 */
 export function mergeHistory(current: Conversation[], snapshot: Conversation, streamActive: boolean): Conversation[] {
   if (streamActive) return current;
-  return current.map(item => item.id === snapshot.id ? snapshot : item);
+  const versions = new Map(snapshot.messages.flatMap(message =>
+    message.role === 'assistant' && message.plan ? [[message.plan.planId, message.plan.version] as const] : []));
+  return current.map(item => {
+    if (item.id !== snapshot.id) return item;
+    const outdated = item.messages.some(message => message.role === 'assistant' && message.plan
+      && message.plan.version > (versions.get(message.plan.planId) ?? 0));
+    return outdated ? item : snapshot;
+  });
 }

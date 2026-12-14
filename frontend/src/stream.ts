@@ -1,6 +1,7 @@
+import { isExecutionPlan } from './conversation';
 import type { AgentEvent } from './types';
 
-const eventTypes = new Set(['STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COMPLETED',
+const eventTypes = new Set(['PLAN_UPDATED', 'STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COMPLETED',
   'TOOL_STARTED', 'TOOL_COMPLETED', 'TOOL_SKIPPED', 'COMPLETED', 'ERROR']);
 const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
 
@@ -17,6 +18,7 @@ function parseEvent(data: string, eventName: string, sessionId: string): AgentEv
     || !Number.isInteger(event.iteration) || event.iteration < 0
     || (event.text !== null && typeof event.text !== 'string')
     || !statuses.has(event.status)
+    || (event.type === 'PLAN_UPDATED' && (event.status !== null || !isExecutionPlan(event.plan)))
     || (event.tool !== null && (typeof event.tool !== 'object'
       || typeof event.tool.id !== 'string' || typeof event.tool.name !== 'string'
       || typeof event.tool.arguments !== 'string' || typeof event.tool.error !== 'boolean'

@@ -25,10 +25,30 @@ export interface PendingQuestion {
 
 export type WorkflowAction = 'commit' | 'keepDraft' | 'revise' | 'changeSpec' | 'lookupCommit';
 
+export const todoStatuses = ['PENDING', 'IN_PROGRESS', 'COMPLETED', 'SKIPPED', 'BLOCKED'] as const;
+export const planStatuses = ['RUNNING', 'WAITING_USER', 'FINALIZING', 'COMPLETED', 'PARTIAL', 'BLOCKED', 'STOPPED'] as const;
+export type TodoStatus = typeof todoStatuses[number];
+export type PlanStatus = typeof planStatuses[number];
+export interface PlanTodo {
+  id: string;
+  title: string;
+  status: TodoStatus;
+  note?: string | null;
+}
+export interface ExecutionPlan {
+  planId: string;
+  originRunId: string;
+  version: number;
+  goal: string;
+  status: PlanStatus;
+  waitingRunId?: string | null;
+  todos: PlanTodo[];
+}
+
 /** 一次提问的 SSE 事件，字段名与服务端 JSON 一致。 */
 export interface AgentEvent {
   /** 与 SSE event 行相同的事件类型。 */
-  type: 'STARTED' | 'MODEL_STARTED' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
+  type: 'PLAN_UPDATED' | 'STARTED' | 'MODEL_STARTED' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
     | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'TOOL_SKIPPED' | 'COMPLETED' | 'ERROR';
   /** 发起此次请求的会话，用于校验事件归属。 */
   sessionId: string;
@@ -42,6 +62,7 @@ export interface AgentEvent {
   status: 'COMPLETED' | 'ITERATION_LIMIT' | 'FAILED' | 'CANCELLED' | null;
   pendingQuestion?: PendingQuestion | null;
   pendingToolCallId?: string | null;
+  plan?: ExecutionPlan;
 }
 
 /** 配置接口返回的公开模型设置。 */
@@ -68,6 +89,7 @@ export interface AssistantMessage {
   id: string;
   /** 区分助手回复与用户提问的标记。 */
   role: 'assistant';
+  plan?: ExecutionPlan;
   /** 按出现顺序展示的正文和工具卡片。 */
   parts: MessagePart[];
   /** 整条回复的生命周期，可独立于各工具的回执状态结束。 */
