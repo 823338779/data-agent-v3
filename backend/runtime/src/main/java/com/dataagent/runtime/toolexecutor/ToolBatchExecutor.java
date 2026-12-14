@@ -40,18 +40,18 @@ public final class ToolBatchExecutor {
     private final Map<String, AgentTool> tools;
     private final ToolExecutor executor;
 
-    public WorkflowHandoff execute(AssistantMessage request, ToolCallingChatOptions options) {
+    public WorkflowHandoff execute(AssistantMessage reply, ToolCallingChatOptions options) {
         List<String> allowed = options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList();
         // 必须在写入助手消息和执行第一个工具之前校验整批。
         Set<String> ids = new HashSet<>();
-        for (ToolCall call : request.getToolCalls()) {
+        for (ToolCall call : reply.getToolCalls()) {
             Assert.hasText(call.id(), "工具调用 ID 不能为空");
             Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
             Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
             Assert.isTrue(allowed.contains(call.name()) || deniedWorkflowWrite(call),
                     () -> "工具批次包含未提供的工具：" + call.name());
         }
-        ToolBatchOrigin origin = new ToolBatchOrigin(run.runId(), run.saveToolRequest(request));
+        ToolBatchOrigin origin = new ToolBatchOrigin(run.runId(), run.saveToolRequest(reply));
         return executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
