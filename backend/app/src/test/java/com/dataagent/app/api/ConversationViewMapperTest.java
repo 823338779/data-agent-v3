@@ -26,7 +26,7 @@ class ConversationViewMapperTest {
                 List.of(new AssistantMessage.ToolCall("parent", "function", "delegate_agent", "{}")), false);
         AssistantMessage question = HistoryMessages.restoreAssistant(1, 1, "",
                 List.of(new AssistantMessage.ToolCall("q", "function", "ask_user", "{}")), false);
-        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s", "口径", Instant.EPOCH), List.of(
+        ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s", "口径", Instant.EPOCH), List.of(
                 new ConversationRun("old", ConversationRunStatus.FAILED, "中断", List.of(question)),
                 new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(parent)),
                 new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(question))),
@@ -41,7 +41,7 @@ class ConversationViewMapperTest {
         AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "",
                 List.of(new AssistantMessage.ToolCall("c", "function", "write_todos", "{}")), false);
         List<PlanTodo> items = List.of(new PlanTodo("t1","查",TodoStatus.IN_PROGRESS,null));
-        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s", "计划", Instant.EPOCH), List.of(
+        ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s", "计划", Instant.EPOCH), List.of(
                 new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first),
                         new ExecutionPlan("p","r1",2,"查",PlanStatus.WAITING_USER,"r1",items)),
                 new ConversationRun("r2", ConversationRunStatus.FAILED, "失败", List.of(),
@@ -64,7 +64,7 @@ class ConversationViewMapperTest {
         ToolResultPart receipt = new ToolResultPart("c1", "git_read", List.of(TextPart.of("origin-result")), false, null,
                 Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, "r1"));
         ToolResponseMessage response = HistoryMessages.restoreToolReceipt(4, 2, 1, receipt, 5L);
-        ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s1", "test", Instant.EPOCH),
+        ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first)),
                         new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(second, response))), null);
         List<ConversationMessageView> messages = ConversationViewMapper.from(snapshot).messages();
@@ -79,7 +79,7 @@ class ConversationViewMapperTest {
         AssistantMessage toolMessage = HistoryMessages.restoreAssistant(1, 1, "", List.of(wfCall), false);
         AssistantMessage questionText = HistoryMessages.restoreAssistant(2, 1, "请审阅草稿", List.of(), false);
         PendingQuestion innerQuestion = new PendingQuestion("inner-review-1", "请审阅草稿", List.of(), "review", List.of("commit"), true);
-        ConversationSnapshot snapshot = new ConversationSnapshot(
+        ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),
                 innerQuestion, "call-wf-1", "r1");
@@ -103,7 +103,7 @@ class ConversationViewMapperTest {
         assertNull(storedReasoning.get(0).payload());
         assertTrue(storedReasoning.get(0).attributes().isEmpty());
 
-        ConversationSnapshot snapshot = new ConversationSnapshot(
+        ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
@@ -126,7 +126,7 @@ class ConversationViewMapperTest {
                 .properties(Map.of(HistoryMessages.MESSAGE_SEQUENCE, 1, HistoryMessages.MODEL_ITERATION, 1,
                         HistoryMessages.PARTIAL_CONTENT, false))
                 .build();
-        ConversationSnapshot snapshot = new ConversationSnapshot(
+        ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
@@ -140,7 +140,7 @@ class ConversationViewMapperTest {
     void handlesEmptyAssistantMessageWithoutNullPointerException() {
         AssistantMessage empty = HistoryMessages.restoreAssistant(1, 1, "", List.of(), false);
         AssistantMessage reasoningOnly = HistoryMessages.restoreAssistant(2, 2, List.of("仅思考"), "", List.of(), true);
-        ConversationSnapshot snapshot = new ConversationSnapshot(
+        ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.FAILED, "中断", List.of(empty, reasoningOnly))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();

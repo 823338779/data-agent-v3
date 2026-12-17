@@ -64,7 +64,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.ConversationSnapshot;
+import com.dataagent.model.persistence.ConversationHistoryView;
 import com.dataagent.app.AgentApplication;
 import com.dataagent.app.PostgresConversationStore;
 import com.dataagent.model.account.AccountIdentity;
@@ -698,7 +698,7 @@ class PersistenceNamingIntegrationTest {
                 firstRunExecution.state().runId(), 1, binding.instanceId()));
         conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"), null);
 
-        ConversationSnapshot snap = conversationStore.snapshot(identity, sessionId).orElseThrow();
+        ConversationHistoryView snap = conversationStore.getConversationHistoryView(identity, sessionId).orElseThrow();
         assertEquals(firstQuestion, snap.getPendingQuestion());
         assertEquals("call-wf", snap.getPendingToolCallId());
         assertEquals(firstRunExecution.state().runId(), snap.getPendingToolOriginRunId());
@@ -909,7 +909,7 @@ class PersistenceNamingIntegrationTest {
         assertFalse(runs.hasActive(owner.userId(), session));
         assertThrows(StaleQuestionReplyException.class, () ->
                 service.stream(owner, new ChatRequest(other, "继续", new QuestionReply("old", null))));
-        assertTrue(store.snapshot(owner, other).isEmpty());
+        assertTrue(store.getConversationHistoryView(owner, other).isEmpty());
         assertEquals(1, calls.get());
     }
 

@@ -13,7 +13,7 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
-public class ConversationSnapshot {
+public class ConversationHistoryView {
     /** 当前会话的标识、标题和最近活动时间。 */
     @JsonProperty("sessionSummary")
     private ConversationSummary conversationSummary;
@@ -25,8 +25,8 @@ public class ConversationSnapshot {
     /** 发起当前暂停工具调用的 Run ID。 */
     private String pendingToolOriginRunId;
 
-    public ConversationSnapshot(ConversationSummary conversationSummary, List<ConversationRun> runs,
-            PendingQuestion pendingQuestion) {
+    public ConversationHistoryView(ConversationSummary conversationSummary, List<ConversationRun> runs,
+                                   PendingQuestion pendingQuestion) {
         this(conversationSummary, runs, pendingQuestion,
                 pendingQuestion == null ? null : pendingQuestion.toolCallId(), null);
     }

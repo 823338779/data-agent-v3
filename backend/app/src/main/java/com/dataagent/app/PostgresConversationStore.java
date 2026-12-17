@@ -20,7 +20,7 @@ import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.ConversationSnapshot;
+import com.dataagent.model.persistence.ConversationHistoryView;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.exception.ActiveConversationRunException;
 import com.dataagent.persistence.service.ChatCheckpointPersistenceService;
@@ -287,7 +287,7 @@ public class PostgresConversationStore implements ConversationStore {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
-    public Optional<ConversationSnapshot> snapshot(AccountIdentity identity, String sessionId) {
+    public Optional<ConversationHistoryView> getConversationHistoryView(AccountIdentity identity, String sessionId) {
         UUID userId = identity.userId();
         return Optional.ofNullable(chatSessionPersistenceService.find(userId, sessionId))
                 .map(session -> {
@@ -297,14 +297,14 @@ public class PostgresConversationStore implements ConversationStore {
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
                             // 只读事务必须调用无锁 findWaiting，确认对应工作流仍处于 WAITING 且问题 ID 一致；否则不展示过期问题。
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
-                        return new ConversationSnapshot(summary(session), readRuns(userId, sessionId), null, null, null);
+                        return new ConversationHistoryView(summary(session), readRuns(userId, sessionId), null, null, null);
                     }
                     // 透出前端展示所需的待答问题、暂停中的父工具调用 ID（如 startWorkFlow）及其原始发起 Run ID。
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
                     String pendingToolCallId = pendingBatch == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
                     String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.originRunId();
-                    return new ConversationSnapshot(summary(session), readRuns(userId, sessionId),
+                    return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
                             pendingQuestion, pendingToolCallId, pendingToolOriginRunId);
                 });
     }

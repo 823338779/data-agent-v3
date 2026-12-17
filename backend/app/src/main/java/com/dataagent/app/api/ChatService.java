@@ -102,7 +102,7 @@ public class ChatService {
     }
 
     public Optional<ConversationHistoryResponse> history(AccountIdentity identity, String sessionId) {
-        return this.conversationStore.snapshot(identity, sessionId).map(ConversationViewMapper::from);
+        return this.conversationStore.getConversationHistoryView(identity, sessionId).map(ConversationViewMapper::from);
     }
 
     public void rename(AccountIdentity identity, String sessionId, String title) {

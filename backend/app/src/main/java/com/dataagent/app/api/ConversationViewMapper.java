@@ -6,7 +6,7 @@ import com.dataagent.model.api.ConversationMessagePartView;
 import com.dataagent.model.api.ConversationMessageView;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
-import com.dataagent.model.persistence.ConversationSnapshot;
+import com.dataagent.model.persistence.ConversationHistoryView;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.plan.ExecutionPlan;
 import com.dataagent.persistence.service.HistoryMessages;
@@ -30,7 +30,7 @@ final class ConversationViewMapper {
 
     private ConversationViewMapper() {}
 
-    static ConversationHistoryResponse from(ConversationSnapshot snapshot) {
+    static ConversationHistoryResponse from(ConversationHistoryView snapshot) {
         ConversationSummary session = snapshot.getConversationSummary();
         List<ConversationMessageView> messages = new ArrayList<>();
         Map<String, ExecutionPlan> plans = new HashMap<>();
@@ -109,7 +109,7 @@ final class ConversationViewMapper {
                 snapshot.getPendingQuestion());
     }
 
-    private static Map<String, Map<Integer, Map<String, ToolResponseMessage>>> indexReceipts(ConversationSnapshot snapshot) {
+    private static Map<String, Map<Integer, Map<String, ToolResponseMessage>>> indexReceipts(ConversationHistoryView snapshot) {
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> index = new HashMap<>();
         for (ConversationRun run : snapshot.getRuns()) {
             for (Message message : run.getMessages()) {
