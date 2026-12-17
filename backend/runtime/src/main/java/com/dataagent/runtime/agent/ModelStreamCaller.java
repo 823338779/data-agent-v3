@@ -100,9 +100,15 @@ public final class ModelStreamCaller {
         boolean root = state == runState.chatState();
         ExecutionPlan plan = root ? PlanState.current(state) : null;
         boolean planning = root && (tools.containsKey(WriteTodosTool.NAME) || plan != null);
+        boolean publishReasoning = !runState.inWorkflow();
         boolean publishText = !runState.inWorkflow() && (plan == null || plan.status() != PlanStatus.RUNNING);
         Prompt prompt = new Prompt(planning ? PlanPrompt.messages(state, correction) : state.messages(), options);
-        ChatResponse response = aggregateStream(chain.apply(prompt), text -> {
+        ChatResponse response = aggregateStream(chain.apply(prompt), reasoning -> {
+            if (publishReasoning) {
+                runState.appendPartialReasoning(reasoning);
+                runExecution.events().reasoningDelta(runState.modelIteration(), reasoning);
+            }
+        }, text -> {
             if (publishText) {
                 runState.appendPartialText(text);
                 runExecution.events().textDelta(runState.modelIteration(), text);
@@ -123,14 +129,22 @@ public final class ModelStreamCaller {
         return options.mutate().toolCallbacks(selected).toolContext(original.getToolContext()).build();
     }
 
-    /** 消费模型流式输出：剥离旧版思考分片、推送可见文本增量并聚合为完整响应。 */
-    private ChatResponse aggregateStream(Flux<ChatResponse> source, Consumer<String> onTextDelta) {
+    /** 消费模型流式输出：剥离旧版思考分片、推送思考与可见文本增量并聚合为完整响应。 */
+    private ChatResponse aggregateStream(Flux<ChatResponse> source, Consumer<String> onReasoningDelta,
+            Consumer<String> onTextDelta) {
         AtomicReference<ChatResponse> aggregatedResponse = new AtomicReference<>();
         Flux<ChatResponse> chunks = source.map(this::separateLegacyReasoning).doOnNext(chunk -> {
             if (chunk.getResult() == null) return;
             for (MessagePart part : chunk.getResult().getOutput().getParts()) {
-                if (part instanceof TextPart text && !text.text().isEmpty()
-                        && (StreamingParts.partIndex(part) == null || StreamingParts.isPartial(part))) {
+                if (StreamingParts.partIndex(part) != null && !StreamingParts.isPartial(part)) {
+                    continue;
+                }
+                if (part instanceof ReasoningPart reasoning) {
+                    String delta = StringUtils.hasLength(reasoning.text()) ? reasoning.text() : reasoning.summary();
+                    if (StringUtils.hasLength(delta)) {
+                        onReasoningDelta.accept(delta);
+                    }
+                } else if (part instanceof TextPart text && !text.text().isEmpty()) {
                     onTextDelta.accept(text.text());
                 }
             }

@@ -36,6 +36,11 @@ public final class RunEventPublisher {
         events.accept(AgentEvent.modelStarted(sessionId, modelIteration));
     }
 
+    /** 发布已经被调用方确定为公开思考过程的流式增量。 */
+    void reasoningDelta(int modelIteration, String text) {
+        events.accept(AgentEvent.reasoningDelta(sessionId, modelIteration, text));
+    }
+
     /** 发布已经被调用方确定为公开内容的流式增量。 */
     void textDelta(int modelIteration, String text) {
         events.accept(AgentEvent.textDelta(sessionId, modelIteration, text));

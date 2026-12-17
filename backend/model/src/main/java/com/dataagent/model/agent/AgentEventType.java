@@ -9,6 +9,8 @@ public enum AgentEventType {
     PLAN_UPDATED,
     /** 开始本次迭代的模型请求。 */
     MODEL_STARTED,
+    /** 模型生成了一段可向用户展示的增量思考过程。 */
+    REASONING_DELTA,
     /** 模型生成了一段可向用户展示的增量正文。 */
     TEXT_DELTA,
     /** 本次模型调用已完成，携带聚合后的正文。 */

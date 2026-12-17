@@ -44,6 +44,9 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.StreamingParts;
+import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -281,7 +284,36 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void streamFailurePersistsOnlyVisibleText() {
+    void streamsReasoningDeltasFromTextSummaryAndLegacyThought() {
+        AssistantMessage partialText = AssistantMessage.builder()
+                .parts(List.of(StreamingParts.partial(ReasoningPart.of("第一步"), 0))).build();
+        AssistantMessage partialSummary = AssistantMessage.builder()
+                .parts(List.of(StreamingParts.partial(new ReasoningPart(null, "摘要", null, Map.of()), 0))).build();
+        AssistantMessage completeReasoning = AssistantMessage.builder()
+                .parts(List.of(StreamingParts.complete(ReasoningPart.of("第一步摘要"), 0))).build();
+        AssistantMessage legacyThought = AssistantMessage.builder()
+                .content("旧思考").properties(Map.of("isThought", true)).build();
+        model.replies.add(Flux.just(
+                new ChatResponse(List.of(new Generation(partialText))),
+                new ChatResponse(List.of(new Generation(partialSummary))),
+                new ChatResponse(List.of(new Generation(completeReasoning))),
+                new ChatResponse(List.of(new Generation(legacyThought))),
+                new ChatResponse(List.of(new Generation(new AssistantMessage("最终回答"))))));
+
+        chat("开始");
+
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals(List.of("第一步", "摘要", "旧思考"), events.stream()
+                .filter(e -> e.getEventType() == AgentEventType.REASONING_DELTA)
+                .map(AgentEvent::getText).toList());
+        assertEquals(List.of("最终回答"), events.stream()
+                .filter(e -> e.getEventType() == AgentEventType.TEXT_DELTA)
+                .map(AgentEvent::getText).toList());
+        assertEquals("最终回答", store.answer.getText());
+    }
+
+    @Test
+    void streamFailurePersistsPartialReasoningAndVisibleText() {
         AssistantMessage thought = AssistantMessage.builder().content("思考").properties(Map.of("isThought", true)).build();
         model.replies.add(Flux.concat(
                 Flux.just(new ChatResponse(List.of(new Generation(thought))),
@@ -290,7 +322,44 @@ class ChatRuntimeTest {
         chat("开始");
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals("部分答案", store.answer.getText());
+        assertEquals(List.of("思考"), store.answer.getParts().stream()
+                .filter(ReasoningPart.class::isInstance).map(ReasoningPart.class::cast)
+                .map(ReasoningPart::text).toList());
+        assertEquals(List.of("思考"), events.stream().filter(e -> e.getEventType() == AgentEventType.REASONING_DELTA)
+                .map(AgentEvent::getText).toList());
         assertEquals(List.of("部分答案"), events.stream().filter(e -> e.getEventType() == AgentEventType.TEXT_DELTA)
+                .map(AgentEvent::getText).toList());
+    }
+
+    @Test
+    void streamFailureWithOnlyReasoningPersistsPartialReasoning() {
+        AssistantMessage thought = AssistantMessage.builder().parts(List.of(ReasoningPart.of("仅思考"))).build();
+        model.replies.add(Flux.concat(
+                Flux.just(new ChatResponse(List.of(new Generation(thought)))),
+                Flux.error(new IllegalStateException("上游中断"))));
+        chat("开始");
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertNotNull(store.answer);
+        assertEquals("", store.answer.getText());
+        assertEquals(List.of("仅思考"), store.answer.getParts().stream()
+                .filter(ReasoningPart.class::isInstance).map(ReasoningPart.class::cast)
+                .map(ReasoningPart::text).toList());
+    }
+
+    @Test
+    void suppressesReasoningInsideWorkflowNodes() {
+        plannerGraph(agent.forNode("planner"));
+        model.reply(batch(start()));
+        model.reply(AssistantMessage.builder()
+                .parts(List.of(ReasoningPart.of("子节点内部思考"), TextPart.of("子节点结论"))).build());
+        model.reply(AssistantMessage.builder()
+                .parts(List.of(ReasoningPart.of("主代理总结思考"), TextPart.of("主代理结论"))).build());
+
+        chat("开始");
+
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals(List.of("主代理总结思考"), events.stream()
+                .filter(e -> e.getEventType() == AgentEventType.REASONING_DELTA)
                 .map(AgentEvent::getText).toList());
     }
 

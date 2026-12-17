@@ -3,10 +3,15 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import lombok.Getter;
 import lombok.experimental.Accessors;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.TextPart;
 
 /** 保存已受理 Run 的内存状态和游标，不写库、不发事件。 */
 @Accessors(fluent = true)
@@ -24,6 +29,7 @@ public final class RunState {
     /** 本 Run 当前模型轮次。 */
     @Getter private int modelIteration;
     private final StringBuffer partialText = new StringBuffer();
+    private final StringBuffer partialReasoning = new StringBuffer();
     /** 已恢复的聊天上下文；新会话在进入模型循环前初始化。 */
     @Getter private AgentState chatState;
     /** 受理时领取、待本次 Run 恢复的工作流快照；在真正进入 WorkflowRunner.drive 前不代表 inWorkflow()。 */
@@ -91,6 +97,11 @@ public final class RunState {
         nextSequence++;
     }
 
+    /** 缓存已公开的思考过程增量，失败时可保存已有思考。 */
+    void appendPartialReasoning(String text) {
+        partialReasoning.append(text);
+    }
+
     /** 缓存已公开的正文增量，失败时可保存已有正文。 */
     void appendPartialText(String text) {
         partialText.append(text);
@@ -99,10 +110,21 @@ public final class RunState {
     /** 完整助手消息写入成功后清理同一段流式缓存。 */
     public void clearPartialText() {
         partialText.setLength(0);
+        partialReasoning.setLength(0);
     }
 
-    /** 收尾时读取尚未写入的公开正文，不清除缓存。 */
+    /** 收尾时读取尚未写入的公开思考与正文，不清除缓存。 */
     AssistantMessage partialAssistantMessage() {
-        return partialText.isEmpty() ? null : new AssistantMessage(partialText.toString());
+        if (partialReasoning.isEmpty() && partialText.isEmpty()) {
+            return null;
+        }
+        List<MessagePart> parts = new ArrayList<>(2);
+        if (!partialReasoning.isEmpty()) {
+            parts.add(ReasoningPart.of(partialReasoning.toString()));
+        }
+        if (!partialText.isEmpty()) {
+            parts.add(TextPart.of(partialText.toString()));
+        }
+        return AssistantMessage.builder().parts(parts).build();
     }
 }

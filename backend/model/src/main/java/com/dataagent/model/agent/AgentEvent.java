@@ -54,6 +54,10 @@ public class AgentEvent {
         return new AgentEvent(AgentEventType.MODEL_STARTED, sessionId, modelIteration, null, null, null, null, null);
     }
 
+    public static AgentEvent reasoningDelta(String sessionId, int modelIteration, String text) {
+        return new AgentEvent(AgentEventType.REASONING_DELTA, sessionId, modelIteration, text, null, null, null, null);
+    }
+
     public static AgentEvent textDelta(String sessionId, int modelIteration, String text) {
         return new AgentEvent(AgentEventType.TEXT_DELTA, sessionId, modelIteration, text, null, null, null, null);
     }
