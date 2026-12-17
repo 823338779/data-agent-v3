@@ -155,31 +155,32 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .markdown-table td { border-top: 1px solid var(--line); }
 .markdown-table code { background: transparent; padding: 0; font-size: .93em; }
 .image-description { color: var(--muted); font-style: italic; }
-.tool-call { margin: 16px 0; background: #f4f3ee; border: 1px solid #dedfd5; border-radius: 10px; font-size: 12px; }
-.reasoning-block { margin: 12px 0; background: #f4f3ee; border: 1px solid #dedfd5; border-radius: 10px; font-size: 12px; color: #5c6652; }
-.reasoning-block > summary { display: flex; align-items: center; gap: 8px; padding: 10px 13px; cursor: pointer; list-style: none; border-radius: 9px; }
-.reasoning-block > summary::-webkit-details-marker { display: none; }
-.reasoning-block > summary:hover { background: #eaece2; }
-.reasoning-label { font-weight: 550; color: #555e4b; }
-.reasoning-block > summary > .tool-chevron { width: 13px; height: 13px; margin-left: auto; transition: transform 150ms; }
-.reasoning-block[open] > summary > .tool-chevron { transform: rotate(90deg); }
-.reasoning-body { padding: 10px 15px 13px; border-top: 1px solid #e1e2d8; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; color: #5c6652; }
-.tool-call > summary { display: flex; align-items: center; gap: 9px; padding: 12px 13px; cursor: pointer; list-style: none; border-radius: 9px; }
-.tool-call > summary::-webkit-details-marker { display: none; }
-.tool-call > summary:hover { background: #eaece2; }
-.tool-call > summary > .icon { color: #707763; width: 16px; height: 16px; }
-.tool-name { font-weight: 550; color: #47523d; }
-.tool-state { display: flex; align-items: center; gap: 5px; margin-left: auto; white-space: nowrap; color: #647357; }
-.tool-state .icon { width: 13px; height: 13px; }
-.tool-error .tool-state { color: #9c4934; }
-.tool-unknown .tool-state { color: #6b6b5d; }
-.tool-duration { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.tool-call > summary > .tool-chevron { width: 13px; height: 13px; transition: transform 150ms; }
-.tool-call[open] > summary > .tool-chevron { transform: rotate(90deg); }
-.tool-details { padding: 0 15px 15px; border-top: 1px solid #e1e2d8; }
-.tool-method { display: inline-block; margin-top: 14px; color: #5c6652; font-size: 11px; }
-.tool-details h3 { font-size: 11px; font-weight: 550; color: var(--muted); margin: 16px 0 7px; }
-.tool-details pre { margin: 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.7; color: #454d3d; }
+.trace-step { margin: 5px 0; font-size: 13px; color: #70736b; }
+.trace-step + .markdown { margin-top: 12px; }
+.markdown + .trace-step { margin-top: 12px; }
+.trace-summary { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 0; cursor: pointer; list-style: none; border-radius: 6px; color: #70736b; transition: color 140ms; max-width: 100%; }
+.trace-summary::-webkit-details-marker { display: none; }
+.trace-summary:hover { color: var(--ink); }
+.trace-icon { width: 13px; height: 13px; opacity: .75; }
+.trace-chevron { width: 13px; height: 13px; opacity: .65; transition: transform 150ms ease, opacity 140ms; }
+.trace-summary:hover > .trace-chevron { opacity: 1; }
+.trace-step[open] > .trace-summary > .trace-chevron { transform: rotate(90deg); }
+.reasoning-label { font-weight: 500; }
+.reasoning-active > .trace-summary { color: #52574c; }
+.reasoning-body { margin: 4px 0 10px 6px; padding: 2px 0 2px 14px; border-left: 1.5px solid #e4e3dc; max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.75; color: #666a60; }
+.tool-name { font-weight: 500; color: inherit; }
+.tool-state { font-size: 12px; color: #8c8f86; white-space: nowrap; }
+.tool-state::before { content: "·"; margin-right: 6px; opacity: .6; }
+.tool-error .trace-summary, .tool-error .tool-state { color: #9c4934; }
+.tool-unknown .tool-state { color: #8c8f86; }
+.tool-duration { font-size: 12px; color: #8c8f86; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tool-details { margin: 6px 0 12px 4px; background: #ffffff; border: 1px solid #e7e6de; border-radius: 10px; overflow: hidden; box-shadow: 0 1px 2px rgba(45, 48, 44, .03); }
+.tool-details-bar { padding: 8px 14px; background: #f7f6f1; border-bottom: 1px solid #ecebe3; }
+.tool-method { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #6f7368; font-size: 12px; }
+.tool-details-section { padding: 11px 14px; }
+.tool-details-section + .tool-details-section { border-top: 1px solid #f0efe8; }
+.tool-details h3 { font-size: 11px; font-weight: 550; color: #8a8d84; margin: 0 0 6px; letter-spacing: .02em; }
+.tool-details pre { margin: 0; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.65; color: #363932; }
 .sandbox-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; font-size: 13px; }
 .sandbox-file strong { overflow-wrap: anywhere; }
 .sandbox-file span { color: var(--muted); }
@@ -187,7 +188,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .sandbox-file button:hover { background: #eaece2; }
 .sandbox-file [role="alert"] { color: #95412f; }
 .tool-details pre.tool-error-result { color: #95412f; }
-.tool-pending { margin: 16px 0 0; font-size: 12px; color: var(--muted); }
+.tool-pending { margin: 0; font-size: 12px; color: var(--muted); }
 .activity-dot { display: inline-block; flex: 0 0 auto; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: breathe 1.6s ease-in-out infinite; }
 .response-progress { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #6d7564; margin-top: 14px; padding: 2px 0; }
 .response-note { display: flex; align-items: flex-start; gap: 7px; color: var(--muted); font-size: 12px; line-height: 1.75; margin: 16px 0 0; }
@@ -280,7 +281,7 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
   .user-content { max-width: 100%; padding: 11px 15px; }
   .assistant-content { padding-left: 0; }
   .markdown-table th, .markdown-table td { min-width: 5em; padding: 8px 7px; }
-  .tool-call > summary { gap: 7px; padding: 11px; }
+  .trace-summary { gap: 5px; padding: 4px 0; }
   .tool-duration { font-size: 10px; }
   .message-heading { margin-bottom: 12px; }
   .messages article + article { margin-top: 28px; }

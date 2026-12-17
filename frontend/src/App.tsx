@@ -77,19 +77,25 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
   return <>
-    <details className={`tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
-      <summary>
-        <Icon name="tool" />
+    <details className={`trace-step tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
+      <summary className="trace-summary">
+        {state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'tool' : 'alert'} className="trace-icon" />}
         <span className="tool-name">{name}</span>
-        <span className="tool-state">{state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'check' : 'alert'} />}{stateLabel}</span>
+        <span className="tool-state">{stateLabel}</span>
         {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
-        <Icon name="chevron" className="tool-chevron" />
+        <Icon name="chevron" className="trace-chevron" />
       </summary>
       <div className="tool-details">
-        <span className="tool-method">{tool.name}</span>
-        <h3>调用参数</h3>
-        <pre>{pretty(tool.arguments)}</pre>
-        {tool.result !== null ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></> : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
+        <div className="tool-details-bar"><span className="tool-method">{tool.name}</span></div>
+        <div className="tool-details-section">
+          <h3>调用参数</h3>
+          <pre>{pretty(tool.arguments)}</pre>
+        </div>
+        <div className="tool-details-section">
+          {tool.result !== null
+            ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></>
+            : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
+        </div>
       </div>
     </details>
     {conflict

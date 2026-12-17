@@ -13,8 +13,9 @@ export function ReasoningBlock({
   const open = manualOpen ?? active;
 
   return (
-    <details className={active ? 'reasoning-block reasoning-active' : 'reasoning-block'} open={open}>
+    <details className={active ? 'trace-step reasoning-block reasoning-active' : 'trace-step reasoning-block'} open={open}>
       <summary
+        className="trace-summary"
         onClick={event => {
           event.preventDefault();
           setManualOpen(!open);
@@ -22,7 +23,7 @@ export function ReasoningBlock({
       >
         {active ? <span className="activity-dot" /> : null}
         <span className="reasoning-label">{active ? '正在思考' : '思考过程'}</span>
-        <Icon name="chevron" className="tool-chevron" />
+        <Icon name="chevron" className="trace-chevron" />
       </summary>
       <div className="reasoning-body">{part.text}</div>
     </details>
