@@ -4,6 +4,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
 import { ExecutionPlanCard } from './ExecutionPlanCard';
+import { ReasoningBlock } from './ReasoningBlock';
 import { applyPlanUpdate, applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
@@ -123,14 +124,19 @@ export const AssistantReply = memo(function AssistantReply({ message, children, 
     if (copyTimer.current) clearTimeout(copyTimer.current);
     copyTimer.current = setTimeout(() => setCopyState('idle'), 2500);
   }
-  const waitingLabel = message.phase === 'tool' ? '正在处理工具结果' : message.phase === 'model' ? '正在生成回答' : '正在连接模型';
+  const waitingLabel = message.phase === 'tool' ? '正在处理工具结果'
+    : message.phase === 'reasoning' ? '正在思考'
+    : message.phase === 'model' ? '正在生成回答'
+    : '正在连接模型';
   return <article className="assistant-message" aria-label="Agent 回复">
     <div className="message-heading"><span className="message-agent-icon"><AgentMark /></span><span>Agent</span></div>
     <div className="assistant-content">
       {message.plan && <ExecutionPlanCard plan={message.plan} reviewing={reviewing} />}
       {message.parts.map((part, index) => part.kind === 'tool'
         ? <ToolCall key={`tool-${part.iteration}-${part.tool.id}`} part={part} />
-        : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{part.text}</Markdown></div>)}
+        : part.kind === 'reasoning'
+          ? <ReasoningBlock key={`reasoning-${part.iteration}-${index}`} part={part} active={message.state === 'streaming' && index === message.parts.length - 1} />
+          : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{part.text}</Markdown></div>)}
       {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}</div> : null}
       {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
       {children}

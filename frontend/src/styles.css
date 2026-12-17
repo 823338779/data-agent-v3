@@ -156,6 +156,14 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .markdown-table code { background: transparent; padding: 0; font-size: .93em; }
 .image-description { color: var(--muted); font-style: italic; }
 .tool-call { margin: 16px 0; background: #f4f3ee; border: 1px solid #dedfd5; border-radius: 10px; font-size: 12px; }
+.reasoning-block { margin: 12px 0; background: #f4f3ee; border: 1px solid #dedfd5; border-radius: 10px; font-size: 12px; color: #5c6652; }
+.reasoning-block > summary { display: flex; align-items: center; gap: 8px; padding: 10px 13px; cursor: pointer; list-style: none; border-radius: 9px; }
+.reasoning-block > summary::-webkit-details-marker { display: none; }
+.reasoning-block > summary:hover { background: #eaece2; }
+.reasoning-label { font-weight: 550; color: #555e4b; }
+.reasoning-block > summary > .tool-chevron { width: 13px; height: 13px; margin-left: auto; transition: transform 150ms; }
+.reasoning-block[open] > summary > .tool-chevron { transform: rotate(90deg); }
+.reasoning-body { padding: 10px 15px 13px; border-top: 1px solid #e1e2d8; max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; color: #5c6652; }
 .tool-call > summary { display: flex; align-items: center; gap: 9px; padding: 12px 13px; cursor: pointer; list-style: none; border-radius: 9px; }
 .tool-call > summary::-webkit-details-marker { display: none; }
 .tool-call > summary:hover { background: #eaece2; }
