@@ -48,7 +48,7 @@ export interface ExecutionPlan {
 /** 一次提问的 SSE 事件，字段名与服务端 JSON 一致。 */
 export interface AgentEvent {
   /** 与 SSE event 行相同的事件类型。 */
-  type: 'PLAN_UPDATED' | 'STARTED' | 'MODEL_STARTED' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
+  type: 'PLAN_UPDATED' | 'STARTED' | 'MODEL_STARTED' | 'REASONING_DELTA' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
     | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'TOOL_SKIPPED' | 'COMPLETED' | 'ERROR';
   /** 发起此次请求的会话，用于校验事件归属。 */
   sessionId: string;
@@ -78,8 +78,9 @@ export interface AgentConfig {
 /** running 来自实时开始事件，pending 来自活动运行快照，unknown 表示缺少回执，当前无法确认工具结果。 */
 type ToolCallState = 'running' | 'pending' | 'success' | 'error' | 'unknown' | 'skipped';
 
-/** 一次模型迭代产生的正文或单个工具调用，iteration 用于区分跨轮复用的调用 ID。 */
+/** 一次模型迭代产生的思考过程、正文或单个工具调用，iteration 用于区分跨轮复用的调用 ID。 */
 export type MessagePart =
+  | { kind: 'reasoning'; iteration: number; text: string }
   | { kind: 'text'; iteration: number; text: string }
   | { kind: 'tool'; iteration: number; tool: AgentToolCall; state: ToolCallState };
 
@@ -94,8 +95,8 @@ export interface AssistantMessage {
   parts: MessagePart[];
   /** 整条回复的生命周期，可独立于各工具的回执状态结束。 */
   state: 'streaming' | 'completed' | 'failed' | 'stopped' | 'limit';
-  /** 流式回复正在等待首个事件、生成正文或处理工具。 */
-  phase: 'starting' | 'model' | 'tool';
+  /** 流式回复正在等待首个事件、思考、生成正文或处理工具。 */
+  phase: 'starting' | 'reasoning' | 'model' | 'tool';
   /** 停止、失败或达到迭代上限时的公开说明。 */
   note: string | null;
 }

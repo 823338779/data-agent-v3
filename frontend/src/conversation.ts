@@ -29,6 +29,14 @@ export function applyPlanUpdate(
   });
 }
 
+/** 同轮思考增量追加到同一思考分片。 */
+function setRoundReasoning(parts: MessagePart[], iteration: number, text: string): MessagePart[] {
+  const index = parts.findIndex(part => part.kind === 'reasoning' && part.iteration === iteration);
+  if (index < 0) return text ? [...parts, { kind: 'reasoning', iteration, text }] : parts;
+  return parts.map((part, position) => position === index && part.kind === 'reasoning'
+    ? { ...part, text: part.text + text } : part);
+}
+
 /** 同轮增量追加，模型完成时用聚合正文校正该轮已经显示的内容。 */
 function setRoundText(parts: MessagePart[], iteration: number, text: string, append = false): MessagePart[] {
   const index = parts.findIndex(part => part.kind === 'text' && part.iteration === iteration);
@@ -57,8 +65,10 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
     case 'PLAN_UPDATED':
     case 'STARTED': return message;
     case 'MODEL_STARTED': return { ...message, phase: 'model' };
+    case 'REASONING_DELTA':
+      return { ...message, phase: 'reasoning', parts: setRoundReasoning(message.parts, event.iteration, event.text ?? '') };
     case 'TEXT_DELTA':
-      return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '', true) };
+      return { ...message, phase: 'model', parts: setRoundText(message.parts, event.iteration, event.text ?? '', true) };
     case 'MODEL_COMPLETED':
       return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '') };
     case 'TOOL_STARTED':

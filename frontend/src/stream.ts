@@ -1,7 +1,7 @@
 import { isExecutionPlan } from './conversation';
 import type { AgentEvent } from './types';
 
-const eventTypes = new Set(['PLAN_UPDATED', 'STARTED', 'MODEL_STARTED', 'TEXT_DELTA', 'MODEL_COMPLETED',
+const eventTypes = new Set(['PLAN_UPDATED', 'STARTED', 'MODEL_STARTED', 'REASONING_DELTA', 'TEXT_DELTA', 'MODEL_COMPLETED',
   'TOOL_STARTED', 'TOOL_COMPLETED', 'TOOL_SKIPPED', 'COMPLETED', 'ERROR']);
 const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
 

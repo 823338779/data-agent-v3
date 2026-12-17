@@ -81,4 +81,38 @@ describe('applyAgentEvent', () => {
     const toolPart = completed.parts.find(part => part.kind === 'tool');
     expect(toolPart?.kind === 'tool' ? toolPart.state : null).toBe('pending');
   });
+
+  it('accumulates reasoning deltas per iteration and preserves reasoning on completion', () => {
+    const initial: AssistantMessage = {
+      id: 'm1', role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null,
+    };
+    const base = { sessionId: 's1', tool: null, status: null };
+    const started = applyAgentEvent(initial, { ...base, type: 'MODEL_STARTED', iteration: 1, text: null });
+    const first = applyAgentEvent(started, { ...base, type: 'REASONING_DELTA', iteration: 1, text: '第一步' });
+    expect(first.phase).toBe('reasoning');
+    const second = applyAgentEvent(first, { ...base, type: 'REASONING_DELTA', iteration: 1, text: '第二步' });
+    const answered = applyAgentEvent(second, { ...base, type: 'TEXT_DELTA', iteration: 1, text: '结论' });
+    expect(answered.phase).toBe('model');
+    const modelDone = applyAgentEvent(answered, { ...base, type: 'MODEL_COMPLETED', iteration: 1, text: '结论' });
+    const finished = applyAgentEvent(modelDone, { ...base, type: 'COMPLETED', iteration: 1, text: '结论', status: 'COMPLETED' });
+    expect(finished.parts).toEqual([
+      { kind: 'reasoning', iteration: 1, text: '第一步第二步' },
+      { kind: 'text', iteration: 1, text: '结论' },
+    ]);
+  });
+
+  it('keeps reasoning parts separated across iterations', () => {
+    const initial: AssistantMessage = {
+      id: 'm1', role: 'assistant', parts: [], state: 'streaming', phase: 'model', note: null,
+    };
+    const base = { sessionId: 's1', status: null };
+    const tool = { id: 'c1', name: 'query_metrics', arguments: '{}', result: null, error: false, durationMs: null };
+    const r1 = applyAgentEvent(initial, { ...base, type: 'REASONING_DELTA', iteration: 1, text: '先查数据', tool: null });
+    const t1 = applyAgentEvent(r1, { ...base, type: 'TOOL_STARTED', iteration: 1, text: null, tool });
+    const r2 = applyAgentEvent(t1, { ...base, type: 'REASONING_DELTA', iteration: 2, text: '再汇总', tool: null });
+    const text2 = applyAgentEvent(r2, { ...base, type: 'TEXT_DELTA', iteration: 2, text: '结果', tool: null });
+    expect(text2.parts.map(p => [p.kind, p.iteration])).toEqual([
+      ['reasoning', 1], ['tool', 1], ['reasoning', 2], ['text', 2],
+    ]);
+  });
 });
