@@ -79,7 +79,7 @@ final class ConversationViewMapper {
                         parts.addObject().put("kind", "reasoning").put("iteration", modelIteration)
                                 .put("text", reasoningText).putNull("tool").putNull("state");
                     }
-                    if (!assistant.getText().isEmpty()) {
+                    if (StringUtils.hasLength(assistant.getText())) {
                         parts.addObject().put("kind", "text").put("iteration", modelIteration)
                                 .put("text", assistant.getText()).putNull("tool").putNull("state");
                     }

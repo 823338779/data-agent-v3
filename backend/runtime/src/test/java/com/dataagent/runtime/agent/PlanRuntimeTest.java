@@ -28,7 +28,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import reactor.core.publisher.Flux;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -330,5 +335,23 @@ class PlanRuntimeTest {
         run("r1", null, "核对", null, null);
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertTrue(events.stream().noneMatch(e -> e.getPlan() != null));
+    }
+
+    @Test void clearsPartialReasoningBeforePlanCorrectionRetry() {
+        reply(create);
+        model.reply(AssistantMessage.builder()
+                .parts(List.of(ReasoningPart.of("被驳回轮次的思考"), TextPart.of("过早总结"))).build());
+        AssistantMessage retryReasoning = AssistantMessage.builder()
+                .parts(List.of(ReasoningPart.of("重试轮次的思考"))).build();
+        model.replies.add(Flux.concat(
+                Flux.just(new ChatResponse(List.of(new Generation(retryReasoning)))),
+                Flux.error(new IllegalStateException("重试中断"))));
+
+        run("r1", null, "核对", null, null);
+
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals(List.of("重试轮次的思考"), store.answer.getParts().stream()
+                .filter(ReasoningPart.class::isInstance).map(ReasoningPart.class::cast)
+                .map(ReasoningPart::text).toList());
     }
 }

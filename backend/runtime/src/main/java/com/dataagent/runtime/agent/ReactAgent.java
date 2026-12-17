@@ -143,6 +143,7 @@ public final class ReactAgent {
             ExecutionPlan plan = root ? PlanState.current(state) : null;
             if (plan != null && plan.status() == PlanStatus.RUNNING) {
                 if (!response.hasToolCalls()) {
+                    runState.clearPartialText();
                     correction = "当前进行中项尚未结束。请继续执行或用 write_todos 记录结果并更新清单。";
                     continue;
                 }

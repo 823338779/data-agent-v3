@@ -132,4 +132,17 @@ class ConversationViewMapperTest {
         assertEquals("推理摘要", parts.get(0).path("text").asString());
         assertEquals("text", parts.get(1).path("kind").asString());
     }
+
+    @Test
+    void handlesEmptyAssistantMessageWithoutNullPointerException() {
+        AssistantMessage empty = HistoryMessages.restoreAssistant(1, 1, "", List.of(), false);
+        AssistantMessage reasoningOnly = HistoryMessages.restoreAssistant(2, 2, List.of("仅思考"), "", List.of(), true);
+        ConversationSnapshot snapshot = new ConversationSnapshot(
+                new ConversationSummary("s1", "test", Instant.EPOCH),
+                List.of(new ConversationRun("r1", ConversationRunStatus.FAILED, "中断", List.of(empty, reasoningOnly))), null);
+        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        assertEquals(1, parts.size());
+        assertEquals("reasoning", parts.get(0).path("kind").asString());
+        assertEquals("仅思考", parts.get(0).path("text").asString());
+    }
 }
