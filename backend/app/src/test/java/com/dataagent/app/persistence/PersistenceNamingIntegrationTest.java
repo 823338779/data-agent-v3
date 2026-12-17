@@ -194,10 +194,10 @@ class PersistenceNamingIntegrationTest {
         assertEquals(1L, plans.stream().map(ExecutionPlan::planId).distinct().count());
         assertEquals(PlanStatus.PARTIAL, lastPlan.status());
         assertEquals(LongStream.rangeClosed(1, 12).boxed().toList(), plans.stream().map(ExecutionPlan::version).toList());
-        JsonNode history = bean(ChatService.class).history(owner, session).orElseThrow();
-        JsonNode historyPlan = history.at("/messages/1/plan");
-        assertEquals(lastPlan, JsonMapper.builder().build().treeToValue(historyPlan, ExecutionPlan.class));
-        assertFalse(historyPlan.toString().contains("最后不用列验证项"));
+        com.dataagent.model.api.ConversationHistoryResponse history = bean(ChatService.class).history(owner, session).orElseThrow();
+        ExecutionPlan historyPlan = history.messages().get(1).plan();
+        assertEquals(lastPlan, historyPlan);
+        assertFalse(JsonMapper.builder().build().writeValueAsString(historyPlan).contains("最后不用列验证项"));
         List<AgentToolCall> receipts = events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED)
                 .map(AgentEvent::getToolCall).toList();
         assertEquals(1L, receipts.stream().filter(t -> "d1".equals(t.getToolCallId())).count());

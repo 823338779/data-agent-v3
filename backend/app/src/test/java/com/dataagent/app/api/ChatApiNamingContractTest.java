@@ -9,6 +9,9 @@ import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
+import com.dataagent.model.api.ConversationHistoryResponse;
+import com.dataagent.model.api.ConversationMessagePartView;
+import com.dataagent.model.api.ConversationMessageView;
 import com.dataagent.model.chat.PendingQuestion;
 import java.util.List;
 import java.util.Map;
@@ -27,6 +30,23 @@ class ChatApiNamingContractTest {
         assertEquals("r1", request.getQuestionReply().waitingRunId());
     }
 
+
+    @Test void conversationHistoryResponseKeepsWireContract() {
+        ConversationMessageView user = ConversationMessageView.user("r1:user", "查口径");
+        ConversationMessageView assistant = ConversationMessageView.assistant("r1:assistant",
+                List.of(ConversationMessagePartView.reasoning(1, "先思考"), ConversationMessagePartView.text(1, "结论")),
+                "completed", "model", null, null);
+        ConversationHistoryResponse response = new ConversationHistoryResponse("s1", "标题", List.of(user, assistant), null);
+        Map<?, ?> json = jsonMapper.convertValue(response, Map.class);
+        assertEquals(Set.of("id", "title", "messages"), json.keySet());
+        List<?> messages = (List<?>) json.get("messages");
+        Map<?, ?> assistantJson = (Map<?, ?>) messages.get(1);
+        assertEquals(Set.of("id", "role", "content", "parts", "state", "phase", "note"), assistantJson.keySet());
+        List<?> parts = (List<?>) assistantJson.get("parts");
+        Map<?, ?> reasoningJson = (Map<?, ?>) parts.get(0);
+        assertEquals(Set.of("kind", "iteration", "text", "tool", "state"), reasoningJson.keySet());
+        assertEquals("reasoning", reasoningJson.get("kind"));
+    }
 
     @Test void reasoningDeltaKeepsWireContract() {
         AgentEvent event = AgentEvent.reasoningDelta("s1", 2, "先核对口径");

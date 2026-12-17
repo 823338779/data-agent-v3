@@ -1,18 +1,22 @@
 package com.dataagent.app.api;
 
-import com.dataagent.model.plan.ExecutionPlan;
-import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.plan.WriteTodosTool;
-import java.util.HashMap;
-import java.util.Map;
-
 import com.dataagent.model.agent.AgentToolCall;
-import com.dataagent.persistence.service.HistoryMessages;
-import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.model.api.ConversationHistoryResponse;
+import com.dataagent.model.api.ConversationMessagePartView;
+import com.dataagent.model.api.ConversationMessageView;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSnapshot;
 import com.dataagent.model.persistence.ConversationSummary;
+import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.persistence.service.HistoryMessages;
+import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.plan.WriteTodosTool;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
@@ -20,21 +24,15 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.util.StringUtils;
-import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.databind.node.ArrayNode;
-import tools.jackson.databind.node.ObjectNode;
 
-/** 在 HTTP 出口把 Spring AI 消息投影为聊天界面的 JSON，按一次提问合并多次模型输出。 */
+/** 在 HTTP 出口把 Spring AI 消息投影为聊天界面的结构化响应，按一次提问合并多次模型输出。 */
 final class ConversationViewMapper {
-    /** 与 SSE 共用 AgentToolCall 的公开 JSON 字段。 */
-    private static final JsonMapper JSON_MAPPER = JsonMapper.builder().build();
 
     private ConversationViewMapper() {}
 
-    static ObjectNode from(ConversationSnapshot snapshot) {
+    static ConversationHistoryResponse from(ConversationSnapshot snapshot) {
         ConversationSummary session = snapshot.getConversationSummary();
-        ObjectNode view = JSON_MAPPER.createObjectNode().put("id", session.getSessionId()).put("title", session.getTitle());
-        ArrayNode messages = view.putArray("messages");
+        List<ConversationMessageView> messages = new ArrayList<>();
         Map<String, ExecutionPlan> plans = new HashMap<>();
         String questionRunId = null;
         for (ConversationRun run : snapshot.getRuns()) {
@@ -47,7 +45,6 @@ final class ConversationViewMapper {
                 plans.merge(plan.originRunId(), plan, (a, b) -> a.version() > b.version() ? a : b);
             }
         }
-        if (snapshot.getPendingQuestion() != null) view.set("pendingQuestion", JSON_MAPPER.valueToTree(snapshot.getPendingQuestion()));
         // 先建立全会话回执索引，因为跨 Run 恢复完成的工作流/提问回执会写在后续 Run 中。
         Map<String, Map<Integer, Map<String, ToolResponseMessage>>> receiptsByOriginRunId = indexReceipts(snapshot);
         // 优先使用快照中记录的父挂起工具调用 ID（如 startWorkFlow 的 callId），未显式提供时回退到 pendingQuestion.toolCallId。
@@ -64,24 +61,20 @@ final class ConversationViewMapper {
                     .reduce((previous, latest) -> latest).map(ConversationRun::getRunId).orElse(null);
         }
         for (ConversationRun run : snapshot.getRuns()) {
-            ArrayNode parts = JSON_MAPPER.createArrayNode();
+            List<ConversationMessagePartView> parts = new ArrayList<>();
             Map<Integer, Map<String, ToolResponseMessage>> receiptsByAssistantSequence = receiptsByOriginRunId.getOrDefault(run.getRunId(), Map.of());
             boolean hasPendingToolCall = false;
             for (Message message : run.getMessages()) {
                 if (message instanceof UserMessage user) {
-                    messages.addObject().put("id", run.getRunId() + ":user").put("role", "user")
-                            .put("content", user.getText()).putNull("parts").putNull("state")
-                            .putNull("phase").putNull("note");
+                    messages.add(ConversationMessageView.user(run.getRunId() + ":user", user.getText()));
                 } else if (message instanceof AssistantMessage assistant) {
                     int modelIteration = (int) assistant.getMetadata().get(HistoryMessages.MODEL_ITERATION);
                     String reasoningText = extractReasoningText(assistant);
                     if (!reasoningText.isEmpty()) {
-                        parts.addObject().put("kind", "reasoning").put("iteration", modelIteration)
-                                .put("text", reasoningText).putNull("tool").putNull("state");
+                        parts.add(ConversationMessagePartView.reasoning(modelIteration, reasoningText));
                     }
                     if (StringUtils.hasLength(assistant.getText())) {
-                        parts.addObject().put("kind", "text").put("iteration", modelIteration)
-                                .put("text", assistant.getText()).putNull("tool").putNull("state");
+                        parts.add(ConversationMessagePartView.text(modelIteration, assistant.getText()));
                     }
                     Map<String, ToolResponseMessage> receiptsByToolCallId = receiptsByAssistantSequence.getOrDefault(
                             assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
@@ -98,8 +91,7 @@ final class ConversationViewMapper {
                                 receipt == null ? null : receipt.getResults().get(0).toToolResponse().responseData(),
                                 "error".equals(toolDisplayState), receipt == null ? null :
                                         ((Number) receipt.getMetadata().get(HistoryMessages.TOOL_DURATION_MS)).longValue());
-                        parts.addObject().put("kind", "tool").put("iteration", modelIteration)
-                                .putNull("text").put("state", toolDisplayState).set("tool", JSON_MAPPER.valueToTree(tool));
+                        parts.add(ConversationMessagePartView.tool(modelIteration, tool, toolDisplayState));
                     }
                 }
             }
@@ -110,13 +102,11 @@ final class ConversationViewMapper {
                 case CANCELLED, INTERRUPTED -> "stopped";
                 case ITERATION_LIMIT -> "limit";
             };
-            ObjectNode assistantView = messages.addObject().put("id", run.getRunId() + ":assistant").put("role", "assistant")
-                    .putNull("content").put("state", responseState).put("phase", hasPendingToolCall ? "tool" : "model")
-                    .put("note", run.getStatusNote()).set("parts", parts);
-            ExecutionPlan plan = plans.get(run.getRunId());
-            if (plan != null) assistantView.set("plan", JSON_MAPPER.valueToTree(plan));
+            messages.add(ConversationMessageView.assistant(run.getRunId() + ":assistant", parts,
+                    responseState, hasPendingToolCall ? "tool" : "model", run.getStatusNote(), plans.get(run.getRunId())));
         }
-        return view;
+        return new ConversationHistoryResponse(session.getSessionId(), session.getTitle(), messages,
+                snapshot.getPendingQuestion());
     }
 
     private static Map<String, Map<Integer, Map<String, ToolResponseMessage>>> indexReceipts(ConversationSnapshot snapshot) {

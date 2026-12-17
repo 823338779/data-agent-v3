@@ -1,5 +1,8 @@
 package com.dataagent.app.api;
 
+import com.dataagent.model.api.ConversationHistoryResponse;
+import com.dataagent.model.api.ConversationMessagePartView;
+import com.dataagent.model.api.ConversationMessageView;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.plan.*;
 import com.dataagent.model.persistence.*;
@@ -14,7 +17,6 @@ import org.springframework.ai.chat.messages.part.OpaquePayload;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import tools.jackson.databind.JsonNode;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConversationViewMapperTest {
@@ -29,12 +31,11 @@ class ConversationViewMapperTest {
                 new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(parent)),
                 new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(question))),
                 new PendingQuestion("q", "核对口径", List.of()), "parent", "r1");
-        JsonNode view = ConversationViewMapper.from(snapshot);
-        assertEquals("unknown", view.at("/messages/0/parts/0/state").asString());
-        assertEquals("pending", view.at("/messages/1/parts/0/state").asString());
-        assertEquals("pending", view.at("/messages/2/parts/0/state").asString());
+        ConversationHistoryResponse view = ConversationViewMapper.from(snapshot);
+        assertEquals("unknown", view.messages().get(0).parts().get(0).state());
+        assertEquals("pending", view.messages().get(1).parts().get(0).state());
+        assertEquals("pending", view.messages().get(2).parts().get(0).state());
     }
-
 
     @Test void showsLatestPlanOnlyAtOrigin() {
         AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "",
@@ -47,11 +48,13 @@ class ConversationViewMapperTest {
                         new ExecutionPlan("p","r1",5,"查",PlanStatus.STOPPED,null,items)),
                 new ConversationRun("r3", ConversationRunStatus.RUNNING, null, List.of(),
                         new ExecutionPlan("p2","r3",1,"查",PlanStatus.RUNNING,null,items))), null);
-        JsonNode view = ConversationViewMapper.from(snapshot);
-        assertEquals(5, view.at("/messages/0/plan/version").asInt());
-        assertTrue(view.at("/messages/1/plan").isMissingNode());
-        assertEquals("p2", view.at("/messages/2/plan/planId").asString());
-        assertFalse(view.toString().contains("write_todos"));
+        ConversationHistoryResponse view = ConversationViewMapper.from(snapshot);
+        assertEquals(5, view.messages().get(0).plan().version());
+        assertNull(view.messages().get(1).plan());
+        assertEquals("p2", view.messages().get(2).plan().planId());
+        assertTrue(view.messages().stream().filter(m -> m.parts() != null)
+                .flatMap(m -> m.parts().stream())
+                .noneMatch(p -> p.tool() != null && "write_todos".equals(p.tool().getToolName())));
     }
 
     @Test void receiptMatchesOriginRunAndAssistantSequence() {
@@ -64,10 +67,10 @@ class ConversationViewMapperTest {
         ConversationSnapshot snapshot = new ConversationSnapshot(new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first)),
                         new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(second, response))), null);
-        JsonNode messages = ConversationViewMapper.from(snapshot).path("messages");
-        assertEquals("origin-result", messages.get(0).path("parts").get(0).path("tool").path("result").asString());
-        assertTrue(messages.get(1).path("parts").get(0).path("tool").path("result").isNull());
-        assertEquals("unknown", messages.get(1).path("parts").get(0).path("state").asString());
+        List<ConversationMessageView> messages = ConversationViewMapper.from(snapshot).messages();
+        assertEquals("origin-result", messages.get(0).parts().get(0).tool().getResultText());
+        assertNull(messages.get(1).parts().get(0).tool().getResultText());
+        assertEquals("unknown", messages.get(1).parts().get(0).state());
     }
 
     @Test void pausedStartWorkflowToolDisplaysAsPendingWithInnerQuestion() {
@@ -81,12 +84,12 @@ class ConversationViewMapperTest {
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),
                 innerQuestion, "call-wf-1", "r1");
 
-        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
-        assertEquals("tool", parts.get(0).path("kind").asString());
-        assertEquals("call-wf-1", parts.get(0).path("tool").path("id").asString());
-        assertEquals("pending", parts.get(0).path("state").asString());
-        assertEquals("text", parts.get(1).path("kind").asString());
-        assertEquals("请审阅草稿", parts.get(1).path("text").asString());
+        List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
+        assertEquals("tool", parts.get(0).kind());
+        assertEquals("call-wf-1", parts.get(0).tool().getToolCallId());
+        assertEquals("pending", parts.get(0).state());
+        assertEquals("text", parts.get(1).kind());
+        assertEquals("请审阅草稿", parts.get(1).text());
     }
 
     @Test
@@ -103,15 +106,15 @@ class ConversationViewMapperTest {
         ConversationSnapshot snapshot = new ConversationSnapshot(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
-        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(3, parts.size());
-        assertEquals("reasoning", parts.get(0).path("kind").asString());
-        assertEquals(2, parts.get(0).path("iteration").asInt());
-        assertEquals("分析指标口径", parts.get(0).path("text").asString());
-        assertTrue(parts.get(0).path("tool").isNull());
-        assertTrue(parts.get(0).path("state").isNull());
-        assertEquals("text", parts.get(1).path("kind").asString());
-        assertEquals("tool", parts.get(2).path("kind").asString());
+        assertEquals("reasoning", parts.get(0).kind());
+        assertEquals(2, parts.get(0).iteration());
+        assertEquals("分析指标口径", parts.get(0).text());
+        assertNull(parts.get(0).tool());
+        assertNull(parts.get(0).state());
+        assertEquals("text", parts.get(1).kind());
+        assertEquals("tool", parts.get(2).kind());
     }
 
     @Test
@@ -126,11 +129,11 @@ class ConversationViewMapperTest {
         ConversationSnapshot snapshot = new ConversationSnapshot(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
-        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(2, parts.size());
-        assertEquals("reasoning", parts.get(0).path("kind").asString());
-        assertEquals("推理摘要", parts.get(0).path("text").asString());
-        assertEquals("text", parts.get(1).path("kind").asString());
+        assertEquals("reasoning", parts.get(0).kind());
+        assertEquals("推理摘要", parts.get(0).text());
+        assertEquals("text", parts.get(1).kind());
     }
 
     @Test
@@ -140,9 +143,9 @@ class ConversationViewMapperTest {
         ConversationSnapshot snapshot = new ConversationSnapshot(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(new ConversationRun("r1", ConversationRunStatus.FAILED, "中断", List.of(empty, reasoningOnly))), null);
-        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(1, parts.size());
-        assertEquals("reasoning", parts.get(0).path("kind").asString());
-        assertEquals("仅思考", parts.get(0).path("text").asString());
+        assertEquals("reasoning", parts.get(0).kind());
+        assertEquals("仅思考", parts.get(0).text());
     }
 }

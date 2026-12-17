@@ -2,6 +2,7 @@ package com.dataagent.app.api;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.api.ChatConfigResponse;
+import com.dataagent.model.api.ConversationHistoryResponse;
 import com.dataagent.model.api.ConversationTitleRequest;
 import com.dataagent.model.api.ChatRequest;
 
@@ -29,7 +30,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import reactor.core.publisher.Flux;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * SSE 对话 API，流式事件由本地 Agent 生成。
@@ -62,7 +62,7 @@ public class ChatController {
     }
 
     @GetMapping("/conversations/{sessionId}")
-    public ResponseEntity<ObjectNode> history(@AuthenticationPrincipal AccountPrincipal account,
+    public ResponseEntity<ConversationHistoryResponse> history(@AuthenticationPrincipal AccountPrincipal account,
             @PathVariable @Pattern(regexp = "[a-zA-Z0-9_-]{1,100}") String sessionId) {
         return this.chatService.history(new AccountIdentity(account.userId()), sessionId).map(body -> ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore()).body(body))

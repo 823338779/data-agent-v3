@@ -7,6 +7,7 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
+import com.dataagent.model.api.ConversationHistoryResponse;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.persistence.ConversationSummary;
@@ -29,7 +30,6 @@ import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import reactor.core.scheduler.Schedulers;
-import tools.jackson.databind.node.ObjectNode;
 
 /**
  * 对话服务入口：负责配置查询、历史读取、短事务受理与异步流式调度。
@@ -101,7 +101,7 @@ public class ChatService {
         return this.conversationStore.recent(identity);
     }
 
-    public Optional<ObjectNode> history(AccountIdentity identity, String sessionId) {
+    public Optional<ConversationHistoryResponse> history(AccountIdentity identity, String sessionId) {
         return this.conversationStore.snapshot(identity, sessionId).map(ConversationViewMapper::from);
     }
 
