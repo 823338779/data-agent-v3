@@ -1,9 +1,14 @@
 package com.dataagent.persistence.service;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 /** 构造持久化的助手消息和工具回执，统一历史记录的元数据键。 */
@@ -24,7 +29,25 @@ public final class HistoryMessages {
     /** 从已保存的公开正文和工具请求恢复助手消息，运行位置随消息元数据返回。 */
     public static AssistantMessage restoreAssistant(int messageSequence, int modelIteration, String text,
             List<AssistantMessage.ToolCall> calls, boolean partial) {
-        return AssistantMessage.builder().content(text).toolCalls(calls)
+        return restoreAssistant(messageSequence, modelIteration, List.of(), text, calls, partial);
+    }
+
+    /** 从已保存的公开思考过程、正文和工具请求恢复助手消息，不保留供应商内部载荷或属性。 */
+    public static AssistantMessage restoreAssistant(int messageSequence, int modelIteration, List<String> reasoningTexts,
+            String text, List<AssistantMessage.ToolCall> calls, boolean partial) {
+        List<MessagePart> parts = new ArrayList<>();
+        for (String reasoning : reasoningTexts) {
+            if (!reasoning.isEmpty()) {
+                parts.add(ReasoningPart.of(reasoning));
+            }
+        }
+        if (text != null && !text.isEmpty()) {
+            parts.add(TextPart.of(text));
+        }
+        for (AssistantMessage.ToolCall call : calls) {
+            parts.add(new ToolCallPart(call, null, Map.of()));
+        }
+        return AssistantMessage.builder().parts(parts)
                 .properties(Map.of(MESSAGE_SEQUENCE, messageSequence, MODEL_ITERATION, modelIteration, PARTIAL_CONTENT, partial))
                 .build();
     }

@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.*;
+import org.springframework.ai.chat.messages.part.OpaquePayload;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import tools.jackson.databind.JsonNode;
@@ -85,5 +87,49 @@ class ConversationViewMapperTest {
         assertEquals("pending", parts.get(0).path("state").asString());
         assertEquals("text", parts.get(1).path("kind").asString());
         assertEquals("请审阅草稿", parts.get(1).path("text").asString());
+    }
+
+    @Test
+    void mapsReasoningPartBeforeTextAndToolAndStripsOpaqueMetadata() {
+        AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("c1", "function", "git_read", "{}");
+        AssistantMessage assistant = HistoryMessages.restoreAssistant(1, 2,
+                List.of("分析指标口径"), "最终回答", List.of(call), false);
+        List<ReasoningPart> storedReasoning = assistant.getParts().stream()
+                .filter(ReasoningPart.class::isInstance).map(ReasoningPart.class::cast).toList();
+        assertEquals(1, storedReasoning.size());
+        assertNull(storedReasoning.get(0).payload());
+        assertTrue(storedReasoning.get(0).attributes().isEmpty());
+
+        ConversationSnapshot snapshot = new ConversationSnapshot(
+                new ConversationSummary("s1", "test", Instant.EPOCH),
+                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
+        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        assertEquals(3, parts.size());
+        assertEquals("reasoning", parts.get(0).path("kind").asString());
+        assertEquals(2, parts.get(0).path("iteration").asInt());
+        assertEquals("分析指标口径", parts.get(0).path("text").asString());
+        assertTrue(parts.get(0).path("tool").isNull());
+        assertTrue(parts.get(0).path("state").isNull());
+        assertEquals("text", parts.get(1).path("kind").asString());
+        assertEquals("tool", parts.get(2).path("kind").asString());
+    }
+
+    @Test
+    void mapsSummaryReasoningPartWhenTextIsNull() {
+        ReasoningPart summaryOnly = new ReasoningPart(null, "推理摘要",
+                new OpaquePayload("openai", "encrypted", "secret"), Map.of("k", "v"));
+        AssistantMessage assistant = AssistantMessage.builder()
+                .parts(List.of(summaryOnly, TextPart.of("回答")))
+                .properties(Map.of(HistoryMessages.MESSAGE_SEQUENCE, 1, HistoryMessages.MODEL_ITERATION, 1,
+                        HistoryMessages.PARTIAL_CONTENT, false))
+                .build();
+        ConversationSnapshot snapshot = new ConversationSnapshot(
+                new ConversationSummary("s1", "test", Instant.EPOCH),
+                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
+        JsonNode parts = ConversationViewMapper.from(snapshot).path("messages").get(0).path("parts");
+        assertEquals(2, parts.size());
+        assertEquals("reasoning", parts.get(0).path("kind").asString());
+        assertEquals("推理摘要", parts.get(0).path("text").asString());
+        assertEquals("text", parts.get(1).path("kind").asString());
     }
 }

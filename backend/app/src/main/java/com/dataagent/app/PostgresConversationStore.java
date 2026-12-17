@@ -54,7 +54,10 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.util.StringUtils;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -351,9 +354,18 @@ public class PostgresConversationStore implements ConversationStore {
 
     private void appendAssistantMessage(UUID userId, String sessionId, String runId, int messageSequence, int modelIteration,
             AssistantMessage message, boolean partial) {
-        // 历史只保存公开正文与工具请求，模型的隐藏推理和供应商元数据不落库。
+        // 历史只保存公开思考文本、正文与工具请求，供应商载荷和内部元数据不落库。
+        List<String> reasoningTexts = new ArrayList<>();
+        for (MessagePart part : message.getParts()) {
+            if (part instanceof ReasoningPart reasoning) {
+                String visible = StringUtils.hasLength(reasoning.text()) ? reasoning.text() : reasoning.summary();
+                if (StringUtils.hasLength(visible)) {
+                    reasoningTexts.add(visible);
+                }
+            }
+        }
         historyMessagePersistenceService.append(userId, sessionId, runId, HistoryMessages.restoreAssistant(
-                messageSequence, modelIteration, message.getText(), message.getToolCalls(), partial));
+                messageSequence, modelIteration, reasoningTexts, message.getText(), message.getToolCalls(), partial));
     }
 
     private List<ConversationRun> readRuns(UUID userId, String sessionId) {

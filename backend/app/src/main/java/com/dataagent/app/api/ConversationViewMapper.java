@@ -17,6 +17,9 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
+import org.springframework.util.StringUtils;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
@@ -71,6 +74,11 @@ final class ConversationViewMapper {
                             .putNull("phase").putNull("note");
                 } else if (message instanceof AssistantMessage assistant) {
                     int modelIteration = (int) assistant.getMetadata().get(HistoryMessages.MODEL_ITERATION);
+                    String reasoningText = extractReasoningText(assistant);
+                    if (!reasoningText.isEmpty()) {
+                        parts.addObject().put("kind", "reasoning").put("iteration", modelIteration)
+                                .put("text", reasoningText).putNull("tool").putNull("state");
+                    }
                     if (!assistant.getText().isEmpty()) {
                         parts.addObject().put("kind", "text").put("iteration", modelIteration)
                                 .put("text", assistant.getText()).putNull("tool").putNull("state");
@@ -125,6 +133,20 @@ final class ConversationViewMapper {
             }
         }
         return index;
+    }
+
+    private static String extractReasoningText(AssistantMessage assistant) {
+        StringBuilder reasoning = new StringBuilder();
+        for (MessagePart part : assistant.getParts()) {
+            if (part instanceof ReasoningPart reasoningPart) {
+                String visible = StringUtils.hasLength(reasoningPart.text())
+                        ? reasoningPart.text() : reasoningPart.summary();
+                if (StringUtils.hasLength(visible)) {
+                    reasoning.append(visible);
+                }
+            }
+        }
+        return reasoning.toString();
     }
 
     /** 活动运行仍可能提交回执，结束后缺少回执表示结果未确认。 */

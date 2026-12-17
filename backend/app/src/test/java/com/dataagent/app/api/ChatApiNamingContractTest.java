@@ -28,6 +28,18 @@ class ChatApiNamingContractTest {
     }
 
 
+    @Test void reasoningDeltaKeepsWireContract() {
+        AgentEvent event = AgentEvent.reasoningDelta("s1", 2, "先核对口径");
+        Map<?, ?> json = jsonMapper.convertValue(event, Map.class);
+        assertEquals(Set.of("type", "sessionId", "iteration", "text", "tool", "status"), json.keySet());
+        assertEquals("REASONING_DELTA", json.get("type"));
+        assertEquals("s1", json.get("sessionId"));
+        assertEquals(2, json.get("iteration"));
+        assertEquals("先核对口径", json.get("text"));
+        assertNull(json.get("tool"));
+        assertNull(json.get("status"));
+    }
+
     @Test void keepsWireContract() {
         AgentEvent event = AgentEvent.planUpdated("s", 2, new com.dataagent.model.plan.ExecutionPlan(
                 "p", "r", 1, "目标", com.dataagent.model.plan.PlanStatus.RUNNING, null, List.of()));
