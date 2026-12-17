@@ -67,6 +67,7 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
     : tool.name === 'delegate_agent' ? '委派口径分析'
     : tool.name === 'startWorkFlow' ? '执行业务流程'
     : tool.name === 'search_knowledge' ? '检索知识库'
+    : tool.name === 'web_search' ? '联网搜索'
     : tool.name === 'memory_search' ? '查询长期记忆'
     : tool.name === 'memory_upsert' ? '保存长期记忆'
     : tool.name === 'memory_delete' ? '删除长期记忆'
