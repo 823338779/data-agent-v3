@@ -147,6 +147,14 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 .markdown code { background: var(--code); font-size: .88em; padding: 1px 4px; border-radius: 4px; }
 .markdown pre { overflow-x: auto; background: var(--code); padding: 16px 18px; border-radius: 10px; font-size: 12px; line-height: 1.8; margin: 17px 0; }
 .markdown pre code { padding: 0; background: transparent; font-size: inherit; }
+.preview-pending, .preview-toolbar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.interactive-preview { margin: 17px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.preview-toolbar { justify-content: space-between; padding: 6px 12px 6px 15px; background: var(--sidebar); border-bottom: 1px solid var(--line); }
+.preview-toolbar .text-button { padding: 5px; color: var(--accent); }
+.preview-toolbar .text-button:hover { text-decoration: underline; }
+.interactive-preview iframe, .interactive-preview pre { width: 100%; height: clamp(240px, min(48vh, 78vw), 480px); }
+.interactive-preview iframe { vertical-align: top; border: 0; background: white; }
+.interactive-preview pre { margin: 0; border-radius: 0; overflow: auto; }
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 20px 0; }
 .markdown-table { overflow-x: auto; margin: 14px 0 18px; border: 1px solid var(--line); border-radius: 8px; }
 .markdown-table table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.65; overflow-wrap: normal; }

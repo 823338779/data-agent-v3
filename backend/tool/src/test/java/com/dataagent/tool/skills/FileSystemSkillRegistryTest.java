@@ -12,6 +12,19 @@ class FileSystemSkillRegistryTest {
     @TempDir Path tempDir;
 
     @Test
+    void readsIframeDesignGuidesOnDemand() throws IOException {
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(Path.of("..", "..", "skills"));
+        ReadSkillTool tool = new ReadSkillTool(registry);
+        String body = tool.call("{\"skill_name\":\"iframe-visuals\"}");
+        for (String guide : new String[]{"illustration.md", "page-design.md", "data-visualization.md", "interaction.md"}) {
+            assertTrue(body.contains(guide), guide);
+            String content = tool.call("{\"skill_name\":\"iframe-visuals\",\"reference\":\"" + guide + "\"}");
+            assertFalse(content.isBlank(), guide);
+            assertFalse(body.contains(content), guide);
+        }
+    }
+
+    @Test
     void discoversKnowledgeRetrievalSkill() throws IOException {
         FileSystemSkillRegistry registry = new FileSystemSkillRegistry(Path.of("..", "..", "skills"));
         assertTrue(registry.listSkills().stream().anyMatch(skill -> "knowledge-retrieval".equals(skill.name())

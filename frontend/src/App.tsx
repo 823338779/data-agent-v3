@@ -4,6 +4,7 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
 import { ExecutionPlanCard } from './ExecutionPlanCard';
+import { normalizeIframeBlocks, ReplyCodeBlock, ReplyMarkdownContext } from './ReplyCodeBlock';
 import { ReasoningBlock } from './ReasoningBlock';
 import { TraceGroup, groupMessageParts } from './TraceGroup';
 import { applyPlanUpdate, applyAgentEvent, finishResponse, updateResponse } from './conversation';
@@ -114,6 +115,7 @@ function ToolCallAttachments({ part }: { part: Extract<MessagePart, { kind: 'too
 
 const markdownPlugins = [remarkGfm];
 const markdownComponents = {
+  pre: ReplyCodeBlock,
   a: ({ href, children }: React.ComponentProps<'a'>) => href
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
   img: ({ alt }: React.ComponentProps<'img'>) => <span className="image-description">{alt ? `[图片：${alt}]` : '[图片]'}</span>,
@@ -147,7 +149,12 @@ export const AssistantReply = memo(function AssistantReply({ message, children, 
       {message.plan && <ExecutionPlanCard plan={message.plan} reviewing={reviewing} />}
       {groupMessageParts(message.parts).map(block => {
         if (block.kind === 'text') {
-          return <div className="markdown" key={block.key}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{block.part.text}</Markdown></div>;
+          const markdown = normalizeIframeBlocks(block.part.text);
+          return <div className="markdown" key={block.key}>
+            <ReplyMarkdownContext value={{ text: markdown, state: message.state }}>
+              <Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{markdown}</Markdown>
+            </ReplyMarkdownContext>
+          </div>;
         }
         const active = message.state === 'streaming' && block.endsAtLast;
         if (block.items.length === 1 && block.items[0].kind === 'reasoning') {
