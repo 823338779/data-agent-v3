@@ -5,6 +5,7 @@ import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
 import { ExecutionPlanCard } from './ExecutionPlanCard';
 import { ReasoningBlock } from './ReasoningBlock';
+import { TraceGroup, groupMessageParts } from './TraceGroup';
 import { applyPlanUpdate, applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
@@ -76,30 +77,36 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
-  return <>
-    <details className={`trace-step tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
-      <summary className="trace-summary">
-        {state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'tool' : 'alert'} className="trace-icon" />}
-        <span className="tool-name">{name}</span>
-        <span className="tool-state">{stateLabel}</span>
-        {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
-        <Icon name="chevron" className="trace-chevron" />
-      </summary>
-      <div className="tool-details">
-        <div className="tool-details-bar"><span className="tool-method">{tool.name}</span></div>
-        <div className="tool-details-section">
-          <h3>调用参数</h3>
-          <pre>{pretty(tool.arguments)}</pre>
-        </div>
-        <div className="tool-details-section">
-          {tool.result !== null
-            ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></>
-            : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
-        </div>
+  return <details className={`trace-step tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
+    <summary className="trace-summary">
+      {state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'tool' : 'alert'} className="trace-icon" />}
+      <span className="tool-name">{name}</span>
+      <span className="tool-state">{stateLabel}</span>
+      {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
+      <Icon name="chevron" className="trace-chevron" />
+    </summary>
+    <div className="tool-details">
+      <div className="tool-details-bar"><span className="tool-method">{tool.name}</span></div>
+      <div className="tool-details-section">
+        <h3>调用参数</h3>
+        <pre>{pretty(tool.arguments)}</pre>
       </div>
-    </details>
-    {conflict
-      ? <p className="response-note note-failed" role="status">记忆已变化，请重新查询后再申请</p> : null}
+      <div className="tool-details-section">
+        {tool.result !== null
+          ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></>
+          : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
+      </div>
+    </div>
+  </details>;
+}
+
+function ToolCallAttachments({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
+  const { tool } = part;
+  const memoryWrite = tool.name === 'memory_upsert' || tool.name === 'memory_delete' || tool.name === 'memory';
+  const conflict = memoryWrite && tool.result !== null && memoryConflict(tool.result);
+  const state = conflict ? 'error' : part.state;
+  return <>
+    {conflict ? <p className="response-note note-failed" role="status">记忆已变化，请重新查询后再申请</p> : null}
     {tool.name === 'run_python' && state === 'success' && !tool.error && tool.result
       ? <SandboxFiles result={tool.result} /> : null}
   </>;
@@ -138,11 +145,25 @@ export const AssistantReply = memo(function AssistantReply({ message, children, 
     <div className="message-heading"><span className="message-agent-icon"><AgentMark /></span><span>Agent</span></div>
     <div className="assistant-content">
       {message.plan && <ExecutionPlanCard plan={message.plan} reviewing={reviewing} />}
-      {message.parts.map((part, index) => part.kind === 'tool'
-        ? <ToolCall key={`tool-${part.iteration}-${part.tool.id}`} part={part} />
-        : part.kind === 'reasoning'
-          ? <ReasoningBlock key={`reasoning-${part.iteration}-${index}`} part={part} active={message.state === 'streaming' && index === message.parts.length - 1} />
-          : <div className="markdown" key={`text-${part.iteration}-${index}`}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{part.text}</Markdown></div>)}
+      {groupMessageParts(message.parts).map(block => {
+        if (block.kind === 'text') {
+          return <div className="markdown" key={block.key}><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{block.part.text}</Markdown></div>;
+        }
+        const active = message.state === 'streaming' && block.endsAtLast;
+        if (block.items.length === 1 && block.items[0].kind === 'reasoning') {
+          return <ReasoningBlock key={block.key} part={block.items[0]} active={active} />;
+        }
+        const hasPendingAskUser = block.items.some(item => item.kind === 'tool' && item.tool.name === 'ask_user' && item.state === 'pending');
+        return <div className="trace-cluster" key={block.key}>
+          <TraceGroup items={block.items} active={active} hasPendingAskUser={hasPendingAskUser}>
+            {block.items.map((item, itemIndex) => item.kind === 'tool'
+              ? <ToolCall key={`tool-${item.iteration}-${item.tool.id}`} part={item} />
+              : <ReasoningBlock key={`reasoning-${item.iteration}-${itemIndex}`} part={item} active={active && itemIndex === block.items.length - 1} />)}
+          </TraceGroup>
+          {block.items.map(item => item.kind === 'tool'
+            ? <ToolCallAttachments key={`attach-${item.iteration}-${item.tool.id}`} part={item} /> : null)}
+        </div>;
+      })}
       {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}</div> : null}
       {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
       {children}

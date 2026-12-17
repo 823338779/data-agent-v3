@@ -140,3 +140,42 @@ it('renders history reasoning collapsed by default and copies only final text', 
   fireEvent.click(screen.getByRole('button', { name: '复制回复' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith('历史结论'));
 });
+
+it('groups consecutive reasoning and tool steps inside an outer collapsible trace group', async () => {
+  snapshot = {
+    id: 's',
+    title: '历史',
+    messages: [
+      { id: 'r1:user', role: 'user', content: '查指标' },
+      {
+        id: 'r1:assistant',
+        role: 'assistant',
+        state: 'completed',
+        phase: 'model',
+        note: null,
+        parts: [
+          { kind: 'reasoning', iteration: 1, text: '先查知识库' },
+          {
+            kind: 'tool',
+            iteration: 1,
+            state: 'success',
+            tool: { id: 't1', name: 'search_knowledge', arguments: '{}', result: '{"ok":true}', error: false, durationMs: 42 },
+          },
+          { kind: 'text', iteration: 2, text: '最终结论' },
+        ],
+      },
+    ],
+  };
+
+  await open();
+  await screen.findByText('最终结论');
+  const groupSummary = screen.getByText('执行过程 · 1 步思考、1 次工具调用');
+  const outerDetails = groupSummary.closest('details') as HTMLDetailsElement;
+  expect(outerDetails).not.toBeNull();
+  expect(outerDetails.open).toBe(false);
+
+  fireEvent.click(groupSummary);
+  await waitFor(() => expect(outerDetails.open).toBe(true));
+  expect(screen.getByText('检索知识库')).toBeTruthy();
+  expect(screen.getByText('先查知识库')).toBeTruthy();
+});
