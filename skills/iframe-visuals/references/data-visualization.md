@@ -10,7 +10,7 @@
 | 占比、分布、关联 | 同分母的堆叠条、直方图、散点图。说明分母、分桶或样本，区分相关性和因果证据 |
 | 如何找到一条记录 | 本地筛选、排序和详情联动。标题显示筛选范围、结果条数和清除条件的入口 |
 
-简单图优先用 HTML/CSS，精确坐标和连线用 SVG，大量点再考虑 Canvas。单个结论可画一张有重点标注的静态图。用户需要在多个切面之间来回比较时，再增加控件。
+简单图优先用 HTML/CSS，精确坐标和连线用 SVG，大量点再考虑 Canvas。单个结论可画一张有重点标注的静态图。用户需要在多个切面之间来回比较时，再增加控件。窄屏优先展示关键数值和一张主图，图例或次要筛选按需展开；轴标签、数据标签和图例至少 12px。宽表或必要的横向图形单独横向滚动，不压缩标注字号。
 
 ## 让读者能复核
 
@@ -26,13 +26,13 @@
 ```iframe
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:clamp(14px,4vw,28px);font:14px system-ui,sans-serif;color:#172e39;font-variant-numeric:tabular-nums}
+body{margin:0;display:flex;flex-direction:column;background:#fff;padding:clamp(14px,4vw,28px);font:14px system-ui,sans-serif;color:#172e39;font-variant-numeric:tabular-nums}
 header,section{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 select{font:inherit;color:inherit;padding:6px;border:1px solid #abbcc3;border-radius:5px;background:white}
 section{margin:14px 0;padding-bottom:10px;border-bottom:1px solid #dde5e9;color:#4b6270}
 strong{font-size:24px;color:#172e39}
 ul{padding:0;margin:0}
-li{display:grid;grid-template-columns:3em 1fr 3em;align-items:center;gap:8px;height:clamp(32px,13vh,52px)}
+li{display:grid;grid-template-columns:3em 1fr 3em;align-items:center;gap:8px;height:36px}
 i{position:relative;height:100%;background:linear-gradient(#9baeb6,#9baeb6) center/1px 100% no-repeat}
 b{position:absolute;top:25%;height:50%}
 span{text-align:right}

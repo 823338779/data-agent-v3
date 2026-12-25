@@ -4,7 +4,7 @@
 
 - 先确定连线代表什么。数据依赖从输入指向使用方，实体关联和维度归属单独标注。字段同名不能证明依赖。无法核实的路径留空并说明范围。
 - 画仓库资产时，沿用 `dbt-asset-discovery` 核实的仓库、分支、提交与定义。区分源表、物理模型、语义数据集和指标。维度可列在所属数据集的详情中，跨数据集可达的维度需要另外核对实体路径。不要把 Git 定义当作已发布状态。
-- 小图直接标出方向与名称。节点多时按域或层次组织，先展示全局结构，点选后突出相邻连线、直接上下游和口径。若只展示部分节点，标明覆盖范围。用同一份关系生成连线、详情与计数，区分直接依赖和传递影响。
+- 小图直接标出方向与名称。节点多时按域或层次组织，先展示全局结构，点选后突出相邻连线、直接上下游和口径。若只展示部分节点，标明覆盖范围。用同一份关系生成连线、详情与计数，区分直接依赖和传递影响。窄屏时按层次分段或纵向重排，用单个详情区域显示当前节点，不把大型拓扑缩成不可读的小字；SVG 标签至少 12px。
 - 用户要看图时，在最终回复中直接给出可渲染的 `iframe` 代码块。保留首尾围栏，内部从样式或画面元素开始。仅当用户指定文本树、Mermaid 或图源文件时才按该格式交付。
 
 ### 示例 · 把订单和退款的数据集、维度、指标画成一张能点的拓扑图
@@ -89,7 +89,7 @@ select(document.querySelector('#ratio'));
 ```iframe
 <style>
 body{margin:0;color:#103c43;background:#f7eacb;font:14px system-ui,sans-serif}
-main{position:relative;isolation:isolate;min-height:100vh;box-sizing:border-box;padding:clamp(18px,min(6vw,7vh),44px);display:flex;flex-direction:column;justify-content:space-between}
+main{position:relative;isolation:isolate;min-height:clamp(220px,48vw,320px);box-sizing:border-box;padding:clamp(18px,min(6vw,7vh),44px);display:flex;flex-direction:column;justify-content:space-between}
 svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
 h1{font:700 clamp(46px,12vw,86px)/1.1 "Songti SC",SimSun,serif;margin:10px 0}
 header{letter-spacing:.12em}

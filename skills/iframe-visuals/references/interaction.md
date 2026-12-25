@@ -12,7 +12,7 @@
 
 ## 让状态可预测
 
-采用原生 `button`、`label`、`input`、`select` 等。脚本放在元素后，用事件监听把输入映射到同一份状态，统一更新画面、数值和可读提示。保留键盘焦点和当前选择，重要结果可用 `output` 或 `aria-live="polite"`。不依赖鼠标悬停、拖拽或颜色作为唯一操作方式。
+采用原生 `button`、`label`、`input`、`select` 等。脚本放在元素后，用事件监听把输入映射到同一份状态，统一更新画面、数值和可读提示。保留键盘焦点和当前选择，重要结果可用 `output` 或 `aria-live="polite"`。不依赖鼠标悬停、拖拽或颜色作为唯一操作方式。默认展示一组主要控件，次要参数按需展开；将输入、反馈和主要结果放在相邻位置。步骤过多时在同一区域切换，不创建固定高度的内部滚动列表。
 
 ## 示例 · 做一张能改活动名称、按人数算总价的夜游票
 
@@ -22,7 +22,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#f4f3f8;color:#211e36;font:14px system-ui,sans-serif}
-main{min-height:100vh;display:grid;grid-template-columns:1.2fr 1fr;gap:24px;align-items:center;align-content:center;padding:clamp(14px,4vw,28px)}
+main{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;align-items:center;align-content:center;padding:clamp(14px,4vw,28px)}
 article{position:relative;isolation:isolate;overflow:hidden;background:#31216e;color:white;padding:20px;border-radius:12px}
 article::before{content:"";position:absolute;z-index:-1;right:-44px;top:-58px;width:160px;height:160px;border-radius:50%;background:repeating-conic-gradient(#b9a2ff55 0 6deg,transparent 6deg 12deg)}
 small{color:#e3fa8c;letter-spacing:.12em}
@@ -37,7 +37,7 @@ button{cursor:pointer;color:white;background:#332568;border:none}
 @media(max-width:500px){
   main{grid-template-columns:1fr;gap:10px;padding:12px}
   article{padding:12px}h1{margin:8px 0}
-  section{grid-template-columns:1fr auto;align-items:center;gap:10px}
+  section{grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
   label:first-child{grid-column:1/-1;display:flex;align-items:center;white-space:nowrap}
   input[type=text]{flex:1;width:0}
 }
