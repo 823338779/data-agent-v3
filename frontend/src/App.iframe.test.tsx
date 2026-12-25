@@ -37,6 +37,26 @@ it('renders iframe fences in a mixed Markdown reply and isolates the HTML', () =
   expect(container.querySelector('strong')?.textContent).toBe('结束');
 });
 
+it('allows only the pinned Tailwind browser script as an external preview resource', () => {
+  const tailwindUrl = 'https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.18/dist/index.global.js';
+  const content = `<script src="${tailwindUrl}"></script><p class="text-lg">预览</p>`;
+  render(reply('```iframe\n' + content + '\n```'));
+  const frame = screen.getByTitle('交互预览');
+  const doc = new DOMParser().parseFromString(frame.getAttribute('srcdoc')!, 'text/html');
+  const policy = doc.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content')!;
+  const directives = Object.fromEntries(policy.split(';').map(value => value.trim().split(/\s+/))
+    .map(([name, ...sources]) => [name, sources]));
+  expect(directives['script-src']).toEqual(["'unsafe-inline'", tailwindUrl]);
+  expect(directives['default-src']).toEqual(["'none'"]);
+  expect(directives['style-src']).toEqual(["'unsafe-inline'"]);
+  expect(directives['img-src']).toEqual(['data:']);
+  expect(directives['base-uri']).toEqual(["'none'"]);
+  expect(directives['form-action']).toEqual(["'none'"]);
+  expect(directives['connect-src'] ?? directives['default-src']).toEqual(["'none'"]);
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+});
+
 it('renders a standalone iframe wrapper alongside Markdown and fenced previews', () => {
   const content = '<style>svg{width:100%}</style>\r\n\r\n<svg></svg>\r\n<script>const label = "```";</script>';
   const { container } = render(reply(['拓扑图', '<iframe>', content, '</iframe>', '**读图说明**', block].join('\r\n')));
