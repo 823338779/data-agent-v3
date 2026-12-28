@@ -29,6 +29,10 @@ import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.HashMap;
+import com.dataagent.model.ods.OdsSelection;
+import com.dataagent.model.ods.OdsBinding;
+import com.dataagent.app.ods.OdsBindingService;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -70,6 +74,7 @@ public class PostgresConversationStore implements ConversationStore {
 
     /** 维护会话标题、活动时间和接入同一会话的写锁。 */
     private final ChatSessionPersistenceService chatSessionPersistenceService;
+    private final OdsBindingService odsBindings;
     /** 登记每次提问，锁定活动运行并提交终态。 */
     private final ChatRunPersistenceService chatRunPersistenceService;
     private final HistoryMessagePersistenceService historyMessagePersistenceService;
@@ -84,6 +89,12 @@ public class PostgresConversationStore implements ConversationStore {
     @Transactional
     public RunExecution begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
             Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+        return begin(identity, sessionId, question, questionReply, null, toolContext, events);
+    }
+
+    @Transactional
+    public RunExecution begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
+            OdsSelection requested, Map<String, Object> toolContext, Consumer<AgentEvent> events) {
         UUID userId = identity.userId();
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
@@ -114,6 +125,9 @@ public class PostgresConversationStore implements ConversationStore {
         if (pending != null && !Objects.equals(waitingRunId, questionReply.waitingRunId())) {
             throw new StaleQuestionReplyException();
         }
+        OdsBinding binding = odsBindings.bind(userId, sessionId, requested, pending != null);
+        Map<String, Object> turn = new HashMap<>(toolContext);
+        if (binding != null) turn.put(OdsBinding.CONTEXT_KEY, binding);
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
             // 普通 ask_user 领取后立即落盘收尾快照，防止本次 Run 失败后旧问题被重放；工作流暂停由 workflowStore 状态机防重放。
             checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question.getText()));
@@ -142,7 +156,7 @@ public class PostgresConversationStore implements ConversationStore {
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
         // 内存中保留领取前的原始断点 state 与已领取快照 claimed；RunState 初始保持 inWorkflow() == false。
-        return new RunExecution(identity, sessionId, runId, toolContext, events, transactionalStore.getObject(), state, claimed);
+        return new RunExecution(identity, sessionId, runId, Map.copyOf(turn), events, transactionalStore.getObject(), state, claimed);
     }
 
     private static AgentState closeClaimedQuestion(AgentState state, String answer) {
@@ -297,7 +311,8 @@ public class PostgresConversationStore implements ConversationStore {
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
                             // 只读事务必须调用无锁 findWaiting，确认对应工作流仍处于 WAITING 且问题 ID 一致；否则不展示过期问题。
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
-                        return new ConversationHistoryView(summary(session), readRuns(userId, sessionId), null, null, null);
+                        return new ConversationHistoryView(summary(session), readRuns(userId, sessionId), null, null, null,
+                                odsBindings.view(session));
                     }
                     // 透出前端展示所需的待答问题、暂停中的父工具调用 ID（如 startWorkFlow）及其原始发起 Run ID。
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
@@ -305,7 +320,7 @@ public class PostgresConversationStore implements ConversationStore {
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
                     String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.originRunId();
                     return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
-                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId);
+                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session));
                 });
     }
 

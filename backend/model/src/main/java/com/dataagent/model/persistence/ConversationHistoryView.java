@@ -3,6 +3,7 @@ package com.dataagent.model.persistence;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
+import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.model.chat.PendingQuestion;
 
 import lombok.AllArgsConstructor;
@@ -24,6 +25,12 @@ public class ConversationHistoryView {
     private String pendingToolCallId;
     /** 发起当前暂停工具调用的 Run ID。 */
     private String pendingToolOriginRunId;
+    private OdsBinding odsBinding;
+
+    public ConversationHistoryView(ConversationSummary conversationSummary, List<ConversationRun> runs,
+            PendingQuestion pendingQuestion, String pendingToolCallId, String pendingToolOriginRunId) {
+        this(conversationSummary, runs, pendingQuestion, pendingToolCallId, pendingToolOriginRunId, null);
+    }
 
     public ConversationHistoryView(ConversationSummary conversationSummary, List<ConversationRun> runs,
                                    PendingQuestion pendingQuestion) {

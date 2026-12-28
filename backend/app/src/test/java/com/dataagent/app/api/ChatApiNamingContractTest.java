@@ -22,6 +22,18 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatApiNamingContractTest {
+    @Test void legacyChatWithoutOds() {
+        ConversationHistoryResponse history = new ConversationHistoryResponse("s", "t", List.of(), null);
+        assertEquals(Set.of("id", "title", "messages"), jsonMapper.convertValue(history, Map.class).keySet());
+        ChatRequest request = jsonMapper.readValue("{\"sessionId\":\"s\",\"message\":\"你好\"}", ChatRequest.class);
+        assertNull(request.getOdsSelection());
+        UUID id = UUID.randomUUID();
+        request = jsonMapper.readValue("""
+                {"sessionId":"s","message":"你好","odsSelection":{"dataSourceId":"%s","scopeVersion":1}}
+                """.formatted(id), ChatRequest.class);
+        assertEquals(id, request.getOdsSelection().dataSourceId());
+    }
+
     @Test void odsCredentialsAreWriteOnly() {
         JsonMapper mapper = JsonMapper.builder().build();
         com.dataagent.model.ods.OdsSourceInput input = mapper.readValue(

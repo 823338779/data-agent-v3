@@ -45,6 +45,7 @@ import com.dataagent.persistence.entity.OdsDataSourceEntity;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.app.ods.OdsSourceService;
+
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -1405,6 +1406,82 @@ class PersistenceNamingIntegrationTest {
         OdsSourceInput denied = new OdsSourceInput(source.id(), 1L, "修改", "outside", 9030, "ods_shop", "reader", "new");
         assertEquals("ODS_ENDPOINT_DENIED", assertThrows(AccountException.class, () -> service.test(owner, denied)).code());
         assertEquals(before, service.list(owner));
+    }
+
+
+    private RunExecution selectOds(AccountIdentity owner, String session, OdsSelection selection, QuestionReply reply) {
+        return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage("选择"), reply,
+                selection, Map.of(), event -> {});
+    }
+
+    @Test void concurrentFirstSelection() throws Exception {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<UUID> ids = List.of(odsRow(owner.userId(), "A").getId(), odsRow(owner.userId(), "B").getId());
+        AtomicInteger accepted = new AtomicInteger();
+        java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(2);
+        List<java.util.concurrent.Callable<Boolean>> attempts = ids.stream()
+                .<java.util.concurrent.Callable<Boolean>>map(id -> () -> {
+                    gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    try {
+                        selectOds(owner, session, new OdsSelection(id, 1), null);
+                        accepted.incrementAndGet();
+                        return true;
+                    } catch (com.dataagent.model.exception.ActiveConversationRunException rejected) {
+                        return false;
+                    }
+                }).toList();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            for (java.util.concurrent.Future<Boolean> result : pool.invokeAll(attempts)) result.get();
+            assertEquals(1, accepted.get());
+            ConversationHistoryView view = bean(PostgresConversationStore.class)
+                    .getConversationHistoryView(owner, session).orElseThrow();
+            assertEquals(1, view.getRuns().size());
+            assertTrue(ids.contains(view.getOdsBinding().dataSourceId()));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void rejectsBindingDuringReply() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ExecutionPlan plan = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        PendingQuestion original = latestState(owner, session).pendingQuestion();
+        OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "A").getId(), 1);
+        QuestionReply reply = new QuestionReply("q", null, plan.waitingRunId());
+        assertEquals(409, assertThrows(AccountException.class, () -> selectOds(owner, session, selection, reply)).httpStatus());
+        assertEquals(original, latestState(owner, session).pendingQuestion());
+        assertNull(bean(ChatSessionPersistenceService.class).find(owner.userId(), session).getOdsSourceId());
+    }
+
+    @Test void bindingSurvivesReload() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        OdsDataSourceEntity row = odsRow(owner.userId(), "A");
+        OdsSelection selection = new OdsSelection(row.getId(), 1);
+        AccountIdentity foreign = new AccountIdentity(createUser());
+        assertEquals(404, assertThrows(AccountException.class, () -> selectOds(foreign, session, selection, null)).httpStatus());
+        assertTrue(store.getConversationHistoryView(foreign, session).isEmpty());
+        assertEquals(409, assertThrows(AccountException.class,
+                () -> selectOds(owner, session, new OdsSelection(row.getId(), 2), null)).httpStatus());
+        assertTrue(store.getConversationHistoryView(owner, session).isEmpty());
+        RunExecution first = selectOds(owner, session, selection, null);
+        store.finishIncomplete(owner, first.state().runId(), ConversationRunStatus.FAILED, "测试", 1, 1, null, null);
+        OdsSelection other = new OdsSelection(odsRow(owner.userId(), "B").getId(), 1);
+        assertEquals(409, assertThrows(AccountException.class, () -> selectOds(owner, session, other, null)).httpStatus());
+        OdsBinding saved = store.getConversationHistoryView(owner, session).orElseThrow().getOdsBinding();
+        assertEquals("A", saved.name());
+        RunExecution next = selectOds(owner, session, null, null);
+        assertEquals(saved, next.state().toolContext().get(OdsBinding.CONTEXT_KEY));
+        row.setSchemaName("new_schema");
+        assertTrue(bean(OdsDataSourcePersistenceService.class).updateOwned(row, 1));
+        OdsBinding view = store.getConversationHistoryView(owner, session).orElseThrow().getOdsBinding();
+        assertTrue(view.invalid());
+        assertNull(view.schema());
+        assertEquals("{\"invalid\":true}", JsonMapper.builder().build().writeValueAsString(view));
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

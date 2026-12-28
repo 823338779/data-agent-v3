@@ -6,6 +6,8 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
+import com.dataagent.model.ods.OdsSelection;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.dataagent.model.chat.QuestionReply;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -29,6 +31,14 @@ public class ChatRequest {
     @Valid
     @JsonProperty("feedback")
     private QuestionReply questionReply;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Valid
+    private OdsSelection odsSelection;
+
+    public ChatRequest(String sessionId, String message, QuestionReply questionReply) {
+        this(sessionId, message, questionReply, null);
+    }
 
     public ChatRequest(String sessionId, String message) {
         this(sessionId, message, null);

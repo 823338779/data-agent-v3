@@ -20,6 +20,14 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConversationViewMapperTest {
+    @Test void returnsOnlySelectedOds() {
+        ConversationHistoryView snapshot = new ConversationHistoryView(
+                new ConversationSummary("s", "订单", Instant.EPOCH), List.of(), null);
+        snapshot.setOdsBinding(new com.dataagent.model.ods.OdsBinding(
+                java.util.UUID.randomUUID(), 1L, "店铺", "ods_shop", false));
+        assertEquals(snapshot.getOdsBinding(), ConversationViewMapper.from(snapshot).odsBinding());
+    }
+
     @Test
     void linksDelegationAndQuestionToTheirOwnRuns() {
         AssistantMessage parent = HistoryMessages.restoreAssistant(1, 2, "",
