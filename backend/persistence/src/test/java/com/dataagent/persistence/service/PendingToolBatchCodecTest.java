@@ -47,10 +47,10 @@ class PendingToolBatchCodecTest {
                  "answer":{"feedback":{"toolCallId":"call-2","action":"revise"},
                            "text":"改日期口径","receivedAt":"2026-12-10T01:00:00Z"}}
                 """;
-        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("instance", 3, "dbt-modeling", 1, fixture);
+        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1, fixture);
         assertEquals("改日期口径", decoded.answer().answerText());
         assertEquals("revise", decoded.answer().questionReply().selectedAction());
-        JSONObject answerJson = CheckpointJsonCodec.readObject(WorkflowInstanceStore.encodeSnapshot(decoded)).getJSONObject("answer");
+        JSONObject answerJson = CheckpointJsonCodec.readObject(WorkflowInstancePersistenceService.encodeSnapshot(decoded)).getJSONObject("answer");
         assertEquals(Set.of("feedback", "text", "receivedAt"), answerJson.keySet());
         assertEquals(Set.of("toolCallId", "action"), answerJson.getJSONObject("feedback").keySet());
     }
@@ -86,7 +86,7 @@ class PendingToolBatchCodecTest {
         node.setPendingToolBatch(batch);
         WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "dbt-modeling", 1, "plan", "visit-1", node, "planner", null, null);
 
-        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("instance", 3, "dbt-modeling", 1, WorkflowInstanceStore.encodeSnapshot(snapshot));
+        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1, WorkflowInstancePersistenceService.encodeSnapshot(snapshot));
 
         assertEquals(batch.allowedToolNames(), decoded.nodeState().getPendingToolBatch().allowedToolNames());
         assertEquals("run-1", decoded.nodeState().getPendingToolBatch().originRunId());
@@ -100,14 +100,14 @@ class PendingToolBatchCodecTest {
         state.setPendingToolBatch(new PendingToolBatch(question(), List.of(), List.of(), "run-1", 1));
         WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit", state, "planner", null, null);
 
-        String stored = WorkflowInstanceStore.encodeSnapshot(snapshot);
+        String stored = WorkflowInstancePersistenceService.encodeSnapshot(snapshot);
         JSONObject json = CheckpointJsonCodec.readObject(stored);
         assertEquals(Set.of("node", "visitId", "data", "activeReact", "directQuestion", "answer"), json.keySet());
         assertEquals(Set.of("agentName", "iterations", "messages", "pendingBatch"),
                 json.getJSONObject("activeReact").keySet());
         assertNull(json.get("directQuestion"));
 
-        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("instance", 3, "demo", 2, stored);
+        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "demo", 2, stored);
         assertEquals("instance", decoded.instanceId());
         assertEquals(3L, decoded.instanceVersion());
         assertEquals(100, decoded.nodeState().getAgentIteration());
@@ -121,12 +121,12 @@ class PendingToolBatchCodecTest {
         WorkflowSnapshot snapshot = WorkflowSnapshot.start("demo", 1, "review", Map.of("spec", "s1"))
                 .withDirectQuestion(question());
 
-        String stored = WorkflowInstanceStore.encodeSnapshot(snapshot);
+        String stored = WorkflowInstancePersistenceService.encodeSnapshot(snapshot);
         JSONObject json = CheckpointJsonCodec.readObject(stored);
         assertNull(json.get("activeReact"));
         assertEquals(question(), CheckpointJsonCodec.decodeQuestion(json.getJSONObject("directQuestion")));
 
-        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot(snapshot.instanceId(), 1, "demo", 1, stored);
+        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot(snapshot.instanceId(), 1, "demo", 1, stored);
         assertNull(decoded.activeAgentName());
         assertEquals(question(), decoded.directQuestion());
         assertEquals(question(), decoded.pendingQuestion());

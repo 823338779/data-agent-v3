@@ -6,8 +6,10 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+@Component
 public class OdsReceiptWriter {
     static final int MAX_BYTES = 65536;
     private static final JsonMapper JSON = JsonMapper.builder().build();

@@ -7,11 +7,15 @@ import com.dataagent.tool.AbstractTool;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.nio.charset.StandardCharsets;
 
+@Component
+@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 public final class RunPythonTool extends AbstractTool<RunPythonArguments, SandboxResult> {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("run_python")

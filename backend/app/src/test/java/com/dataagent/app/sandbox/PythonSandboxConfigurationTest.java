@@ -25,7 +25,7 @@ class PythonSandboxConfigurationTest {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
                     Map.of("app.sandbox.enabled", String.valueOf(enabled))));
             context.register(PythonSandboxConfiguration.class, SandboxConfiguration.class, SandboxFileController.class);
-            context.scan("com.dataagent.sandbox");
+            context.scan("com.dataagent.sandbox", "com.dataagent.app.sandbox", "com.dataagent.tool.sandbox");
             context.refresh();
             List<String> names = context.getBeansOfType(ToolCallback.class).values().stream()
                     .map(tool -> tool.getToolDefinition().name()).toList();

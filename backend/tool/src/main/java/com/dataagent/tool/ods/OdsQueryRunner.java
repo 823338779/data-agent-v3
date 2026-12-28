@@ -6,7 +6,9 @@ import java.math.BigInteger;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.stereotype.Component;
 
+@Component
 public class OdsQueryRunner {
     private static final long MAX_SAFE_INTEGER = 9007199254740991L;
 

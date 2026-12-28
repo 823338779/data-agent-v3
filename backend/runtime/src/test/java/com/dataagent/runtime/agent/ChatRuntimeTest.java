@@ -158,7 +158,7 @@ class ChatRuntimeTest {
                 () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("probe"),
                         new AskUserTool()));
         RunExecution execution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
-        execution.state().enterWorkflow(WorkflowSnapshot.start("demo", 1, "draft", Map.of()));
+        execution.workflow().enter(WorkflowSnapshot.start("demo", 1, "draft", Map.of()));
         AgentState state = new AgentState(List.of(new org.springframework.ai.chat.messages.SystemMessage("开发"),
                 new org.springframework.ai.chat.messages.UserMessage("生成模型")));
         List<ToolCall> calls = new ArrayList<>();

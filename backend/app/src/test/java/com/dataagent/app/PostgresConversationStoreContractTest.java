@@ -4,7 +4,7 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.persistence.service.WorkflowInstanceStore;
+import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.lang.reflect.Method;
 import java.util.Arrays;
@@ -24,9 +24,9 @@ class PostgresConversationStoreContractTest {
 
     @Test
     void workflowStoreExposesNonLockingFindWaitingAndMarksOnlyRunningIncomplete() throws NoSuchMethodException {
-        Method findWaiting = WorkflowInstanceStore.class.getMethod("findWaiting", UUID.class, String.class);
+        Method findWaiting = WorkflowInstancePersistenceService.class.getMethod("findWaiting", UUID.class, String.class);
         assertNotNull(findWaiting);
-        assertEquals(List.of("RUNNING"), WorkflowInstanceStore.INCOMPLETE_TARGET_STATUSES);
+        assertEquals(List.of("RUNNING"), WorkflowInstancePersistenceService.INCOMPLETE_TARGET_STATUSES);
         assertTrue(Arrays.stream(ConversationStore.class.getMethods())
                 .noneMatch(method -> "pauseWorkflow".equals(method.getName())));
     }

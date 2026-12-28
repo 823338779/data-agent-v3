@@ -1,6 +1,6 @@
 package com.dataagent.app.knowledge;
 
-import com.dataagent.app.config.KnowledgeSchedulingConfiguration;
+import com.dataagent.app.config.RagConfiguration;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Map;
@@ -31,7 +31,7 @@ class FeishuSyncSchedulerTest {
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources()
                     .addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", false)));
-            context.register(KnowledgeSchedulingConfiguration.class);
+            context.register(RagConfiguration.class, FeishuSyncScheduler.class);
             context.refresh();
             assertTrue(context.getBeansOfType(FeishuSyncScheduler.class).isEmpty());
         }

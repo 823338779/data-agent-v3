@@ -1,24 +1,34 @@
 package com.dataagent.persistence.service;
 
-import java.util.Optional;
-import java.util.UUID;
-
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.mapper.UserAccountMapper;
+import java.util.Optional;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /** 账号身份查询、创建与并发入场行锁。 */
 @Service
-public class UserAccountPersistenceService extends ServiceImpl<UserAccountMapper, UserAccountEntity> {
+@RequiredArgsConstructor
+public class UserAccountPersistenceService {
     private static final String FOR_UPDATE = "FOR UPDATE";
+    private final UserAccountMapper mapper;
 
     public void create(UUID userId, String username, String passwordHash) {
-        save(new UserAccountEntity(userId, username, passwordHash));
+        mapper.insert(new UserAccountEntity(userId, username, passwordHash));
+    }
+
+    public UserAccountEntity findById(UUID userId) {
+        return mapper.selectById(userId);
+    }
+
+    public void deleteById(UUID userId) {
+        mapper.deleteById(userId);
     }
 
     public boolean lock(UUID userId) {
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .select(UserAccountEntity::getUserId)
                 .eq(UserAccountEntity::getUserId, userId)
                 .last(FOR_UPDATE)
@@ -26,6 +36,8 @@ public class UserAccountPersistenceService extends ServiceImpl<UserAccountMapper
     }
 
     public Optional<UserAccountEntity> findByUsername(String normalizedUsername) {
-        return lambdaQuery().eq(UserAccountEntity::getUsername, normalizedUsername).oneOpt();
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(UserAccountEntity::getUsername, normalizedUsername)
+                .oneOpt();
     }
 }

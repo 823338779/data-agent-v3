@@ -4,19 +4,24 @@ import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.memory.MemoryUpsertArguments;
 import com.dataagent.model.memory.MemoryWriteResponse;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.beans.factory.config.ConfigurableBeanFactory;
+import org.springframework.context.annotation.Scope;
+import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
+@Component
+@Scope(ConfigurableBeanFactory.SCOPE_PROTOTYPE)
 public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> {
     public static final String NAME = "memory_upsert";
     private static final String DESCRIPTION = """
             新增或修改当前用户的一条长期记忆，返回状态和记忆 ID。
             """;
 
-    public MemoryUpsertTool(UserMemoryService userMemoryService) {
+    public MemoryUpsertTool(UserMemoryPersistenceService userMemoryService) {
         super(userMemoryService, NAME, DESCRIPTION, MemoryUpsertArguments.class);
     }
 

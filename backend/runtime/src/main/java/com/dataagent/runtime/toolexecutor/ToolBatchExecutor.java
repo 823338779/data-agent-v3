@@ -1,6 +1,7 @@
 package com.dataagent.runtime.toolexecutor;
 
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
@@ -16,6 +17,7 @@ import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.agent.RunState;
+import com.dataagent.runtime.agent.RunWorkflowTrack;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.util.ArrayList;
@@ -28,7 +30,9 @@ import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
@@ -52,23 +56,26 @@ public final class ToolBatchExecutor {
             Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
             Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
         }
+        RunContext context = runExecution.context();
         RunState runState = runExecution.state();
+        boolean inWorkflow = runExecution.workflow().inWorkflow();
         int sequence = runState.nextSequence();
         // 工作流子节点实时流已屏蔽思考与正文，公开历史只落库工具调用本身以保证视图一致。
-        AssistantMessage persisted = runState.inWorkflow()
+        AssistantMessage persisted = inWorkflow
                 ? AssistantMessage.builder().toolCalls(reply.getToolCalls()).build()
                 : reply;
-        runExecution.persistence().appendAssistant(runState, persisted);
+        runExecution.persistence().appendAssistant(context, runState, persisted);
         runState.clearPartialText();
         runState.advanceSequence();
-        if (!runState.inWorkflow()) {
+        if (!inWorkflow) {
             runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
         }
-        ToolBatchOrigin origin = new ToolBatchOrigin(runState.runId(), sequence);
+        ToolBatchOrigin origin = new ToolBatchOrigin(context.runId(), sequence);
         executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
     public void resume(ToolCallingChatOptions options, UserAnswer answer) {
+        RunContext context = runExecution.context();
         RunState runState = runExecution.state();
         PendingToolBatch pending = state.getPendingToolBatch();
         if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
@@ -86,7 +93,6 @@ public final class ToolBatchExecutor {
             if (originalAllowed == null) {
                 throw new ToolScopeChangedException("待答批次缺少有效的原始工具范围");
             }
-            // 仅当暂停前原本允许的尾部工具在当前会话中不可用时判定工具范围变化；原本就不在允许列表中的幻觉调用仍交由 invoke 返回错误回执。
             for (ToolCall call : remaining) {
                 if (originalAllowed.contains(call.name()) && !tools.containsKey(call.name())) {
                     throw new ToolScopeChangedException("待答批次的工具范围已变化：" + call.name());
@@ -106,7 +112,7 @@ public final class ToolBatchExecutor {
             ToolResultPart receipt = ConversationTranscript.toolResult(pausedCall, workflowResult.result());
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
             state.setPendingToolBatch(null);
-            runExecution.persistence().appendTool(runState, origin, receipt, duration);
+            runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
             runState.advanceSequence();
             runExecution.events().toolCommitted(runState.modelIteration(), pausedCall, receipt, duration);
             receipts.add(receipt);
@@ -115,7 +121,7 @@ public final class ToolBatchExecutor {
             ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
             receipts.add(reply);
             state.setPendingToolBatch(null);
-            runExecution.persistence().appendTool(runState, origin, reply, 0);
+            runExecution.persistence().appendTool(context, runState, origin, reply, 0);
             runState.advanceSequence();
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
         }
@@ -123,14 +129,16 @@ public final class ToolBatchExecutor {
 
     private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
+        RunContext context = runExecution.context();
         RunState runState = runExecution.state();
+        RunWorkflowTrack workflowTrack = runExecution.workflow();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
-        values.put(AgentTool.RUN_ID, runState.runId());
+        values.put(AgentTool.RUN_ID, context.runId());
         values.put(AgentTool.MODEL_ITERATION, runState.modelIteration());
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
-        if (runState.inWorkflow()) {
-            values.put(AgentTool.WORKFLOW_NAME, runState.workflow().workflowName());
+        if (workflowTrack.inWorkflow()) {
+            values.put(AgentTool.WORKFLOW_NAME, workflowTrack.active().workflowName());
         }
         ToolContext invocation = new ToolContext(values);
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
@@ -139,14 +147,13 @@ public final class ToolBatchExecutor {
                 ToolResultPart skipped = new ToolResultPart(call.id(), call.name(),
                         List.of(TextPart.of(activeStop.skipReason())), true, null,
                         Map.of(ConversationTranscript.TOOL_SKIPPED, "true"));
-                runExecution.persistence().appendTool(runState, origin, skipped, 0);
+                runExecution.persistence().appendTool(context, runState, origin, skipped, 0);
                 runState.advanceSequence();
                 runExecution.events().toolCommitted(runState.modelIteration(), call, skipped, 0L);
                 receipts.add(skipped);
                 continue;
             }
             long started = System.nanoTime();
-            // 子 Agent 会推进全局轮次，同一次调用的开始和完成事件仍属于发起轮次。
             int callIteration = runState.modelIteration();
             runExecution.events().toolStarted(callIteration, call);
             ToolExecutionResult result = invoke(call, allowed, invocation);
@@ -156,7 +163,7 @@ public final class ToolBatchExecutor {
                 return;
             }
             if (result instanceof StartWorkflowResult start) {
-                WorkflowExecutionResult workflowResult = workflows.start(runExecution, start);
+                WorkflowExecutionResult workflowResult = workflows.start(runExecution, start, latestUserInput());
                 if (workflowResult.isPaused()) {
                     state.setPendingToolBatch(new PendingToolBatch(workflowResult.pendingQuestion(), receipts, allowed,
                             origin.originRunId(), origin.originAssistantMessageSequence(), workflowResult.workflowInstanceId()));
@@ -164,7 +171,7 @@ public final class ToolBatchExecutor {
                 }
                 ToolResultPart receipt = ConversationTranscript.toolResult(call, workflowResult.result());
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                runExecution.persistence().appendTool(runState, origin, receipt, duration);
+                runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
                 runState.advanceSequence();
                 runExecution.events().toolCommitted(callIteration, call, receipt, duration);
                 receipts.add(receipt);
@@ -173,11 +180,11 @@ public final class ToolBatchExecutor {
             if (result instanceof StopBatchResult stopped) {
                 ToolResultPart receipt = stopped.receipt();
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                runExecution.persistence().appendTool(runState, origin, receipt, duration);
+                runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
                 runState.advanceSequence();
                 runExecution.events().toolCommitted(callIteration, call, receipt, duration);
                 receipts.add(receipt);
-                if (runState.inWorkflow()) {
+                if (workflowTrack.inWorkflow()) {
                     state.setStopCode(stopped.signal().stopCode());
                 }
                 runState.stopBatch(stopped.signal());
@@ -186,13 +193,21 @@ public final class ToolBatchExecutor {
 
             ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            runExecution.persistence().appendTool(runState, origin, receipt, duration);
+            runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
             runState.advanceSequence();
             runExecution.events().toolCommitted(callIteration, call, receipt, duration);
             receipts.add(receipt);
         }
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+    }
+
+    private String latestUserInput() {
+        return state.messages().stream()
+                .filter(UserMessage.class::isInstance)
+                .reduce((previous, latest) -> latest)
+                .map(Message::getText)
+                .orElse("");
     }
 
     private ToolExecutionResult invoke(ToolCall call, List<String> allowed, ToolContext invocation) {

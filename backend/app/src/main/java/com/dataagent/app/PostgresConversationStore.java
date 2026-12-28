@@ -28,7 +28,7 @@ import com.dataagent.persistence.service.GitChangeSetPersistenceService;
 import com.dataagent.persistence.service.HistoryMessagePersistenceService;
 import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
-import com.dataagent.persistence.service.WorkflowInstanceStore;
+import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -68,7 +68,7 @@ public class PostgresConversationStore implements ConversationStore {
     private final ChatRunPersistenceService chatRunPersistenceService;
     private final HistoryMessagePersistenceService historyMessagePersistenceService;
     private final ChatCheckpointPersistenceService checkpoints;
-    private final WorkflowInstanceStore workflowStore;
+    private final WorkflowInstancePersistenceService workflowStore;
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
 

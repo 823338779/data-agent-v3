@@ -2,7 +2,7 @@ package com.dataagent.app.config;
 
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -10,7 +10,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
-final class CatalogUserMemoryService extends UserMemoryService {
+final class CatalogUserMemoryService extends UserMemoryPersistenceService {
     final Map<UUID, List<String>> catalogs = new ConcurrentHashMap<>();
     final AtomicInteger catalogCalls = new AtomicInteger();
 

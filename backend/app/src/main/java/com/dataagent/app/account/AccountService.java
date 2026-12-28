@@ -190,7 +190,7 @@ public class AccountService {
     }
 
     private UserRepositoryConfigEntity storedConfiguration(UUID userId) {
-        UserRepositoryConfigEntity configuration = repositoryConfigPersistenceService.getById(userId);
+        UserRepositoryConfigEntity configuration = repositoryConfigPersistenceService.findByUserId(userId);
         if (configuration == null) throw notFound();
         return configuration;
     }

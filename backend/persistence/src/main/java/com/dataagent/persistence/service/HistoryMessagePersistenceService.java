@@ -1,20 +1,17 @@
 package com.dataagent.persistence.service;
 
-import java.util.UUID;
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
+import com.dataagent.persistence.entity.HistoryMessageEntity;
+import com.dataagent.persistence.mapper.HistoryMessageMapper;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
-import com.dataagent.persistence.entity.HistoryMessageEntity;
-import com.dataagent.persistence.mapper.HistoryMessageMapper;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.AssistantMessage;
-import com.dataagent.model.chat.PendingQuestion;
-import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.messages.MessageType;
 import org.springframework.ai.session.EventType;
 import org.springframework.ai.session.SessionEvent;
@@ -22,8 +19,10 @@ import org.springframework.stereotype.Service;
 
 /** 使用 Fastjson2 保存运行消息，读取时按写入顺序归入对应的运行。 */
 @Service
-public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessageMapper, HistoryMessageEntity> {
+@RequiredArgsConstructor
+public class HistoryMessagePersistenceService {
     private static final String RUN_ID = "runId";
+    private final HistoryMessageMapper mapper;
 
     public void append(UUID userId, String sessionId, String runId, Message message) {
         SessionEvent event = SessionEvent.builder().sessionId(sessionId).message(message).build();
@@ -36,13 +35,17 @@ public class HistoryMessagePersistenceService extends ServiceImpl<HistoryMessage
         row.setMessageType(event.getMessageType().name());
         row.setMessagePayloadJson(CheckpointJsonCodec.write(CheckpointJsonCodec.encodeMessageBody(message)));
         row.setEventMetadataJson(CheckpointJsonCodec.write(Map.of(RUN_ID, runId)));
-        save(row);
+        mapper.insert(row);
     }
 
     public Map<String, List<Message>> messagesByRun(UUID userId, String sessionId) {
         Map<String, List<Message>> messagesByRunId = new LinkedHashMap<>();
-        List<HistoryMessageEntity> rows = lambdaQuery().eq(HistoryMessageEntity::getUserId, userId).eq(HistoryMessageEntity::getSessionId, sessionId)
-                .isNotNull(HistoryMessageEntity::getMessageType).orderByAsc(HistoryMessageEntity::getHistorySequence).list();
+        List<HistoryMessageEntity> rows = ChainWrappers.lambdaQueryChain(mapper)
+                .eq(HistoryMessageEntity::getUserId, userId)
+                .eq(HistoryMessageEntity::getSessionId, sessionId)
+                .isNotNull(HistoryMessageEntity::getMessageType)
+                .orderByAsc(HistoryMessageEntity::getHistorySequence)
+                .list();
         for (HistoryMessageEntity row : rows) {
             EventType type = EventType.of(row.getEventType());
             if (type.canCarryMessage() && CheckpointJsonCodec.readObject(row.getEventMetadataJson()).get(RUN_ID) instanceof String runId) {

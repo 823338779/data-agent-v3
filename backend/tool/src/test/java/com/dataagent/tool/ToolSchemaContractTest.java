@@ -53,14 +53,10 @@ class ToolSchemaContractTest {
             new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
 
     @Test void toolDefinitionsKeepNamesPropertiesAndRequiredFields() throws Exception {
-        AbstractTool<CalculateArguments, CalculateResponse> calculate = new CalculateTool();
-        check(calculate, "calculate", Set.of("operation", "left", "right"), Set.of("operation", "left", "right"));
         AbstractTool<CurrentTimeArguments, CurrentTimeResponse> currentTime = new CurrentTimeTool();
         check(currentTime, "current_time", Set.of("zone"), Set.of("zone"));
         AbstractTool<ConvertTimeZoneArguments, ConvertTimeZoneResponse> convertTimeZone = new ConvertTimeZoneTool();
         check(convertTimeZone, "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));
-        AbstractTool<DaysBetweenArguments, DaysBetweenResponse> daysBetween = new DaysBetweenTool();
-        check(daysBetween, "days_between", Set.of("startDate", "endDate"), Set.of("startDate", "endDate"));
         AbstractTool<GitBeginEditArguments, GitChangeSetResponse> gitBeginEdit = new GitBeginEditTool(changeSets, repositories);
         check(gitBeginEdit, "git_begin_edit", Set.of("branch"), Set.of("branch"));
         AbstractTool<GitBranchesArguments, GitBranchesResponse> gitBranches = new GitBranchesTool(repositories);
@@ -83,10 +79,6 @@ class ToolSchemaContractTest {
         check(readSkill, "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
         check(new AskUserTool(), "ask_user", Set.of("question", "options"), Set.of("question"));
         check(new StartWorkflowTool(Map.of("dbt", "建模")), "startWorkFlow", Set.of("workflow", "request"), Set.of("workflow", "request"));
-        JsonNode calculator = new ObjectMapper().readTree(calculate.getToolDefinition().inputSchema());
-        Set<String> operations = new HashSet<>();
-        calculator.path("properties").path("operation").path("enum").forEach(value -> operations.add(value.asText()));
-        assertEquals(Set.of("ADD", "SUBTRACT", "MULTIPLY", "DIVIDE"), operations);
     }
 
     @Test void nonBlankPatternsAcceptWholeToolArguments() throws Exception {
@@ -188,10 +180,11 @@ class ToolSchemaContractTest {
 
     @Test void runtimeEntryUsesTheSameSerializationAndValidationAsSpringCallbacks() {
         ToolContext context = new ToolContext(Map.of());
-        ToolCall dates = new ToolCall("d", "function", "days_between", "{\"startDate\":\"2024-02-28\",\"endDate\":\"2024-03-02\"}");
-        DaysBetweenTool days = new DaysBetweenTool();
-        ToolReceiptResult receipt = assertInstanceOf(ToolReceiptResult.class, days.invoke(dates, context));
-        assertEquals("\"3\"", receipt.receipt().toToolResponse().responseData());
+        ToolCall conversion = new ToolCall("tz", "function", "convert_time_zone",
+                "{\"dateTime\":\"2026-12-02T23:30:00-05:00\",\"targetZone\":\"Asia/Tokyo\"}");
+        ConvertTimeZoneTool convertTool = new ConvertTimeZoneTool();
+        ToolReceiptResult receipt = assertInstanceOf(ToolReceiptResult.class, convertTool.invoke(conversion, context));
+        assertEquals("\"2026-12-03T13:30:00+09:00[Asia/Tokyo]\"", receipt.receipt().toToolResponse().responseData());
         SearchKnowledgeTool knowledge = new SearchKnowledgeTool((id, query, kb, limit) -> fail(), 5);
         ToolCall search = new ToolCall("s", "function", SearchKnowledgeTool.NAME, "not-json");
         ToolReceiptResult missingAccount = assertInstanceOf(ToolReceiptResult.class, knowledge.invoke(search, context));

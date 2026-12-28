@@ -1,7 +1,7 @@
 package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
@@ -9,17 +9,19 @@ import com.dataagent.persistence.mapper.ChatCheckpointMapper;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** 按会话原位存取唯一当前 Agent 状态快照，所有快照列均用 Fastjson2 读写。 */
 @Service
-public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> {
+@RequiredArgsConstructor
+public class ChatCheckpointPersistenceService {
+    private final ChatCheckpointMapper mapper;
 
     public Optional<ChatCheckpointEntity> getLatestCompleted(UUID userId, String sessionId) {
-        // 每个会话至多保留一条未删除快照，仅当其关联 Run 已 COMPLETED 时用于对话恢复。
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .eq(ChatCheckpointEntity::getUserId, userId)
                 .eq(ChatCheckpointEntity::getSessionId, sessionId)
                 .exists("""
@@ -41,7 +43,7 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
         String pendingBatchJson = pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending));
         String businessDataJson = CheckpointJsonCodec.write(state.getBusinessData());
 
-        Optional<ChatCheckpointEntity> existing = lambdaQuery()
+        Optional<ChatCheckpointEntity> existing = ChainWrappers.lambdaQueryChain(mapper)
                 .eq(ChatCheckpointEntity::getUserId, userId)
                 .eq(ChatCheckpointEntity::getSessionId, sessionId)
                 .oneOpt();
@@ -51,7 +53,7 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
             row.setModelMessagesJson(messagesJson);
             row.setPendingToolBatchJson(pendingBatchJson);
             row.setBusinessDataJson(businessDataJson);
-            updateById(row);
+            mapper.updateById(row);
         } else {
             ChatCheckpointEntity row = new ChatCheckpointEntity();
             row.setUserId(userId);
@@ -60,7 +62,7 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
             row.setModelMessagesJson(messagesJson);
             row.setPendingToolBatchJson(pendingBatchJson);
             row.setBusinessDataJson(businessDataJson);
-            save(row);
+            mapper.insert(row);
         }
     }
 

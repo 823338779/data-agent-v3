@@ -7,7 +7,9 @@ import com.dataagent.model.ods.OdsTableDetail;
 import java.sql.*;
 import java.util.ArrayList;
 import java.util.List;
+import org.springframework.stereotype.Component;
 
+@Component
 public class StarRocksCatalog {
     // StarRocks 3.5 的内置目录在 information_schema.tables 中标记为 def。
     private static final String DIRECTORY = """

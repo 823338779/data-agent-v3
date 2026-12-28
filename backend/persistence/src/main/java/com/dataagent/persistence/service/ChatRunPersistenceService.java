@@ -1,24 +1,30 @@
 package com.dataagent.persistence.service;
 
-import java.util.List;
-import java.util.UUID;
-
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.persistence.entity.ChatRunEntity;
 import com.dataagent.persistence.mapper.ChatRunMapper;
+import java.util.List;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /** Run 表的状态转换与历史顺序。 */
 @Service
-public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRunEntity> {
+@RequiredArgsConstructor
+public class ChatRunPersistenceService {
     /** 结束运行时由数据库写入的时间。 */
     private static final String FINISH_TIMESTAMP = "finished_at = CURRENT_TIMESTAMP";
     private static final String FOR_UPDATE = "FOR UPDATE";
 
+    private final ChatRunMapper mapper;
+
     public boolean hasActive(UUID userId, String sessionId) {
-        return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId)
-                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name()).exists();
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getSessionId, sessionId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .exists();
     }
 
     public void create(UUID userId, String runId, String sessionId) {
@@ -27,12 +33,18 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
         row.setRunId(runId);
         row.setSessionId(sessionId);
         row.setRunStatus(ConversationRunStatus.RUNNING.name());
-        if (!save(row)) throw new IllegalStateException("运行未保存");
+        if (mapper.insert(row) != 1) throw new IllegalStateException("运行未保存");
+    }
+
+    public ChatRunEntity findById(UUID userId, String runId) {
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getRunId, runId)
+                .one();
     }
 
     public String lockActive(UUID userId, String runId) {
-        // 与终态更新使用同一行锁，已经结束的 Run 不再接收追加消息。
-        ChatRunEntity active = lambdaQuery()
+        ChatRunEntity active = ChainWrappers.lambdaQueryChain(mapper)
                 .select(ChatRunEntity::getSessionId)
                 .eq(ChatRunEntity::getUserId, userId)
                 .eq(ChatRunEntity::getRunId, runId)
@@ -43,7 +55,8 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
     }
 
     public boolean bindWorkflowInstance(UUID userId, String sessionId, String runId, String instanceId) {
-        return lambdaUpdate().eq(ChatRunEntity::getUserId, userId)
+        return ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatRunEntity::getUserId, userId)
                 .eq(ChatRunEntity::getSessionId, sessionId)
                 .eq(ChatRunEntity::getRunId, runId)
                 .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
@@ -59,38 +72,38 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
                 .update();
     }
 
-    public List<String> completedRunIds(UUID userId, String sessionId) {
-        return lambdaQuery()
-                .select(ChatRunEntity::getRunId)
-                .eq(ChatRunEntity::getUserId, userId)
-                .eq(ChatRunEntity::getSessionId, sessionId)
-                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.COMPLETED.name())
-                .list()
-                .stream()
-                .map(ChatRunEntity::getRunId)
-                .toList();
-    }
-
     public List<ChatRunEntity> activeForUser(UUID userId) {
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .eq(ChatRunEntity::getUserId, userId)
                 .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
                 .list();
     }
 
     public boolean finish(UUID userId, String runId, ConversationRunStatus status, String note) {
-        return lambdaUpdate().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getRunId, runId).eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
-                .set(ChatRunEntity::getRunStatus, status.name()).set(ChatRunEntity::getStatusNote, note)
-                .setSql(FINISH_TIMESTAMP).update();
+        return ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getRunId, runId)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+                .set(ChatRunEntity::getRunStatus, status.name())
+                .set(ChatRunEntity::getStatusNote, note)
+                .setSql(FINISH_TIMESTAMP)
+                .update();
     }
 
     public List<ChatRunEntity> forSession(UUID userId, String sessionId) {
-        return lambdaQuery().eq(ChatRunEntity::getUserId, userId).eq(ChatRunEntity::getSessionId, sessionId).orderByAsc(ChatRunEntity::getRunSequence).list();
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(ChatRunEntity::getUserId, userId)
+                .eq(ChatRunEntity::getSessionId, sessionId)
+                .orderByAsc(ChatRunEntity::getRunSequence)
+                .list();
     }
 
     public void interruptActive(String note) {
-        lambdaUpdate().eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
+        ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatRunEntity::getRunStatus, ConversationRunStatus.RUNNING.name())
                 .set(ChatRunEntity::getRunStatus, ConversationRunStatus.INTERRUPTED.name())
-                .set(ChatRunEntity::getStatusNote, note).setSql(FINISH_TIMESTAMP).update();
+                .set(ChatRunEntity::getStatusNote, note)
+                .setSql(FINISH_TIMESTAMP)
+                .update();
     }
 }

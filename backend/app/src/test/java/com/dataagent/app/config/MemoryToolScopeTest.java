@@ -4,7 +4,7 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -57,8 +57,9 @@ class MemoryToolScopeTest {
 
     private ReactAgent agent(ModelInterceptor capture) {
         spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "false")));
-        spring.registerBean(UserMemoryService.class, () -> userMemoryService);
-        spring.register(MemoryConfiguration.class, AgentHooks.class);
+        spring.registerBean(UserMemoryPersistenceService.class, () -> userMemoryService);
+        spring.register(MemorySearchTool.class, MemoryUpsertTool.class, MemoryDeleteTool.class,
+                com.dataagent.runtime.hookImpl.MemoryTagsHook.class, AgentHooks.class);
         spring.refresh();
         AgentHooks hooks = spring.getBean(AgentHooks.class);
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
@@ -156,8 +157,9 @@ class MemoryToolScopeTest {
     @Test
     void deleteOnlyDoesNotLoadTags() {
         spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "false")));
-        spring.registerBean(UserMemoryService.class, () -> userMemoryService);
-        spring.register(MemoryConfiguration.class, AgentHooks.class);
+        spring.registerBean(UserMemoryPersistenceService.class, () -> userMemoryService);
+        spring.register(MemorySearchTool.class, MemoryUpsertTool.class, MemoryDeleteTool.class,
+                com.dataagent.runtime.hookImpl.MemoryTagsHook.class, AgentHooks.class);
         spring.refresh();
         AgentHooks hooks = spring.getBean(AgentHooks.class);
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());

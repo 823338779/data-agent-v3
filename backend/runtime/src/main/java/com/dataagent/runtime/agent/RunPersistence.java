@@ -1,7 +1,10 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -10,7 +13,7 @@ import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-/** 从 Run 状态读取写入参数；状态更新和事件推送由调用方在写入成功后处理。 */
+/** 从 Run 上下文和游标读取写入参数；状态更新和事件推送由调用方在写入成功后处理。 */
 public final class RunPersistence {
     private final ConversationStore store;
 
@@ -20,15 +23,15 @@ public final class RunPersistence {
     }
 
     /** 按当前游标保存完整助手消息，不修改序号和流式缓存。 */
-    public void appendAssistant(RunState state, AssistantMessage message) {
-        store.appendAssistant(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(), message);
+    public void appendAssistant(RunContext context, RunState state, AssistantMessage message) {
+        store.appendAssistant(context.identity(), context.runId(), state.nextSequence(), state.modelIteration(), message);
     }
 
     /** 提交一条公开工具回执；调用方负责在写入成功后推进消息序号。 */
-    public void appendTool(RunState state, ToolBatchOrigin origin, ToolResultPart receipt, long durationMs) {
-        runUninterruptibly(() -> store.appendToolResult(state.identity(), state.runId(), state.nextSequence(),
+    public void appendTool(RunContext context, RunState state, ToolBatchOrigin origin, ToolResultPart receipt, long durationMs) {
+        runUninterruptibly(() -> store.appendToolResult(context.identity(), context.runId(), state.nextSequence(),
                 state.modelIteration(), origin.originAssistantMessageSequence(),
-                located(state.runId(), receipt, origin), durationMs));
+                located(context.runId(), receipt, origin), durationMs));
     }
 
     /** 为跨 Run 的公开回执补写原 Run 标识，不修改模型历史中的原回执。 */
@@ -40,20 +43,21 @@ public final class RunPersistence {
     }
 
     /** 普通聊天回答、待答或工作流暂停时，一并提交工作流暂停变更（若有）、公开回复、聊天快照和 Run 成功终态。 */
-    void finishCompleted(RunState state, AssistantMessage visible) {
-        store.finishCompleted(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(),
-                state.chatState(), visible, state.pendingWorkflowPause());
+    void finishCompleted(RunContext context, RunState state, AgentState chatState,
+            AssistantMessage visible, WorkflowPauseCommit workflowPause) {
+        store.finishCompleted(context.identity(), context.runId(), state.nextSequence(), state.modelIteration(),
+                chatState, visible, workflowPause);
     }
 
     /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
-    void rejectWorkflowResume(RunState state, WorkflowSnapshot workflow, String note) {
-        store.rejectWorkflowResume(state.identity(), state.runId(), workflow, note);
+    void rejectWorkflowResume(RunContext context, WorkflowSnapshot workflow, String note) {
+        store.rejectWorkflowResume(context.identity(), context.runId(), workflow, note);
     }
 
     /** 提交失败或超轮次终态以及已有正文，不写新的可恢复聊天快照。 */
-    void finishIncomplete(RunState state, ConversationRunStatus status, String note) {
+    void finishIncomplete(RunContext context, RunState state, ConversationRunStatus status, String note) {
         AssistantMessage partial = state.partialAssistantMessage();
-        runUninterruptibly(() -> store.finishIncomplete(state.identity(), state.runId(), status, note,
+        runUninterruptibly(() -> store.finishIncomplete(context.identity(), context.runId(), status, note,
                 state.nextSequence(), state.modelIteration(), partial));
     }
 

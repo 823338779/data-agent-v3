@@ -72,7 +72,8 @@ class OdsToolScopeTest implements OdsSourceResolver {
         AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext();
         spring.registerBean(OdsSourceResolver.class, () -> this);
         spring.registerBean(SearchKnowledgeTool.class, () -> new SearchKnowledgeTool((id, q, kb, n) -> fail(), 5));
-        spring.register(OdsConfiguration.class, AskUserTool.class);
+        spring.scan("com.dataagent.tool.ods");
+        spring.register(AskUserTool.class);
         spring.refresh();
         return spring;
     }

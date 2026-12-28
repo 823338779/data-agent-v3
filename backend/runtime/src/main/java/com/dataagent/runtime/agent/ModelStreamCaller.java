@@ -2,6 +2,7 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import java.time.Duration;
@@ -51,13 +52,13 @@ public final class ModelStreamCaller {
     }
 
     ToolCallingChatOptions options(RunExecution runExecution, String agentName, Map<String, AgentTool> tools) {
-        RunState runState = runExecution.state();
+        RunContext context = runExecution.context();
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(tools.values()))
-                .toolContext(runState.toolContext())
+                .toolContext(context.toolContext())
                 .toolContext(AgentTool.AGENT_NAME, agentName)
-                .toolContext(AgentTool.SESSION_ID, runState.sessionId())
+                .toolContext(AgentTool.SESSION_ID, context.sessionId())
                 .build();
     }
 
@@ -79,6 +80,7 @@ public final class ModelStreamCaller {
 
     ModelCallResult call(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options) {
+        RunContext context = runExecution.context();
         RunState runState = runExecution.state();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
@@ -89,9 +91,9 @@ public final class ModelStreamCaller {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ModelInterceptor interceptor = interceptors.get(i);
             Function<Prompt, Flux<ChatResponse>> next = chain;
-            chain = prompt -> interceptor.interceptModel(runState.identity(), state, tools, attributes, prompt, next);
+            chain = prompt -> interceptor.interceptModel(context.identity(), state, tools, attributes, prompt, next);
         }
-        boolean publish = !runState.inWorkflow();
+        boolean publish = !runExecution.workflow().inWorkflow();
         Prompt prompt = new Prompt(state.messages(), options);
         ChatResponse response = aggregateStream(chain.apply(prompt), reasoning -> {
             if (publish) {

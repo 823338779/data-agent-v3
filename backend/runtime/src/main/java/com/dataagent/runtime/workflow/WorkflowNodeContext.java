@@ -31,7 +31,7 @@ public final class WorkflowNodeContext {
     }
 
     public Map<String, Object> toolContext() {
-        return runExecution.state().toolContext();
+        return runExecution.context().toolContext();
     }
 
     public String stopCode() {

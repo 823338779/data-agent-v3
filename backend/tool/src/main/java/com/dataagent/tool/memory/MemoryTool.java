@@ -2,7 +2,7 @@ package com.dataagent.tool.memory;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.memory.MemorySnapshot;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.tool.AbstractTool;
 import com.dataagent.tool.ToolSchemaGenerator;
 import java.util.LinkedHashSet;
@@ -26,13 +26,13 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
             %s
             """;
 
-    protected final UserMemoryService userMemoryService;
+    protected final UserMemoryPersistenceService userMemoryService;
     private final String name;
     private final String instructions;
     private final Class<I> inputType;
     @Getter private ToolDefinition toolDefinition;
 
-    protected MemoryTool(UserMemoryService userMemoryService, String name, String instructions, Class<I> inputType) {
+    protected MemoryTool(UserMemoryPersistenceService userMemoryService, String name, String instructions, Class<I> inputType) {
         this.userMemoryService = userMemoryService;
         this.name = name;
         this.instructions = instructions;

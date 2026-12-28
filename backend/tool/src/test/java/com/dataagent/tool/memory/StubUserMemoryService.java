@@ -2,12 +2,12 @@ package com.dataagent.tool.memory;
 
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySnapshot;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-final class StubUserMemoryService extends UserMemoryService {
+final class StubUserMemoryService extends UserMemoryPersistenceService {
     UUID userId;
     List<String> tags;
     MemorySnapshot stored;

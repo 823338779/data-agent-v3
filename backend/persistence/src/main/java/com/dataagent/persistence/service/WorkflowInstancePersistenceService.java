@@ -1,7 +1,7 @@
 package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
@@ -18,14 +18,16 @@ import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 保存一个实例的唯一执行现场，执行权同时受账号、Run 和版本约束。 */
+/** 保存一个工作流实例的唯一执行现场，执行权同时受账号、Run 和版本约束。 */
 @Service
 @RequiredArgsConstructor
-public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowInstanceEntity> {
+public class WorkflowInstancePersistenceService {
     private static final String BUMP_VERSION = "version = version + 1";
     private static final String FOR_UPDATE = "FOR UPDATE";
     /** Run 失败或超轮次时需要收尾的工作流状态；WAITING 随 COMPLETED 原子提交，COMPLETED 实例不受影响。 */
     public static final List<String> INCOMPLETE_TARGET_STATUSES = List.of("RUNNING");
+
+    private final WorkflowInstanceMapper mapper;
     private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
@@ -39,14 +41,21 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         instance.setDefinitionVersion(initial.definitionVersion());
         instance.setWorkflowStatus("RUNNING");
         instance.setWorkflowSnapshotJson(encodeSnapshot(initial));
-        save(instance);
+        mapper.insert(instance);
         bind(identity.userId(), sessionId, runId, initial.instanceId());
         return initial;
     }
 
+    public WorkflowInstanceEntity findById(UUID userId, String instanceId) {
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(WorkflowInstanceEntity::getUserId, userId)
+                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, instanceId)
+                .one();
+    }
+
     // 受理事务用行锁领取等待实例，避免两个回复都拿到执行权。
     public Optional<WorkflowSnapshot> waiting(UUID userId, String sessionId) {
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
                 .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
@@ -57,7 +66,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
 
     // 只读查询场景（如会话详情快照）不加行锁，避免在 PostgreSQL readOnly 事务中触发 FOR UPDATE 异常。
     public Optional<WorkflowSnapshot> findWaiting(UUID userId, String sessionId) {
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
                 .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
@@ -67,13 +76,12 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
 
     @Transactional
     public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting, UserAnswer answer) {
-        // 领取保留原节点和访问；在同一写入里记录答复并切换拥有它的 Run。
         WorkflowSnapshot claimed = waiting.withAnswer(answer);
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
         update.setWorkflowStatus("RUNNING");
         update.setWorkflowSnapshotJson(encodeSnapshot(claimed));
-        boolean changed = lambdaUpdate()
+        boolean changed = ChainWrappers.lambdaUpdateChain(mapper)
                 .eq(WorkflowInstanceEntity::getWorkflowInstanceId, waiting.instanceId())
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getSessionId, sessionId)
@@ -82,7 +90,6 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .setSql(BUMP_VERSION)
                 .update(update);
         requireOwnership(changed);
-        // 新聊天 Run 指向同一个实例，而不是从图的入口新建工作流。
         bind(userId, sessionId, runId, waiting.instanceId());
         return claimed.withVersion(waiting.instanceVersion() + 1);
     }
@@ -99,12 +106,11 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         saveSnapshot(identity, runId, current, next, next.pendingQuestion() == null ? "COMPLETED" : "WAITING");
     }
 
-    // 更新同时比对账号、拥有者、实例、定义和旧版本；过期运行不能覆盖新快照。
     private WorkflowSnapshot saveSnapshot(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next, String status) {
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setWorkflowSnapshotJson(encodeSnapshot(next));
         update.setWorkflowStatus(status);
-        boolean changed = lambdaUpdate()
+        boolean changed = ChainWrappers.lambdaUpdateChain(mapper)
                 .eq(WorkflowInstanceEntity::getUserId, identity.userId())
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
                 .eq(WorkflowInstanceEntity::getInstanceVersion, current.instanceVersion())
@@ -115,13 +121,13 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .setSql(BUMP_VERSION)
                 .update(update);
         requireOwnership(changed);
-        // 后续推进必须使用提交后返回的新版本。
         return next.withVersion(current.instanceVersion() + 1);
     }
 
     public void finishIncomplete(UUID userId, String runId, ConversationRunStatus runStatus) {
         String status = runStatus == ConversationRunStatus.ITERATION_LIMIT ? runStatus.name() : "FAILED";
-        lambdaUpdate().eq(WorkflowInstanceEntity::getUserId, userId)
+        ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getOwnerRunId, runId)
                 .in(WorkflowInstanceEntity::getWorkflowStatus, INCOMPLETE_TARGET_STATUSES)
                 .set(WorkflowInstanceEntity::getWorkflowStatus, status)
@@ -129,9 +135,9 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .update();
     }
 
-    // 冷启动只把原来运行中的实例标为中断，不重放外部操作；已原子提交的等待实例保留。
     public void interruptActive() {
-        lambdaUpdate().eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
+        ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
                 .set(WorkflowInstanceEntity::getWorkflowStatus, "INTERRUPTED")
                 .setSql(BUMP_VERSION)
                 .update();
@@ -142,7 +148,6 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     }
 
     static String encodeSnapshot(WorkflowSnapshot snapshot) {
-        // 业务数据、活动子 Agent 帧与人工直接提问互斥保存，不再在顶层重复序列化子 Agent 的待答问题。
         AgentState node = snapshot.nodeState();
         JSONObject react = snapshot.activeAgentName() == null ? null : JSONObject.of(
                 "agentName", snapshot.activeAgentName(),
@@ -161,7 +166,6 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     }
 
     private WorkflowSnapshot decode(WorkflowInstanceEntity row) {
-        // 图定义和版本从实例列读取，节点位置与当前访问从 JSON 快照恢复。
         return decodeSnapshot(row.getWorkflowInstanceId(), row.getInstanceVersion(), row.getWorkflowName(),
                 row.getDefinitionVersion(), row.getWorkflowSnapshotJson());
     }

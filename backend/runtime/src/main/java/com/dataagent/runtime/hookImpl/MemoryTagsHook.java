@@ -2,7 +2,7 @@ package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
-import com.dataagent.persistence.service.UserMemoryService;
+import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.tool.memory.MemoryTool;
 import java.util.List;
@@ -11,12 +11,14 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
 
 /** 同一轮模型调用中，所有记忆工具共用一次目录查询的结果。 */
+@Component
 @Order(-100)
 @RequiredArgsConstructor
 public final class MemoryTagsHook implements Hook {
-    private final UserMemoryService userMemoryService;
+    private final UserMemoryPersistenceService userMemoryService;
 
     @Override
     public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {

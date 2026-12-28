@@ -1,39 +1,42 @@
 package com.dataagent.persistence.service;
 
+import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
+import com.dataagent.persistence.entity.ChatSessionEntity;
+import com.dataagent.persistence.mapper.ChatSessionMapper;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
-
-import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
-import com.dataagent.persistence.entity.ChatSessionEntity;
-import com.dataagent.persistence.mapper.ChatSessionMapper;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /** 会话表操作，跨表事务由 PostgresConversationStore 统一控制。 */
 @Service
-public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper, ChatSessionEntity> {
-    /** 每次受理或结束提问时由数据库更新最近活动时间。 */
+@RequiredArgsConstructor
+public class ChatSessionPersistenceService {
     private static final String TOUCH_TIMESTAMP = "updated_at = CURRENT_TIMESTAMP";
-    /** 最近会话接口最多返回 50 项。 */
     private static final String RECENT_LIMIT = "LIMIT 50";
     private static final String FOR_UPDATE = "FOR UPDATE";
 
+    private final ChatSessionMapper mapper;
+
     public boolean createIfAbsent(UUID userId, String sessionId, String title) {
-        return getBaseMapper().createIfAbsent(userId, sessionId, title) == 1;
+        return mapper.createIfAbsent(userId, sessionId, title) == 1;
     }
 
     public boolean bindOds(UUID userId, String sessionId, UUID id, long scopeVersion) {
-        return lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
+        return ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
                 .eq(ChatSessionEntity::getSessionId, sessionId)
                 .isNull(ChatSessionEntity::getOdsSourceId)
                 .set(ChatSessionEntity::getOdsSourceId, id)
-                .set(ChatSessionEntity::getOdsScopeVersion, scopeVersion).update();
+                .set(ChatSessionEntity::getOdsScopeVersion, scopeVersion)
+                .update();
     }
 
     public boolean lock(UUID userId, String sessionId) {
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .select(ChatSessionEntity::getSessionId)
                 .eq(ChatSessionEntity::getUserId, userId)
                 .eq(ChatSessionEntity::getSessionId, sessionId)
@@ -42,13 +45,15 @@ public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper
     }
 
     public ChatSessionEntity find(UUID userId, String sessionId) {
-        return lambdaQuery().eq(ChatSessionEntity::getUserId, userId)
-                .eq(ChatSessionEntity::getSessionId, sessionId).one();
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .one();
     }
 
     public Map<String, String> titlesBySessionIds(UUID userId, Collection<String> sessionIds) {
         if (sessionIds.isEmpty()) return Map.of();
-        return lambdaQuery()
+        return ChainWrappers.lambdaQueryChain(mapper)
                 .select(ChatSessionEntity::getSessionId, ChatSessionEntity::getTitle)
                 .eq(ChatSessionEntity::getUserId, userId)
                 .in(ChatSessionEntity::getSessionId, sessionIds)
@@ -58,21 +63,34 @@ public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper
     }
 
     public void delete(UUID userId, String sessionId) {
-        lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
-                .eq(ChatSessionEntity::getSessionId, sessionId).remove();
+        ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .remove();
     }
 
     public boolean rename(UUID userId, String sessionId, String title) {
-        return lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
-                .eq(ChatSessionEntity::getSessionId, sessionId).set(ChatSessionEntity::getTitle, title).update();
+        return ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .set(ChatSessionEntity::getTitle, title)
+                .update();
     }
 
     public void touch(UUID userId, String sessionId) {
-        lambdaUpdate().eq(ChatSessionEntity::getUserId, userId).eq(ChatSessionEntity::getSessionId, sessionId).setSql(TOUCH_TIMESTAMP).update();
+        ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .setSql(TOUCH_TIMESTAMP)
+                .update();
     }
 
     public List<ChatSessionEntity> recent(UUID userId) {
-        return lambdaQuery().eq(ChatSessionEntity::getUserId, userId).orderByDesc(ChatSessionEntity::getUpdatedAt)
-                .orderByAsc(ChatSessionEntity::getSessionId).last(RECENT_LIMIT).list();
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .orderByDesc(ChatSessionEntity::getUpdatedAt)
+                .orderByAsc(ChatSessionEntity::getSessionId)
+                .last(RECENT_LIMIT)
+                .list();
     }
 }
