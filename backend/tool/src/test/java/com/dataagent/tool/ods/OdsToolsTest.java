@@ -14,7 +14,7 @@ import org.springframework.ai.chat.model.ToolContext;
 
 class OdsToolsTest implements OdsSourceResolver {
     private final AtomicInteger opens = new AtomicInteger();
-    private final OdsListTablesTool tool = new OdsListTablesTool(this, null, new OdsReceiptWriter(), null);
+    private final OdsQueryTool tool = new OdsQueryTool(this, null, new OdsReceiptWriter(), null, new OdsSqlPolicy(), null);
 
     @Override public OdsConnection resolve(UUID user, OdsSelection selection) {
         opens.incrementAndGet();
@@ -28,22 +28,24 @@ class OdsToolsTest implements OdsSourceResolver {
     @Test void toolsCannotChooseConnection() {
         Map<String, Object> context = new HashMap<>();
         context.put(AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(UUID.randomUUID(), null, null, 1, null));
-        assertEquals("ODS_SOURCE_REQUIRED", error(context, "{}"));
+        assertEquals("ODS_SOURCE_REQUIRED", error(context, "{\"sql\":\"SHOW TABLES\"}"));
         context.put(OdsBinding.CONTEXT_KEY, new OdsBinding(null, null, null, null, true));
-        assertEquals("ODS_SOURCE_INVALID", error(context, "{}"));
+        assertEquals("ODS_SOURCE_INVALID", error(context, "{\"sql\":\"SHOW TABLES\"}"));
         context.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "A", "ods", false));
-        for (String key : List.of("dataSourceId", "schema", "userId", "password", "host", "role")) {
-            assertEquals("ODS_INVALID_ARGUMENT", error(context, "{\"" + key + "\":\"a\"}"));
+        for (String key : List.of("dataSourceId", "schema", "userId", "password", "host", "role", "action", "table")) {
+            assertEquals("ODS_INVALID_ARGUMENT", error(context, "{\"sql\":\"SHOW TABLES\",\"" + key + "\":\"a\"}"));
         }
-        for (String input : List.of("null", "{}{}", "{\"limit\":101}", "{\"offset\":-1}", "{\"limit\":0}",
-                "{\"limit\":1.2}", "{\"limit\":\"1\"}")) {
+        for (String input : List.of("null", "{}", "{\"sql\":\" \"}", "{\"sql\":\"SHOW TABLES\"}{}",
+                "{\"sql\":\"SHOW TABLES\",\"limit\":501}", "{\"sql\":\"SHOW TABLES\",\"offset\":-1}",
+                "{\"sql\":\"SHOW TABLES\",\"limit\":0}", "{\"sql\":\"SHOW TABLES\",\"limit\":1.2}",
+                "{\"sql\":\"SHOW TABLES\",\"limit\":\"1\"}")) {
             assertEquals("ODS_INVALID_ARGUMENT", error(context, input));
         }
         assertEquals(0, opens.get());
     }
 
     private String error(Map<String, Object> values, String input) {
-        ToolCall call = new ToolCall("c1", "function", "ods_list_tables", input);
+        ToolCall call = new ToolCall("c1", "function", OdsQueryTool.NAME, input);
         ToolResultPart receipt = ((ToolReceiptResult) tool.invoke(call, new ToolContext(values))).receipt();
         assertTrue(receipt.isError());
         assertEquals("c1", receipt.id());

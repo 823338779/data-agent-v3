@@ -14,37 +14,24 @@ import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeIndexStatus;
 import com.dataagent.model.knowledge.KnowledgeSyncTarget;
 import com.dataagent.persistence.entity.KnowledgeDocumentEntity;
-import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
 import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 
 /** 测试用内存知识文档持久化替身。 */
 final class InMemoryKnowledgeDocumentService extends KnowledgeDocumentPersistenceService {
     private final Map<UUID, KnowledgeDocumentEntity> docs;
 
-    private final Map<UUID, KnowledgeDocumentSourceEntity> sources = new HashMap<>();
     int lookupCount;
     int contentUpdates;
 
     @Override
-    public void insertSource(KnowledgeDocumentSourceEntity source) {
-        sources.put(source.documentId(), source);
-        KnowledgeDocumentEntity doc = docs.get(source.documentId());
-        doc.setSourceType(source.sourceType());
-        doc.setSourceUrl(source.sourceUrl());
-        doc.setReadError(source.readError());
-    }
-
-    @Override
-    public Optional<KnowledgeDocumentSourceEntity> lockSource(KnowledgeSyncTarget target, boolean nowait) {
+    public Optional<KnowledgeDocumentEntity> lockFeishuDocument(KnowledgeSyncTarget target, boolean nowait) {
         return findByIdAndUser(target.documentId(), target.knowledgeBaseId(), target.userId())
-                .map(doc -> sources.get(doc.getId()));
+                .filter(doc -> "FEISHU".equals(doc.getSourceType()));
     }
 
     @Override
     public void updateReadError(KnowledgeSyncTarget target, String error) {
-        KnowledgeDocumentSourceEntity source = sources.get(target.documentId());
-        insertSource(new KnowledgeDocumentSourceEntity(source.documentId(), source.knowledgeBaseId(),
-                source.sourceType(), source.externalId(), source.sourceUrl(), error));
+        docs.get(target.documentId()).setReadError(error);
     }
 
     static InMemoryKnowledgeDocumentService indexed(UUID userId, UUID kbId, UUID... ids) {

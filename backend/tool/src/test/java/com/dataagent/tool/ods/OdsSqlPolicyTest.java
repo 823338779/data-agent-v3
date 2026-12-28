@@ -2,7 +2,9 @@ package com.dataagent.tool.ods;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.dataagent.model.ods.OdsParsedQuery;
 import com.dataagent.model.ods.OdsPreparedSql;
+import com.dataagent.model.ods.OdsReadOperation;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -11,11 +13,62 @@ class OdsSqlPolicyTest {
     private final OdsSqlPolicy policy = new OdsSqlPolicy();
     private final List<String> physicalReads = new ArrayList<>();
 
-    private OdsPreparedSql prepare(String sql) {
-        return policy.prepare("ods_shop", sql, 100, name -> {
+    private OdsParsedQuery parse(String sql) {
+        return policy.parse("ods_shop", sql, 100, null, name -> {
             physicalReads.add(name);
             return name;
         });
+    }
+
+    private OdsPreparedSql prepare(String sql) {
+        OdsParsedQuery parsed = parse(sql);
+        assertEquals(OdsReadOperation.SELECT, parsed.operation());
+        return parsed.preparedSql();
+    }
+
+    @Test void parsesShowTablesAndDescribeStatements() {
+        OdsParsedQuery all = parse("SHOW TABLES;");
+        assertEquals(OdsReadOperation.SHOW_TABLES, all.operation());
+        assertNull(all.likePattern());
+
+        OdsParsedQuery full = parse("SHOW FULL TABLES FROM `ods_shop` LIKE '%order%'");
+        assertEquals(OdsReadOperation.SHOW_TABLES, full.operation());
+        assertEquals("%order%", full.likePattern());
+
+        OdsParsedQuery qualifiedShow = parse("show tables in default_catalog.ods_shop like '%a''b%'");
+        assertEquals(OdsReadOperation.SHOW_TABLES, qualifiedShow.operation());
+        assertEquals("%a'b%", qualifiedShow.likePattern());
+
+        OdsParsedQuery pagedShow = policy.parse("ods_shop", "SHOW TABLES", 50, 20, name -> fail());
+        assertEquals(OdsReadOperation.SHOW_TABLES, pagedShow.operation());
+
+        OdsParsedQuery desc = parse("DESC orders;");
+        assertEquals(OdsReadOperation.DESCRIBE_TABLE, desc.operation());
+        assertEquals("orders", desc.table());
+
+        OdsParsedQuery describeQualified = policy.parse("ods_shop",
+                "DESCRIBE `default_catalog`.`ods_shop`.`line_items-1`", 50, 10, name -> fail());
+        assertEquals(OdsReadOperation.DESCRIBE_TABLE, describeQualified.operation());
+        assertEquals("line_items-1", describeQualified.table());
+
+        assertTrue(physicalReads.isEmpty());
+    }
+
+    @Test void rejectsCrossSchemaMetadataAndSelectOffset() {
+        for (String sql : List.of(
+                "SHOW TABLES FROM other",
+                "SHOW TABLES IN information_schema",
+                "SHOW TABLES FROM external.ods_shop LIKE '%order%'",
+                "SHOW TABLES FROM a.b.c",
+                "DESC other.orders",
+                "DESCRIBE information_schema.tables",
+                "DESC external.ods_shop.orders",
+                "DESC a.b.c.d")) {
+            assertEquals("ODS_SCHEMA_DENIED", assertThrows(OdsException.class, () -> parse(sql), sql).code(), sql);
+        }
+        assertEquals("ODS_INVALID_ARGUMENT", assertThrows(OdsException.class,
+                () -> policy.parse("ods_shop", "SELECT 1", 10, 0, name -> name)).code());
+        assertTrue(physicalReads.isEmpty());
     }
 
     @Test void scopesCteAndNestedReads() {
@@ -33,14 +86,18 @@ class OdsSqlPolicyTest {
                 "SELECT * FROM orders WHERE id IN (SELECT id FROM external.ods_shop.orders)",
                 "SELECT * FROM information_schema.tables", "SELECT * FROM def.other.orders",
                 "SELECT other.orders.id FROM orders")) {
-            assertEquals("ODS_SCHEMA_DENIED", assertThrows(OdsException.class, () -> prepare(sql), sql).code(), sql);
+            OdsException denied = assertThrows(OdsException.class, () -> prepare(sql), sql);
+            assertEquals("ODS_SCHEMA_DENIED", denied.code(), sql);
+            assertTrue(denied.getMessage().contains("SHOW TABLES"));
             assertTrue(physicalReads.isEmpty());
         }
     }
 
     @Test void rejectsUnsupportedShapes() {
         for (String sql : List.of("", "DELETE FROM orders", "UPDATE orders SET id=1", "CREATE TABLE t AS SELECT 1",
-                "SHOW TABLES", "SET query_timeout=99", "SELECT * FROM orders; SELECT 1", "SELECT 1;;",
+                "SHOW DATABASES", "SHOW CREATE TABLE orders", "SHOW TABLES WHERE Tables_in_ods='x'",
+                "SHOW TABLES LIKE 'a' UNION SELECT 1", "SHOW TABLES; SELECT 1", "DESCRIBE SELECT 1",
+                "DESC orders; SELECT 1", "SET query_timeout=99", "SELECT * FROM orders; SELECT 1", "SELECT 1;;",
                 "SELECT 1 INTO OUTFILE 'x'", "SELECT * FROM orders FOR UPDATE", "SELECT @v",
                 "SELECT @@version", "SELECT SLEEP(5)", "SELECT some_udf(id) FROM orders",
                 "SELECT other.sum(id) FROM orders", "SELECT * FROM files('path'='anything')",
@@ -48,11 +105,11 @@ class OdsSqlPolicyTest {
                 "WITH RECURSIVE a AS (SELECT 1) SELECT * FROM a", "SELECT * FROM orders LIMIT ?",
                 "SELECT * FROM orders INTERSECT SELECT * FROM orders", "SELECT SQL_CALC_FOUND_ROWS * FROM orders",
                 "SELECT * FROM orders WHERE id IN (SELECT id FROM orders) INTO OUTFILE 'file'")) {
-            assertThrows(OdsException.class, () -> prepare(sql), sql);
+            assertThrows(OdsException.class, () -> parse(sql), sql);
         }
         assertTrue(physicalReads.isEmpty());
         for (int limit : List.of(0, 501)) {
-            assertThrows(OdsException.class, () -> policy.prepare("ods_shop", "SELECT 1", limit, name -> name));
+            assertThrows(OdsException.class, () -> policy.parse("ods_shop", "SELECT 1", limit, null, name -> name));
         }
     }
 

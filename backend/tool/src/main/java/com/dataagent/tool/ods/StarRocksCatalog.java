@@ -45,14 +45,17 @@ public class StarRocksCatalog {
         }
     }
 
-    public OdsPage<OdsTable> list(Connection db, String schema, String keyword, int offset, int limit) {
+    public OdsPage<OdsTable> list(Connection db, String schema, String likePattern, int offset, int limit) {
+        boolean filtered = likePattern != null;
         String sql = "SELECT t.table_name,t.table_type,t.table_comment " + DIRECTORY
-                + " AND LOCATE(?,t.table_name)>0 ORDER BY t.table_name LIMIT ? OFFSET ?";
+                + (filtered ? " AND t.table_name LIKE ?" : "")
+                + " ORDER BY t.table_name LIMIT ? OFFSET ?";
         try (PreparedStatement query = db.prepareStatement(sql)) {
-            query.setString(1, schema);
-            query.setString(2, keyword == null ? "" : keyword);
-            query.setInt(3, limit + 1);
-            query.setInt(4, offset);
+            int index = 1;
+            query.setString(index++, schema);
+            if (filtered) query.setString(index++, likePattern);
+            query.setInt(index++, limit + 1);
+            query.setInt(index, offset);
             try (ResultSet rows = query.executeQuery()) {
                 List<OdsTable> tables = new ArrayList<>();
                 while (rows.next()) tables.add(table(rows));
@@ -73,17 +76,14 @@ public class StarRocksCatalog {
         }
     }
 
-    public OdsTableDetail describe(Connection db, String schema, String table, int offset, int limit, boolean includeDdl) {
+    public OdsTableDetail describe(Connection db, String schema, String table, int offset, int limit) {
         try (PreparedStatement query = db.prepareStatement(DETAILS);
                 ResultSet rows = matching(query, schema, table)) {
             OdsTable match = table(rows);
             String keys = rows.getString(5);
             if (keys == null || keys.isEmpty()) keys = keyColumns(db, schema, match.name());
             OdsPage<OdsColumn> columns = columns(db, schema, match.name(), offset, limit);
-            String ddl = includeDdl ? ddl(db, schema, match.name()) : null;
-            String note = includeDdl && ddl == null ? "无法安全提取表定义，请参考字段信息" : null;
-            return new OdsTableDetail(match, columns, rows.getString(4), keys, rows.getString(6), rows.getString(7),
-                    ddl, note);
+            return new OdsTableDetail(match, columns, rows.getString(4), keys, rows.getString(6), rows.getString(7));
         } catch (SQLException error) {
             throw OdsException.database(error);
         }
@@ -140,13 +140,6 @@ public class StarRocksCatalog {
         boolean more = items.size() > limit;
         if (more) items.remove(limit);
         return new OdsPage<>(items, offset, more ? offset + limit : null);
-    }
-
-    private String ddl(Connection db, String schema, String table) throws SQLException {
-        String sql = "SHOW CREATE TABLE " + quote(schema) + "." + quote(table);
-        try (Statement statement = db.createStatement(); ResultSet rows = statement.executeQuery(sql)) {
-            return rows.next() ? OdsDdl.safeDefinition(rows.getString(2)) : null;
-        }
     }
 
     static String quote(String name) {

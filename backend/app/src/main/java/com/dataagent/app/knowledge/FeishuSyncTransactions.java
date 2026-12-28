@@ -7,7 +7,6 @@ import com.dataagent.model.knowledge.KnowledgeSyncOutcome;
 import com.dataagent.model.knowledge.KnowledgeSyncTarget;
 import com.dataagent.persistence.entity.KnowledgeBaseEntity;
 import com.dataagent.persistence.entity.KnowledgeDocumentEntity;
-import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
 import com.dataagent.persistence.service.KnowledgeBasePersistenceService;
 import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -34,39 +33,39 @@ public class FeishuSyncTransactions {
     public KnowledgeSyncTarget create(KnowledgeDocumentEntity doc, FeishuDocumentRef ref) {
         bases.lockOwned(doc.getKnowledgeBaseId(), doc.getUserId())
                 .orElseThrow(() -> new KnowledgeNotFoundException("知识库不存在。"));
+        doc.setSourceType("FEISHU");
+        doc.setExternalId(ref.documentId());
+        doc.setSourceUrl(ref.url());
         documents.insert(doc);
-        documents.insertSource(new KnowledgeDocumentSourceEntity(doc.getId(), doc.getKnowledgeBaseId(),
-                "FEISHU", ref.documentId(), ref.url(), null));
         return new KnowledgeSyncTarget(doc.getUserId(), doc.getKnowledgeBaseId(), doc.getId());
     }
 
     /** 读取失败只提交来源错误，保留最后成功导入的正文和索引。 */
     @Transactional(noRollbackFor = FeishuReadException.class)
     public KnowledgeSyncOutcome refresh(KnowledgeSyncTarget target) {
-        KnowledgeDocumentSourceEntity source = documents.lockSource(target, true).orElseThrow(() -> {
+        KnowledgeDocumentEntity doc = documents.lockFeishuDocument(target, true).orElseThrow(() -> {
             library.requireKnowledgeBase(target.userId(), target.knowledgeBaseId());
             library.requireDocument(target.userId(), target.knowledgeBaseId(), target.documentId());
             return new KnowledgeConflictException("手写文档不支持飞书同步。");
         });
-        KnowledgeDocumentEntity doc = library.requireDocument(target.userId(), target.knowledgeBaseId(), target.documentId());
         KnowledgeSyncOutcome outcome;
         try {
-            String markdown = client.readMarkdown(source.externalId());
+            String markdown = client.readMarkdown(doc.getExternalId());
             if (KnowledgeBaseService.sha256Hex(markdown).equals(doc.getContentHash())) {
                 outcome = KnowledgeIndexStatus.INDEXED.name().equals(doc.getIndexStatus())
                         ? KnowledgeSyncOutcome.UNCHANGED : KnowledgeSyncOutcome.REINDEXED;
             } else {
-                library.setPendingContent(doc, client.readTitle(source.externalId()), markdown);
+                library.setPendingContent(doc, client.readTitle(doc.getExternalId()), markdown);
                 documents.update(doc);
                 outcome = KnowledgeSyncOutcome.UPDATED;
             }
         } catch (FeishuReadException failure) {
-            if (!failure.getMessage().equals(source.readError())) {
+            if (!failure.getMessage().equals(doc.getReadError())) {
                 documents.updateReadError(target, failure.getMessage());
             }
             throw failure;
         }
-        if (source.readError() != null) {
+        if (doc.getReadError() != null) {
             documents.updateReadError(target, null);
         }
         return outcome;
@@ -75,9 +74,9 @@ public class FeishuSyncTransactions {
     /** 两次提交之间可能已被删除、再次更新或完成索引，锁定后以当前版本为准。 */
     @Transactional
     public KnowledgeDocumentDetail indexCurrent(KnowledgeSyncTarget target) {
-        documents.lockSource(target, false).orElseThrow(() -> new KnowledgeNotFoundException("文档不存在。"));
+        KnowledgeDocumentEntity doc = documents.lockFeishuDocument(target, false)
+                .orElseThrow(() -> new KnowledgeNotFoundException("文档不存在。"));
         KnowledgeBaseEntity base = library.requireKnowledgeBase(target.userId(), target.knowledgeBaseId());
-        KnowledgeDocumentEntity doc = library.requireDocument(target.userId(), target.knowledgeBaseId(), target.documentId());
         if (KnowledgeIndexStatus.INDEXED.name().equals(doc.getIndexStatus())) {
             return library.getDocument(target.userId(), target.knowledgeBaseId(), target.documentId());
         }

@@ -1,5 +1,7 @@
 package com.dataagent.tool.ods;
 
+import static com.dataagent.tool.ods.OdsSqlPolicy.identifier;
+import static com.dataagent.tool.ods.OdsSqlPolicy.schemaDenied;
 import static com.dataagent.tool.ods.OdsSqlPolicy.unsupported;
 import static com.dataagent.tool.ods.StarRocksCatalog.quote;
 import static java.util.stream.Collectors.joining;
@@ -135,7 +137,7 @@ final class OdsSelectRenderer {
         if (table.getNameParts().size() > 3
                 || table.getNameParts().size() > 1 && !schema.equals(identifier(table.getSchemaName()))
                 || table.getNameParts().size() == 3 && !"default_catalog".equals(identifier(table.getDatabaseName()))) {
-            throw new OdsException("ODS_SCHEMA_DENIED", "只能查询会话选择的 ODS schema");
+            throw schemaDenied();
         }
         return identifier(table.getName());
     }
@@ -144,15 +146,6 @@ final class OdsSelectRenderer {
         if (alias == null) return "";
         if (alias.getAliasColumns() != null) throw unsupported();
         return " AS " + quote(identifier(alias.getName()));
-    }
-
-    private String identifier(String value) {
-        if (value == null) throw unsupported();
-        if (value.startsWith("`") && value.endsWith("`") && value.length() >= 2) {
-            value = value.substring(1, value.length() - 1);
-        }
-        if (!value.matches("[\\p{L}\\p{N}_ -]+") || value.isBlank()) throw unsupported();
-        return value;
     }
 
     private String join(Join join) {

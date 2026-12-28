@@ -141,14 +141,14 @@ class ChatRuntimeTest {
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
                 List.of((state, call, next) -> {
                     if ("git_edit".equals(call.name())) edits.incrementAndGet();
-                    if ("ods_list_tables".equals(call.name())) {
+                    if ("ods_query".equals(call.name())) {
                         return new com.dataagent.model.tool.ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
                                 List.of(TextPart.of("ODS_SOURCE_REQUIRED")), true, null, Map.of("odsError", code)));
                     }
                     return next.apply(call);
                 }));
         ReactAgent node = new ReactAgent("developer", "开发", new ModelStreamCaller(model, List.of()), hooks, executor,
-                () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("ods_list_tables"),
+                () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("ods_query"),
                         new AskUserTool()));
         RunExecution execution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
         execution.state().enterWorkflow(WorkflowSnapshot.start("dbt-modeling", 1, "draft", Map.of()));
@@ -157,7 +157,7 @@ class ChatRuntimeTest {
         List<ToolCall> calls = new ArrayList<>();
         calls.add(new ToolCall("first", "function", "git_edit", "{}"));
         if (resume) calls.add(new ToolCall("q", "function", "ask_user", "{\"question\":\"确认？\"}"));
-        calls.add(new ToolCall("missing", "function", "ods_list_tables", "{}"));
+        calls.add(new ToolCall("missing", "function", "ods_query", "{\"sql\":\"SHOW TABLES\"}"));
         calls.add(new ToolCall("second", "function", "git_edit", "{}"));
         calls.add(ask());
         model.reply(batch(calls.toArray(ToolCall[]::new)));
@@ -185,8 +185,9 @@ class ChatRuntimeTest {
         ReactAgent root = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
                 () -> Stream.of(new StartWorkflowTool(Map.of("dbt-modeling", "建模")), new AskUserTool(),
                         new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("git_commit"),
-                        new com.dataagent.tool.ods.OdsListTablesTool(null, null,
-                                new com.dataagent.tool.ods.OdsReceiptWriter(), null)));
+                        new com.dataagent.tool.ods.OdsQueryTool(null, null,
+                                new com.dataagent.tool.ods.OdsReceiptWriter(), null,
+                                new com.dataagent.tool.ods.OdsSqlPolicy(), null)));
         WorkflowGraph graph = new WorkflowGraph("dbt-modeling", 1);
         graph.addNode("draft", context -> {
             context.runAgent(root.forNode("developer"), "核实来源", "draft");
@@ -200,7 +201,7 @@ class ChatRuntimeTest {
                 new ToolCall("modify", "function", "git_edit", "{}"),
                 new ToolCall("commit", "function", "git_commit", "{}"), ask()));
         if (pause) model.reply(batch(ask()));
-        model.reply(batch(new ToolCall("source", "function", "ods_list_tables", "{}")));
+        model.reply(batch(new ToolCall("source", "function", "ods_query", "{\"sql\":\"SHOW TABLES\"}")));
         model.reply(new AssistantMessage("请选源后继续"));
         chat("建模");
         if (pause) {

@@ -34,14 +34,12 @@ class OdsReceiptWriterTest {
         assertTrue(writer.error("ODS_TEST", wide.repeat(10)).getBytes(UTF_8).length <= 65536);
     }
 
-    @Test void trimsWholeColumnsAndDropsDdlFirst() {
+    @Test void trimsWholeColumns() {
         OdsTable table = new OdsTable("orders", "BASE TABLE", "");
         OdsColumn column = new OdsColumn("备注", 1, "VARCHAR", true, null, wide);
         OdsTableDetail detail = new OdsTableDetail(table, new OdsPage<>(Collections.nCopies(10, column), 7, 17),
-                null, null, null, null, wide.repeat(10), null);
+                null, null, null, null);
         JsonNode data = json.readTree(writer.success(binding, Instant.EPOCH, detail)).get("data");
-        assertTrue(data.path("ddl").isNull() || !data.has("ddl"));
-        assertTrue(data.path("ddlNote").isString());
         int kept = data.at("/columns/items").size();
         assertTrue(kept > 0 && kept < 10);
         assertEquals(7 + kept, data.at("/columns/nextOffset").asInt());

@@ -113,7 +113,6 @@ final class InMemoryKnowledgeStore {
                         documents.put(entity.getId(), entity);
                         yield 1;
                     }
-                    case "deleteSources" -> null;
                     case "listSummariesByKnowledgeBase" -> {
                         UUID userId = (UUID) args[0];
                         UUID kbId = (UUID) args[1];

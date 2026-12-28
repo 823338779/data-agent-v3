@@ -55,10 +55,10 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 + "CREATE TABLE ods_shop.`line_items-1` LIKE ods_shop.orders; CREATE DATABASE empty_ods");
         StarRocksCatalog catalog = new StarRocksCatalog();
         try (Connection db = fixture.connections().open(fixture.reader(true))) {
-            List<String> names = catalog.list(db, "ods_shop", "order", 0, 50).items().stream().map(OdsTable::name).toList();
+            List<String> names = catalog.list(db, "ods_shop", "%order%", 0, 50).items().stream().map(OdsTable::name).toList();
             assertEquals(List.of("orders"), names);
-            assertEquals("line_items-1", catalog.list(db, "ods_shop", "_", 0, 1).items().get(0).name());
-            assertEquals(0, catalog.list(db, "ods_shop", "%", 0, 1).items().size());
+            assertEquals("line_items-1", catalog.list(db, "ods_shop", "line%", 0, 1).items().get(0).name());
+            assertEquals(0, catalog.list(db, "ods_shop", "missing%", 0, 1).items().size());
             assertEquals(2L, catalog.count(db, "ods_shop"));
             assertEquals(1, catalog.list(db, "ods_shop", null, 0, 1).nextOffset());
             assertNull(catalog.list(db, "ods_shop", null, 1, 1).nextOffset());
@@ -77,20 +77,17 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     void readsOrderedColumns() throws SQLException {
         StarRocksCatalog catalog = new StarRocksCatalog();
         try (Connection db = fixture.connections().open(fixture.reader(false))) {
-            OdsTableDetail detail = catalog.describe(db, "ods_shop", "orders", 0, 1, false);
+            OdsTableDetail detail = catalog.describe(db, "ods_shop", "orders", 0, 1);
             assertEquals("order_id", detail.columns().items().get(0).name());
             assertEquals(1, detail.columns().nextOffset());
-            assertNull(detail.ddl());
             assertTrue(detail.keyModel().startsWith("DUP"));
             assertTrue(detail.distributionKey().contains("order_id"));
-            OdsTableDetail last = catalog.describe(db, "ods_shop", "orders", 1, 1, true);
+            OdsTableDetail last = catalog.describe(db, "ods_shop", "orders", 1, 1);
             OdsColumn amount = last.columns().items().get(0);
             assertEquals("金额", amount.comment());
             assertTrue(amount.type().replace(" ", "").contains("(18,2)"));
             assertTrue(amount.nullable());
             assertNull(last.columns().nextOffset());
-            assertTrue(last.ddl().contains("order_id"));
-            assertFalse(last.ddl().contains("replication_num"));
         }
     }
 
@@ -110,8 +107,8 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     private OdsQueryResult query(String sql, int limit) throws SQLException {
         try (Connection db = fixture.connections().open(fixture.reader(true))) {
             StarRocksCatalog catalog = new StarRocksCatalog();
-            OdsPreparedSql prepared = new OdsSqlPolicy().prepare("ods_shop", sql, limit,
-                    name -> catalog.requireTable(db, "ods_shop", name));
+            OdsPreparedSql prepared = new OdsSqlPolicy().parse("ods_shop", sql, limit, null,
+                    name -> catalog.requireTable(db, "ods_shop", name)).preparedSql();
             return new OdsQueryRunner().read(db, prepared, limit);
         }
     }
@@ -162,7 +159,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
 
     @Test void interruptedReadIsCancelled() throws SQLException {
         try (Connection db = fixture.connections().open(fixture.reader(false))) {
-            OdsPreparedSql prepared = new OdsSqlPolicy().prepare("ods_shop", "SELECT 1", 1, name -> name);
+            OdsPreparedSql prepared = new OdsSqlPolicy().parse("ods_shop", "SELECT 1", 1, null, name -> name).preparedSql();
             Thread.currentThread().interrupt();
             try {
                 assertEquals("ODS_CANCELLED", assertThrows(OdsException.class,
@@ -191,12 +188,20 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     }
 
     @Test void revokedWhileReading() {
-        OdsQuerySqlTool tool = new OdsQuerySqlTool(this, fixture.connections(), new OdsReceiptWriter(),
+        OdsQueryTool tool = new OdsQueryTool(this, fixture.connections(), new OdsReceiptWriter(),
                 new StarRocksCatalog(), new OdsSqlPolicy(), new OdsQueryRunner());
         OdsBinding binding = new OdsBinding(selection.dataSourceId(), 1L, "店铺", "ods_shop", false);
         ToolContext context = new ToolContext(Map.of(OdsBinding.CONTEXT_KEY, binding,
                 AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(owner, null, null, 1, null)));
-        ToolCall call = new ToolCall("c1", "function", "ods_query_sql", """
+        ToolReceiptResult tables = (ToolReceiptResult) tool.invoke(
+                new ToolCall("c0", "function", OdsQueryTool.NAME, "{\"sql\":\"SHOW TABLES LIKE '%order%'\"}"), context);
+        assertFalse(tables.receipt().isError());
+        assertTrue(tables.receipt().toToolResponse().responseData().contains("orders"));
+        ToolReceiptResult described = (ToolReceiptResult) tool.invoke(
+                new ToolCall("c0b", "function", OdsQueryTool.NAME, "{\"sql\":\"DESC orders\"}"), context);
+        assertFalse(described.receipt().isError());
+        assertTrue(described.receipt().toToolResponse().responseData().contains("order_id"));
+        ToolCall call = new ToolCall("c1", "function", OdsQueryTool.NAME, """
                 {"sql":"SELECT a.order_id, sum(b.amount) FROM orders a JOIN orders b ON a.order_id=b.order_id GROUP BY a.order_id"}
                 """);
         ToolReceiptResult good = (ToolReceiptResult) tool.invoke(call, context);
@@ -209,7 +214,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         ToolReceiptResult revoked = (ToolReceiptResult) tool.invoke(call, context);
         assertEquals("ODS_SOURCE_INVALID", revoked.receipt().attributes().get("odsError"));
         assertFalse(revoked.receipt().toToolResponse().responseData().contains("101"));
-        ToolCall failing = new ToolCall("c2", "function", "ods_query_sql",
+        ToolCall failing = new ToolCall("c2", "function", OdsQueryTool.NAME,
                 "{\"sql\":\"SELECT unknown_field FROM orders\"}");
         ToolReceiptResult failed = (ToolReceiptResult) tool.invoke(failing, context);
         assertEquals("ODS_SOURCE_INVALID", failed.receipt().attributes().get("odsError"));

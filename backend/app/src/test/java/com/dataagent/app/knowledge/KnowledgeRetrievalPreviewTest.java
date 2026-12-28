@@ -9,7 +9,6 @@ import com.dataagent.model.knowledge.KnowledgeRetrievalCandidate;
 import com.dataagent.model.knowledge.KnowledgeRetrievalReport;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.knowledge.RankedKnowledgeHit;
-import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -141,8 +140,6 @@ class KnowledgeRetrievalPreviewTest {
 
     @Test
     void dropsTheOldVersionWhenSyncCompletesBetweenSearches() {
-        docs.insertSource(new KnowledgeDocumentSourceEntity(
-                docId, kbId, "FEISHU", "docA", "https://test.feishu.cn/docx/docA", null));
         docs.findByIdAndUser(docId, kbId, userId).orElseThrow().setContentHash("old");
         RankedKnowledgeHit old = new RankedKnowledgeHit(docId + "#0", kbId, "知识库", docId,
                 "标题", "", "过期正文", 2.5, "old");

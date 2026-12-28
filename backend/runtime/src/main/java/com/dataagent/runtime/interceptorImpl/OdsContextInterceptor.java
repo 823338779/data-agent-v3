@@ -6,6 +6,7 @@ import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.prompt.AgentPrompt;
+import com.dataagent.tool.ods.OdsQueryTool;
 import java.util.Map;
 import java.util.function.Function;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -24,7 +25,7 @@ public final class OdsContextInterceptor implements ModelInterceptor {
     @Override public Flux<ChatResponse> interceptModel(AccountIdentity identity, AgentState state,
             Map<String, AgentTool> tools, Map<String, Object> attributes, Prompt prompt,
             Function<Prompt, Flux<ChatResponse>> next) {
-        if (!AgentPrompt.hasTool(prompt, "ods_list_tables")) return next.apply(prompt);
+        if (!AgentPrompt.hasTool(prompt, OdsQueryTool.NAME)) return next.apply(prompt);
         ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
         OdsBinding binding = (OdsBinding) options.getToolContext().get(OdsBinding.CONTEXT_KEY);
         String scope;

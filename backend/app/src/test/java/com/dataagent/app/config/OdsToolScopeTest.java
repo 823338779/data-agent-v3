@@ -57,7 +57,10 @@ class OdsToolScopeTest implements OdsSourceResolver {
             run(agent, null);
             for (String node : List.of("spec-analyst", "planner", "developer")) run(agent.forNode(node), "ods_a");
             for (Set<String> names : toolSets) {
-                assertTrue(names.containsAll(Set.of("ods_list_tables", "ods_describe_table", "ods_query_sql")));
+                assertTrue(names.contains("ods_query"));
+                assertFalse(names.contains("ods_list_tables"));
+                assertFalse(names.contains("ods_describe_table"));
+                assertFalse(names.contains("ods_query_sql"));
             }
             run(agent.forNodeWithTools("knowledge", Set.of("ask_user", "search_knowledge")), "ods_b");
             assertEquals(Set.of("ask_user", "search_knowledge"), toolSets.get(4));

@@ -17,6 +17,7 @@ import com.dataagent.runtime.agent.RunState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.memory.MemoryTool;
+import com.dataagent.tool.ods.OdsQueryTool;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -209,7 +210,7 @@ public final class ToolBatchExecutor {
 
     private boolean lostOdsSource(RunState run, ToolCall call, ToolResultPart receipt) {
         if (!run.inWorkflow() || !"dbt-modeling".equals(run.workflow().workflowName()) || !receipt.isError()
-                || !Set.of("ods_list_tables", "ods_describe_table", "ods_query_sql").contains(call.name())) return false;
+                || !OdsQueryTool.NAME.equals(call.name())) return false;
         String code = receipt.attributes().get("odsError");
         return "ODS_SOURCE_REQUIRED".equals(code) || "ODS_SOURCE_INVALID".equals(code);
     }

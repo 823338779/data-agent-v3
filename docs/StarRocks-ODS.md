@@ -31,8 +31,8 @@ app.ods.endpoints[0].allow-plaintext=false
 | --- | --- |
 | 主机或端口未授权、连接失败 | 核对服务端允许的地址、网络、证书、数据库名称和凭据。连接超时为 5 秒 |
 | 认证失败、无权限、可见表数为 0 | 分别检查密码、库表 SELECT 授权、当前库是否有可见的原生表。只支持 default_catalog 的原生 OLAP 表，排除系统库、视图、物化视图、外表。字段和键以 [StarRocks 目录](https://docs.starrocks.io/docs/sql-reference/information_schema/tables_config/) 为准 |
-| 单条 SQL 被拒绝 | 使用 SELECT、非递归 CTE、子查询、JOIN、UNION、常见聚合或窗口函数。禁止跨库、注释、会话命令、写入及未放行的函数。不要通过已发布资产的查询工具绕过拒绝 |
-| 结果截断或超时 | 目录和字段默认每页 50 项，最多 100 项。按 nextOffset 翻页。SQL 最多 32 KiB，默认 100 行、最多 500 行。回执最多 64 KiB。缩小投影、分区和时间范围，优先聚合。查询时限为 15 秒，行数上限不能控制扫描量 |
+| 单条查询被拒绝 | 通过 `ods_query` 使用 `SHOW TABLES [LIKE '模式']`、`DESC 表名` 或单条只读 `SELECT`（支持非递归 CTE、子查询、JOIN、UNION、常见聚合或窗口函数）。禁止跨库、注释、会话命令、写入及未放行的函数。不要通过已发布资产的查询工具绕过拒绝 |
+| 结果截断或超时 | 默认最多返回 100 项，上限 500 项；`SHOW TABLES` 与 `DESC` 可按 `nextOffset` 传入 `offset` 翻页。SQL 最多 32 KiB，回执最多 64 KiB。缩小投影、分区和时间范围，优先聚合。查询时限为 15 秒，行数上限不能控制扫描量 |
 | 返回配置冲突 | 刷新后重新核对配置或会话。不会自动重发提问 |
 
 ## 验证

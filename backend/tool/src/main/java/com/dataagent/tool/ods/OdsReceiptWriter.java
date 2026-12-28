@@ -27,8 +27,7 @@ public class OdsReceiptWriter {
             int size = detail.columns().items().size();
             return largestPrefix(size, n -> envelope(origin, readAt, new OdsTableDetail(
                     detail.table(), prefix(detail.columns(), n), detail.keyModel(), detail.keyColumns(),
-                    detail.partitionKey(), detail.distributionKey(), null,
-                    detail.ddl() == null ? detail.ddlNote() : "建表语句超出长度限制，已省略")));
+                    detail.partitionKey(), detail.distributionKey())));
         }
         throw tooLarge();
     }

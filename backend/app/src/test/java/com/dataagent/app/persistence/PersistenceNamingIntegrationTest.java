@@ -3,7 +3,6 @@ package com.dataagent.app.persistence;
 import com.alibaba.fastjson2.JSON;
 import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeSyncTarget;
-import com.dataagent.persistence.entity.KnowledgeDocumentSourceEntity;
 import com.dataagent.app.workflow.DbtModelingWorkflow;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
@@ -45,9 +44,7 @@ import com.dataagent.app.ods.OdsSourceService;
 
 import com.dataagent.app.ods.StarRocksFixture;
 import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
-import com.dataagent.tool.ods.OdsListTablesTool;
-import com.dataagent.tool.ods.OdsDescribeTableTool;
-import com.dataagent.tool.ods.OdsQuerySqlTool;
+import com.dataagent.tool.ods.OdsQueryTool;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitRepositoryFactory;
 import com.dataagent.tool.git.GitBeginEditTool;
@@ -140,7 +137,7 @@ class PersistenceNamingIntegrationTest {
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
                 bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
                         bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
-                        bean(com.dataagent.tool.ods.OdsListTablesTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
+                        bean(OdsQueryTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(bean(PostgresConversationStore.class),
                 List.of(bean(DbtModelingWorkflow.class).build(root))));
     }
@@ -754,10 +751,11 @@ class PersistenceNamingIntegrationTest {
 
     private KnowledgeSyncTarget createBoundDocument(UUID user, UUID kb, String externalId) {
         UUID id = UUID.randomUUID();
-        jdbc.update("insert into knowledge_documents(id,user_id,knowledge_base_id,title,content,content_hash,index_status)"
-                + " values (?,?,?,'标题','正文','hash','INDEXED')", id, user, kb);
-        bean(KnowledgeDocumentPersistenceService.class).insertSource(new KnowledgeDocumentSourceEntity(
-                id, kb, "FEISHU", externalId, "https://test.feishu.cn/docx/" + externalId, null));
+        jdbc.update("""
+                INSERT INTO knowledge_documents(id, user_id, knowledge_base_id, title, content, content_hash,
+                    index_status, source_type, external_id, source_url)
+                VALUES (?, ?, ?, '标题', '正文', 'hash', 'INDEXED', 'FEISHU', ?, ?)
+                """, id, user, kb, externalId, "https://test.feishu.cn/docx/" + externalId);
         return new KnowledgeSyncTarget(user, kb, id);
     }
 
@@ -797,7 +795,7 @@ class PersistenceNamingIntegrationTest {
         FeishuSyncScheduler scheduler = scheduler();
         FeishuKnowledgeService service = syncService();
         bean(TransactionTemplate.class).executeWithoutResult(status -> {
-            assertTrue(docs.lockSource(busy, false).isPresent());
+            assertTrue(docs.lockFeishuDocument(busy, false).isPresent());
             CompletableFuture.runAsync(() -> {
                 assertThrows(KnowledgeConflictException.class, () -> service.sync(busy));
                 scheduler.syncDaily();
@@ -834,8 +832,8 @@ class PersistenceNamingIntegrationTest {
 
     private Map<String, Object> versions(UUID doc) {
         return jdbc.queryForMap("""
-                select d.xmin::text doc, s.xmin::text source, b.xmin::text base, d.content_hash hash
-                from knowledge_documents d join knowledge_document_sources s on s.document_id=d.id
+                select d.xmin::text doc, d.updated_at updated, b.xmin::text base, d.content_hash hash
+                from knowledge_documents d
                 join knowledge_bases b on d.knowledge_base_id=b.id where d.id=?
                 """, doc);
     }
@@ -860,7 +858,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals(before.get("hash"), versions(doc.id()).get("hash"));
         feishu.failure = null;
         assertEquals(doc, sync.sync(target).document());
-        assertEquals(before.get("doc"), versions(doc.id()).get("doc"));
+        assertEquals(before.get("updated"), versions(doc.id()).get("updated"));
         assertEquals(1, index.replacedCount);
     }
 
@@ -932,8 +930,8 @@ class PersistenceNamingIntegrationTest {
         assertThrows(DuplicateKeyException.class, () -> bean(TransactionTemplate.class).executeWithoutResult(
                 transaction -> createBoundDocument(owner, kb, "docA")));
         assertEquals(1, docs.listByKnowledgeBase(owner, kb).size());
-        assertTrue(docs.lockSource(new KnowledgeSyncTarget(createUser(), kb, target.documentId()), false).isEmpty());
-        assertTrue(docs.lockSource(new KnowledgeSyncTarget(owner, UUID.randomUUID(), target.documentId()), false).isEmpty());
+        assertTrue(docs.lockFeishuDocument(new KnowledgeSyncTarget(createUser(), kb, target.documentId()), false).isEmpty());
+        assertTrue(docs.lockFeishuDocument(new KnowledgeSyncTarget(owner, UUID.randomUUID(), target.documentId()), false).isEmpty());
         assertFalse(docs.softDelete(target.documentId(), kb, createUser()));
         docs.updateReadError(target, "权限不足");
         KnowledgeBaseService library = bean(KnowledgeBaseService.class);
@@ -952,31 +950,31 @@ class PersistenceNamingIntegrationTest {
         KnowledgeBasePersistenceService bases = bean(KnowledgeBasePersistenceService.class);
         bean(TransactionTemplate.class).executeWithoutResult(status -> {
             assertTrue(bases.softDelete(kb, owner));
-            assertTrue(documents.lockSource(target, false).isEmpty());
+            assertTrue(documents.lockFeishuDocument(target, false).isEmpty());
             status.setRollbackOnly();
         });
-        assertTrue(documents.lockSource(target, false).isPresent());
+        assertTrue(documents.lockFeishuDocument(target, false).isPresent());
         assertTrue(bases.softDelete(kb, owner));
-        assertEquals(0, jdbc.queryForObject("select count(*) from knowledge_document_sources where knowledge_base_id=?", Integer.class, kb));
+        assertEquals(0, jdbc.queryForObject("select count(source_type) from knowledge_documents where knowledge_base_id=?", Integer.class, kb));
         assertEquals(List.of(otherTarget), documents.listSyncTargets().stream()
                 .filter(t -> t.userId().equals(owner) || t.userId().equals(other)).toList());
         jdbc.update("update user_account set is_deleted=true where user_id=?", other);
         assertFalse(documents.listSyncTargets().contains(otherTarget));
     }
 
-    @Test void lockedSourceIsNotResurrected() throws Exception {
+    @Test void lockedDocumentIsNotResurrected() throws Exception {
         UUID user = createUser();
         UUID kb = createKnowledgeBase(user);
         KnowledgeSyncTarget target = createBoundDocument(user, kb, "docA");
         KnowledgeDocumentPersistenceService documents = bean(KnowledgeDocumentPersistenceService.class);
         CompletableFuture<Boolean> deletion = bean(TransactionTemplate.class).execute(status -> {
-            assertTrue(documents.lockSource(target, false).isPresent());
+            assertTrue(documents.lockFeishuDocument(target, false).isPresent());
             CompletableFuture.runAsync(() -> assertThrows(DataAccessException.class,
-                    () -> documents.lockSource(target, true))).orTimeout(3, TimeUnit.SECONDS).join();
+                    () -> documents.lockFeishuDocument(target, true))).orTimeout(3, TimeUnit.SECONDS).join();
             return CompletableFuture.supplyAsync(() -> documents.softDelete(target.documentId(), kb, user));
         });
         assertTrue(deletion.get(3, TimeUnit.SECONDS));
-        assertTrue(documents.lockSource(target, false).isEmpty());
+        assertTrue(documents.lockFeishuDocument(target, false).isEmpty());
         assertNotEquals(target.documentId(), createBoundDocument(user, kb, "docA").documentId());
     }
 
@@ -1234,7 +1232,7 @@ class PersistenceNamingIntegrationTest {
         }
         Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
                 toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
-                new AssistantMessage("订单需求"), toolCall("source", "ods_list_tables", "{}"),
+                new AssistantMessage("订单需求"), toolCall("source", "ods_query", "{\"sql\":\"SHOW TABLES\"}"),
                 new AssistantMessage("请选源继续")));
         scriptedDbtRuntime(script).run(first, "订单模型", null);
         assertTrue(script.isEmpty());
@@ -1323,11 +1321,11 @@ class PersistenceNamingIntegrationTest {
                 FROM ods_order o LEFT JOIN order_items i ON i.order_id=o.order_id
                 GROUP BY o.order_id ORDER BY o.order_id
                 """;
-        script.add(toolCall("list", "ods_list_tables", "{\"keyword\":\"order\"}"));
+        script.add(toolCall("list", "ods_query", "{\"sql\":\"SHOW TABLES LIKE '%order%'\"}"));
         script.add(new AssistantMessage("已列出订单表"));
         odsTurn(runtime, account, session, "列出订单相关表", selected, null);
         assertTrue(receipts.stream().anyMatch(body -> body.contains("ods_order") && body.contains("order_items")));
-        script.add(toolCall("grain", "ods_query_sql", ODS_JSON.writeValueAsString(Map.of("sql", check))));
+        script.add(toolCall("grain", "ods_query", ODS_JSON.writeValueAsString(Map.of("sql", check))));
         script.add(new AssistantMessage("一笔订单可以有多行明细"));
         odsTurn(runtime, account, session, "检查一笔订单能否对应多行明细", null, null);
         String evidence = receipts.stream().filter(body -> body.contains("item_count")).findFirst().orElseThrow();
@@ -1344,15 +1342,15 @@ class PersistenceNamingIntegrationTest {
         script.add(toolCall("project", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"dbt_project.yml\"}"));
         if (exists) script.add(toolCall("existing", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"sources.yml\"}"));
         script.add(new AssistantMessage("每订单一行，无明细返回 NULL"));
-        script.add(toolCall("header", "ods_describe_table", "{\"table\":\"ods_order\"}"));
-        script.add(toolCall("lines", "ods_describe_table", "{\"table\":\"order_items\"}"));
-        script.add(toolCall("verify", "ods_query_sql", ODS_JSON.writeValueAsString(Map.of("sql", check))));
+        script.add(toolCall("header", "ods_query", "{\"sql\":\"DESC ods_order\"}"));
+        script.add(toolCall("lines", "ods_query", "{\"sql\":\"DESC order_items\"}"));
+        script.add(toolCall("verify", "ods_query", ODS_JSON.writeValueAsString(Map.of("sql", check))));
         script.add(new AssistantMessage("dbt-dev 先聚合明细再左关联。ods_shop 全表核对，一笔订单可有多条明细。"));
         script.add(toolCall("begin", "git_begin_edit", branch));
         script.add(createFile("sql", "models/orders.sql", ORDER_MODEL));
         if (revoke) {
             script.add(AssistantMessage.builder().toolCalls(List.of(
-                    new AssistantMessage.ToolCall("lost", "function", "ods_list_tables", "{}"),
+                    new AssistantMessage.ToolCall("lost", "function", "ods_query", "{\"sql\":\"SHOW TABLES\"}"),
                     createFile("skip", "models/skip.sql", "select 1").getToolCalls().get(0))).build());
             script.add(new AssistantMessage("保留已完成的修改"));
         } else {
@@ -1462,7 +1460,7 @@ class PersistenceNamingIntegrationTest {
         ReactAgent agent = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部模型"),
                 List.of(new OdsContextInterceptor(), scripted)), bean(AgentHooks.class), bean(ToolExecutor.class),
                 () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
-                        bean(OdsListTablesTool.class), bean(OdsDescribeTableTool.class), bean(OdsQuerySqlTool.class),
+                        bean(OdsQueryTool.class),
                         new GitListTool(repos), new GitReadTool(repos), new GitBeginEditTool(changes, repos),
                         new GitEditTool(changes, repos), diff, commit, bean(AskUserTool.class)));
         DbtModelingWorkflow workflow = new DbtModelingWorkflow(drafts, diff, commit);

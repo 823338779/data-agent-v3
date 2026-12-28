@@ -31,10 +31,8 @@ public class KnowledgeDocumentEntity extends BaseEntity {
     private String indexError;
     private Instant indexedAt;
 
-    @TableField(exist = false)
     private String sourceType;
-    @TableField(exist = false)
+    private String externalId;
     private String sourceUrl;
-    @TableField(exist = false)
     private String readError;
 }
