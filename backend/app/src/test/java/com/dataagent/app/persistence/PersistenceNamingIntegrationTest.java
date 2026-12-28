@@ -44,6 +44,8 @@ import com.dataagent.app.ods.OdsSourceService;
 import com.dataagent.app.ods.StarRocksFixture;
 import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.tool.ods.OdsQueryTool;
+import com.dataagent.tool.ods.StarRocksCatalog;
+import com.dataagent.tool.ods.StarRocksConnections;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitRepositoryFactory;
 import com.dataagent.tool.git.GitBeginEditTool;
@@ -1043,21 +1045,62 @@ class PersistenceNamingIntegrationTest {
 
 
     private OdsSourceInput shop(String name, Long version, String password) {
-        return new OdsSourceInput(null, version, name, "warehouse", 9030, "ods_shop", "reader", password);
+        return new OdsSourceInput(null, version, name, "warehouse", 9030, "ods_shop", "reader", password, false);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
+    void emptyPasswordWorksForTestsAndSavedQueries() throws Exception {
+        UUID owner = createUser();
+        OdsSourceService service = bean(OdsSourceService.class);
+        OdsConnection warehouse = odsWarehouse.reader(false);
+        OdsSourceInput input = new OdsSourceInput(null, null, "本地", warehouse.host(), warehouse.port(),
+                warehouse.schema(), "root", "", false);
+        assertTrue(service.test(owner, input).visibleTableCount() > 0);
+        assertTrue(service.list(owner).isEmpty());
+        OdsSourceView source = service.create(owner, input);
+        assertFalse(source.passwordConfigured());
+        OdsConnection saved = service.resolve(owner, new OdsSelection(source.id(), source.scopeVersion()));
+        assertEquals("", saved.password());
+        try (Connection db = bean(StarRocksConnections.class).open(saved)) {
+            assertTrue(bean(StarRocksCatalog.class).count(db, saved.schema()) > 0);
+        }
+        OdsSourceView old = service.create(owner, shop("原数据源", null, "secret"));
+        OdsSourceInput redirected = new OdsSourceInput(old.id(), old.configVersion(), old.name(), warehouse.host(),
+                warehouse.port(), warehouse.schema(), "root", null, false);
+        assertTrue(service.test(owner, redirected).visibleTableCount() > 0);
+        assertEquals("secret", service.resolve(owner, new OdsSelection(old.id(), old.scopeVersion())).password());
+    }
+
+    @Test void canSetAndExplicitlyClearAnOdsPassword() {
+        UUID owner = createUser();
+        OdsSourceService service = bean(OdsSourceService.class);
+        OdsSourceInput input = JsonMapper.builder().build().readValue("""
+                {"name":"订单","host":"warehouse","port":9030,"schema":"ods_shop","username":"reader"}
+                """, OdsSourceInput.class);
+        OdsSourceView source = service.create(owner, input);
+        OdsSelection selected = new OdsSelection(source.id(), source.scopeVersion());
+        assertEquals("", service.resolve(owner, selected).password());
+        assertTrue(service.update(owner, source.id(), shop("订单", 1L, "secret")).passwordConfigured());
+        OdsSourceInput clear = JsonMapper.builder().build().readValue("""
+                {"expectedVersion":2,"name":"订单","host":"warehouse","port":9030,"schema":"ods_shop",
+                 "username":"reader","password":"","useEmptyPassword":true}
+                """, OdsSourceInput.class);
+        assertFalse(service.update(owner, source.id(), clear).passwordConfigured());
+        assertEquals("", service.resolve(owner, selected).password());
     }
 
     @Test void neverReusesPasswordOnNewEndpoint() {
         UUID owner = createUser();
         OdsSourceService service = bean(OdsSourceService.class);
-        UUID id = service.create(owner, shop("订单", null, "secret")).id();
         for (OdsSourceInput input : List.of(
-                new OdsSourceInput(id, 1L, "订单", "other", 9030, "ods_shop", "reader", ""),
-                new OdsSourceInput(id, 1L, "订单", "warehouse", 9031, "ods_shop", "reader", null),
-                new OdsSourceInput(id, 1L, "订单", "warehouse", 9030, "ods_shop", "reader2", ""))) {
-            assertEquals("ODS_PASSWORD_REQUIRED", assertThrows(AccountException.class,
-                    () -> service.update(owner, id, input)).code());
-            assertEquals("ODS_PASSWORD_REQUIRED", assertThrows(AccountException.class,
-                    () -> service.test(owner, input)).code());
+                new OdsSourceInput(null, 1L, "改主机", "other", 9030, "ods_shop", "reader", "", false),
+                new OdsSourceInput(null, 1L, "改端口", "warehouse", 9031, "ods_shop", "reader", null, false),
+                new OdsSourceInput(null, 1L, "改账号", "warehouse", 9030, "ods_shop", "reader2", "", false))) {
+            UUID id = service.create(owner, shop(input.name(), null, "secret")).id();
+            OdsSourceView changed = service.update(owner, id, input);
+            assertFalse(changed.passwordConfigured());
+            assertEquals("", service.resolve(owner, new OdsSelection(id, changed.scopeVersion())).password());
         }
     }
 
@@ -1085,7 +1128,7 @@ class PersistenceNamingIntegrationTest {
         service.update(owner, id, shop("新名称", 2L, "rotated"));
         assertEquals("rotated", service.resolve(owner, selection).password());
         assertEquals(409, assertThrows(AccountException.class, () -> service.delete(owner, id, 1)).httpStatus());
-        service.update(owner, id, new OdsSourceInput(null, 3L, "新名称", "warehouse", 9030, "new_ods", "reader", ""));
+        service.update(owner, id, new OdsSourceInput(null, 3L, "新名称", "warehouse", 9030, "new_ods", "reader", "", false));
         assertFalse(service.current(owner, selection));
         assertEquals("ODS_SOURCE_INVALID", assertThrows(com.dataagent.tool.ods.OdsException.class,
                 () -> service.resolve(owner, selection)).code());
@@ -1098,7 +1141,7 @@ class PersistenceNamingIntegrationTest {
         OdsSourceService service = bean(OdsSourceService.class);
         OdsSourceView source = service.create(owner, shop("店铺", null, "before"));
         List<OdsSourceView> before = service.list(owner);
-        OdsSourceInput invalid = new OdsSourceInput(source.id(), 1L, "修改", "host/path", 9030, "ods_shop", "reader", "new");
+        OdsSourceInput invalid = new OdsSourceInput(source.id(), 1L, "修改", "host/path", 9030, "ods_shop", "reader", "new", false);
         assertEquals("ODS_INVALID_ENDPOINT", assertThrows(AccountException.class, () -> service.test(owner, invalid)).code());
         assertEquals(before, service.list(owner));
     }
@@ -1299,7 +1342,7 @@ class PersistenceNamingIntegrationTest {
         OdsSourceService sources = bean(OdsSourceService.class);
         OdsConnection reader = odsWarehouse.reader(true);
         OdsSourceInput input = new OdsSourceInput(null, null, "电商生产", reader.host(), reader.port(),
-                reader.schema(), reader.username(), reader.password());
+                reader.schema(), reader.username(), reader.password(), false);
         assertTrue(sources.test(owner.userId(), input).visibleTableCount() >= 3);
         assertTrue(sources.list(owner.userId()).isEmpty());
         OdsSourceView source = sources.create(owner.userId(), input);

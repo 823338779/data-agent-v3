@@ -15,6 +15,7 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 @Service
 @RequiredArgsConstructor
@@ -58,8 +59,8 @@ public class OdsSourceService implements OdsSourceResolver {
 
     public OdsTestResult test(UUID userId, OdsSourceInput input) {
         OdsDataSourceEntity saved = input.id() == null ? null : editing(userId, input.id(), input.expectedVersion());
-        boolean reuse = reusePassword(saved, input);
-        String password = reuse ? cipher.decrypt(userId, saved.getPasswordCiphertext()) : input.password();
+        String password = passwordToSet(saved, input);
+        if (password == null) password = savedPassword(saved);
         OdsConnection settings = new OdsConnection(input.host(), input.port(), input.schema(), input.username(), password);
         try (Connection db = connections.open(settings)) {
             return new OdsTestResult(catalog.count(db, settings.schema()));
@@ -76,8 +77,7 @@ public class OdsSourceService implements OdsSourceResolver {
         if (row == null || row.getScopeVersion() != selection.scopeVersion()) {
             throw new OdsException("ODS_SOURCE_INVALID", "原数据源已变更或删除，请选择数据源新建会话");
         }
-        return new OdsConnection(row.getHost(), row.getPort(), row.getSchemaName(), row.getUsername(),
-                cipher.decrypt(userId, row.getPasswordCiphertext()));
+        return new OdsConnection(row.getHost(), row.getPort(), row.getSchemaName(), row.getUsername(), savedPassword(row));
     }
 
     @Override
@@ -106,8 +106,10 @@ public class OdsSourceService implements OdsSourceResolver {
                 .anyMatch(other -> other.getName().equals(name) && !other.getId().equals(row.getId()))) {
             throw new AccountException(409, "ODS_NAME_EXISTS", "已有同名数据源");
         }
-        if (!reusePassword(row, input)) {
-            row.setPasswordCiphertext(cipher.encrypt(row.getUserId(), input.password()));
+        String password = passwordToSet(row, input);
+        if (password != null) {
+            // 表中 NULL 仅用于已删除的数据源，空字符串表示不使用密码。
+            row.setPasswordCiphertext(password.isEmpty() ? "" : cipher.encrypt(row.getUserId(), password));
         }
         row.setName(name);
         row.setHost(input.host().toLowerCase(Locale.ROOT));
@@ -116,8 +118,13 @@ public class OdsSourceService implements OdsSourceResolver {
         row.setUsername(input.username());
     }
 
-    // 测试和保存必须按相同规则校验接收密码的主机与账号。
-    private boolean reusePassword(OdsDataSourceEntity saved, OdsSourceInput input) {
+    private String savedPassword(OdsDataSourceEntity row) {
+        String ciphertext = row.getPasswordCiphertext();
+        return ciphertext.isEmpty() ? "" : cipher.decrypt(row.getUserId(), ciphertext);
+    }
+
+    // 测试和保存共用同一规则。返回 null 表示沿用原密码，空字符串表示使用空密码。
+    private String passwordToSet(OdsDataSourceEntity saved, OdsSourceInput input) {
         if (input.username() == null || input.username().isBlank()) {
             throw new AccountException(400, "ODS_USERNAME_REQUIRED", "请填写数据库用户名");
         }
@@ -126,16 +133,15 @@ public class OdsSourceService implements OdsSourceResolver {
         } catch (OdsException failure) {
             throw new AccountException(400, failure.code(), failure.getMessage());
         }
-        if (input.password() != null && !input.password().isEmpty()) return false;
-        if (saved == null || !input.host().equalsIgnoreCase(saved.getHost())
-                || saved.getPort() != input.port() || !input.username().equals(saved.getUsername())) {
-            throw new AccountException(400, "ODS_PASSWORD_REQUIRED", "新增或更改主机、端口、用户名时请填写密码");
-        }
-        return true;
+        if (input.useEmptyPassword()) return "";
+        if (StringUtils.hasLength(input.password())) return input.password();
+        boolean sameTarget = saved != null && input.host().equalsIgnoreCase(saved.getHost())
+                && saved.getPort() == input.port() && input.username().equals(saved.getUsername());
+        return sameTarget ? null : "";
     }
 
     private OdsSourceView view(OdsDataSourceEntity row) {
         return new OdsSourceView(row.getId(), row.getName(), row.getHost(), row.getPort(), row.getSchemaName(),
-                row.getUsername(), row.getPasswordCiphertext() != null, row.getConfigVersion(), row.getScopeVersion());
+                row.getUsername(), StringUtils.hasLength(row.getPasswordCiphertext()), row.getConfigVersion(), row.getScopeVersion());
     }
 }

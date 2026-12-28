@@ -103,7 +103,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 "username", reader.username(), "password", reader.password()), OdsSourceInput.class);
         assertTrue(service.test(userId, form).visibleTableCount() >= 1);
         OdsSourceInput forbidden = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
-                "other", reader.username(), reader.password());
+                "other", reader.username(), reader.password(), false);
         assertEquals("ODS_FORBIDDEN", assertThrows(AccountException.class, () -> service.test(userId, forbidden)).code());
     }
 
