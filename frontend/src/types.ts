@@ -112,7 +112,11 @@ export interface UserMessage {
 }
 
 /** 前端工作区中的会话，对应历史详情响应。 */
+export type OdsSelection = { dataSourceId: string; scopeVersion: number };
+export type OdsBinding = { invalid: true } | (OdsSelection & { invalid: false; name: string; schema: string });
+
 export interface Conversation {
+  odsBinding?: OdsBinding;
   /** 仅从最近列表获知该会话时为 true，选中后再拉取详情。 */
   unloaded?: boolean;
   /** 历史详情的会话 ID，与请求中的 sessionId 对应。 */

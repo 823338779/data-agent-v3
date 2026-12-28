@@ -17,3 +17,11 @@ it('preserves the latest question', () => {
   expect(message.role === 'assistant' && message.plan?.version).toBe(6);
   expect(mergeHistory(merged, history(8, 'q3'), false)[0].pendingQuestion?.toolCallId).toBe('q3');
 });
+
+it('preservesAnAdmittedSourceAgainstLateHistory', () => {
+  const current = history(4, 'same');
+  current.odsBinding = { invalid: false, dataSourceId: 'a', scopeVersion: 1, name: 'A', schema: 'ods_a' };
+  expect(mergeHistory([current], history(4, 'same'), false)[0].odsBinding).toEqual(current.odsBinding);
+  expect(mergeHistory([current], { ...history(4, 'same'), odsBinding: { invalid: true } }, false)[0].odsBinding)
+    .toEqual({ invalid: true });
+});

@@ -15,6 +15,8 @@ import type { AgentConfig, AssistantMessage, Conversation, MessagePart, Workflow
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
+import OdsSourcePicker from './OdsSourcePicker';
+import type { OdsChoice } from './OdsSourcePicker';
 import KnowledgeBaseManager from './KnowledgeBaseManager';
 import ConversationTitle from './ConversationTitle';
 import { SandboxFiles } from './SandboxFiles';
@@ -191,6 +193,10 @@ function ConnectionNotice({ connection, retry }: { connection: Connection; retry
 
 export default function App({ account, onLogout }: { account: Account; onLogout: () => void }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [odsRevision, setOdsRevision] = useState(0);
+  const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | undefined>>({});
+  const [odsNotices, setOdsNotices] = useState<Record<string, string>>({});
+  const rejectedNewSessions = useRef(new Set<string>());
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [workspace, setWorkspace] = useState(() => {
     const first = conversationFromPath();
@@ -217,6 +223,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const composing = useRef(false);
 
   const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
+  const pendingSource = selected.odsBinding ? undefined : pendingOds[selected.id];
   const draft = Object.hasOwn(drafts, selected.id) ? drafts[selected.id] : '';
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
@@ -287,13 +294,20 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       try {
         const snapshot = await fetchHistory(id, controller.signal);
         if (controller.signal.aborted || activeRequestsBySession.current.has(id)) return;
+        rejectedNewSessions.current.delete(id);
         setWorkspace(current => ({
           ...current, conversations: mergeHistory(current.conversations, snapshot, activeRequestsBySession.current.has(id)),
         }));
         // 历史版本落后时仍处于加载或运行中。合入最新终态或切换会话后，effect 清理会取消重读。
         timer = setTimeout(() => void load(), 1000);
       } catch (error) {
-        if (!controller.signal.aborted) setHistoryError(error instanceof Error ? error.message : '无法读取对话记录。');
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 404 && rejectedNewSessions.current.delete(id)) {
+          setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+            item.id === id ? newConversation(id) : item) }));
+          return;
+        }
+        setHistoryError(error instanceof Error ? error.message : '无法读取对话记录。');
       }
     }
     void load();
@@ -363,8 +377,21 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     return () => window.removeEventListener('popstate', restoreConversation);
   }, [selectConversation]);
 
+  function chooseOds(id: string, source?: OdsChoice) {
+    setPendingOds(current => ({ ...current, [id]: source }));
+    setOdsNotices(current => ({ ...current, [id]: '' }));
+  }
+
+  function refreshOds() {
+    setOdsRevision(value => value + 1);
+    setPendingOds({});
+    setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+      item.odsBinding && !activeRequestsBySession.current.has(item.id) ? { ...item, unloaded: true } : item) }));
+    setHistoryRevision(value => value + 1);
+  }
+
   function startConversation() {
-    const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0);
+    const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0 && !drafts[item.id] && !pendingOds[item.id]);
     selectConversation(empty ?? newConversation());
     textarea.current?.focus();
   }
@@ -390,6 +417,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     const feedback = pendingQuestion
       ? { toolCallId: pendingQuestion.toolCallId, action, waitingRunId }
       : undefined;
+    const choice = feedback ? undefined : pendingSource;
+    const odsSelection = choice ? { dataSourceId: choice.id, scopeVersion: choice.scopeVersion } : undefined;
+    setOdsNotices(current => ({ ...current, [sessionId]: '' }));
     const userMessage = { id: crypto.randomUUID(), role: 'user' as const, content: message };
     const answer: AssistantMessage = { id: crypto.randomUUID(), role: 'assistant', parts: [], state: 'streaming', phase: 'starting', note: null };
     const run = { controller: new AbortController() };
@@ -405,9 +435,17 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     try {
       const response = await apiFetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ sessionId, message, feedback }), signal: run.controller.signal,
+        body: JSON.stringify({ sessionId, message, feedback, odsSelection }), signal: run.controller.signal,
       });
+      if (activeRequestsBySession.current.get(sessionId) !== run) return;
       admitted = true;
+      if (choice && odsSelection) {
+        chooseOds(sessionId);
+        const binding = { ...odsSelection, invalid: false as const, name: choice.name, schema: choice.schema };
+        setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+          item.id === sessionId ? { ...item, odsBinding: binding } : item) }));
+      }
+      if (choice || selected.odsBinding) reloadHistory = true;
       await readAgentStream(response, sessionId, agentEvent => {
         if (activeRequestsBySession.current.get(sessionId) !== run) return;
         if (agentEvent.type === 'PLAN_UPDATED' && agentEvent.plan) {
@@ -436,6 +474,17 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         if (admitted) {
           // 连接断开不代表 Run 结束；从历史恢复，不重发提问。
           reloadHistory = true;
+          return;
+        }
+        if (!feedback && (error instanceof ApiError && (error.status === 409 || error.code === 'ODS_NOT_FOUND')
+            || choice && !(error instanceof ApiError))) {
+          if (!selected.messages.length) rejectedNewSessions.current.add(sessionId);
+          setDrafts(current => ({ ...current, [sessionId]: current[sessionId] || draft }));
+          chooseOds(sessionId);
+          setOdsNotices(current => ({ ...current, [sessionId]: '请核对会话和 ODS 来源后再发送。输入已保留。' }));
+          setOdsRevision(value => value + 1);
+          setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+            item.id === sessionId ? { ...selected, unloaded: true } : item) }));
           return;
         }
         if (feedback && (!(error instanceof ApiError) || error.status === 409)) {
@@ -540,9 +589,21 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
       </div>
 
-      <div className="composer-region"><form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar"><span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="composer-region">
+        {odsNotices[selected.id] && <p className="ods-notice" role="alert">{odsNotices[selected.id]}</p>}
+        {pendingSource && <p className="ods-notice" role="status">发送后绑定此来源。查询结果会发送给当前模型并保留在会话历史中。</p>}
+        <form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar">
+          <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource}
+            disabled={Boolean(running || selected.unloaded || pendingQuestion)} revision={odsRevision}
+            onSelect={source => chooseOds(selected.id, source)} onOpenSettings={() => setSettingsOpen(true)}
+            onNewSession={source => {
+              const fresh = newConversation();
+              chooseOds(fresh.id, source);
+              selectConversation(fresh);
+            }} />
+          <span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
     </main>
-    {settingsOpen ? <RepositorySettings onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
+    {settingsOpen ? <RepositorySettings onOdsChanged={refreshOds} onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
       setSettingsOpen(false);
       selectConversation({ id, title, messages: [], unloaded: true });
       setHistoryRevision(value => value + 1);

@@ -52,6 +52,7 @@ export function mergeHistory(current: Conversation[], snapshot: Conversation, st
     if (item.id !== snapshot.id) return item;
     const outdated = item.messages.some(message => message.role === 'assistant' && message.plan
       && message.plan.version > (versions.get(message.plan.planId) ?? 0));
-    return outdated ? item : snapshot;
+    if (outdated || item.odsBinding && !snapshot.odsBinding) return item;
+    return snapshot;
   });
 }
