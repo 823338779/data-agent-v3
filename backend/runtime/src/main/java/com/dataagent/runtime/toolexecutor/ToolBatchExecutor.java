@@ -170,7 +170,18 @@ public final class ToolBatchExecutor {
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
         ToolContext invocation = new ToolContext(values);
         // 从已完成前缀之后开始，按原顺序逐个执行剩余工具调用。
+        boolean stopped = false;
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
+            if (stopped) {
+                ToolResultPart skipped = new ToolResultPart(call.id(), call.name(),
+                        List.of(TextPart.of("ODS 来源不可用，本批后续操作已跳过")), true, null,
+                        Map.of(ConversationTranscript.TOOL_SKIPPED, "true"));
+                runExecution.persistence().appendTool(runState, origin, skipped, 0);
+                runState.advanceSequence();
+                runExecution.events().toolCommitted(runState.modelIteration(), call, skipped, 0L);
+                receipts.add(skipped);
+                continue;
+            }
             long started = System.nanoTime();
             // 子 Agent 会推进全局轮次，同一次调用的开始和完成事件仍属于发起轮次。
             int callIteration = runState.modelIteration();
@@ -225,10 +236,21 @@ public final class ToolBatchExecutor {
             }
             runExecution.events().toolCommitted(callIteration, call, receipt, duration);
             receipts.add(receipt);
+            if (lostOdsSource(runState, call, receipt)) {
+                state.getBusinessData().put("odsStopCode", receipt.attributes().get("odsError"));
+                stopped = true;
+            }
         }
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)
                 .metadata(receivedAt == null ? Map.of() : Map.of("receivedAt", receivedAt)).build());
+    }
+
+    private boolean lostOdsSource(RunState run, ToolCall call, ToolResultPart receipt) {
+        if (!run.inWorkflow() || !"dbt-modeling".equals(run.workflow().workflowName()) || !receipt.isError()
+                || !Set.of("ods_list_tables", "ods_describe_table", "ods_query_sql").contains(call.name())) return false;
+        String code = receipt.attributes().get("odsError");
+        return "ODS_SOURCE_REQUIRED".equals(code) || "ODS_SOURCE_INVALID".equals(code);
     }
 
     private void verifyWorkflowTarget(ToolCall call, String graph) {

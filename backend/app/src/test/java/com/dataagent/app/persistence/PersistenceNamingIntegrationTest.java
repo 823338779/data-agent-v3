@@ -46,6 +46,7 @@ import com.dataagent.model.ods.*;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.app.ods.OdsSourceService;
 
+
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -235,7 +236,8 @@ class PersistenceNamingIntegrationTest {
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
                 bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
                         bean(WriteTodosTool.class), bean(DelegateAgentTool.class), bean(AskUserTool.class), knowledge,
-                        bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class)));
+                        bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
+                        bean(com.dataagent.tool.ods.OdsListTablesTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(bean(PostgresConversationStore.class),
                 List.of(KnowledgeAnalystGraph.build(root), bean(DbtModelingWorkflow.class).build(root))));
     }
@@ -1482,6 +1484,66 @@ class PersistenceNamingIntegrationTest {
         assertTrue(view.invalid());
         assertNull(view.schema());
         assertEquals("{\"invalid\":true}", JsonMapper.builder().build().writeValueAsString(view));
+    }
+
+
+    @Test void missingSourceDuringPlanEndsWithoutReview() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<AgentEvent> events = new ArrayList<>();
+        assertNull(stopAtOdsPlan(owner, session, false, events));
+        assertTrue(bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).isEmpty());
+        assertTrue(bean(GitChangeSetRepository.class).find(owner.userId(), session).isEmpty());
+        assertTrue(events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
+                .map(AgentEvent::getToolCall).filter(call -> "start".equals(call.getToolCallId()))
+                .anyMatch(call -> call.getResultText().contains("继续")));
+    }
+
+    @Test void continuesAfterManualBinding() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        GitChangeSet before = stopAtOdsPlan(owner, session, true, new ArrayList<>());
+        GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
+        assertEquals(before, drafts.find(owner.userId(), session).orElseThrow());
+        assertTrue(bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).isEmpty());
+        OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "订单").getId(), 1);
+        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
+        RunExecution next = bean(PostgresConversationStore.class).begin(owner, session, new UserMessage("继续"), null,
+                selection, GitToolContext.forTurn(account, session), event -> {});
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("again", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"沿用需求核实分支\"}"),
+                new AssistantMessage("订单需求"), toolCall("diff", "git_diff", "{}"),
+                new AssistantMessage("main 的计划"), new AssistantMessage("已核实草稿")));
+        scriptedPlan(script, new ArrayList<>(), new AtomicInteger()).run(next, "继续", null);
+        WorkflowSnapshot review = bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).orElseThrow();
+        assertEquals("订单需求", review.businessData().get("spec"));
+        assertEquals("main 的计划", review.businessData().get("plan"));
+        assertEquals("review", review.nodeId());
+        assertEquals(before.getChangeSetId(), drafts.find(owner.userId(), session).orElseThrow().getChangeSetId());
+    }
+
+    private GitChangeSet stopAtOdsPlan(AccountIdentity owner, String session, boolean draft, List<AgentEvent> events) {
+        RunExecution first = planTurn(owner, session, "订单模型", null, events);
+        GitChangeSet before = null;
+        if (draft) {
+            GitChangeSet changes = new GitChangeSet();
+            changes.setChangeSetId(UUID.randomUUID().toString());
+            changes.setSessionId(session);
+            changes.setRepositoryName("repo");
+            changes.setBranchName("main");
+            changes.setBaseCommitSha("base");
+            changes.getFileChangesByPath().put("model.sql", new GitFileChange(null, null, "select 1"));
+            GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
+            drafts.save(owner.userId(), changes);
+            before = drafts.find(owner.userId(), session).orElseThrow();
+        }
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
+                new AssistantMessage("订单需求"), toolCall("source", "ods_list_tables", "{}"),
+                new AssistantMessage("请选源继续")));
+        scriptedPlan(script, new ArrayList<>(), new AtomicInteger()).run(first, "订单模型", null);
+        assertTrue(script.isEmpty());
+        return before;
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

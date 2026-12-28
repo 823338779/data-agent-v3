@@ -32,6 +32,10 @@ public final class WorkflowNodeContext {
         return snapshot.businessData();
     }
 
+    public boolean stoppedForOds() {
+        return businessData().containsKey("odsStopCode");
+    }
+
     public PendingQuestion pendingQuestion() {
         return snapshot.pendingQuestion();
     }
@@ -94,7 +98,7 @@ public final class WorkflowNodeContext {
             throw new WorkflowPausedException();
         }
         // 子 Agent 已完整结束：将其最后一条助手回复写入工作流共享业务数据，供后续节点引用。
-        businessData().put(outputKey, state.lastAssistant().getText());
+        if (!stoppedForOds()) businessData().put(outputKey, state.lastAssistant().getText());
         // 清空本节点的子 Agent 临时对话历史，只保留更新后的业务数据。
         AgentState next = new AgentState(List.of(), businessData());
         // 首次跑完只更新节点状态；若是恢复暂停的子 Agent，则同时清空活动子 Agent 标记并消费其 answer，避免误清 askHuman 的答复。

@@ -13,6 +13,17 @@ import org.springframework.ai.chat.messages.UserMessage;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WorkflowNodeContextTest {
+    @Test void stoppedNodeDoesNotInferModelText() {
+        WorkflowGraph graph = new WorkflowGraph("dbt-modeling", 1);
+        graph.addNode("plan", context -> {});
+        graph.addEdge(WorkflowGraph.START, "plan");
+        graph.addEdge("plan", WorkflowGraph.END);
+        WorkflowNodeContext context = new WorkflowNodeContext(graph.start(Map.of()), null);
+        context.businessData().put("odsStopCode", "ODS_SOURCE_REQUIRED");
+        assertTrue(context.stoppedForOds());
+        assertFalse(context.businessData().containsKey("plan"));
+    }
+
     @Test void revisitStartsWithoutOldExecution() {
         WorkflowGraph graph = new WorkflowGraph("test", 1);
         graph.addNode("review", context -> context.businessData().put("spec", "保留"));

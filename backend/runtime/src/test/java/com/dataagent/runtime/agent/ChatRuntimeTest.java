@@ -106,6 +106,66 @@ class ChatRuntimeTest {
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
     }
 
+    @Test void stopsRemainingBatchAfterOdsLoss() {
+        java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
+        AgentState state = simulateOdsBatch(edits, "ODS_SOURCE_REQUIRED", false);
+        assertEquals(1, edits.get());
+        assertNull(state.getPendingToolBatch());
+        List<ToolResultPart> receipts = ((ToolResponseMessage) state.messages().get(3)).getResults();
+        assertEquals(4, receipts.size());
+        assertEquals(List.of("first", "missing", "second", "ask"), receipts.stream().map(ToolResultPart::id).toList());
+        assertEquals("ODS_SOURCE_REQUIRED", state.getBusinessData().get("odsStopCode"));
+        assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
+        assertEquals(1, model.requests.size());
+    }
+
+    @Test void stopsResumedBatchAfterOdsLoss() {
+        java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
+        AgentState state = simulateOdsBatch(edits, "ODS_SOURCE_INVALID", true);
+        assertEquals(1, edits.get());
+        assertNull(state.getPendingToolBatch());
+        assertEquals("ODS_SOURCE_INVALID", state.getBusinessData().get("odsStopCode"));
+        assertEquals(1, model.requests.size());
+    }
+
+    @Test void ordinaryErrorDoesNotEndNode() {
+        java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
+        AgentState state = simulateOdsBatch(edits, "ODS_SQL_SYNTAX", false);
+        assertEquals(2, edits.get());
+        assertNotNull(state.getPendingToolBatch());
+        assertFalse(state.getBusinessData().containsKey("odsStopCode"));
+    }
+
+    private AgentState simulateOdsBatch(java.util.concurrent.atomic.AtomicInteger edits, String code, boolean resume) {
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
+                List.of((state, call, next) -> {
+                    if ("git_edit".equals(call.name())) edits.incrementAndGet();
+                    if ("ods_list_tables".equals(call.name())) {
+                        return new com.dataagent.model.tool.ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
+                                List.of(TextPart.of("ODS_SOURCE_REQUIRED")), true, null, Map.of("odsError", code)));
+                    }
+                    return next.apply(call);
+                }));
+        ReactAgent node = new ReactAgent("developer", "开发", new ModelStreamCaller(model, List.of()), hooks, executor,
+                () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("ods_list_tables"),
+                        new AskUserTool()));
+        RunExecution execution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
+        execution.state().enterWorkflow(WorkflowSnapshot.start("dbt-modeling", 1, "draft", Map.of()));
+        AgentState state = new AgentState(List.of(new org.springframework.ai.chat.messages.SystemMessage("开发"),
+                new org.springframework.ai.chat.messages.UserMessage("生成模型")));
+        List<ToolCall> calls = new ArrayList<>();
+        calls.add(new ToolCall("first", "function", "git_edit", "{}"));
+        if (resume) calls.add(new ToolCall("q", "function", "ask_user", "{\"question\":\"确认？\"}"));
+        calls.add(new ToolCall("missing", "function", "ods_list_tables", "{}"));
+        calls.add(new ToolCall("second", "function", "git_edit", "{}"));
+        calls.add(ask());
+        model.reply(batch(calls.toArray(ToolCall[]::new)));
+        node.run(execution, state, null, null);
+        if (resume) node.run(execution, state, new UserAnswer(new QuestionReply("q", null), "确认", "now"), null);
+        return state;
+    }
+
     private void chat(String input) {
         RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
         runtime.run(runExecution, input, null);

@@ -119,7 +119,8 @@ public final class ReactAgent {
         }
 
         // 若恢复后批次仍处于暂停态（如工作流再次要求审阅），直接退出循环；否则继续 ReAct 迭代直到模型给出纯文本答复。
-        while (state.getPendingToolBatch() == null) {
+        while (state.getPendingToolBatch() == null
+                && !(runState.inWorkflow() && state.getBusinessData().containsKey("odsStopCode"))) {
             // 防止死循环：单次访问达到最大迭代轮次上限时抛出异常终止。
             if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) {
                 throw new ReactIterationLimitException();
