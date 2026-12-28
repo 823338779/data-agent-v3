@@ -45,19 +45,11 @@ class ChatApiNamingContractTest {
     }
 
 
-    @Test void planFeedbackReadsWaitingRunId() {
-        com.dataagent.model.api.ChatRequest request = jsonMapper.readValue("""
-                {"sessionId":"s","message":"好","feedback":{"toolCallId":"q","waitingRunId":"r1"}}
-                """, com.dataagent.model.api.ChatRequest.class);
-        assertEquals("r1", request.getQuestionReply().waitingRunId());
-    }
-
-
     @Test void conversationHistoryResponseKeepsWireContract() {
         ConversationMessageView user = ConversationMessageView.user("r1:user", "查口径");
         ConversationMessageView assistant = ConversationMessageView.assistant("r1:assistant",
                 List.of(ConversationMessagePartView.reasoning(1, "先思考"), ConversationMessagePartView.text(1, "结论")),
-                "completed", "model", null, null);
+                "completed", "model", null);
         ConversationHistoryResponse response = new ConversationHistoryResponse("s1", "标题", List.of(user, assistant), null);
         Map<?, ?> json = jsonMapper.convertValue(response, Map.class);
         assertEquals(Set.of("id", "title", "messages"), json.keySet());
@@ -80,16 +72,6 @@ class ChatApiNamingContractTest {
         assertEquals("先核对口径", json.get("text"));
         assertNull(json.get("tool"));
         assertNull(json.get("status"));
-    }
-
-    @Test void keepsWireContract() {
-        AgentEvent event = AgentEvent.planUpdated("s", 2, new com.dataagent.model.plan.ExecutionPlan(
-                "p", "r", 1, "目标", com.dataagent.model.plan.PlanStatus.RUNNING, null, List.of()));
-        Map<?, ?> json = jsonMapper.convertValue(event, Map.class);
-        assertEquals("PLAN_UPDATED", json.get("type"));
-        assertTrue(json.containsKey("status"));
-        assertNull(json.get("status"));
-        assertEquals("p", ((Map<?, ?>) json.get("plan")).get("planId"));
     }
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();

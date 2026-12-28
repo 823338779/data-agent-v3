@@ -1,11 +1,5 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.plan.ExecutionPlan;
-import com.dataagent.model.plan.PlanStatus;
-import com.dataagent.runtime.plan.PlanPrompt;
-import com.dataagent.runtime.plan.PlanState;
-import com.dataagent.tool.plan.WriteTodosTool;
-
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.tool.AgentTool;
@@ -84,7 +78,7 @@ public final class ModelStreamCaller {
     }
 
     ModelCallResult call(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
-            Map<String, Object> attributes, ToolCallingChatOptions options, String correction) {
+            Map<String, Object> attributes, ToolCallingChatOptions options) {
         RunState runState = runExecution.state();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
@@ -97,19 +91,15 @@ public final class ModelStreamCaller {
             Function<Prompt, Flux<ChatResponse>> next = chain;
             chain = prompt -> interceptor.interceptModel(runState.identity(), state, tools, attributes, prompt, next);
         }
-        boolean root = state == runState.chatState();
-        ExecutionPlan plan = root ? PlanState.current(state) : null;
-        boolean planning = root && (tools.containsKey(WriteTodosTool.NAME) || plan != null);
-        boolean publishReasoning = !runState.inWorkflow();
-        boolean publishText = !runState.inWorkflow() && (plan == null || plan.status() != PlanStatus.RUNNING);
-        Prompt prompt = new Prompt(planning ? PlanPrompt.messages(state, correction) : state.messages(), options);
+        boolean publish = !runState.inWorkflow();
+        Prompt prompt = new Prompt(state.messages(), options);
         ChatResponse response = aggregateStream(chain.apply(prompt), reasoning -> {
-            if (publishReasoning) {
+            if (publish) {
                 runState.appendPartialReasoning(reasoning);
                 runExecution.events().reasoningDelta(runState.modelIteration(), reasoning);
             }
         }, text -> {
-            if (publishText) {
+            if (publish) {
                 runState.appendPartialText(text);
                 runExecution.events().textDelta(runState.modelIteration(), text);
             }

@@ -3,11 +3,10 @@ import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
-import { ExecutionPlanCard } from './ExecutionPlanCard';
 import { normalizeIframeBlocks, ReplyCodeBlock, ReplyMarkdownContext } from './ReplyCodeBlock';
 import { ReasoningBlock } from './ReasoningBlock';
 import { TraceGroup, groupMessageParts } from './TraceGroup';
-import { applyPlanUpdate, applyAgentEvent, finishResponse, updateResponse } from './conversation';
+import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import { AgentMark, Icon } from './Icons';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
@@ -62,14 +61,12 @@ function memoryConflict(result: string): boolean {
 
 function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
   const { tool } = part;
-  if (tool.name === 'write_todos') return null;
   const memoryWrite = tool.name === 'memory_upsert' || tool.name === 'memory_delete' || tool.name === 'memory';
   const conflict = memoryWrite && tool.result !== null && memoryConflict(tool.result);
   const state = conflict ? 'error' : part.state;
   const name = tool.name === 'calculate' ? '计算'
     : ['current_time', 'currentTime'].includes(tool.name) ? '查询时间'
     : tool.name === 'run_python' ? '执行 Python'
-    : tool.name === 'delegate_agent' ? '委派口径分析'
     : tool.name === 'startWorkFlow' ? '执行业务流程'
     : tool.name === 'search_knowledge' ? '检索知识库'
     : tool.name === 'web_search' ? '联网搜索'
@@ -128,7 +125,7 @@ const markdownComponents = {
   ),
 };
 
-export const AssistantReply = memo(function AssistantReply({ message, children, reviewing = false }: { message: AssistantMessage; children?: ReactNode; reviewing?: boolean }) {
+export const AssistantReply = memo(function AssistantReply({ message, children }: { message: AssistantMessage; children?: ReactNode }) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const text = message.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n\n');
@@ -148,7 +145,6 @@ export const AssistantReply = memo(function AssistantReply({ message, children, 
   return <article className="assistant-message" aria-label="Agent 回复">
     <div className="message-heading"><span className="message-agent-icon"><AgentMark /></span><span>Agent</span></div>
     <div className="assistant-content">
-      {message.plan && <ExecutionPlanCard plan={message.plan} reviewing={reviewing} />}
       {groupMessageParts(message.parts).map(block => {
         if (block.kind === 'text') {
           const markdown = normalizeIframeBlocks(block.part.text);
@@ -455,10 +451,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
     const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
-    const waiting = selected.messages.find(item => item.role === 'assistant' && item.plan?.status === 'WAITING_USER');
-    const waitingRunId = waiting?.role === 'assistant' ? waiting.plan?.waitingRunId : undefined;
     const feedback = pendingQuestion
-      ? { toolCallId: pendingQuestion.toolCallId, action, waitingRunId }
+      ? { toolCallId: pendingQuestion.toolCallId, action }
       : undefined;
     const choice = feedback ? undefined : pendingSource;
     const odsSelection = choice ? { dataSourceId: choice.id, scopeVersion: choice.scopeVersion } : undefined;
@@ -491,12 +485,6 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       if (choice || selected.odsBinding) reloadHistory = true;
       await readAgentStream(response, sessionId, agentEvent => {
         if (activeRequestsBySession.current.get(sessionId) !== run) return;
-        if (agentEvent.type === 'PLAN_UPDATED' && agentEvent.plan) {
-          const plan = agentEvent.plan;
-          setWorkspace(current => ({ ...current,
-            conversations: applyPlanUpdate(current.conversations, sessionId, answer.id, plan) }));
-          return;
-        }
         const completed = agentEvent.type === 'COMPLETED' && agentEvent.status === 'COMPLETED';
         // 回答回执属于之前一轮的提问卡片，重新读取历史以更新原卡片。
         if (completed && feedback) reloadHistory = true;
@@ -604,7 +592,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
               <div className="messages" aria-label="对话消息">{selected.messages.map(message => message.role === 'user'
                 ? <article className="user-message" aria-label="你的消息" key={message.id}><div className="user-content">{message.content}</div></article>
-                : <AssistantReply key={message.id} message={message} reviewing={pendingQuestion?.kind === 'review' && message.plan?.status === 'WAITING_USER'}>
+                : <AssistantReply key={message.id} message={message}>
                     {message === questionMessage && pendingQuestion && (
                       <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
                         {message.state !== 'completed' && <p>{pendingQuestion.question}</p>}

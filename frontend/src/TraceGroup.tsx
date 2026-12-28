@@ -9,9 +9,8 @@ export type GroupedMessageBlock =
   | { kind: 'text'; key: string; part: Extract<MessagePart, { kind: 'text' }> }
   | { kind: 'trace'; key: string; items: TracePart[]; endsAtLast: boolean };
 
-/** 将相邻的思考与工具分片归入同一组（隐藏的 write_todos 不计入）。 */
+/** 将相邻的思考与工具分片归入同一组。 */
 export function groupMessageParts(parts: MessagePart[]): GroupedMessageBlock[] {
-  const visible = parts.filter(part => !(part.kind === 'tool' && part.tool.name === 'write_todos'));
   const blocks: GroupedMessageBlock[] = [];
   let traceItems: TracePart[] = [];
   let traceStart = 0;
@@ -22,12 +21,12 @@ export function groupMessageParts(parts: MessagePart[]): GroupedMessageBlock[] {
       kind: 'trace',
       key: `trace-${traceStart}-${traceItems[0].iteration}`,
       items: traceItems,
-      endsAtLast: endIndex === visible.length - 1,
+      endsAtLast: endIndex === parts.length - 1,
     });
     traceItems = [];
   }
 
-  visible.forEach((part, index) => {
+  parts.forEach((part, index) => {
     if (part.kind === 'text') {
       flushTrace(index - 1);
       blocks.push({ kind: 'text', key: `text-${part.iteration}-${index}`, part });
@@ -36,7 +35,7 @@ export function groupMessageParts(parts: MessagePart[]): GroupedMessageBlock[] {
       traceItems.push(part);
     }
   });
-  flushTrace(visible.length - 1);
+  flushTrace(parts.length - 1);
   return blocks;
 }
 

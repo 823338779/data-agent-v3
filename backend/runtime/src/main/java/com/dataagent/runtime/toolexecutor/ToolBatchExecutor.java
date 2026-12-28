@@ -1,14 +1,5 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.plan.ExecutionPlan;
-import com.dataagent.model.tool.UpdatePlanResult;
-import com.dataagent.runtime.plan.PlanState;
-import com.dataagent.runtime.plan.PlanRules;
-import com.dataagent.tool.plan.WriteTodosTool;
-import com.dataagent.tool.plan.DelegateAgentTool;
-import com.dataagent.tool.workflow.StartWorkflowTool;
-import com.dataagent.tool.chat.AskUserTool;
-
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
@@ -26,7 +17,6 @@ import com.dataagent.runtime.agent.RunState;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.memory.MemoryTool;
-import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -47,7 +37,6 @@ import org.springframework.util.Assert;
 /** 按原调用顺序提交回执。提问与工作流暂停挂起当前批次，工具执行完后交回模型继续 ReAct。 */
 @RequiredArgsConstructor
 public final class ToolBatchExecutor {
-    private static final JsonMapper ARGUMENTS = JsonMapper.builder().build();
     private final RunExecution runExecution;
     private final AgentState state;
     private final Map<String, AgentTool> tools;
@@ -75,21 +64,11 @@ public final class ToolBatchExecutor {
         runState.clearPartialText();
         runState.advanceSequence();
         // 主 Agent 发起工具调用时推送本轮完整引导正文；工作流子节点屏蔽该事件。
-        if (!runState.inWorkflow()) runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
+        if (!runState.inWorkflow()) {
+            runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
+        }
         // 构造本批次的来源锚点（originRunId + originAssistantMessageSequence）。
         ToolBatchOrigin origin = new ToolBatchOrigin(runState.runId(), sequence);
-        if (reply.getToolCalls().size() > 1 && reply.getToolCalls().stream().anyMatch(this::requiresOwnTurn)) {
-            List<ToolResultPart> rejected = new ArrayList<>();
-            for (ToolCall call : reply.getToolCalls()) {
-                ToolResultPart error = invalid(call, "本批未执行。计划更新、提问、委派、工作流需各自单独调用");
-                runExecution.persistence().appendTool(runState, origin, error, 0);
-                runState.advanceSequence();
-                runExecution.events().toolCommitted(runState.modelIteration(), call, error, 0L);
-                rejected.add(error);
-            }
-            state.insertToolResponse(ToolResponseMessage.builder().results(rejected).build());
-            return;
-        }
         // 从第 0 个调用开始顺序执行整批工具。
         executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
@@ -127,7 +106,7 @@ public final class ToolBatchExecutor {
         // 沿用最初发起该批次的来源锚点，使跨 Run 产生的回执仍能准确关联回原 Run 的助手消息。
         ToolBatchOrigin origin = new ToolBatchOrigin(pending.originRunId(), pending.originAssistantMessageSequence());
         if (pending.isWorkflowPause()) {
-            verifyWorkflowTarget(pausedCall, runState.requireClaimedWorkflow(pending.workflowInstanceId()).workflowName());
+            // 暂停点是 startWorkFlow：记录恢复耗时并交由 WorkflowRunner 续跑同一个工作流实例。
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.workflowInstanceId());
             if (workflowResult.isPaused()) {
@@ -171,7 +150,7 @@ public final class ToolBatchExecutor {
         ToolContext invocation = new ToolContext(values);
         // 从已完成前缀之后开始，按原顺序逐个执行剩余工具调用。
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            if (runState.odsStopped() && !WriteTodosTool.NAME.equals(call.name())) {
+            if (runState.odsStopped()) {
                 ToolResultPart skipped = new ToolResultPart(call.id(), call.name(),
                         List.of(TextPart.of("ODS 来源不可用，本批后续操作已跳过")), true, null,
                         Map.of(ConversationTranscript.TOOL_SKIPPED, "true"));
@@ -212,27 +191,10 @@ public final class ToolBatchExecutor {
                 continue;
             }
 
-            ExecutionPlan progress = null;
-            ToolResultPart receipt;
-            if (result instanceof UpdatePlanResult update) {
-                try {
-                    progress = PlanRules.update(PlanState.current(state), update.change(), runState.runId());
-                    String ack = "{\"planId\":\"" + progress.planId() + "\",\"version\":" + progress.version() + "}";
-                    receipt = ConversationTranscript.toolResult(call, ack);
-                } catch (IllegalArgumentException rejected) {
-                    receipt = invalid(call, rejected.getMessage());
-                }
-            } else {
-                receipt = ((ToolReceiptResult) result).receipt();
-            }
+            ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            runExecution.persistence().appendTool(runState, origin, receipt, duration, progress);
+            runExecution.persistence().appendTool(runState, origin, receipt, duration);
             runState.advanceSequence();
-            if (progress != null) {
-                PlanState.put(state, progress);
-                PlanState.clearFeedback(state);
-                runExecution.events().planUpdated(runState.modelIteration(), progress);
-            }
             runExecution.events().toolCommitted(callIteration, call, receipt, duration);
             receipts.add(receipt);
             if (lostOdsSource(runState, call, receipt)) {
@@ -250,26 +212,6 @@ public final class ToolBatchExecutor {
                 || !Set.of("ods_list_tables", "ods_describe_table", "ods_query_sql").contains(call.name())) return false;
         String code = receipt.attributes().get("odsError");
         return "ODS_SOURCE_REQUIRED".equals(code) || "ODS_SOURCE_INVALID".equals(code);
-    }
-
-    private void verifyWorkflowTarget(ToolCall call, String graph) {
-        tools.jackson.databind.JsonNode input = ARGUMENTS.readTree(call.arguments());
-        boolean matches = DelegateAgentTool.NAME.equals(call.name())
-                ? DelegateAgentTool.WORKFLOW.equals(graph) && DelegateAgentTool.AGENT.equals(input.path("agent").asString(""))
-                : !DelegateAgentTool.WORKFLOW.equals(graph) && graph.equals(input.path("workflow").asString(""));
-        if (!matches || !tools.containsKey(call.name())) {
-            throw new ToolScopeChangedException("原调用与当前工作流或委派目标不匹配");
-        }
-    }
-
-    private boolean requiresOwnTurn(ToolCall call) {
-        if (WriteTodosTool.NAME.equals(call.name())) return true;
-        return state == runExecution.state().chatState() && PlanState.current(state) != null
-                && Set.of(AskUserTool.NAME, DelegateAgentTool.NAME, StartWorkflowTool.NAME).contains(call.name());
-    }
-
-    private static ToolResultPart invalid(ToolCall call, String reason) {
-        return new ToolResultPart(call.id(), call.name(), List.of(TextPart.of(reason)), true, null, Map.of());
     }
 
     private boolean deniedWorkflowWrite(ToolCall call) {

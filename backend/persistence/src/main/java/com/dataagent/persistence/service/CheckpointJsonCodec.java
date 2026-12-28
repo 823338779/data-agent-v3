@@ -17,10 +17,6 @@ import com.alibaba.fastjson2.JSONWriter;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.plan.ExecutionPlan;
-import com.dataagent.model.plan.PlanTodo;
-import com.dataagent.model.plan.PlanStatus;
-import com.dataagent.model.plan.PlanFeedback;
 import com.dataagent.model.chat.UserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -81,13 +77,11 @@ final class CheckpointJsonCodec {
     }
 
     static JSONObject encodeReply(QuestionReply reply) {
-        JSONObject encoded = JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
-        if (reply.waitingRunId() != null) encoded.put("waitingRunId", reply.waitingRunId());
-        return encoded;
+        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
     }
 
     static QuestionReply decodeReply(JSONObject reply) {
-        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"), reply.getString("waitingRunId"));
+        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
     }
 
     static JSONObject encodeAnswer(UserAnswer answer) {
@@ -99,19 +93,6 @@ final class CheckpointJsonCodec {
         JSONObject reply = answer.getJSONObject("feedback");
         return new UserAnswer(reply == null ? null : decodeReply(reply),
                 answer.getString("text"), answer.getString("receivedAt"));
-    }
-
-    static ExecutionPlan decodePlan(JSONObject plan) {
-        return new ExecutionPlan(plan.getString("planId"), plan.getString("originRunId"), plan.getLongValue("version"),
-                plan.getString("goal"), plan.getObject("status", PlanStatus.class), plan.getString("waitingRunId"),
-                plan.getJSONArray("todos").toJavaList(PlanTodo.class));
-    }
-
-    static void restorePlanData(AgentState state) {
-        state.getBusinessData().computeIfPresent("executionPlan",
-                (key, plan) -> decodePlan((JSONObject) plan));
-        state.getBusinessData().computeIfPresent("executionPlanFeedback",
-                (key, items) -> ((JSONArray) items).toJavaList(PlanFeedback.class));
     }
 
     static String write(Object value) {

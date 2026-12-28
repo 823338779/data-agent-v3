@@ -1,33 +1,4 @@
-import { planStatuses, todoStatuses } from './types';
-import type { AgentEvent, AssistantMessage, Conversation, ExecutionPlan, MessagePart } from './types';
-
-export function isExecutionPlan(value: unknown): value is ExecutionPlan {
-  if (!value || typeof value !== 'object') return false;
-  const plan = value as ExecutionPlan;
-  return typeof plan.planId === 'string' && typeof plan.originRunId === 'string' && typeof plan.goal === 'string'
-    && Number.isSafeInteger(plan.version) && plan.version > 0 && planStatuses.includes(plan.status)
-    && (plan.status === 'WAITING_USER' ? typeof plan.waitingRunId === 'string' && plan.waitingRunId.length > 0
-      : plan.waitingRunId == null)
-    && Array.isArray(plan.todos) && plan.todos.length > 0
-    && plan.todos.every(item => item && typeof item.id === 'string' && typeof item.title === 'string'
-      && todoStatuses.includes(item.status) && (item.note == null || typeof item.note === 'string'));
-}
-
-/** 续答会创建新消息，进度仍然归属于首次创建计划的回复。 */
-export function applyPlanUpdate(
-  conversations: Conversation[], sessionId: string, answerId: string, plan: ExecutionPlan,
-): Conversation[] {
-  return conversations.map(conversation => {
-    if (conversation.id !== sessionId) return conversation;
-    const origin = conversation.messages.find(message => message.role === 'assistant' && message.plan?.planId === plan.planId);
-    const target = origin?.id ?? answerId;
-    return { ...conversation, messages: conversation.messages.map(message => {
-      if (message.id !== target || message.role !== 'assistant') return message;
-      if (message.plan && message.plan.version >= plan.version) return message;
-      return { ...message, plan };
-    }) };
-  });
-}
+import type { AgentEvent, AssistantMessage, Conversation, MessagePart } from './types';
 
 /** 同轮思考增量追加到同一思考分片。 */
 function setRoundReasoning(parts: MessagePart[], iteration: number, text: string): MessagePart[] {
@@ -62,7 +33,6 @@ export function finishResponse(
 export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): AssistantMessage {
   if (message.state !== 'streaming') return message;
   switch (event.type) {
-    case 'PLAN_UPDATED':
     case 'STARTED': return message;
     case 'MODEL_STARTED': return { ...message, phase: 'model' };
     case 'REASONING_DELTA':

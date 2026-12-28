@@ -52,7 +52,6 @@ public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpoint
     public AgentState decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
         AgentState state = new AgentState(messages, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
-        CheckpointJsonCodec.restorePlanData(state);
         if (row.getPendingToolBatchJson() != null) {
             CheckpointJsonCodec.restorePendingBatch(state, CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()));
         }

@@ -1,9 +1,5 @@
 package com.dataagent.app.persistence;
 
-import com.dataagent.tool.plan.WriteTodosTool;
-import com.dataagent.tool.plan.DelegateAgentTool;
-import com.dataagent.app.workflow.KnowledgeAnalystGraph;
-
 import com.alibaba.fastjson2.JSON;
 import com.dataagent.model.knowledge.KnowledgeDocumentVersion;
 import com.dataagent.model.knowledge.KnowledgeSyncTarget;
@@ -107,9 +103,6 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.plan.*;
-import com.dataagent.runtime.plan.PlanRules;
-import com.dataagent.runtime.plan.PlanState;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
@@ -125,7 +118,6 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
-import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.*;
@@ -142,170 +134,22 @@ import static org.junit.jupiter.api.Assertions.*;
 @EnabledIfSystemProperty(named = "naming.db.tests", matches = "true")
 class PersistenceNamingIntegrationTest {
 
-    @Test
-    void runsPlanAcrossAnalystAndDbtReview() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        String input = "核对口径，修改并审阅模型，列出验证项";
-        List<AgentEvent> events = new ArrayList<>();
-        RunExecution first = planTurn(owner, session, input, null, events);
-        String id = "plan-" + first.state().runId();
-        GitChangeSet draft = new GitChangeSet();
-        draft.setChangeSetId(UUID.randomUUID().toString());
-        draft.setSessionId(session);
-        draft.setRepositoryName("repo");
-        draft.setBranchName("main");
-        draft.setBaseCommitSha("base");
-        draft.getFileChangesByPath().put("model.sql", new GitFileChange(null, null, "select 1"));
-        bean(GitChangeSetRepository.class).save(owner.userId(), draft);
-
-        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
-                toolCall("create", "write_todos", """
-                        {"goal":"修改模型","todos":[{"id":"t1","title":"核对口径","status":"IN_PROGRESS"},
-                        {"id":"t2","title":"修改并审阅模型","status":"PENDING"},
-                        {"id":"t3","title":"列出验证项","status":"PENDING"}]}"""),
-                delegate(), toolCall("q1", "ask_user", """
-                        {"question":"确认净额口径？"}"""),
-                new AssistantMessage("按净额"),
-                toolCall("next", "write_todos", """
-                        {"planId":"%s","todos":[{"id":"t1","title":"核对口径","status":"COMPLETED","note":"按净额"},
-                        {"id":"t2","title":"修改并审阅模型","status":"IN_PROGRESS"},
-                        {"id":"t3","title":"列出验证项","status":"PENDING"}]}""".formatted(id)),
-                toolCall("dbt", "startWorkFlow", """
-                        {"workflow":"dbt-modeling","request":"按净额修改模型"}"""),
-                new AssistantMessage("需求"), new AssistantMessage("dbt 内部计划"), new AssistantMessage("初稿"),
-                new AssistantMessage("修改日期"), new AssistantMessage("修改粒度"),
-                toolCall("finish", "write_todos", """
-                        {"planId":"%s","todos":[{"id":"t1","title":"核对口径","status":"COMPLETED","note":"按净额"},
-                        {"id":"t2","title":"修改并审阅模型","status":"COMPLETED","note":"保留草稿"},
-                        {"id":"t3","title":"列出验证项","status":"SKIPPED","note":"用户取消"}]}""".formatted(id)),
-                new AssistantMessage("保留草稿，未提交")));
-        List<String> rootInstructions = new ArrayList<>();
-        List<String> analyst = new ArrayList<>();
-        AtomicInteger searches = new AtomicInteger();
-        scriptedPlan(script, analyst, searches, rootInstructions).run(first, input, null);
-        List<String> inputs = List.of("按净额", "改用支付日期，最后不用列验证项", "修改粒度", "保留草稿");
-        List<String> actions = List.of("", "revise", "revise", "keepDraft");
-        for (int i = 0; i < inputs.size(); i++) {
-            AgentState checkpoint = latestState(owner, session);
-            ExecutionPlan waiting = PlanState.current(checkpoint);
-            assertEquals(PlanStatus.WAITING_USER, waiting.status());
-            assertEquals(TodoStatus.IN_PROGRESS, waiting.todos().get(i == 0 ? 0 : 1).status());
-            if (i > 0) {
-                WorkflowSnapshot dbt = bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).orElseThrow();
-                assertEquals("dbt 内部计划", dbt.businessData().get("plan"));
-                assertTrue(checkpoint.pendingQuestion().allowedActions().contains("commit"));
-            }
-            QuestionReply answer = new QuestionReply(checkpoint.pendingQuestion().toolCallId(),
-                    i == 0 ? null : actions.get(i), waiting.waitingRunId());
-            RunExecution next = planTurn(owner, session, inputs.get(i), answer, events);
-            scriptedPlan(script, analyst, searches, rootInstructions).run(next, inputs.get(i), answer);
-            assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
-        }
-        assertTrue(script.isEmpty());
-        assertTrue(rootInstructions.stream().anyMatch(text -> text.contains("最后不用列验证项")
-                && text.contains("请审阅本次 dbt 建模草稿") && text.contains("keepDraft")));
-        assertFalse(rootInstructions.stream().anyMatch(text -> text.contains("**完整修改集**")));
-        List<ExecutionPlan> plans = events.stream().filter(e -> e.getEventType() == AgentEventType.PLAN_UPDATED)
-                .map(AgentEvent::getPlan).toList();
-        ExecutionPlan lastPlan = plans.get(plans.size() - 1);
-        assertEquals(1L, plans.stream().map(ExecutionPlan::planId).distinct().count());
-        assertEquals(PlanStatus.PARTIAL, lastPlan.status());
-        assertEquals(LongStream.rangeClosed(1, 12).boxed().toList(), plans.stream().map(ExecutionPlan::version).toList());
-        com.dataagent.model.api.ConversationHistoryResponse history = bean(ChatService.class).history(owner, session).orElseThrow();
-        ExecutionPlan historyPlan = history.messages().get(1).plan();
-        assertEquals(lastPlan, historyPlan);
-        assertFalse(JsonMapper.builder().build().writeValueAsString(historyPlan).contains("最后不用列验证项"));
-        List<AgentToolCall> receipts = events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED)
-                .map(AgentEvent::getToolCall).toList();
-        assertEquals(1L, receipts.stream().filter(t -> "d1".equals(t.getToolCallId())).count());
-        List<AgentToolCall> workflowReceipts = receipts.stream().filter(t -> "dbt".equals(t.getToolCallId())).toList();
-        assertEquals(1, workflowReceipts.size());
-        assertTrue(workflowReceipts.get(0).getResultText().contains("已保留草稿"));
-        assertFalse(events.stream().anyMatch(e -> e.getToolCall() != null && "git_commit".equals(e.getToolCall().getToolName())));
-    }
-
-    private ChatRuntime scriptedPlan(Queue<AssistantMessage> responses, List<String> analystPrompts, AtomicInteger searches) {
-        return scriptedPlan(responses, analystPrompts, searches, new ArrayList<>());
-    }
-
-    private ChatRuntime scriptedPlan(Queue<AssistantMessage> responses, List<String> analystPrompts,
-            AtomicInteger searches, List<String> rootInstructions) {
-        ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
-            if (tools.containsKey("write_todos")) {
-                prompt.getInstructions().stream().filter(UserMessage.class::isInstance)
-                        .map(Message::getText).forEach(rootInstructions::add);
-            }
-            if (tools.keySet().equals(Set.of("ask_user", "search_knowledge"))) {
-                analystPrompts.add(prompt.getInstructions().toString());
-            }
-            return Flux.just(new ChatResponse(List.of(new Generation(responses.remove()))));
-        };
-        SearchKnowledgeTool knowledge = new SearchKnowledgeTool((user, query, kb, limit) -> {
-            searches.incrementAndGet();
-            return List.of();
-        }, 5);
+    private ChatRuntime scriptedDbtRuntime(Queue<AssistantMessage> responses) {
+        ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) ->
+                Flux.just(new ChatResponse(List.of(new Generation(responses.remove()))));
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
                 bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
-                        bean(WriteTodosTool.class), bean(DelegateAgentTool.class), bean(AskUserTool.class), knowledge,
-                        bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
+                        bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
                         bean(com.dataagent.tool.ods.OdsListTablesTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(bean(PostgresConversationStore.class),
-                List.of(KnowledgeAnalystGraph.build(root), bean(DbtModelingWorkflow.class).build(root))));
+                List.of(bean(DbtModelingWorkflow.class).build(root))));
     }
 
-    private RunExecution planTurn(AccountIdentity owner, String session, String message, QuestionReply reply, List<AgentEvent> events) {
+    private RunExecution dbtTurn(AccountIdentity owner, String session, String message, QuestionReply reply, List<AgentEvent> events) {
         AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
         return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage(message), reply,
                 GitToolContext.forTurn(account, session), events::add);
     }
-
-    private AssistantMessage delegate() {
-        return toolCall("d1", "delegate_agent", """
-                {"agent":"knowledge-analyst","task":"只查净额"}""");
-    }
-
-    @Test void resumesAnalystWithoutOpeningDbt() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        List<AgentEvent> events = new ArrayList<>();
-        String input = "仅父对话可见";
-        RunExecution first = planTurn(owner, session, input, null, events);
-        String id = first.state().runId();
-        Queue<AssistantMessage> responses = new ArrayDeque<>(List.of(toolCall("create", "write_todos", """
-                {"goal":"查净额","todos":[{"id":"t1","title":"核对","status":"IN_PROGRESS"}]}"""),
-                delegate(), toolCall("search","search_knowledge","{\"query\":\"净额\"}"),
-                toolCall("q1","ask_user","{\"question\":\"选哪个？\"}"),
-                toolCall("q2","ask_user","{\"question\":\"确认吗？\"}"),
-                new AssistantMessage("口径依据"), toolCall("finish", "write_todos", """
-                {"planId":"plan-%s","todos":[{"id":"t1","title":"核对","status":"COMPLETED","note":"净额"}]}""".formatted(id)),
-                new AssistantMessage("汇总")));
-        AtomicInteger searches = new AtomicInteger();
-        List<String> analyst = new ArrayList<>();
-        ChatRuntime runtime = scriptedPlan(responses, analyst, searches);
-        runtime.run(first, input, null);
-        AgentEvent paused = events.get(events.size() - 1);
-        assertEquals("d1", paused.getPendingToolCallId());
-        assertEquals("q1", paused.getPendingQuestion().toolCallId());
-        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
-        WorkflowSnapshot waiting = workflows.findWaiting(owner.userId(), session).orElseThrow();
-        assertEquals(DelegateAgentTool.WORKFLOW, waiting.workflowName());
-        for (String question : List.of("q1", "q2")) {
-            ExecutionPlan plan = PlanState.current(latestState(owner, session));
-            QuestionReply answer = new QuestionReply(question, null, plan.waitingRunId());
-            RunExecution next = planTurn(owner, session, "确认", answer, events);
-            assertEquals(waiting.nodeVisitId(), next.state().claimedWorkflow().nodeVisitId());
-            scriptedPlan(responses, analyst, searches).run(next, "确认", answer);
-        }
-        assertEquals(4, analyst.size()); // 检索、两次提问、最终结论
-        assertTrue(analyst.stream().allMatch(text -> text.contains("只查净额") && !text.contains(input) && !text.contains("write_todos")));
-        assertEquals(1, searches.get());
-        assertEquals(1L, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED
-                && "d1".equals(e.getToolCall().getToolCallId())).count());
-        assertEquals(PlanStatus.COMPLETED, bean(ChatRunPersistenceService.class).latestPlan(owner.userId(), session, "plan-" + id).status());
-        assertTrue(responses.isEmpty());
-    }
-
 
     @Test void rebindsOnlyAfterCompletion() {
         AccountIdentity owner = new AccountIdentity(createUser());
@@ -335,7 +179,7 @@ class PersistenceNamingIntegrationTest {
         assertFalse(runs.bindWorkflowInstance(owner.userId(), session, id, other));
         assertFalse(runs.bindWorkflowInstance(createUser(), session, id, other));
         assertFalse(runs.bindWorkflowInstance(owner.userId(), "other", id, other));
-        store.finishIncomplete(owner, id, ConversationRunStatus.FAILED, "模拟失败", 1, 1, null, null);
+        store.finishIncomplete(owner, id, ConversationRunStatus.FAILED, "模拟失败", 1, 1, null);
     }
 
     @Test void interruptsOnlyOrphans() {
@@ -344,29 +188,21 @@ class PersistenceNamingIntegrationTest {
         String valid = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
-        ExecutionPlan retained = waitForPlan(owner, begin(owner, valid, new UserMessage("保留"), null), true);
-        ExecutionPlan original = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
-        RunExecution second = begin(owner, session, new UserMessage("继续"), new QuestionReply("q", null, original.waitingRunId()));
+        waitForQuestion(owner, begin(owner, valid, new UserMessage("保留"), null), true);
+        waitForQuestion(owner, begin(owner, session, new UserMessage("开始"), null), true);
+        RunExecution second = begin(owner, session, new UserMessage("继续"), new QuestionReply("q", null));
         WorkflowSnapshot claimed = second.state().claimedWorkflow();
         store.pauseWorkflow(owner, second.state().runId(), claimed,
-                claimed.withAnswer(null).withDirectQuestion(new PendingQuestion("q","重复 ID 的新问题", List.of())));
+                claimed.withAnswer(null).withDirectQuestion(new PendingQuestion("q", "重复 ID 的新问题", List.of())));
         store.interruptActive();
         assertEquals("INTERRUPTED", workflows.getById(claimed.instanceId()).getWorkflowStatus());
         assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
-        ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
-        ExecutionPlan stopped = runs.latestPlan(owner.userId(), session, original.planId());
-        assertEquals(PlanStatus.STOPPED, stopped.status());
-        store.interruptActive();
-        assertEquals(stopped, runs.latestPlan(owner.userId(), session, original.planId()));
-        assertEquals(retained, runs.latestPlan(owner.userId(), valid, retained.planId()));
-        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null, retained.waitingRunId())).state().claimedWorkflow());
+        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).state().claimedWorkflow());
     }
 
-
-    private ExecutionPlan waitForPlan(AccountIdentity owner, RunExecution execution, boolean workflow) {
+    private void waitForQuestion(AccountIdentity owner, RunExecution execution, boolean workflow) {
         String id = execution.state().runId();
         AgentState state = execution.state().chatState();
-        ExecutionPlan plan = state == null ? initialPlan(id) : PlanState.current(state);
         PendingQuestion question = new PendingQuestion("q", "请确认口径", List.of());
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         String instanceId = null;
@@ -385,172 +221,7 @@ class PersistenceNamingIntegrationTest {
             state = new AgentState(List.of(call));
             state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), id, 1, instanceId));
         }
-        ExecutionPlan waiting = PlanRules.pause(plan, id);
-        PlanState.put(state, waiting);
-        store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()), waiting);
-        return waiting;
-    }
-
-    @Test void rejectsStaleRoundWithReusedToolId() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
-        QuestionReply old = new QuestionReply("q", null, first.waitingRunId());
-        RunExecution next = begin(owner, session, new UserMessage("第一轮"), old);
-        waitForPlan(owner, next, false);
-        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("旧答复"), old));
-        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("漏了轮次"), new QuestionReply("q", null)));
-    }
-
-    @Test
-    void rejectsPlanReplyWhenOrdinaryQuestionReusesTheId() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        List<AgentEvent> events = new ArrayList<>();
-        RunExecution first = planTurn(owner, session, "开始", null, events);
-        String id = first.state().runId();
-        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
-                toolCall("create", "write_todos", """
-                        {"goal":"核算","todos":[{"id":"t1","title":"分析","status":"IN_PROGRESS"}]}"""),
-                toolCall("q", "ask_user", """
-                        {"question":"确认口径？"}"""),
-                toolCall("finish", "write_todos", """
-                        {"planId":"plan-%s","todos":[{"id":"t1","title":"分析","status":"COMPLETED","note":"已确认"}]}"""
-                        .formatted(id)),
-                new AssistantMessage("完成"),
-                toolCall("q", "ask_user", """
-                        {"question":"新的问题？"}""")));
-        ChatRuntime runtime = scriptedPlan(script, new ArrayList<>(), new AtomicInteger());
-        runtime.run(first, "开始", null);
-        QuestionReply old = new QuestionReply("q", null, id);
-        runtime.run(planTurn(owner, session, "确认", old, events), "确认", old);
-        runtime.run(planTurn(owner, session, "其他问题", null, events), "其他问题", null);
-        AgentState ordinary = latestState(owner, session);
-        assertNull(PlanState.current(ordinary));
-        assertEquals("q", ordinary.pendingQuestion().toolCallId());
-        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("旧答复"), old));
-        assertNotNull(begin(owner, session, new UserMessage("新答复"), new QuestionReply("q", null)));
-    }
-
-    @Test void oneClaimWins() throws Exception {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
-        AtomicInteger accepted = new AtomicInteger();
-        java.util.concurrent.CyclicBarrier gate = new java.util.concurrent.CyclicBarrier(2);
-        java.util.concurrent.Callable<Boolean> claim = () -> {
-            gate.await(10, java.util.concurrent.TimeUnit.SECONDS);
-            try {
-                begin(owner, session, new UserMessage("选择"), new QuestionReply("q", null, first.waitingRunId()));
-                accepted.incrementAndGet();
-                return true;
-            } catch (com.dataagent.model.exception.ActiveConversationRunException rejected) {
-                return false;
-            }
-        };
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            for (java.util.concurrent.Future<Boolean> result : pool.invokeAll(List.of(claim, claim))) result.get();
-            assertEquals(1, accepted.get());
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    @Test void failedAnswerDoesNotReactivateOldPlan() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
-        RunExecution claimed = begin(owner, session, new UserMessage("答复"), new QuestionReply("q", null, first.waitingRunId()));
-        bean(PostgresConversationStore.class).finishIncomplete(owner, claimed.state().runId(), ConversationRunStatus.FAILED,
-                "失败", 1, 1, null, PlanRules.stop(PlanState.current(claimed.state().chatState())));
-        RunExecution next = begin(owner, session, new UserMessage("新问题"), null);
-        assertNull(PlanState.current(next.state().chatState()));
-    }
-
-    @Test void carriesDecisionsAcrossTwoPauses() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
-        RunExecution next = begin(owner, session, new UserMessage("最后不用列验证项"), new QuestionReply("q", null, first.waitingRunId()));
-        ExecutionPlan second = waitForPlan(owner, next, true);
-        RunExecution last = begin(owner, session, new UserMessage("确认"), new QuestionReply("q", null, second.waitingRunId()));
-        List<PlanFeedback> feedback = PlanState.feedback(last.state().chatState());
-        assertEquals(List.of("最后不用列验证项", "确认"), feedback.stream().map(PlanFeedback::answer).toList());
-        assertFalse(bean(ChatRunPersistenceService.class).getById(last.state().runId())
-                .getExecutionPlanJson().contains("最后不用列验证项"));
-    }
-
-    @Test void restoresWaitAndAdvancesVersion() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        ExecutionPlan first = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), true);
-        QuestionReply reply = new QuestionReply("q", null, first.waitingRunId());
-        RunExecution next = begin(owner, session, new UserMessage("答复"), reply);
-        ExecutionPlan returned = PlanRules.pause(PlanState.current(next.state().chatState()), first.waitingRunId());
-        bean(PostgresConversationStore.class).rejectWorkflowResume(owner, next.state().runId(),
-                next.state().claimedWorkflow(), "范围变更", returned);
-        assertEquals(first.waitingRunId(), returned.waitingRunId());
-        RunExecution retried = begin(owner, session, new UserMessage("重试"), reply);
-        assertEquals(5, PlanState.current(retried.state().chatState()).version());
-        assertEquals(1, PlanState.feedback(retried.state().chatState()).size());
-    }
-
-
-    @Test void doesNotPublishRolledBackPlan() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
-        PostgresConversationStore store = bean(PostgresConversationStore.class);
-        AssistantMessage call = toolCall("write", "write_todos", "{}");
-        store.appendAssistant(owner, id, 1, 1, call);
-        ToolResultPart receipt = ConversationTranscript.toolResult(call.getToolCalls().get(0), "ok");
-        jdbc.execute("alter table chat_run add constraint reject_progress check (execution_plan_json is null) not valid");
-        try {
-            assertThrows(org.springframework.dao.DataIntegrityViolationException.class,
-                    () -> store.appendToolResult(owner, id, 2, 1, 1, receipt, 0, initialPlan(id)));
-        } finally {
-            jdbc.execute("alter table chat_run drop constraint reject_progress");
-        }
-        assertTrue(bean(HistoryMessagePersistenceService.class).messagesByRun(owner.userId(), session)
-                .get(id).stream().noneMatch(ToolResponseMessage.class::isInstance));
-        bean(ChatRunPersistenceService.class).finish(owner.userId(), id, ConversationRunStatus.FAILED, "模拟写失败");
-    }
-
-
-    private ExecutionPlan initialPlan(String id) {
-        return PlanRules.update(null, new WriteTodosArguments(null, "核算",
-                List.of(new PlanTodo("t1", "分析", TodoStatus.IN_PROGRESS, null))), id);
-    }
-
-    @Test void roundTripsPlanAndFeedback() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
-        AgentState state = new AgentState(List.of(new UserMessage("核算")));
-        ExecutionPlan plan = initialPlan(id);
-        PlanFeedback item = new PlanFeedback("修改吗", "revise", "取消验证");
-        PlanState.put(state, plan);
-        PlanState.remember(state, item);
-        bean(ChatCheckpointPersistenceService.class).put(owner.userId(), session, id, state);
-        bean(ChatRunPersistenceService.class).finish(owner.userId(), id, ConversationRunStatus.COMPLETED, null);
-        AgentState restored = latestState(owner, session);
-        assertEquals(plan, PlanState.current(restored));
-        assertEquals(List.of(item), PlanState.feedback(restored));
-        assertNull(PlanState.current(new AgentState(List.of())));
-    }
-
-    @Test void storesProgressOnlyForOwner() {
-        AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
-        String id = begin(owner, session, new UserMessage("核算"), null).state().runId();
-        ExecutionPlan plan = initialPlan(id);
-        ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
-        runs.savePlan(owner.userId(), session, id, plan);
-        assertEquals(plan, runs.latestPlan(owner.userId(), session, plan.planId()));
-        assertNull(runs.latestPlan(createUser(), session, plan.planId()));
-        assertFalse(runs.getById(id).getExecutionPlanJson().contains("executionPlanFeedback"));
-        runs.finish(owner.userId(), id, ConversationRunStatus.COMPLETED, null);
+        store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()));
     }
 
     private static ConfigurableApplicationContext context;
@@ -682,7 +353,7 @@ class PersistenceNamingIntegrationTest {
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRunExecution.state().runId(), 1);
         AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch, null);
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch);
 
         RunExecution claimedRunExecution = begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
         assertEquals("search", claimedRunExecution.state().chatState().getPendingToolBatch().completedReceipts().get(0).id());
@@ -733,7 +404,7 @@ class PersistenceNamingIntegrationTest {
         AgentState firstChat = new AgentState(List.of(new UserMessage("start"), parentBatch));
         firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow"),
                 firstRunExecution.state().runId(), 1, binding.instanceId()));
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"), null);
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"));
 
         ConversationHistoryView snap = conversationStore.getConversationHistoryView(identity, sessionId).orElseThrow();
         assertEquals(firstQuestion, snap.getPendingQuestion());
@@ -749,13 +420,13 @@ class PersistenceNamingIntegrationTest {
         conversationStore.pauseWorkflow(identity, secondRunExecution.state().runId(), second, secondWaiting);
         AgentState secondChat = secondRunExecution.state().chatState();
         secondChat.setPendingToolBatch(secondChat.getPendingToolBatch().withWorkflowQuestion(secondQuestion));
-        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat, new AssistantMessage("Second?"), null);
+        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat, new AssistantMessage("Second?"));
 
         RunExecution thirdRunExecution = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
         WorkflowSnapshot third = thirdRunExecution.state().requireClaimedWorkflow(binding.instanceId());
         assertEquals(4L, third.instanceVersion());
         conversationStore.completeWorkflow(identity, thirdRunExecution.state().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")));
-        conversationStore.finishIncomplete(identity, thirdRunExecution.state().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null, null);
+        conversationStore.finishIncomplete(identity, thirdRunExecution.state().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null);
 
         WorkflowInstanceEntity completedRow = bean(WorkflowInstanceStore.class).getById(binding.instanceId());
         assertEquals("COMPLETED", completedRow.getWorkflowStatus());
@@ -1473,10 +1144,10 @@ class PersistenceNamingIntegrationTest {
     @Test void rejectsBindingDuringReply() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
-        ExecutionPlan plan = waitForPlan(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        waitForQuestion(owner, begin(owner, session, new UserMessage("开始"), null), false);
         PendingQuestion original = latestState(owner, session).pendingQuestion();
         OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "A").getId(), 1);
-        QuestionReply reply = new QuestionReply("q", null, plan.waitingRunId());
+        QuestionReply reply = new QuestionReply("q", null);
         assertEquals(409, assertThrows(AccountException.class, () -> selectOds(owner, session, selection, reply)).httpStatus());
         assertEquals(original, latestState(owner, session).pendingQuestion());
         assertNull(bean(ChatSessionPersistenceService.class).find(owner.userId(), session).getOdsSourceId());
@@ -1495,7 +1166,7 @@ class PersistenceNamingIntegrationTest {
                 () -> selectOds(owner, session, new OdsSelection(row.getId(), 2), null)).httpStatus());
         assertTrue(store.getConversationHistoryView(owner, session).isEmpty());
         RunExecution first = selectOds(owner, session, selection, null);
-        store.finishIncomplete(owner, first.state().runId(), ConversationRunStatus.FAILED, "测试", 1, 1, null, null);
+        store.finishIncomplete(owner, first.state().runId(), ConversationRunStatus.FAILED, "测试", 1, 1, null);
         OdsSelection other = new OdsSelection(odsRow(owner.userId(), "B").getId(), 1);
         assertEquals(409, assertThrows(AccountException.class, () -> selectOds(owner, session, other, null)).httpStatus());
         OdsBinding saved = store.getConversationHistoryView(owner, session).orElseThrow().getOdsBinding();
@@ -1538,7 +1209,7 @@ class PersistenceNamingIntegrationTest {
                 toolCall("again", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"沿用需求核实分支\"}"),
                 new AssistantMessage("订单需求"), toolCall("diff", "git_diff", "{}"),
                 new AssistantMessage("main 的计划"), new AssistantMessage("已核实草稿")));
-        scriptedPlan(script, new ArrayList<>(), new AtomicInteger()).run(next, "继续", null);
+        scriptedDbtRuntime(script).run(next, "继续", null);
         WorkflowSnapshot review = bean(WorkflowInstanceStore.class).findWaiting(owner.userId(), session).orElseThrow();
         assertEquals("订单需求", review.businessData().get("spec"));
         assertEquals("main 的计划", review.businessData().get("plan"));
@@ -1547,7 +1218,7 @@ class PersistenceNamingIntegrationTest {
     }
 
     private GitChangeSet stopAtOdsPlan(AccountIdentity owner, String session, boolean draft, List<AgentEvent> events) {
-        RunExecution first = planTurn(owner, session, "订单模型", null, events);
+        RunExecution first = dbtTurn(owner, session, "订单模型", null, events);
         GitChangeSet before = null;
         if (draft) {
             GitChangeSet changes = new GitChangeSet();
@@ -1565,7 +1236,7 @@ class PersistenceNamingIntegrationTest {
                 toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
                 new AssistantMessage("订单需求"), toolCall("source", "ods_list_tables", "{}"),
                 new AssistantMessage("请选源继续")));
-        scriptedPlan(script, new ArrayList<>(), new AtomicInteger()).run(first, "订单模型", null);
+        scriptedDbtRuntime(script).run(first, "订单模型", null);
         assertTrue(script.isEmpty());
         return before;
     }

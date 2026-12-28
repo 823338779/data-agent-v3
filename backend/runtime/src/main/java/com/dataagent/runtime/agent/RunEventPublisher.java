@@ -1,8 +1,5 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.plan.ExecutionPlan;
-import com.dataagent.tool.plan.WriteTodosTool;
-
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentTerminalStatus;
@@ -66,17 +63,8 @@ public final class RunEventPublisher {
 
     /** 使用当前会话和模型轮次推送工具进度；发送异常只记录告警，不改变工具结果或持久化状态。 */
     private void publishTool(int modelIteration, AgentEventType type, AgentToolCall call) {
-        if (WriteTodosTool.NAME.equals(call.getToolName())) return;
-        publishProgress(AgentEvent.tool(type, sessionId, modelIteration, call));
-    }
-
-    public void planUpdated(int iteration, ExecutionPlan plan) {
-        publishProgress(AgentEvent.planUpdated(sessionId, iteration, plan));
-    }
-
-    private void publishProgress(AgentEvent event) {
         try {
-            events.accept(event);
+            events.accept(AgentEvent.tool(type, sessionId, modelIteration, call));
         } catch (RuntimeException failure) {
             log.warn("执行进度推送失败：{}", failure.getClass().getSimpleName());
         }

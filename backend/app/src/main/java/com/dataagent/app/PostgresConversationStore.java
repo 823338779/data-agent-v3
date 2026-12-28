@@ -3,12 +3,6 @@ package com.dataagent.app;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.entity.ChatRunEntity;
 
-import com.dataagent.runtime.plan.PlanState;
-import com.dataagent.runtime.plan.PlanRules;
-import com.dataagent.model.plan.PlanFeedback;
-
-import com.dataagent.model.plan.ExecutionPlan;
-
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.UserAnswer;
@@ -33,7 +27,6 @@ import java.util.HashMap;
 import com.dataagent.model.ods.OdsSelection;
 import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.app.ods.OdsBindingService;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.time.Instant;
@@ -99,8 +92,12 @@ public class PostgresConversationStore implements ConversationStore {
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
         chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
-        if (!chatSessionPersistenceService.lock(userId, sessionId)) throw new AccountException(404, "NOT_FOUND", "会话不存在");
-        if (chatRunPersistenceService.hasActive(userId, sessionId)) throw new ActiveConversationRunException();
+        if (!chatSessionPersistenceService.lock(userId, sessionId)) {
+            throw new AccountException(404, "NOT_FOUND", "会话不存在");
+        }
+        if (chatRunPersistenceService.hasActive(userId, sessionId)) {
+            throw new ActiveConversationRunException();
+        }
         // 同一会话的活动 Run 已在前面拒绝；恢复从最近已提交的主对话快照开始。
         Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
@@ -118,13 +115,6 @@ public class PostgresConversationStore implements ConversationStore {
         if (pending == null ? questionReply != null : !pending.accepts(questionReply, question.getText())) {
             throw new StaleQuestionReplyException();
         }
-        if (state != null && pendingBatch == null) PlanState.clear(state);
-        ExecutionPlan plan = state == null ? null : PlanState.current(state);
-        // 计划结束后普通问题也可能复用调用 ID，不能领取带旧计划轮次的答复。
-        String waitingRunId = plan == null ? null : checkpoint.orElseThrow().getRunId();
-        if (pending != null && !Objects.equals(waitingRunId, questionReply.waitingRunId())) {
-            throw new StaleQuestionReplyException();
-        }
         OdsBinding binding = odsBindings.bind(userId, sessionId, requested, pending != null);
         Map<String, Object> turn = new HashMap<>(toolContext);
         if (binding != null) turn.put(OdsBinding.CONTEXT_KEY, binding);
@@ -140,18 +130,6 @@ public class PostgresConversationStore implements ConversationStore {
                 ? workflowStore.claim(userId, sessionId, runId, waiting,
                         new UserAnswer(questionReply, question.getText(), Instant.now().toString()))
                 : null;
-        if (plan != null) {
-            ExecutionPlan latest = chatRunPersistenceService.latestPlan(userId, sessionId, plan.planId());
-            ExecutionPlan resumed = PlanRules.resume(plan, latest.version());
-            PlanState.put(state, resumed);
-            if (claimed != null) {
-                // 审阅正文附带完整修改集，主计划只需审阅问题、动作和用户原话。
-                String prompt = "review".equals(pending.questionKind())
-                        ? pending.questionText().lines().findFirst().orElseThrow() : pending.questionText();
-                PlanState.remember(state, new PlanFeedback(prompt, questionReply.selectedAction(), question.getText()));
-            }
-            chatRunPersistenceService.savePlan(userId, sessionId, runId, resumed);
-        }
         // 将本轮用户发言写入公开历史表并刷新会话活跃时间。
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
@@ -175,7 +153,6 @@ public class PostgresConversationStore implements ConversationStore {
         }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
         claimed.setPendingToolBatch(null);
-        PlanState.clear(claimed);
         return claimed;
     }
 
@@ -230,32 +207,30 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
-            ToolResultPart result, long durationMs, ExecutionPlan progress) {
+            ToolResultPart result, long durationMs) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         // 回执写在当前执行 Run 下，关联字段可以指回之前 Run 的调用消息。
         historyMessagePersistenceService.append(userId, sessionId, runId, HistoryMessages.restoreToolReceipt(
                 messageSequence, modelIteration, assistantMessageSequence, result, durationMs));
-        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
     }
 
     @Override
     @Transactional
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer, ExecutionPlan progress) {
+            AgentState state, AssistantMessage answer) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, answer, false);
         // 普通聊天最后的回复、快照和成功终态需要同时提交。
         checkpoints.put(userId, sessionId, runId, state);
-        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
         finishRun(userId, sessionId, runId, ConversationRunStatus.COMPLETED, null);
     }
 
     @Override
     @Transactional
     public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage, ExecutionPlan progress) {
+            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
         UUID userId = identity.userId();
         if (status == ConversationRunStatus.RUNNING || status == ConversationRunStatus.COMPLETED) {
             throw new IllegalArgumentException("必须提交未完成运行的终态");
@@ -266,7 +241,6 @@ public class PostgresConversationStore implements ConversationStore {
         }
         // 失败只记录状态和可见正文，不把未完成的消息覆盖为新的可恢复快照。
         workflowStore.finishIncomplete(userId, runId, status);
-        if (progress != null) chatRunPersistenceService.savePlan(userId, sessionId, runId, progress);
         finishRun(userId, sessionId, runId, status, note);
     }
 
@@ -277,13 +251,12 @@ public class PostgresConversationStore implements ConversationStore {
 
     /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
     @Transactional
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note, ExecutionPlan progress) {
+    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
         // 归还的是原节点的等待快照，清掉这次领取的答复后可重新回答。
         WorkflowSnapshot waiting = current.withAnswer(null);
         if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
-        if (progress != null) chatRunPersistenceService.savePlan(identity.userId(), sessionId, runId, progress);
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
     }
 
@@ -345,10 +318,6 @@ public class PostgresConversationStore implements ConversationStore {
     @Transactional
     public void interruptActive() {
         // 单实例冷启动：上一个进程留下的活动 Run 不会自动重放。
-        for (ChatRunEntity run : chatRunPersistenceService.activeWithPlan()) {
-            chatRunPersistenceService.savePlan(run.getUserId(), run.getSessionId(), run.getRunId(),
-                    PlanRules.stop(chatRunPersistenceService.readPlan(run)));
-        }
         workflowStore.interruptActive();
         chatRunPersistenceService.interruptActive(ConversationRun.RESTART_NOTE);
         for (WorkflowInstanceEntity row : workflowStore.waitingWithAbnormalOwner()) {
@@ -387,8 +356,7 @@ public class PostgresConversationStore implements ConversationStore {
         // 聊天历史从公开消息表组装，不序列化或返回内部恢复快照。
         Map<String, List<Message>> messagesByRunId = historyMessagePersistenceService.messagesByRun(userId, sessionId);
         return chatRunPersistenceService.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
-                row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())),
-                chatRunPersistenceService.readPlan(row))).toList();
+                row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
     }
 
     private String lockActiveRunAndGetSessionId(UUID userId, String runId) {

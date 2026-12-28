@@ -1,12 +1,9 @@
 package com.dataagent.runtime.persistence;
 
-import com.dataagent.model.plan.ExecutionPlan;
-
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import java.util.List;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
@@ -25,20 +22,20 @@ public interface ConversationStore {
     void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
 
     /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
-    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note, ExecutionPlan progress);
+    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message);
 
     /** 独立提交单个工具回执，关联发起调用的助手消息，并记录耗时（毫秒）。 */
     void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
-            ToolResultPart result, long durationMs, ExecutionPlan progress);
+            ToolResultPart result, long durationMs);
 
     /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer, ExecutionPlan progress);
+            AgentState state, AssistantMessage answer);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage, ExecutionPlan progress);
+            int messageSequence, int modelIteration, AssistantMessage partialMessage);
 }

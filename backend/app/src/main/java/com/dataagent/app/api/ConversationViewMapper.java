@@ -8,11 +8,9 @@ import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationHistoryView;
 import com.dataagent.model.persistence.ConversationSummary;
-import com.dataagent.model.plan.ExecutionPlan;
 import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.plan.WriteTodosTool;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -33,16 +31,11 @@ final class ConversationViewMapper {
     static ConversationHistoryResponse from(ConversationHistoryView snapshot) {
         ConversationSummary session = snapshot.getConversationSummary();
         List<ConversationMessageView> messages = new ArrayList<>();
-        Map<String, ExecutionPlan> plans = new HashMap<>();
         String questionRunId = null;
         for (ConversationRun run : snapshot.getRuns()) {
             // 待答问题属于最近提交检查点的 Run，父工具可能在更早的 Run 发起。
             if (snapshot.getPendingQuestion() != null && run.getRunStatus() == ConversationRunStatus.COMPLETED) {
                 questionRunId = run.getRunId();
-            }
-            ExecutionPlan plan = run.getPlan();
-            if (plan != null) {
-                plans.merge(plan.originRunId(), plan, (a, b) -> a.version() > b.version() ? a : b);
             }
         }
         // 先建立全会话回执索引，因为跨 Run 恢复完成的工作流/提问回执会写在后续 Run 中。
@@ -79,7 +72,6 @@ final class ConversationViewMapper {
                     Map<String, ToolResponseMessage> receiptsByToolCallId = receiptsByAssistantSequence.getOrDefault(
                             assistant.getMetadata().get(HistoryMessages.MESSAGE_SEQUENCE), Map.of());
                     for (AssistantMessage.ToolCall call : assistant.getToolCalls()) {
-                        if (WriteTodosTool.NAME.equals(call.name())) continue;
                         ToolResponseMessage receipt = receiptsByToolCallId.get(call.id());
                         boolean pendingParent = run.getRunId().equals(pendingToolOriginRunId) && call.id().equals(pendingToolCallId);
                         boolean pendingQuestion = run.getRunId().equals(questionRunId) && AskUserTool.NAME.equals(call.name())
@@ -103,7 +95,7 @@ final class ConversationViewMapper {
                 case ITERATION_LIMIT -> "limit";
             };
             messages.add(ConversationMessageView.assistant(run.getRunId() + ":assistant", parts,
-                    responseState, hasPendingToolCall ? "tool" : "model", run.getStatusNote(), plans.get(run.getRunId())));
+                    responseState, hasPendingToolCall ? "tool" : "model", run.getStatusNote()));
         }
         return new ConversationHistoryResponse(session.getSessionId(), session.getTitle(), messages,
                 snapshot.getPendingQuestion(), snapshot.getOdsBinding());

@@ -22,11 +22,6 @@ public class ChatRunEntity extends BaseEntity {
     /** 运行所属的会话标识。 */
     private String sessionId;
 
-    /** 当前 Run 已提交的最新公开进度，恢复执行仍读取主检查点。 */
-    @TableField(value = "execution_plan_json", typeHandler = com.dataagent.persistence.JsonbTypeHandler.class,
-            jdbcType = org.apache.ibatis.type.JdbcType.OTHER)
-    private String executionPlanJson;
-
     /** 由工作流创建或恢复事务绑定，普通聊天为空。 */
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private String workflowInstanceId;

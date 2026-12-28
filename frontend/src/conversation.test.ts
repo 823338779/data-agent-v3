@@ -1,34 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { applyPlanUpdate, applyAgentEvent } from './conversation';
-import type { AssistantMessage, Conversation, ExecutionPlan } from './types';
-
-it('updates the origin once', () => {
-  const plan: ExecutionPlan = { planId: 'p', originRunId: 'r', goal: '模型', version: 5, status: 'RUNNING',
-    todos: [{ id: '1', title: '开发', status: 'IN_PROGRESS' }] };
-  const origin: AssistantMessage = { id: 'local', role: 'assistant', state: 'completed', phase: 'model', parts: [], note: null };
-  const current: Conversation = { id: 's', title: '一', messages: [origin, { ...origin, id: 'next', state: 'streaming' }] };
-  const other = { ...current, id: 'other', messages: [{ ...origin, plan }] };
-  let next = applyPlanUpdate([current, other], 's', 'local', plan);
-  for (const version of [5, 4, 6]) {
-    next = applyPlanUpdate(next, 's', 'next', { ...plan, version });
-  }
-  const cards = next[0].messages.flatMap(m => m.role === 'assistant' && m.plan ? [m] : []);
-  expect(cards).toHaveLength(1);
-  expect(cards[0].id).toBe('local');
-  expect(cards[0].plan?.version).toBe(6);
-  expect(next[1]).toBe(other);
-});
+import { applyAgentEvent } from './conversation';
+import type { AssistantMessage } from './types';
 
 describe('applyAgentEvent', () => {
-  it('marks both delegation and the question awaiting an answer as pending', () => {
+  it('marks both parent workflow and the question awaiting an answer as pending', () => {
     const initial: AssistantMessage = {
       id: 'm', role: 'assistant', parts: [], state: 'streaming', phase: 'model', note: null,
     };
     const base = { sessionId: 's', text: null, status: null };
     const tool = { arguments: '{}', result: null, error: false, durationMs: null };
-    const delegated = applyAgentEvent(initial, { ...base, type: 'TOOL_STARTED', iteration: 1,
-      tool: { ...tool, id: 'parent', name: 'delegate_agent' } });
-    const asked = applyAgentEvent(delegated, { ...base, type: 'TOOL_STARTED', iteration: 2,
+    const started = applyAgentEvent(initial, { ...base, type: 'TOOL_STARTED', iteration: 1,
+      tool: { ...tool, id: 'parent', name: 'startWorkFlow' } });
+    const asked = applyAgentEvent(started, { ...base, type: 'TOOL_STARTED', iteration: 2,
       tool: { ...tool, id: 'q', name: 'ask_user' } });
     const paused = applyAgentEvent(asked, { ...base, type: 'COMPLETED', iteration: 2, tool: null, status: 'COMPLETED',
       pendingToolCallId: 'parent', pendingQuestion: { toolCallId: 'q', question: '哪种口径？', options: [] } });

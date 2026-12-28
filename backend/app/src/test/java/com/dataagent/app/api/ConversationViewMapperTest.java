@@ -4,7 +4,6 @@ import com.dataagent.model.api.ConversationHistoryResponse;
 import com.dataagent.model.api.ConversationMessagePartView;
 import com.dataagent.model.api.ConversationMessageView;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.plan.*;
 import com.dataagent.model.persistence.*;
 import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -29,9 +28,9 @@ class ConversationViewMapperTest {
     }
 
     @Test
-    void linksDelegationAndQuestionToTheirOwnRuns() {
+    void linksWorkflowParentAndQuestionToTheirOwnRuns() {
         AssistantMessage parent = HistoryMessages.restoreAssistant(1, 2, "",
-                List.of(new AssistantMessage.ToolCall("parent", "function", "delegate_agent", "{}")), false);
+                List.of(new AssistantMessage.ToolCall("parent", "function", "startWorkFlow", "{}")), false);
         AssistantMessage question = HistoryMessages.restoreAssistant(1, 1, "",
                 List.of(new AssistantMessage.ToolCall("q", "function", "ask_user", "{}")), false);
         ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s", "口径", Instant.EPOCH), List.of(
@@ -43,26 +42,6 @@ class ConversationViewMapperTest {
         assertEquals("unknown", view.messages().get(0).parts().get(0).state());
         assertEquals("pending", view.messages().get(1).parts().get(0).state());
         assertEquals("pending", view.messages().get(2).parts().get(0).state());
-    }
-
-    @Test void showsLatestPlanOnlyAtOrigin() {
-        AssistantMessage first = HistoryMessages.restoreAssistant(1, 1, "",
-                List.of(new AssistantMessage.ToolCall("c", "function", "write_todos", "{}")), false);
-        List<PlanTodo> items = List.of(new PlanTodo("t1","查",TodoStatus.IN_PROGRESS,null));
-        ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s", "计划", Instant.EPOCH), List.of(
-                new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first),
-                        new ExecutionPlan("p","r1",2,"查",PlanStatus.WAITING_USER,"r1",items)),
-                new ConversationRun("r2", ConversationRunStatus.FAILED, "失败", List.of(),
-                        new ExecutionPlan("p","r1",5,"查",PlanStatus.STOPPED,null,items)),
-                new ConversationRun("r3", ConversationRunStatus.RUNNING, null, List.of(),
-                        new ExecutionPlan("p2","r3",1,"查",PlanStatus.RUNNING,null,items))), null);
-        ConversationHistoryResponse view = ConversationViewMapper.from(snapshot);
-        assertEquals(5, view.messages().get(0).plan().version());
-        assertNull(view.messages().get(1).plan());
-        assertEquals("p2", view.messages().get(2).plan().planId());
-        assertTrue(view.messages().stream().filter(m -> m.parts() != null)
-                .flatMap(m -> m.parts().stream())
-                .noneMatch(p -> p.tool() != null && "write_todos".equals(p.tool().getToolName())));
     }
 
     @Test void receiptMatchesOriginRunAndAssistantSequence() {

@@ -6,7 +6,6 @@ package com.dataagent.model.agent;
 public enum AgentEventType {
     /** 已受理提问，尚未发起第一次模型调用。 */
     STARTED,
-    PLAN_UPDATED,
     /** 开始本次迭代的模型请求。 */
     MODEL_STARTED,
     /** 模型生成了一段可向用户展示的增量思考过程。 */
