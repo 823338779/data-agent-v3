@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ApiError, discardDraft, fetchBlockers, fetchRepository, savePlatformToken, saveRepository } from './api';
 import type { RepositoryBlocker, RepositoryConfig } from './api';
+import OdsSourceSettings from './OdsSourceSettings';
 import { Icon } from './Icons';
 
-export default function RepositorySettings({ onClose, onOpenConversation }: { onClose: () => void; onOpenConversation: (id: string, title: string) => void }) {
+export default function RepositorySettings({ onClose, onOpenConversation, onOdsChanged }: { onOdsChanged?: () => void; onClose: () => void; onOpenConversation: (id: string, title: string) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const lifetime = useRef<AbortController | null>(null);
   const [config, setConfig] = useState<RepositoryConfig>();
@@ -117,5 +118,6 @@ export default function RepositorySettings({ onClose, onOpenConversation }: { on
       </li>)}</ul>
       <button className="text-button" disabled={busy} onClick={() => { void fetchBlockers(lifetime.current!.signal).then(setBlockers).catch(failure => { if (!lifetime.current!.signal.aborted) setError(failure.message); }); }}>刷新会话状态</button>
     </section> : null}
+    <OdsSourceSettings onChanged={onOdsChanged ?? (() => {})} />
   </dialog>;
 }

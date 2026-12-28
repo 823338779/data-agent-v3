@@ -399,3 +399,19 @@ code, pre, .tool-method { font-family: "SFMono-Regular", Consolas, "Liberation M
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.ods-settings { margin-top: 26px; padding-top: 20px; border-top: 1px solid var(--line); }
+.ods-settings h3 { font-size: 16px; font-weight: 550; margin: 0; }
+.ods-sources { margin: 10px 0 0; padding: 0; list-style: none; }
+.ods-source-row, .ods-actions { display: flex; align-items: center; gap: 15px; }
+.ods-source-row { padding: 13px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+.ods-source-row > div { flex: 1; overflow-wrap: anywhere; }
+.ods-source-row span { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.ods-editor fieldset { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; border: 0; padding: 0; margin: 16px 0 0; }
+.ods-editor label { display: block; }
+.ods-actions { justify-content: flex-end; margin-top: 18px; flex-wrap: wrap; }
+.ods-actions .primary-button { margin: 0; }
+@media (max-width: 480px) {
+  .ods-editor fieldset { grid-template-columns: 1fr; gap: 12px; }
+  .ods-actions { gap: 12px; }
+}

@@ -1,0 +1,87 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import OdsSourceSettings from './OdsSourceSettings';
+import { invalidateIdentity } from './api';
+
+const source = { id: 'a', name: '订单', schema: 'ods_a', host: 'warehouse', port: 9030, username: 'reader',
+  configVersion: 4, scopeVersion: 2, passwordConfigured: true };
+const base = '/api/account/ods-data-sources';
+const calls: { path: string; method: string; body?: Record<string, unknown> }[] = [];
+const changed = vi.fn();
+let conflict = false;
+
+beforeEach(() => {
+  calls.length = 0;
+  changed.mockClear();
+  conflict = false;
+  vi.stubGlobal('fetch', vi.fn(async (path: string, init: RequestInit) => {
+    if (path === '/api/auth/csrf') return Response.json({ headerName: 'X-CSRF', token: 'token' });
+    const method = init.method ?? 'GET';
+    calls.push({ path, method, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    if (method === 'GET') return Response.json([source]);
+    expect(new Headers(init.headers).get('X-CSRF')).toBe('token');
+    if (conflict) return Response.json({ code: 'ODS_VERSION_CONFLICT', message: '配置已更新' }, { status: 409 });
+    if (method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json(path.endsWith('/test') ? { visibleTableCount: 0 } : source);
+  }));
+});
+afterEach(() => { cleanup(); invalidateIdentity(); vi.unstubAllGlobals(); });
+
+async function edit() {
+  render(<OdsSourceSettings onChanged={changed} />);
+  fireEvent.click(await screen.findByText('编辑'));
+  return screen.getByLabelText('密码') as HTMLInputElement;
+}
+
+it('testsUnsavedValuesWithoutSaving', async () => {
+  const password = await edit();
+  fireEvent.change(screen.getByLabelText('端口'), { target: { value: '9031' } });
+  fireEvent.change(password, { target: { value: 'new password' } });
+  fireEvent.click(screen.getByText('测试连接'));
+  await screen.findByText(/未发现可读原生表/);
+  expect(calls.at(-1)).toMatchObject({ path: base + '/test', method: 'POST',
+    body: { id: 'a', expectedVersion: 4, password: 'new password', port: 9031 } });
+  expect(calls.filter(call => call.method === 'PUT')).toHaveLength(0);
+  expect(changed).not.toHaveBeenCalled();
+});
+
+it('doesNotReuseSavedPasswordOnHostChange', async () => {
+  const password = await edit();
+  expect(password.value).toBe('');
+  expect(password.required).toBe(false);
+  fireEvent.change(screen.getByLabelText('主机'), { target: { value: 'changed' } });
+  expect(password.required).toBe(true);
+  fireEvent.click(screen.getByText('测试连接'));
+  expect(calls).toHaveLength(1);
+});
+
+it('showsNoEchoAfterConflict', async () => {
+  const password = await edit();
+  conflict = true;
+  fireEvent.change(password, { target: { value: 'never-echo' } });
+  fireEvent.click(screen.getByText('保存数据源'));
+  await waitFor(() => expect(calls.filter(call => call.method === 'GET')).toHaveLength(2));
+  expect(calls[1].path).toBe(base + '/a');
+  expect(calls[1].body).not.toHaveProperty('id');
+  expect((screen.getByLabelText('密码') as HTMLInputElement).value).toBe('');
+});
+
+it('confirmsDeletionAndNotifiesOnlyAfterMutation', async () => {
+  render(<OdsSourceSettings onChanged={changed} />);
+  fireEvent.click(await screen.findByText('删除'));
+  fireEvent.click(screen.getByText('取消'));
+  expect(calls).toHaveLength(1);
+  fireEvent.click(screen.getByText('删除'));
+  fireEvent.click(screen.getByText('确认删除'));
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(calls[1]).toMatchObject({ path: base + '/a?expectedVersion=4', method: 'DELETE' });
+});
+
+it('ignoresLateSaveAfterAccountChange', async () => {
+  await edit();
+  fireEvent.click(screen.getByText('保存数据源'));
+  invalidateIdentity();
+  cleanup();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(changed).not.toHaveBeenCalled();
+});
