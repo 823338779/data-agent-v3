@@ -3,6 +3,7 @@ package com.dataagent.persistence.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
 
@@ -17,5 +18,7 @@ public class ChatSessionEntity extends BaseEntity {
 
     /** 从第一条提问生成的会话标题。 */
     private String title;
+    private UUID odsSourceId;
+    private Long odsScopeVersion;
 
 }

@@ -41,6 +41,7 @@ import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.config.ChatProperties;
+import com.dataagent.persistence.entity.OdsDataSourceEntity;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -1270,6 +1271,69 @@ class PersistenceNamingIntegrationTest {
         assertTrue(deletion.get(3, TimeUnit.SECONDS));
         assertTrue(documents.lockSource(target, false).isEmpty());
         assertNotEquals(target.documentId(), createBoundDocument(user, kb, "docA").documentId());
+    }
+
+    private OdsDataSourceEntity odsRow(UUID owner, String name) {
+        OdsDataSourceEntity row = new OdsDataSourceEntity();
+        row.setId(UUID.randomUUID());
+        row.setUserId(owner);
+        row.setName(name);
+        row.setHost("warehouse");
+        row.setPort(9030);
+        row.setSchemaName("ods_shop");
+        row.setUsername("reader");
+        row.setPasswordCiphertext("cipher");
+        bean(OdsDataSourcePersistenceService.class).insertOwned(row);
+        return row;
+    }
+
+    @Test void odsOwnershipAndVersion() {
+        UUID a = createUser(), b = createUser();
+        OdsDataSourcePersistenceService sources = bean(OdsDataSourcePersistenceService.class);
+        OdsDataSourceEntity row = odsRow(a, "shop");
+        UUID id = row.getId();
+        assertNull(sources.findOwned(b, id));
+        assertFalse(sources.deleteOwned(b, id, 1));
+        odsRow(b, "shop");
+        row.setName("new");
+        row.setPasswordCiphertext("rotated");
+        assertTrue(sources.updateOwned(row, 1));
+        assertFalse(sources.updateOwned(row, 1));
+        assertEquals(1L, sources.findOwned(a, id).getScopeVersion());
+        row.setSchemaName("another");
+        assertTrue(sources.updateOwned(row, 2));
+        assertEquals(2L, sources.findOwned(a, id).getScopeVersion());
+        assertEquals(1, sources.listOwned(a).size());
+    }
+
+    @Test void odsSoftDeletion() {
+        UUID a = createUser();
+        OdsDataSourcePersistenceService sources = bean(OdsDataSourcePersistenceService.class);
+        UUID id = odsRow(a, "shop").getId();
+        assertTrue(sources.deleteOwned(a, id, 1));
+        assertNull(sources.findOwned(a, id));
+        assertDeleted("user_ods_data_source", "id", id);
+        UUID replacement = odsRow(a, "shop").getId();
+        bean(UserAccountPersistenceService.class).removeById(a);
+        assertDeleted("user_ods_data_source", "id", replacement);
+        assertEquals(0, jdbc.queryForObject("SELECT count(password_ciphertext) FROM user_ods_data_source WHERE user_id=?", Integer.class, a));
+    }
+
+    @Test void onlyFirstOdsBindingWins() {
+        UUID a = createUser(), b = createUser();
+        String s = UUID.randomUUID().toString();
+        UUID id = odsRow(a, "shop").getId(), id2 = odsRow(a, "extra").getId();
+        ChatSessionPersistenceService sessions = bean(ChatSessionPersistenceService.class);
+        sessions.createIfAbsent(a, s, "选源");
+        assertTrue(sessions.bindOds(a, s, id, 1));
+        assertFalse(sessions.bindOds(a, s, id2, 1));
+        assertEquals(id, sessions.find(a, s).getOdsSourceId());
+        sessions.delete(a, s);
+        assertNotNull(bean(OdsDataSourcePersistenceService.class).findOwned(a, id));
+        sessions.createIfAbsent(a, s, "新会话");
+        assertNull(sessions.find(a, s).getOdsSourceId());
+        UUID foreign = odsRow(b, "shop").getId();
+        assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> sessions.bindOds(a, s, foreign, 1));
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

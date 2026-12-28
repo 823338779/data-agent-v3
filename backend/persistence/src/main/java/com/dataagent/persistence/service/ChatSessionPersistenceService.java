@@ -24,6 +24,14 @@ public class ChatSessionPersistenceService extends ServiceImpl<ChatSessionMapper
         return getBaseMapper().createIfAbsent(userId, sessionId, title) == 1;
     }
 
+    public boolean bindOds(UUID userId, String sessionId, UUID id, long scopeVersion) {
+        return lambdaUpdate().eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .isNull(ChatSessionEntity::getOdsSourceId)
+                .set(ChatSessionEntity::getOdsSourceId, id)
+                .set(ChatSessionEntity::getOdsScopeVersion, scopeVersion).update();
+    }
+
     public boolean lock(UUID userId, String sessionId) {
         return lambdaQuery()
                 .select(ChatSessionEntity::getSessionId)
