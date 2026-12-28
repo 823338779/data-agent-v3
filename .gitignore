@@ -47,3 +47,5 @@ out/
 /data/*.temp.db
 /data/*.newFile
 /data/*.tempFile
+
+/.worktrees/
