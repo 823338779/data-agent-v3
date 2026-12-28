@@ -33,7 +33,8 @@ public class ChatRunPersistenceService extends ServiceImpl<ChatRunMapper, ChatRu
     }
 
     public ExecutionPlan readPlan(ChatRunEntity row) {
-        return JSON.parseObject(row.getExecutionPlanJson(), ExecutionPlan.class);
+        String plan = row.getExecutionPlanJson();
+        return plan == null ? null : CheckpointJsonCodec.decodePlan(JSON.parseObject(plan));
     }
 
     public boolean hasActive(UUID userId, String sessionId) {

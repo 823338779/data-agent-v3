@@ -18,6 +18,8 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.plan.ExecutionPlan;
+import com.dataagent.model.plan.PlanTodo;
+import com.dataagent.model.plan.PlanStatus;
 import com.dataagent.model.plan.PlanFeedback;
 import com.dataagent.model.chat.UserAnswer;
 import org.springframework.ai.chat.messages.AbstractMessage;
@@ -99,9 +101,15 @@ final class CheckpointJsonCodec {
                 answer.getString("text"), answer.getString("receivedAt"));
     }
 
+    static ExecutionPlan decodePlan(JSONObject plan) {
+        return new ExecutionPlan(plan.getString("planId"), plan.getString("originRunId"), plan.getLongValue("version"),
+                plan.getString("goal"), plan.getObject("status", PlanStatus.class), plan.getString("waitingRunId"),
+                plan.getJSONArray("todos").toJavaList(PlanTodo.class));
+    }
+
     static void restorePlanData(AgentState state) {
         state.getBusinessData().computeIfPresent("executionPlan",
-                (key, plan) -> ((JSONObject) plan).toJavaObject(ExecutionPlan.class));
+                (key, plan) -> decodePlan((JSONObject) plan));
         state.getBusinessData().computeIfPresent("executionPlanFeedback",
                 (key, items) -> ((JSONArray) items).toJavaList(PlanFeedback.class));
     }
