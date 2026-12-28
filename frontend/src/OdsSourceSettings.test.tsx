@@ -45,32 +45,48 @@ it('testsUnsavedValuesWithoutSaving', async () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
-it('testsAndSavesTheSameConnectionFields', async () => {
+it.each(['', 'test-password'])('testsAndSavesTheSameConnectionFields with password "%s"', async password => {
   render(<OdsSourceSettings onChanged={changed} />);
   fireEvent.click(await screen.findByText('添加数据源'));
   for (const [label, value] of [['名称', '订单库'], ['主机', 'shop.example'], ['Schema', 'ods_shop'],
-    ['数据库用户名', 'reader'], ['密码', 'test-password']]) {
+    ['数据库用户名', 'reader'], ['密码', password]]) {
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   }
+  expect((screen.getByLabelText('密码') as HTMLInputElement).required).toBe(false);
   fireEvent.click(screen.getByText('测试连接'));
   await screen.findByText(/未发现可读原生表/);
   fireEvent.click(screen.getByText('保存数据源'));
   await screen.findByText('数据源已保存。');
-  const body = { name: '订单库', host: 'shop.example', port: 9030, schema: 'ods_shop', username: 'reader', password: 'test-password' };
+  const body = { name: '订单库', host: 'shop.example', port: 9030, schema: 'ods_shop', username: 'reader', password };
   expect(calls.filter(call => call.method === 'POST')).toEqual([
     { path: base + '/test', method: 'POST', body },
     { path: base, method: 'POST', body },
   ]);
 });
 
-it('doesNotReuseSavedPasswordOnHostChange', async () => {
+it('testsAndSavesAnExplicitEmptyPasswordWhenEditing', async () => {
+  const password = await edit();
+  fireEvent.change(password, { target: { value: 'do-not-send' } });
+  fireEvent.click(screen.getByLabelText('使用空密码'));
+  expect(password.disabled).toBe(true);
+  expect(password.value).toBe('');
+  fireEvent.click(screen.getByText('测试连接'));
+  await screen.findByText(/未发现可读原生表/);
+  fireEvent.click(screen.getByText('保存数据源'));
+  await screen.findByText('数据源已保存。');
+  expect(calls[1]).toMatchObject({ path: base + '/test', body: { password: '', useEmptyPassword: true } });
+  expect(calls[2]).toMatchObject({ path: base + '/a', body: { password: '', useEmptyPassword: true } });
+});
+
+it('offersToClearTheSavedPasswordOnlyForTheSameTarget', async () => {
   const password = await edit();
   expect(password.value).toBe('');
-  expect(password.required).toBe(false);
+  expect(password.placeholder).toBe('留空保留原密码');
+  fireEvent.click(screen.getByLabelText('使用空密码'));
   fireEvent.change(screen.getByLabelText('主机'), { target: { value: 'changed' } });
-  expect(password.required).toBe(true);
-  fireEvent.click(screen.getByText('测试连接'));
-  expect(calls).toHaveLength(1);
+  expect(screen.queryByLabelText('使用空密码')).toBeNull();
+  expect(password.disabled).toBe(false);
+  expect(password.placeholder).toBe('可留空');
 });
 
 it('showsNoEchoAfterConflict', async () => {
@@ -110,7 +126,11 @@ it.each([['主机', 'other'], ['端口', '9031'], ['数据库用户名', 'new_re
     fireEvent.change(password, { target: { value: 'only-for-first-host' } });
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
     expect(password.value).toBe('');
+    expect(password.required).toBe(false);
     fireEvent.click(screen.getByText('测试连接'));
+    await screen.findByText(/未发现可读原生表/);
     fireEvent.click(screen.getByText('保存数据源'));
-    expect(calls).toHaveLength(1);
+    await screen.findByText('数据源已保存。');
+    expect(calls[1]).toMatchObject({ path: base + '/test', body: { password: '' } });
+    expect(calls[2]).toMatchObject({ path: base + '/a', method: 'PUT', body: { password: '' } });
   });

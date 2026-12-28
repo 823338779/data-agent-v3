@@ -7,7 +7,15 @@ import { normalizeIframeBlocks, ReplyCodeBlock, ReplyMarkdownContext } from './R
 import { ReasoningBlock } from './ReasoningBlock';
 import { TraceGroup, groupMessageParts } from './TraceGroup';
 import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
-import { AgentMark, Icon } from './Icons';
+import {
+  ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, CircleAlert, Copy,
+  Loader2, LogOut, Menu, MessageSquare, Plus, RefreshCw, Settings, Wrench, X,
+} from 'lucide-react';
+import { AgentMark, Brand } from './Icons';
+import { AlertBanner } from './components/ui/AlertBanner';
+import { Badge } from './components/ui/Badge';
+import { Button } from './components/ui/Button';
+import { cn } from './components/ui/cn';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
 import type { AgentConfig, AssistantMessage, Conversation, MessagePart, WorkflowAction } from './types';
@@ -77,24 +85,29 @@ function ToolCall({ part }: { part: Extract<MessagePart, { kind: 'tool' }> }) {
     : tool.name;
   const stateLabel = tool.name === 'ask_user' && state === 'pending' ? '等待回答'
     : { running: '执行中', success: '已完成', error: '执行失败', unknown: '结果未确认', skipped: '未执行', pending: '等待结果' }[state];
-  return <details className={`trace-step tool-call tool-${state}`} open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
+  const waiting = state === 'running' || state === 'pending';
+  return <details open={tool.name === 'ask_user' && state === 'pending' ? true : undefined}>
     <summary className="trace-summary">
-      {state === 'running' || state === 'pending' ? <span className="activity-dot" /> : <Icon name={state === 'success' ? 'tool' : 'alert'} className="trace-icon" />}
-      <span className="tool-name">{name}</span>
-      <span className="tool-state">{stateLabel}</span>
-      {tool.durationMs !== null ? <span className="tool-duration">{tool.durationMs} ms</span> : null}
-      <Icon name="chevron" className="trace-chevron" />
+      {waiting ? <Loader2 className="animate-spin" /> : <Wrench />}
+      <span className="wrap-anywhere">{name}</span>
+      <span className={cn('flex shrink-0 items-center gap-1 text-xs font-normal text-zinc-500',
+        state === 'success' && 'text-emerald-700', state === 'error' && 'text-red-700')}>
+        {state === 'success' ? <Check className="size-3.5" /> : !waiting && <CircleAlert className="size-3.5" />}
+        {stateLabel}
+      </span>
+      {tool.durationMs !== null && <span className="font-mono text-xs font-normal whitespace-nowrap text-zinc-500 tabular-nums">{tool.durationMs} ms</span>}
+      <ChevronRight />
     </summary>
-    <div className="tool-details">
-      <div className="tool-details-bar"><span className="tool-method">{tool.name}</span></div>
-      <div className="tool-details-section">
+    <div className="tool-details mt-1 mb-3 divide-y divide-zinc-100 overflow-hidden rounded-xl border border-zinc-200 bg-white">
+      <div className="bg-zinc-50 px-3.5 py-2 font-mono text-xs wrap-anywhere">{tool.name}</div>
+      <div className="p-3.5">
         <h3>调用参数</h3>
         <pre>{pretty(tool.arguments)}</pre>
       </div>
-      <div className="tool-details-section">
+      <div className="p-3.5">
         {tool.result !== null
-          ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'tool-error-result' : ''}>{pretty(tool.result)}</pre></>
-          : <p className="tool-pending">{state === 'running' || state === 'pending' ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
+          ? <><h3>执行结果</h3><pre className={tool.error || conflict ? 'text-red-700' : ''}>{pretty(tool.result)}</pre></>
+          : <p className="text-[13px] text-zinc-500">{waiting ? '正在等待工具返回结果…' : state === 'unknown' ? '尚未收到工具回执。刷新会话可查看已保存的结果。' : '本次调用未返回结果。'}</p>}
       </div>
     </div>
   </details>;
@@ -106,7 +119,7 @@ function ToolCallAttachments({ part }: { part: Extract<MessagePart, { kind: 'too
   const conflict = memoryWrite && tool.result !== null && memoryConflict(tool.result);
   const state = conflict ? 'error' : part.state;
   return <>
-    {conflict ? <p className="response-note note-failed" role="status">记忆已变化，请重新查询后再申请</p> : null}
+    {conflict && <AlertBanner tone="warning" className="mt-2">记忆已变化，请重新查询后再申请</AlertBanner>}
     {tool.name === 'run_python' && state === 'success' && !tool.error && tool.result
       ? <SandboxFiles result={tool.result} /> : null}
   </>;
@@ -117,7 +130,7 @@ const markdownComponents = {
   pre: ReplyCodeBlock,
   a: ({ href, children }: React.ComponentProps<'a'>) => href
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
-  img: ({ alt }: React.ComponentProps<'img'>) => <span className="image-description">{alt ? `[图片：${alt}]` : '[图片]'}</span>,
+  img: ({ alt }: React.ComponentProps<'img'>) => <span className="text-zinc-500">{alt ? `[图片：${alt}]` : '[图片]'}</span>,
   table: ({ children }: React.ComponentProps<'table'>) => (
     <div className="markdown-table" role="region" aria-label="回复表格" tabIndex={0}>
       <table>{children}</table>
@@ -142,9 +155,12 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
     : message.phase === 'reasoning' ? '正在思考'
     : message.phase === 'model' ? '正在生成回答'
     : '正在连接模型';
-  return <article className="assistant-message" aria-label="Agent 回复">
-    <div className="message-heading"><span className="message-agent-icon"><AgentMark /></span><span>Agent</span></div>
-    <div className="assistant-content">
+  return <article aria-label="Agent 回复">
+    <div className="mb-2.5 flex items-center gap-2 font-semibold">
+      <span className="grid size-7 place-items-center rounded-lg bg-zinc-900 text-white"><AgentMark className="size-5" /></span>
+      Agent
+    </div>
+    <div className="space-y-3">
       {groupMessageParts(message.parts).map(block => {
         if (block.kind === 'text') {
           const markdown = normalizeIframeBlocks(block.part.text);
@@ -159,7 +175,7 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
           return <ReasoningBlock key={block.key} part={block.items[0]} active={active} />;
         }
         const hasPendingAskUser = block.items.some(item => item.kind === 'tool' && item.tool.name === 'ask_user' && item.state === 'pending');
-        return <div className="trace-cluster" key={block.key}>
+        return <div key={block.key}>
           <TraceGroup items={block.items} active={active} hasPendingAskUser={hasPendingAskUser}>
             {block.items.map((item, itemIndex) => item.kind === 'tool'
               ? <ToolCall key={`tool-${item.iteration}-${item.tool.id}`} part={item} />
@@ -169,26 +185,41 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
             ? <ToolCallAttachments key={`attach-${item.iteration}-${item.tool.id}`} part={item} /> : null)}
         </div>;
       })}
-      {message.state === 'streaming' ? <div className="response-progress" role="status"><span className="activity-dot" />{waitingLabel}</div> : null}
-      {message.note ? <p className={`response-note note-${message.state}`} role="status"><Icon name={message.state === 'failed' ? 'alert' : message.state === 'stopped' ? 'stop' : 'alert'} />{message.note}</p> : null}
+      {message.state === 'streaming' && <div className="flex items-center gap-2 text-[13px] text-zinc-500" role="status">
+        <Loader2 className="size-3.5 animate-spin" />{waitingLabel}
+      </div>}
+      {message.note && <AlertBanner tone={message.state === 'failed' ? 'error' : 'warning'}>{message.note}</AlertBanner>}
       {children}
-      {text && message.state !== 'streaming' ? <div className="message-actions"><button type="button" className="text-button copy-button" onClick={() => void copy()} aria-label={copyState === 'copied' ? '回复已复制' : '复制回复'}><Icon name={copyState === 'copied' ? 'check' : 'copy'} />{copyState === 'copied' ? '已复制' : '复制'}</button><span className="copy-feedback" role="status">{copyState === 'failed' ? '复制失败，请选择文本手动复制。' : ''}</span></div> : null}
+      {text && message.state !== 'streaming' && <div className="-ml-2 flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={() => void copy()} aria-label={copyState === 'copied' ? '回复已复制' : '复制回复'}>
+          {copyState === 'copied' ? <><Check className="size-3.5" />已复制</> : <><Copy className="size-3.5" />复制</>}
+        </Button>
+        {copyState === 'failed' && <AlertBanner tone="error">复制失败，请选择文本手动复制。</AlertBanner>}
+      </div>}
     </div>
   </article>;
 });
 
 function ConnectionNotice({ connection, retry }: { connection: Connection; retry: () => void }) {
   if (connection.state === 'ready') return null;
-  if (connection.state === 'checking') return <div className="connection-check" role="status"><span className="activity-dot" />正在检查模型连接…</div>;
-  return <section className="connection-notice" aria-labelledby="connection-title">
-    <div className="connection-notice-heading"><Icon name={connection.state === 'offline' ? 'alert' : 'tool'} /><h2 id="connection-title">{connection.state === 'offline' ? '暂时无法连接后端服务' : '连接模型后，即可开始对话'}</h2></div>
-    {connection.state === 'offline' ? <p>{connection.message}启动后端服务后，重新检查连接。</p> : <><p>请补全后端模型配置，然后重启服务。</p><div className="missing-variables">{connection.config.missing.map(variable => <code key={variable}>{variable}</code>)}</div><p className="connection-help">密钥仅在服务端配置，不会在浏览器中保存。</p></>}
-    <button type="button" className="text-button retry-button" onClick={retry}><Icon name="refresh" />重新检查连接</button>
-  </section>;
+  if (connection.state === 'checking') return <div className="flex items-center justify-center gap-2 text-zinc-500" role="status">
+    <Loader2 className="animate-spin" />正在检查模型连接…
+  </div>;
+  return <AlertBanner tone={connection.state === 'offline' ? 'error' : 'warning'} className="p-4 text-left">
+    <h2 className="mb-1 text-sm font-semibold">{connection.state === 'offline' ? '暂时无法连接后端服务' : '连接模型后，即可开始对话'}</h2>
+    {connection.state === 'offline' ? <p>{connection.message}启动后端服务后，重新检查连接。</p> : <>
+      <p>请补全后端模型配置，然后重启服务。</p>
+      <div className="my-2 flex flex-wrap gap-1.5">
+        {connection.config.missing.map(variable => <code className="rounded bg-white/80 px-1.5 text-xs" key={variable}>{variable}</code>)}
+      </div>
+      <p>密钥仅在服务端配置，不会在浏览器中保存。</p>
+    </>}
+    <Button variant="secondary" size="sm" className="mt-3" onClick={retry}><RefreshCw className="size-3.5" />重新检查连接</Button>
+  </AlertBanner>;
 }
 
 export default function App({ account, onLogout }: { account: Account; onLogout: () => void }) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'repository' | 'ods' | null>(null);
   const [odsRevision, setOdsRevision] = useState(0);
   const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | undefined>>({});
   const [odsNotices, setOdsNotices] = useState<Record<string, string>>({});
@@ -206,7 +237,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [feedbackConflicts, setFeedbackConflicts] = useState<Record<string, boolean>>({});
   const [connection, setConnection] = useState<Connection>({ state: 'checking' });
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(max-width: 760px)').matches);
+  const [isMobile, setIsMobile] = useState(() => window.matchMedia('(width < 48rem)').matches);
   const [showJump, setShowJump] = useState(false);
   // 按会话管理请求，切换当前会话后，事件仍写回发起请求的回复。
   const activeRequestsBySession = useRef(new Map<string, ActiveChatRequest>());
@@ -329,7 +360,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         setPendingOds(current => ({ ...current, [id]: undefined }));
       } catch {
         if (!controller.signal.aborted) {
-          setOdsNotices(current => ({ ...current, [id]: '暂时无法同步会话的 ODS 来源，请刷新后核对。' }));
+          setOdsNotices(current => ({ ...current, [id]: '暂时无法同步会话的上游数据源，请刷新后核对。' }));
         }
       }
     }
@@ -343,7 +374,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   }, [selected.id, selected.unloaded, selected.messages.length, running]);
 
   useEffect(() => {
-    const query = window.matchMedia('(max-width: 760px)');
+    const query = window.matchMedia('(width < 48rem)');
     const change = () => { setIsMobile(query.matches); if (!query.matches) setSidebarOpen(false); };
     query.addEventListener('change', change);
     return () => query.removeEventListener('change', change);
@@ -397,7 +428,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   useEffect(() => {
     function restoreConversation() {
-      setSettingsOpen(false);
+      setSettingsTab(null);
       setKnowledgeOpen(false);
       selectConversation(conversationFromPath());
     }
@@ -512,7 +543,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
           if (!selected.messages.length) rejectedNewSessions.current.add(sessionId);
           setDrafts(current => ({ ...current, [sessionId]: current[sessionId] || draft }));
           chooseOds(sessionId);
-          setOdsNotices(current => ({ ...current, [sessionId]: '请核对会话和 ODS 来源后再发送。输入已保留。' }));
+          setOdsNotices(current => ({ ...current, [sessionId]: '请核对会话和上游数据源后再发送。输入已保留。' }));
           setOdsRevision(value => value + 1);
           setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
             item.id === sessionId ? { ...selected, unloaded: true } : item) }));
@@ -553,92 +584,192 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   const statusText = connection.state === 'ready' ? connection.config.model || '模型已配置' : connection.state === 'checking' ? '正在检查连接' : connection.state === 'unconfigured' ? '模型未配置' : '服务未连接';
 
-  return <div className="workbench">
-    {isMobile && sidebarOpen ? <button className="sidebar-scrim" type="button" aria-label="关闭会话列表" tabIndex={-1} onClick={closeSidebar} /> : null}
-    <aside className={`sidebar ${sidebarOpen ? 'is-open' : ''}`} ref={sidebar} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile && sidebarOpen ? true : undefined} aria-label="会话列表" aria-hidden={isMobile && !sidebarOpen ? true : undefined} inert={isMobile && !sidebarOpen} onKeyDown={sidebarKeyDown}>
-      <div className="sidebar-brand"><a className="brand" href="#" onClick={event => { event.preventDefault(); startConversation(); }} aria-label="ReAct，新建对话"><AgentMark /><span>ReAct<span className="brand-dot">.</span></span></a><button className="icon-button sidebar-close" type="button" aria-label="关闭会话列表" ref={closeButton} onClick={closeSidebar}><Icon name="close" /></button></div>
-      <button className="new-conversation" type="button" onClick={startConversation}><Icon name="plus" />新建对话<span className="new-shortcut" aria-hidden="true"><Icon name="message" /></span></button>
-      <nav className="conversation-nav" aria-label="历史会话">
-        <h2>对话记录</h2>
-        {listError && <p role="alert">无法读取对话列表。<button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
-        {history.length ? <ul>{history.map(item => {
+  const hint = draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复'
+    : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作'
+    : 'Enter 发送 · Shift + Enter 换行';
+
+  function closeDialog() {
+    if (isMobile && settingsTab !== 'ods') requestAnimationFrame(() => menuButton.current?.focus());
+    setSettingsTab(null);
+    setKnowledgeOpen(false);
+  }
+
+  return <div className="flex h-dvh overflow-hidden bg-white">
+    {isMobile && sidebarOpen &&
+      <button className="fixed inset-0 z-20 bg-zinc-950/25" type="button" aria-label="关闭会话列表" tabIndex={-1} onClick={closeSidebar} />}
+    <aside ref={sidebar} role={isMobile ? 'dialog' : undefined} aria-modal={isMobile && sidebarOpen || undefined}
+      aria-label="会话列表" aria-hidden={isMobile && !sidebarOpen || undefined} inert={isMobile && !sidebarOpen} onKeyDown={sidebarKeyDown}
+      className={cn('flex w-[260px] max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-zinc-200 bg-zinc-50',
+        'max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:transition-transform max-md:duration-150',
+        !sidebarOpen && 'max-md:-translate-x-full')}>
+      <div className="flex items-center justify-between px-5 pt-5 pb-6">
+        <a className="inline-flex rounded-xl" href="#" onClick={event => { event.preventDefault(); startConversation(); }}
+          aria-label="ReAct，新建对话"><Brand /></a>
+        <Button className="md:hidden" variant="ghost" size="icon" aria-label="关闭会话列表" ref={closeButton} onClick={closeSidebar}><X /></Button>
+      </div>
+      <div className="px-4">
+        <Button className="w-full" variant="secondary" onClick={startConversation}><Plus />新建对话</Button>
+      </div>
+      <nav className="mt-7 flex min-h-32 flex-1 flex-col px-3" aria-label="历史会话">
+        <h2 className="mb-2 px-2.5 text-[11px] font-medium tracking-wider text-zinc-500">对话记录</h2>
+        {listError && <AlertBanner tone="error">无法读取对话列表。
+          <Button size="sm" variant="secondary" onClick={() => setHistoryRevision(v => v + 1)}>重试</Button>
+        </AlertBanner>}
+        {history.length ? <ul className="space-y-0.5 overflow-y-auto p-0.5 pb-4">{history.map(item => {
           const itemLast = item.messages.at(-1);
           const itemRunning = itemLast?.role === 'assistant' && itemLast.state === 'streaming';
-          return <li key={item.id}><button type="button" className={`conversation-link ${item.id === selected.id ? 'is-selected' : ''}`} aria-current={item.id === selected.id ? 'page' : undefined} onClick={() => selectConversation(item)} title={item.title}><Icon name="message" /><span>{item.title}</span>{itemRunning ? <span className="activity-dot" aria-label="正在回复" /> : null}</button></li>;
-        })}</ul> : !listError && <p className="history-empty">还没有对话记录。<br />发送第一条消息后，会话会显示在这里。</p>}
+          return <li key={item.id}>
+            <button type="button" className="nav-item" aria-current={item.id === selected.id ? 'page' : undefined}
+              onClick={() => selectConversation(item)} title={item.title}>
+              <MessageSquare className="size-3.5 text-zinc-500" />
+              <span className="truncate">{item.title}</span>
+              {itemRunning && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" aria-label="正在回复" />}
+            </button>
+          </li>;
+        })}</ul> : !listError && <p className="px-2.5 text-xs leading-5 text-zinc-500">发送第一条消息后，会话会显示在这里。</p>}
       </nav>
-      <div className="account-controls"><span className="account-name" title={account.username}>当前账号：{account.username}</span><div><button className="text-button" onClick={() => { setSidebarOpen(false); setKnowledgeOpen(true); }}>知识库</button><button className="text-button" onClick={() => { setSidebarOpen(false); setSettingsOpen(true); }}>账号设置</button><button className="text-button" onClick={logout}>退出登录</button></div></div>
-      <div className="sidebar-footer"><span className="local-indicator" />对话保存在当前账号中</div>
+      <div className="space-y-1 border-t border-zinc-200 p-3">
+        <div className="mb-3 flex items-center gap-2.5 px-2 pt-1.5">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-zinc-200 font-semibold uppercase text-zinc-700" aria-hidden="true">
+            {account.username.slice(0, 1)}
+          </span>
+          <span className="truncate font-medium" title={account.username}><span className="sr-only">当前账号：</span>{account.username}</span>
+        </div>
+        <Button variant="ghost" size="sm" className="w-full justify-start gap-3 text-[13px]"
+          onClick={() => { setSidebarOpen(false); setKnowledgeOpen(true); }}><BookOpen />知识库</Button>
+        <Button variant="ghost" size="sm" className="w-full justify-start gap-3 text-[13px]"
+          onClick={() => { setSidebarOpen(false); setSettingsTab('repository'); }}><Settings />账号设置</Button>
+        <Button variant="ghost" size="sm" className="w-full justify-start gap-3 text-[13px]" onClick={logout}><LogOut />退出登录</Button>
+      </div>
     </aside>
 
-    <main className="main-panel" inert={isMobile && sidebarOpen}>
-      <header className="topbar"><div className="topbar-title"><button className="icon-button menu-button" type="button" aria-label="打开会话列表" aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Icon name="menu" /></button><ConversationTitle key={selected.id} sessionId={selected.id} title={selected.title}
-        canRename={!selected.unloaded && selected.messages.length > 0 && !running}
-        onRenamed={(id, title) => setWorkspace(current => ({
-          ...current, conversations: current.conversations.map(item => item.id === id ? { ...item, title } : item),
-        }))} /></div><div className={`model-status status-${connection.state}`} role="status"><span className="connection-dot" /><span>{statusText}</span>{ready ? <span className="connected-label">已配置</span> : null}</div></header>
+    <main className="flex min-w-0 flex-1 flex-col" inert={isMobile && sidebarOpen}>
+      <header className="flex min-h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-100 bg-white/90 px-4 py-2.5 backdrop-blur sm:px-6">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <Button className="-ml-1 md:hidden" variant="ghost" size="icon" aria-label="打开会话列表"
+            aria-expanded={sidebarOpen} ref={menuButton} onClick={() => setSidebarOpen(true)}><Menu className="size-5" /></Button>
+          <ConversationTitle key={selected.id} sessionId={selected.id} title={selected.title}
+            canRename={!selected.unloaded && selected.messages.length > 0 && !running}
+            onRenamed={(id, title) => setWorkspace(current => ({
+              ...current, conversations: current.conversations.map(item => item.id === id ? { ...item, title } : item),
+            }))} />
+        </div>
+        <Badge className="max-w-[44%] bg-white px-2.5 py-1 max-sm:[header:has(form)_&]:hidden" role="status" title={statusText}>
+          <span className={cn('size-1.5 shrink-0 rounded-full', ready ? 'bg-emerald-500' :
+            connection.state === 'unconfigured' ? 'bg-amber-500' : 'bg-zinc-400')} />
+          <span className="truncate">{statusText}</span>
+          {ready && <span className="hidden border-l border-zinc-200 pl-1.5 text-emerald-700 sm:inline">已配置</span>}
+        </Badge>
+      </header>
 
-      <div className="chat-stage">
-        <div className="chat-scroll" ref={scrollArea} onScroll={() => {
+      <div className="relative min-h-0 flex-1">
+        <div className="h-full overflow-y-auto overscroll-contain" ref={scrollArea} onScroll={() => {
           const area = scrollArea.current;
           if (!area) return;
           followBottom.current = area.scrollHeight - area.clientHeight - area.scrollTop < 90;
           setShowJump(!followBottom.current);
         }}>
-          <div className={`conversation-body ${selected.messages.length ? '' : 'is-empty'}`}>
-            {feedbackConflicts[selected.id] === true && <p role="status">请核对最新对话后再回复。草稿已保留。</p>}
-            {historyError && <p role="alert">{historyError} <button type="button" onClick={() => setHistoryRevision(v => v + 1)}>重试</button></p>}
-            {selected.unloaded ? (!historyError && <p role="status">正在读取对话记录…</p>) : selected.messages.length ? <>
+          <div className="mx-auto flex min-h-full max-w-3xl flex-col gap-5 px-4 py-6 sm:px-6">
+            {feedbackConflicts[selected.id] === true && <AlertBanner tone="warning">请核对最新对话后再回复。草稿已保留。</AlertBanner>}
+            {historyError && <AlertBanner tone="error">
+              {historyError} <Button variant="secondary" size="sm" onClick={() => setHistoryRevision(v => v + 1)}>重试</Button>
+            </AlertBanner>}
+            {selected.unloaded ? (!historyError && <div className="flex items-center gap-2 text-zinc-500" role="status">
+              <Loader2 className="animate-spin" />正在读取对话记录…
+            </div>) : selected.messages.length ? <>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
-              <div className="messages" aria-label="对话消息">{selected.messages.map(message => message.role === 'user'
-                ? <article className="user-message" aria-label="你的消息" key={message.id}><div className="user-content">{message.content}</div></article>
-                : <AssistantReply key={message.id} message={message}>
-                    {message === questionMessage && pendingQuestion && (
-                      <div className="pending-options" role="group" aria-label={pendingQuestion.question}>
-                        {message.state !== 'completed' && <p>{pendingQuestion.question}</p>}
-                        {pendingQuestion.actions?.map(action => (
-                          <button key={action} type="button" disabled={!canReply || (requiresComment(action) && !hasComment)}
-                            onClick={() => void send(undefined, undefined, action)}>
-                            <span>{actionLabels[action]}</span><Icon name="chevron" />
-                          </button>
-                        ))}
-                        {[...new Set(pendingQuestion.options)].map(option => (
-                          <button key={option} type="button" disabled={!canReply} onClick={() => void send(undefined, option)}>
-                            <span>{option}</span><Icon name="chevron" />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </AssistantReply>)}</div>
-            </> : <div className="welcome">
-              <div className="welcome-heading"><AgentMark /><h2>从一个问题开始</h2><p>流式阅读回答，按需展开工具调用。<br className="desktop-break" />可以从一次计算或时间查询开始。</p></div>
+              <div className="space-y-7" aria-label="对话消息">
+                {selected.messages.map(message => message.role === 'user'
+                  ? <article className="flex justify-end" aria-label="你的消息" key={message.id}>
+                      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-100 px-4 py-2.5 leading-relaxed wrap-anywhere whitespace-pre-wrap">{message.content}</div>
+                    </article>
+                  : <AssistantReply key={message.id} message={message}>
+                      {message === questionMessage && pendingQuestion && (
+                        <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={pendingQuestion.question}>
+                          {message.state !== 'completed' && <p className="basis-full wrap-anywhere">{pendingQuestion.question}</p>}
+                          {pendingQuestion.actions?.map(action => (
+                            <Button key={action} variant={action === 'commit' ? 'primary' : 'secondary'}
+                              disabled={!canReply || (requiresComment(action) && !hasComment)}
+                              onClick={() => void send(undefined, undefined, action)}>
+                              {actionLabels[action]}<ArrowRight className="size-3.5" />
+                            </Button>
+                          ))}
+                          {[...new Set(pendingQuestion.options)].map(option => (
+                            <Button variant="secondary" className="h-auto min-h-9 max-w-full py-2 text-left whitespace-normal"
+                              key={option} disabled={!canReply} onClick={() => void send(undefined, option)}>
+                              <span className="wrap-anywhere">{option}</span><ArrowRight className="size-3.5" />
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </AssistantReply>)}
+              </div>
+            </> : <div className="m-auto w-full max-w-xl space-y-6">
+              <div className="text-center">
+                <span className="mx-auto mb-4 grid size-12 place-items-center rounded-2xl bg-zinc-900 text-white shadow-xs">
+                  <AgentMark className="size-9" />
+                </span>
+                <h2 className="text-xl font-semibold tracking-tight">从一个问题开始</h2>
+                <p className="mt-2 leading-relaxed text-zinc-500">实时查看回答，随时展开思考过程和工具调用。</p>
+              </div>
               <ConnectionNotice connection={connection} retry={() => void loadConfig()} />
-              <div className="examples"><p>{ready ? '试着问问' : '连接后，可以试试'}</p><button type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}><span>帮我计算 128 × 36</span><Icon name="chevron" /></button><button type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}><span>上海现在是几点？</span><Icon name="chevron" /></button></div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button className="prompt-card" type="button" onClick={() => fillExample('请帮我计算 128 × 36。')}>
+                  帮我计算 128 × 36<ArrowUpRight />
+                </button>
+                <button className="prompt-card" type="button" onClick={() => fillExample('上海现在是几点？请使用 Asia/Shanghai 时区。')}>
+                  上海现在是几点？<ArrowUpRight />
+                </button>
+              </div>
             </div>}
           </div>
         </div>
-        {showJump && selected.messages.length > 0 ? <button className="jump-button" type="button" onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}><Icon name="down" />回到最新消息</button> : null}
+        {showJump && selected.messages.length > 0 &&
+          <Button variant="secondary" size="sm" className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm"
+            onClick={() => { followBottom.current = true; scrollArea.current?.scrollTo({ top: scrollArea.current.scrollHeight, behavior: 'instant' }); setShowJump(false); }}>
+            <ArrowDown className="size-3.5" />回到最新消息
+          </Button>}
       </div>
 
-      <div className="composer-region">
-        {odsNotices[selected.id] && <p className="ods-notice" role="alert">{odsNotices[selected.id]}</p>}
-        {pendingSource && <p className="ods-notice" role="status">发送后绑定此来源。查询结果会发送给当前模型并保留在会话历史中。</p>}
-        <form className={`composer ${running ? 'is-running' : ''}`} onSubmit={event => void send(event)}><label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label><textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked} onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))} onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'} aria-describedby="composer-help" /><div className="composer-toolbar">
-          <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource}
-            disabled={Boolean(running || selected.unloaded || pendingQuestion)} revision={odsRevision}
-            onSelect={source => chooseOds(selected.id, source)} onOpenSettings={() => setSettingsOpen(true)}
-            onNewSession={source => {
-              const fresh = newConversation();
-              chooseOds(fresh.id, source);
-              selectConversation(fresh);
-            }} />
-          <span className="composer-hint">{draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复' : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作' : 'Enter 发送 · Shift + Enter 换行'}</span><button className="send-button" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息"><Icon name="arrow" /></button></div></form><p id="composer-help" className="composer-footnote">{ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}</p></div>
+      <div className="mx-auto w-full max-w-3xl space-y-2 px-4 pt-2 pb-4 sm:px-6">
+        {odsNotices[selected.id] && <AlertBanner tone="error">{odsNotices[selected.id]}</AlertBanner>}
+        {pendingSource && <AlertBanner>发送后，本会话将绑定此上游数据源。查询结果会发送给当前模型并保留在会话历史中。</AlertBanner>}
+        <form className="rounded-2xl border border-zinc-200 bg-white p-3 shadow-xs transition-shadow focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-900/5"
+          onSubmit={event => void send(event)}>
+          <label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label>
+          <textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked}
+            className="block max-h-[25dvh] min-h-8 w-full resize-none px-1 pt-1 text-sm leading-relaxed outline-none placeholder:text-zinc-500 focus-visible:ring-0"
+            onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))}
+            onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+            placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'}
+            aria-describedby="composer-help" />
+          <div className="mt-3 flex items-center gap-3">
+            <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource}
+              disabled={Boolean(running || selected.unloaded || pendingQuestion)} revision={odsRevision}
+              onSelect={source => chooseOds(selected.id, source)} onOpenSettings={() => setSettingsTab('ods')}
+              onNewSession={source => {
+                const fresh = newConversation();
+                chooseOds(fresh.id, source);
+                selectConversation(fresh);
+              }} />
+            <span className={cn('ml-auto shrink-0 text-[11px] text-zinc-500 tabular-nums', draft.length <= 14000 && 'max-sm:hidden')}>{hint}</span>
+            <Button className="max-sm:ml-auto" size="icon" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息">
+              <ArrowUp className="size-5" />
+            </Button>
+          </div>
+        </form>
+        <p id="composer-help" className="text-center text-[11px] text-zinc-500">
+          {hasActions && draft.length <= 14000 && <span className="block text-zinc-600 sm:hidden">{hint}</span>}
+          {ready ? '回答由模型生成，请核实重要信息。' : '模型连接就绪后，发送功能将自动启用。'}
+        </p>
+      </div>
     </main>
-    {settingsOpen ? <RepositorySettings onOdsChanged={refreshOds} onClose={() => setSettingsOpen(false)} onOpenConversation={(id, title) => {
-      setSettingsOpen(false);
-      selectConversation({ id, title, messages: [], unloaded: true });
-      setHistoryRevision(value => value + 1);
-    }} /> : null}
-    {knowledgeOpen ? <KnowledgeBaseManager onClose={() => setKnowledgeOpen(false)} /> : null}
+    {settingsTab && <RepositorySettings initialTab={settingsTab} isMobile={isMobile} onOdsChanged={refreshOds}
+      onClose={closeDialog} onOpenConversation={(id, title) => {
+        setSettingsTab(null);
+        selectConversation({ id, title, messages: [], unloaded: true });
+        setHistoryRevision(value => value + 1);
+      }} />}
+    {knowledgeOpen && <KnowledgeBaseManager onClose={closeDialog} />}
   </div>;
 }

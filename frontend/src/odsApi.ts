@@ -4,7 +4,7 @@ type SourceFields = { name: string; host: string; port: number; schema: string; 
 export type OdsSourceView = SourceFields & {
   id: string; passwordConfigured: boolean; configVersion: number; scopeVersion: number;
 };
-export type OdsSourceInput = SourceFields & { id?: string; expectedVersion?: number; password: string };
+export type OdsSourceInput = SourceFields & { id?: string; expectedVersion?: number; password?: string; useEmptyPassword?: boolean };
 export type OdsTestResult = { visibleTableCount: number };
 
 const base = '/api/account/ods-data-sources';

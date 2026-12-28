@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC", "Microsoft YaHei", monospace;
+  --color-zinc-50: #f7f7f8;
+  --color-zinc-100: #f4f4f5;
+  --color-zinc-200: #e4e4e7;
+  --color-zinc-300: #d4d4d8;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-500: #71717a;
+  --color-zinc-600: #52525b;
+  --color-zinc-900: #18181b;
+}
+
+@layer base {
+  body { @apply bg-white text-sm text-zinc-900 antialiased; }
+  button:enabled, summary { cursor: pointer; }
+  :focus-visible { @apply border-zinc-400 ring-2 ring-zinc-900/15 outline-none; }
+  ::selection { @apply bg-zinc-200 text-zinc-900; }
+  .lucide { @apply size-4 shrink-0; stroke-width: 1.75; }
+  label { @apply mb-1.5 block text-[13px] font-medium; }
+  summary::-webkit-details-marker { display: none; }
+}
+
+@layer components {
+  .field-control {
+    @apply block w-full min-w-0 rounded-lg border border-zinc-200 bg-white px-3 text-sm shadow-2xs transition-colors
+      placeholder:text-zinc-500 hover:border-zinc-300 focus:border-zinc-400 focus:ring-2 focus:ring-zinc-900/10
+      focus:outline-none disabled:cursor-not-allowed disabled:bg-zinc-50 disabled:text-zinc-500;
+  }
+  .field-help { @apply mt-1.5 text-xs leading-relaxed text-zinc-500; }
+  .settings-panel { @apply min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-5 md:px-6; }
+  .prompt-card {
+    @apply flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-white p-3.5 text-left
+      text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900;
+  }
+  .prompt-card .lucide { @apply text-zinc-500; }
+  .kb-column-header { @apply flex shrink-0 flex-wrap items-center justify-between gap-2 p-4; }
+  .kb-empty { @apply m-auto flex flex-col items-center gap-3 px-5 py-8 text-center text-[13px] leading-relaxed text-zinc-500; }
+  .kb-empty .lucide { @apply size-6 text-zinc-400; }
+  .kb-preview { @apply min-h-52 flex-1 overflow-auto rounded-xl border border-zinc-200 p-4 max-lg:max-h-96; }
+  .action-bar { @apply mt-5 flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100 pt-4; }
+  .nav-item {
+    @apply flex w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 py-2
+      text-left text-[13px] font-normal text-zinc-600 transition-colors hover:bg-zinc-200/50 hover:text-zinc-900;
+  }
+  .nav-item:is([aria-current="page"], [aria-selected="true"], [aria-pressed="true"]) {
+    @apply border-zinc-200/80 bg-white font-medium text-zinc-900 shadow-2xs;
+  }
+  .trace-summary {
+    @apply flex min-h-8 w-fit max-w-full list-none items-center gap-2 rounded-md text-[13px] font-medium text-zinc-600
+      transition-colors hover:text-zinc-900;
+  }
+  .trace-summary .lucide-chevron-right { @apply size-3.5 text-zinc-500 transition-transform; }
+  details[open] > .trace-summary .lucide-chevron-right { @apply rotate-90; }
+  .trace-body { @apply my-1 ml-1.5 border-l-2 border-zinc-200 pl-3.5; }
+  .tool-details h3 { @apply mb-1.5 text-xs font-medium text-zinc-500; }
+  .tool-details pre { @apply max-h-72 overflow-auto font-mono text-xs leading-5 wrap-anywhere whitespace-pre-wrap; }
+
+  .markdown { @apply text-[15px] leading-7 wrap-anywhere text-zinc-800; }
+  .markdown > * + * { @apply mt-3; }
+  .markdown :is(h1, h2, h3, h4, h5, h6) { @apply mt-6 mb-2 font-semibold leading-snug tracking-tight text-zinc-900; }
+  .markdown h1 { @apply text-xl; }
+  .markdown h2 { @apply text-lg; }
+  .markdown h3 { @apply text-base; }
+  .markdown :is(ul, ol) { @apply list-outside space-y-1 pl-6; }
+  .markdown ul { @apply list-disc; }
+  .markdown ol { @apply list-decimal; }
+  .markdown li > :is(ul, ol) { @apply my-1; }
+  .markdown .task-list-item { @apply list-none; }
+  .markdown input[type=checkbox] { @apply -ml-5 mr-1 accent-zinc-900; }
+  .markdown blockquote { @apply border-l-2 border-zinc-300 pl-4 text-zinc-600; }
+  .markdown hr { @apply my-5 border-zinc-200; }
+  .markdown a { @apply font-medium underline decoration-zinc-400 underline-offset-4 hover:decoration-zinc-900; }
+  .markdown :not(pre) > code { @apply rounded bg-zinc-100 px-1 py-0.5 text-[0.88em]; }
+  .markdown pre { @apply overflow-x-auto rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-[13px] leading-relaxed; }
+  .markdown > :first-child { margin-top: 0; }
+  .markdown > :last-child { margin-bottom: 0; }
+  .markdown-table { @apply overflow-x-auto rounded-xl border border-zinc-200; }
+  .markdown table { @apply w-full text-left text-sm leading-relaxed; overflow-wrap: normal; }
+  .markdown :is(th, td) { @apply min-w-20 px-3 py-2 align-top; }
+  .markdown th { @apply bg-zinc-50 font-semibold; }
+  .markdown td { @apply border-t border-zinc-200; }
+  .interactive-preview :is(iframe, pre) { width: 100%; height: clamp(240px, min(48vh, 78vw), 480px); }
+  .interactive-preview pre { @apply m-0 overflow-auto rounded-none border-0; }
+}
+
+@media (height < 32rem) {
+  .settings-dialog { height: calc(100dvh - 1rem); }
+  .settings-dialog header, .settings-panel { padding-block: 0.5rem; }
+  .settings-dialog .action-bar { position: static; }
+}
+@media (height < 32rem) and (width < 48rem) {
+  .settings-dialog :is(h2, h3) { @apply sr-only; }
+  .settings-dialog [role=tablist] { @apply pr-10; }
+}
+
+@keyframes enter {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .surface-enter { animation: enter 140ms ease-out; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

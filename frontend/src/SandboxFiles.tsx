@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import { Download, FileText, Loader2 } from 'lucide-react';
+import { Button } from './components/ui/Button';
+import { AlertBanner } from './components/ui/AlertBanner';
 import { ApiError, downloadSandboxFile } from './api';
 import type { SandboxFile } from './types';
 
@@ -28,11 +31,18 @@ function FileDownload({ file }: { file: SandboxFile }) {
       setLoading(false);
     }
   }
-  return <div className="sandbox-file">
-    <strong>{file.name}</strong>
-    <span>{file.sizeBytes.toLocaleString()} B</span>
-    <button type="button" onClick={download} disabled={loading}>{loading ? '下载中…' : '下载文件'}</button>
-    {error && <span role="alert">{error}</span>}
+  return <div className="mt-3 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3.5 py-2.5">
+    <div className="flex items-center gap-3">
+      <FileText className="size-5 text-zinc-600" />
+      <div className="min-w-0 flex-1">
+        <strong className="block font-medium wrap-anywhere">{file.name}</strong>
+        <span className="font-mono text-xs text-zinc-500 tabular-nums">{file.sizeBytes.toLocaleString()} B</span>
+      </div>
+      <Button variant="secondary" size="sm" onClick={download} disabled={loading}>
+        {loading ? <><Loader2 className="animate-spin" />下载中…</> : <><Download className="size-3.5" />下载文件</>}
+      </Button>
+    </div>
+    {error && <AlertBanner tone="error" className="mt-2">{error}</AlertBanner>}
   </div>;
 }
 

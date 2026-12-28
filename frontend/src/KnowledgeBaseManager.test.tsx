@@ -62,12 +62,6 @@ describe('KnowledgeBaseManager', () => {
     vi.mocked(api.listKnowledgeBases).mockResolvedValue([kb1]);
     vi.mocked(api.listKnowledgeDocuments).mockResolvedValue([doc1]);
     vi.mocked(api.getKnowledgeDocument).mockResolvedValue(doc1);
-    HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
-      this.open = true;
-    });
-    HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
-      this.open = false;
-    });
   });
 
   afterEach(() => {

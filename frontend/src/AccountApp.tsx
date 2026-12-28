@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
-import App from './App';
-import { AgentMark } from './Icons';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import { Loader2, RefreshCw } from 'lucide-react';
+import { Brand } from './Icons';
+import { Button } from './components/ui/Button';
+import { Input } from './components/ui/Input';
+import { AlertBanner } from './components/ui/AlertBanner';
 import { ApiError, currentAccount, invalidateIdentity, login, logout, onIdentityInvalidated, refreshCsrf, register } from './api';
 import type { Account } from './api';
+
+const App = lazy(() => import('./App'));
+
+function AccountPanel({ children }: { children: ReactNode }) {
+  return <main className="grid min-h-dvh place-items-center bg-zinc-50 p-4">
+    <section className="w-full max-w-[400px] space-y-6 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm sm:p-8">
+      <Brand />
+      {children}
+    </section>
+  </main>;
+}
 
 function LoginForm({ notice }: { notice?: string }) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -35,25 +49,42 @@ function LoginForm({ notice }: { notice?: string }) {
     }
   }
 
-  return <main className="account-screen">
-    <section className="auth-panel" aria-labelledby="auth-title">
-      <div className="brand"><AgentMark /><span>ReAct<span className="brand-dot">.</span></span></div>
-      <h1 id="auth-title">{mode === 'login' ? '登录你的账号' : '创建账号'}</h1>
-      <p className="account-help">对话、记忆与仓库设置保存在你的账号中。</p>
-      <form className="account-form" onSubmit={event => void submit(event)}>
+  const registering = mode === 'register';
+  return <AccountPanel>
+    <div>
+      <h1 className="text-xl font-semibold tracking-tight">{registering ? '创建账号' : '登录你的账号'}</h1>
+      <p className="mt-1.5 text-[13px] text-zinc-600">对话、记忆与仓库设置保存在你的账号中。</p>
+    </div>
+    <form className="space-y-4" onSubmit={event => void submit(event)}>
+      <div>
         <label htmlFor="username">用户名</label>
-        <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required minLength={3} maxLength={64} pattern="[A-Za-z0-9_.\-]+" value={username} onChange={event => setUsername(event.target.value)} aria-describedby="username-help" disabled={busy} />
-        <p id="username-help" className="field-help">3–64 个字母、数字、下划线、点或短横线，不区分大小写。</p>
+        <Input className="h-10" id="username" name="username" autoComplete="username" autoCapitalize="none"
+          spellCheck={false} required minLength={3} maxLength={64} pattern="[A-Za-z0-9_.\-]+"
+          value={username} onChange={event => setUsername(event.target.value)} aria-describedby="username-help" disabled={busy} />
+        <p id="username-help" className="field-help">3–64 位，可用字母、数字、下划线、点和短横线。字母不区分大小写。</p>
+      </div>
+      <div>
         <label htmlFor="password">密码</label>
-        <input id="password" name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required value={password} onChange={event => setPassword(event.target.value)} disabled={busy} aria-describedby={mode === 'register' ? 'password-help' : undefined} />
-        {mode === 'register' ? <p id="password-help" className="field-help">4–72 个 UTF-8 字节；中文等字符会占用多个字节。</p> : null}
-        {message ? <p className="account-message" role="status">{message}</p> : null}
-        {error ? <p className="account-error" role="alert">{error}</p> : null}
-        <button className="primary-button" type="submit" disabled={busy}>{busy ? '正在处理…' : mode === 'login' ? '登录' : '注册账号'}</button>
-      </form>
-      <button className="text-button auth-switch" type="button" disabled={busy} onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setError(''); setMessage(''); setPassword(''); }}>{mode === 'login' ? '还没有账号？注册账号' : '已有账号？返回登录'}</button>
-    </section>
-  </main>;
+        <Input className="h-10" id="password" name="password" type="password" required disabled={busy}
+          autoComplete={registering ? 'new-password' : 'current-password'} value={password}
+          onChange={event => setPassword(event.target.value)} aria-describedby={registering ? 'password-help' : undefined} />
+        {registering && <p id="password-help" className="field-help">4–72 个 UTF-8 字节，中文等字符会占用多个字节。</p>}
+      </div>
+      {message && <AlertBanner tone="success">{message}</AlertBanner>}
+      {error && <AlertBanner tone="error">{error}</AlertBanner>}
+      <Button className="mt-1 w-full" size="lg" type="submit" disabled={busy}>
+        {busy ? <><Loader2 className="animate-spin" />正在处理…</> : registering ? '注册账号' : '登录'}
+      </Button>
+    </form>
+    <div className="flex items-center justify-center border-t border-zinc-100 pt-4 text-[13px] text-zinc-500">
+      {registering ? '已有账号？' : '还没有账号？'}
+      <Button variant="ghost" size="sm" className="px-1.5 text-[13px] text-zinc-900 hover:underline hover:underline-offset-4"
+        disabled={busy} onClick={() => {
+          setMode(registering ? 'login' : 'register');
+          setError(''); setMessage(''); setPassword('');
+        }}>{registering ? '返回登录' : '注册账号'}</Button>
+    </div>
+  </AccountPanel>;
 }
 
 type AuthState = { status: 'checking' } | { status: 'anonymous'; notice?: string } | { status: 'signed-in'; account: Account; generation: number } | { status: 'error'; message: string };
@@ -101,10 +132,18 @@ export default function AccountApp() {
     }
   }
 
-  if (state.status === 'signed-in') return <App key={`${state.account.userId}:${state.generation}`} account={state.account} onLogout={() => void signOut()} />;
   if (state.status === 'anonymous') return <LoginForm notice={state.notice} />;
-  return <main className="account-screen"><section className="auth-panel">
-    <div className="brand"><AgentMark /><span>ReAct<span className="brand-dot">.</span></span></div>
-    {state.status === 'checking' ? <p role="status">正在确认登录状态…</p> : <><p className="account-error" role="alert">{state.message}</p><button className="primary-button" onClick={() => void reload()}>重新连接</button></>}
-  </section></main>;
+  if (state.status === 'error') return <AccountPanel>
+    <AlertBanner tone="error">{state.message}</AlertBanner>
+    <Button variant="secondary" onClick={() => void reload()}><RefreshCw />重新连接</Button>
+  </AccountPanel>;
+  const loading = <AccountPanel>
+    <div className="flex items-center gap-2 text-zinc-600" role="status">
+      <Loader2 className="animate-spin" />{state.status === 'checking' ? '正在确认登录状态…' : '正在打开工作台…'}
+    </div>
+  </AccountPanel>;
+  if (state.status === 'checking') return loading;
+  return <Suspense fallback={loading}>
+    <App key={`${state.account.userId}:${state.generation}`} account={state.account} onLogout={() => void signOut()} />
+  </Suspense>;
 }

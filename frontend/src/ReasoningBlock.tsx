@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Icon } from './Icons';
+import { ChevronRight, Lightbulb, Loader2 } from 'lucide-react';
 import type { MessagePart } from './types';
 
 export function ReasoningBlock({
@@ -13,7 +13,7 @@ export function ReasoningBlock({
   const open = manualOpen ?? active;
 
   return (
-    <details className={active ? 'trace-step reasoning-block reasoning-active' : 'trace-step reasoning-block'} open={open}>
+    <details open={open}>
       <summary
         className="trace-summary"
         onClick={event => {
@@ -21,11 +21,13 @@ export function ReasoningBlock({
           setManualOpen(!open);
         }}
       >
-        {active ? <span className="activity-dot" /> : null}
-        <span className="reasoning-label">{active ? '正在思考' : '思考过程'}</span>
-        <Icon name="chevron" className="trace-chevron" />
+        {active ? <Loader2 className="animate-spin" /> : <Lightbulb />}
+        <span>{active ? '正在思考' : '思考过程'}</span>
+        <ChevronRight />
       </summary>
-      <div className="reasoning-body">{part.text}</div>
+      <div className="trace-body max-h-80 overflow-auto text-[13px] leading-relaxed wrap-anywhere whitespace-pre-wrap text-zinc-600">
+        {part.text}
+      </div>
     </details>
   );
 }

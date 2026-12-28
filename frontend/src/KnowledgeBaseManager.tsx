@@ -22,7 +22,13 @@ import type {
   KnowledgeDocumentSummary,
   KnowledgeIndexStatus,
 } from './api';
-import { Icon } from './Icons';
+import { ArrowUpRight, BookOpen, Eye, Files, FileText, Link2, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { AlertBanner } from './components/ui/AlertBanner';
+import { Badge } from './components/ui/Badge';
+import { Button } from './components/ui/Button';
+import { Dialog, DialogClose, DialogTitle } from './components/ui/Dialog';
+import { Input } from './components/ui/Input';
+import { Textarea } from './components/ui/Textarea';
 
 const STATUS_LABELS: Record<KnowledgeIndexStatus, string> = {
   INDEXED: '已索引',
@@ -40,8 +46,8 @@ const SYNC_MESSAGES = {
 const markdownPlugins = [remarkGfm];
 
 export default function KnowledgeBaseManager({ onClose }: { onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const lifetime = useRef<AbortController | null>(null);
+  const editor = useRef<HTMLElement>(null);
 
   const [bases, setBases] = useState<KnowledgeBaseSummary[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
@@ -72,7 +78,8 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
 
   function renderIndexStatus(doc: KnowledgeDocumentSummary) {
     const status = savingDoc && doc.id === selectedDocId ? 'PENDING' : doc.indexStatus;
-    return <span className={`kb-status status-${status.toLowerCase()}`}>{STATUS_LABELS[status]}</span>;
+    const tone = status === 'INDEXED' ? 'success' : status === 'PENDING' ? 'warning' : 'danger';
+    return <Badge tone={tone}>{STATUS_LABELS[status]}</Badge>;
   }
 
   async function loadBases(signal: AbortSignal, preferredKbId?: string | null) {
@@ -134,7 +141,6 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   useEffect(() => {
     const controller = new AbortController();
     lifetime.current = controller;
-    dialog.current?.showModal();
     void loadBases(controller.signal);
     return () => { lifetime.current?.abort(); };
   }, []);
@@ -160,6 +166,10 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     await loadDocuments(kbId, signal);
   }
 
+  function revealEditor() {
+    if (window.innerWidth < 1024) requestAnimationFrame(() => editor.current?.scrollIntoView({ block: 'start' }));
+  }
+
   async function selectDoc(docId: string) {
     if (!selectedKbId) return;
     const signal = changeSelection();
@@ -170,6 +180,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
       setActiveDoc(detail);
       setDocTitle(detail.title);
       setDocContent(detail.content);
+      revealEditor();
     } catch (failure) {
       if (!signal.aborted) {
         setError(failure instanceof Error ? failure.message : '无法读取文档内容。');
@@ -246,6 +257,7 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
     setDocTitle('');
     setDocContent('');
     setEditorMode('edit');
+    revealEditor();
   }
 
   function showSavedDocument(saved: KnowledgeDocumentDetail, created: boolean) {
@@ -340,257 +352,213 @@ export default function KnowledgeBaseManager({ onClose }: { onClose: () => void 
   }
 
   const feishuPanel = bindingUrl !== null || (selectedDocLoaded && activeDoc?.source);
-  const feedback = (
-    <>
-      {error ? <p className="account-error" role="alert">{error}</p> : null}
-      {message ? <p className="account-message" role="status">{message}</p> : null}
-    </>
-  );
+  const feedback = <>
+    {error && <AlertBanner tone="error">{error}</AlertBanner>}
+    {message && <AlertBanner tone="success">{message}</AlertBanner>}
+  </>;
 
   return (
-    <dialog
-      ref={dialog}
-      className="kb-dialog"
-      aria-labelledby="kb-dialog-title"
-      onCancel={event => { event.preventDefault(); onClose(); }}
-    >
-      <header className="settings-heading">
-        <h2 id="kb-dialog-title">知识库管理</h2>
-        <button className="icon-button" type="button" aria-label="关闭知识库管理" onClick={onClose}>
-          <Icon name="close" />
-        </button>
+    <Dialog onClose={onClose} className="h-[min(780px,88dvh)] max-w-[1160px]">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-zinc-200 px-5">
+        <div className="flex items-center gap-4">
+          <DialogTitle className="text-lg font-semibold tracking-tight">知识库管理</DialogTitle>
+          <p className="hidden text-[13px] text-zinc-500 sm:block">管理 Markdown 文档、飞书同步和索引状态</p>
+        </div>
+        <DialogClose label="关闭知识库管理" />
       </header>
+      {!feishuPanel && (message || error) && <div className="border-b border-zinc-100 px-5 py-2.5">{feedback}</div>}
 
-      {!feishuPanel && feedback}
-
-      <div className="kb-layout">
-        <section className="kb-column kb-bases" aria-label="知识库列表">
+      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-zinc-200 overflow-y-auto lg:grid-cols-[240px_260px_minmax(0,1fr)] lg:divide-x lg:divide-y-0 lg:overflow-hidden">
+        <section className="flex flex-col bg-zinc-50/50 lg:min-h-0" aria-label="知识库列表">
           <div className="kb-column-header">
-            <h3>知识库</h3>
-            <button className="text-button" type="button" disabled={busy} onClick={startCreateKb}>新建知识库</button>
+            <h3 className="font-semibold">知识库</h3>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={startCreateKb}>
+              <Plus className="size-3.5" />新建知识库
+            </Button>
           </div>
-
-          {kbFormMode !== 'none' ? (
-            <form className="kb-inline-form" onSubmit={event => void submitKbForm(event)}>
-              <label htmlFor="kb-name">知识库名称</label>
-              <input
-                id="kb-name"
-                required
-                value={kbName}
-                onChange={event => setKbName(event.target.value)}
-                placeholder="例如：财务指标口径"
-                disabled={busy}
-              />
-              <label htmlFor="kb-description">说明（可选）</label>
-              <input
-                id="kb-description"
-                value={kbDescription}
-                onChange={event => setKbDescription(event.target.value)}
-                placeholder="简要描述适用业务域"
-                disabled={busy}
-              />
-              <div className="kb-inline-actions">
-                <button className="primary-button" type="submit" disabled={busy}>保存</button>
-                <button className="text-button" type="button" disabled={busy} onClick={() => setKbFormMode('none')}>取消</button>
-              </div>
-            </form>
-          ) : null}
-
-          <ul className="kb-list">
-            {bases.map(kb => (
-              <li key={kb.id}>
-                <button
-                  type="button"
-                  className={`kb-item ${kb.id === selectedKbId ? 'is-selected' : ''}`}
-                  disabled={busy && !syncing}
-                  onClick={() => void selectKb(kb.id)}
-                >
-                  <span className="kb-item-title">{kb.name}</span>
-                  <span className="kb-item-meta">{kb.documentCount} 篇文档</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-
-          {selectedKb ? (
-            <div className="kb-column-footer">
-              <button className="text-button" type="button" disabled={busy} onClick={startEditKb}>编辑名称</button>
-              <button className="text-button danger-button" type="button" disabled={busy} onClick={() => void handleDeleteKb()}>删除知识库</button>
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            {kbFormMode !== 'none' && (
+              <form className="mb-3 rounded-xl border border-zinc-200 bg-white p-3" onSubmit={event => void submitKbForm(event)}>
+                <label htmlFor="kb-name">知识库名称</label>
+                <Input id="kb-name" required autoFocus value={kbName} disabled={busy}
+                  onChange={event => setKbName(event.target.value)} placeholder="例如：财务指标口径" />
+                <label className="mt-3" htmlFor="kb-description">说明（可选）</label>
+                <Input id="kb-description" value={kbDescription} disabled={busy}
+                  onChange={event => setKbDescription(event.target.value)} placeholder="简要描述适用业务域" />
+                <div className="action-bar">
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => setKbFormMode('none')}>取消</Button>
+                  <Button size="sm" type="submit" disabled={busy}>保存</Button>
+                </div>
+              </form>
+            )}
+            <ul className="space-y-1 p-0.5 max-lg:max-h-36 max-lg:overflow-y-auto">
+              {bases.map(kb => (
+                <li key={kb.id}>
+                  <button type="button" className="nav-item" aria-pressed={kb.id === selectedKbId}
+                    disabled={busy && !syncing} onClick={() => void selectKb(kb.id)} title={kb.name}>
+                    <BookOpen className="text-zinc-500" />
+                    <span className="flex-1 truncate">{kb.name}</span>
+                    <Badge className="tabular-nums">{kb.documentCount} 篇文档</Badge>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            {!selectedKb && <p className="kb-empty"><BookOpen />还没有知识库，点击上方“新建知识库”开始创建。</p>}
+          </div>
+          {selectedKb && (
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-zinc-200 p-3">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={startEditKb}><Pencil className="size-3.5" />编辑名称</Button>
+              <Button variant="danger" size="sm" disabled={busy} onClick={() => void handleDeleteKb()}>删除知识库</Button>
             </div>
-          ) : (
-            <p className="field-help">还没有知识库，点击上方“新建知识库”开始创建。</p>
           )}
         </section>
 
-        <section className="kb-column kb-docs" aria-label="文档列表">
+        <section className="flex flex-col lg:min-h-0" aria-label="文档列表">
           <div className="kb-column-header">
-            <h3>文档</h3>
-            <div className="kb-doc-tools">
-              <button className="text-button" type="button" disabled={!canAddDocument} onClick={startCreateDoc}>新建文档</button>
-              <button className="text-button" type="button" disabled={!canAddDocument}
-                onClick={() => { changeSelection(); setBindingUrl(''); }}>绑定飞书文档</button>
+            <h3 className="font-semibold">文档</h3>
+            <div className="flex gap-1.5">
+              <Button variant="secondary" size="sm" className="px-2" disabled={!canAddDocument} onClick={startCreateDoc}>
+                <Plus className="size-3.5" />新建文档
+              </Button>
+              <Button variant="secondary" size="sm" className="px-2" disabled={!canAddDocument}
+                aria-label="绑定飞书文档" onClick={() => { changeSelection(); setBindingUrl(''); revealEditor(); }}>
+                <Link2 className="size-3.5" />绑定飞书
+              </Button>
             </div>
           </div>
           {selectedKb ? (
             documents.length ? (
-              <ul className="kb-list">
+              <ul className="min-h-0 space-y-1 overflow-y-auto px-3 pt-0.5 pb-3 max-lg:max-h-44">
                 {documents.map(doc => (
                   <li key={doc.id}>
-                    <button
-                      type="button"
-                      className={`kb-item ${doc.id === selectedDocId && !creatingDoc ? 'is-selected' : ''}`}
-                      disabled={busy && !syncing}
-                      onClick={() => void selectDoc(doc.id)}
-                    >
-                      <span className="kb-item-title">{doc.title}</span>
-                      {doc.source?.readError ? <span className="kb-status status-failed">读取失败</span> : renderIndexStatus(doc)}
+                    <button type="button" className="nav-item aria-pressed:border-transparent aria-pressed:bg-zinc-100 aria-pressed:shadow-none"
+                      aria-pressed={doc.id === selectedDocId && !creatingDoc} title={doc.title}
+                      disabled={busy && !syncing} onClick={() => void selectDoc(doc.id)}>
+                      {doc.source ? <Link2 className="text-zinc-500" /> : <FileText className="text-zinc-500" />}
+                      <span className="flex-1 truncate">{doc.title}</span>
+                      {doc.source?.readError ? <Badge tone="danger">读取失败</Badge> : renderIndexStatus(doc)}
                     </button>
                   </li>
                 ))}
               </ul>
             ) : (
-              <p className="field-help">当前知识库暂无文档。可新建 Markdown 文档或绑定飞书文档。</p>
+              <p className="kb-empty"><Files />当前知识库暂无文档。可新建 Markdown 文档或绑定飞书文档。</p>
             )
           ) : (
-            <p className="field-help">请先选择或创建一个知识库。</p>
+            <p className="kb-empty"><Files />请先选择或创建一个知识库。</p>
           )}
         </section>
 
-        <section className="kb-column kb-editor" aria-label={feishuPanel ? '飞书文档' : 'Markdown 编辑器'}>
+        <section ref={editor} className="flex min-w-0 flex-col p-4 sm:p-5 lg:min-h-0 lg:overflow-y-auto"
+          aria-label={feishuPanel ? '飞书文档' : 'Markdown 编辑器'}>
           {bindingUrl !== null ? (
-            <form className="kb-doc-form kb-feishu" onSubmit={event => { event.preventDefault(); void syncFeishu(); }}>
-              <h3>绑定飞书文档</h3>
+            <form onSubmit={event => { event.preventDefault(); void syncFeishu(); }}>
+              <h3 className="mb-5 text-base font-semibold">绑定飞书文档</h3>
               <label htmlFor="kb-feishu-url">飞书文档链接</label>
-              <input id="kb-feishu-url" type="url" required value={bindingUrl} disabled={busy}
+              <Input id="kb-feishu-url" type="url" required autoFocus value={bindingUrl} disabled={busy}
                 placeholder="https://example.feishu.cn/docx/…"
                 onChange={event => setBindingUrl(event.target.value)} />
               <p className="field-help">支持新版文档和指向新版文档的知识空间链接。绑定后立即导入 Markdown 正文，每天北京时间 03:00 自动检查，也可手动同步。</p>
-              <div className="kb-source-notes">
-                <strong>导入前请确认授权范围</strong>
+              <div className="my-5 space-y-2 rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-[13px] leading-relaxed text-zinc-600">
+                <strong className="font-semibold text-zinc-900">导入前请确认授权范围</strong>
                 <p>系统使用飞书应用身份读取。持有链接的系统用户均可导入应用有权访问的文档，即使其个人账号没有权限。</p>
                 <p>撤销应用权限后，已导入的副本仍可检索。删除内部文档会停止同步，飞书原文保留。</p>
                 <p>文档分块会发送到配置的向量服务（默认 OpenRouter），召回片段会提供给当前对话模型。</p>
               </div>
               {feedback}
-              <div className="kb-editor-actions">
-                <button className="primary-button" type="submit" disabled={busy || !bindingUrl.trim()}>
+              <div className="action-bar">
+                <Button variant="ghost" disabled={busy} onClick={changeSelection}>取消</Button>
+                <Button type="submit" disabled={busy || !bindingUrl.trim()}>
                   {syncing ? '同步中…' : '绑定并同步'}
-                </button>
-                <button className="text-button" type="button" disabled={busy} onClick={changeSelection}>取消</button>
+                </Button>
               </div>
             </form>
           ) : selectedDocLoaded && activeDoc?.source ? (
-            <div className="kb-doc-form kb-feishu">
-              <div className="kb-editor-toolbar">
-                <span className="kb-source-label">飞书文档 · 只读</span>
-                <a href={activeDoc.source.url} target="_blank" rel="noopener noreferrer">打开飞书原文 ↗</a>
+            <div className="flex flex-1 flex-col">
+              <div className="space-y-3 rounded-xl border border-zinc-200 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Badge><Link2 className="size-3.5" />飞书文档 · 只读</Badge>
+                  <a className="inline-flex items-center gap-1 rounded text-[13px] font-medium text-zinc-600 underline-offset-4 hover:text-zinc-900 hover:underline"
+                    href={activeDoc.source.url} target="_blank" rel="noopener noreferrer">打开飞书原文<ArrowUpRight /></a>
+                </div>
+                <h3 className="text-base font-semibold wrap-anywhere">{activeDoc.title}</h3>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 tabular-nums">
+                  {renderIndexStatus(activeDoc)}
+                  {activeDoc.indexStatus === 'INDEXED' && <span>{activeDoc.chunkCount} 分块</span>}
+                  <span>最近成功索引 {activeDoc.indexedAt ? new Date(activeDoc.indexedAt).toLocaleString('zh-CN') : '尚未索引'}</span>
+                </div>
+                <p className="rounded-lg bg-zinc-50 px-3 py-2 text-xs leading-relaxed text-zinc-600">请在飞书中修改原文。系统每天北京时间 03:00 检查更新，也可手动同步。</p>
               </div>
-              <h3>{activeDoc.title}</h3>
-              <div className="kb-doc-status-bar">
-                {renderIndexStatus(activeDoc)}
-                {activeDoc.indexStatus === 'INDEXED' && <span>{activeDoc.chunkCount} 分块</span>}
-                <span>最近成功索引 {activeDoc.indexedAt ? new Date(activeDoc.indexedAt).toLocaleString('zh-CN') : '尚未索引'}</span>
-              </div>
-              {activeDoc.source.readError ? (
-                <p className="account-error" role="alert">原文读取失败，已保留旧内容。{activeDoc.source.readError}</p>
-              ) : null}
-              {activeDoc.indexStatus === 'FAILED' ? (
-                <p className="account-error" role="alert">正文已保存，索引更新失败。{activeDoc.indexError} 可点击“立即同步”重试。</p>
-              ) : null}
-              <div className="kb-preview markdown" aria-label="飞书文档正文">
+              {activeDoc.source.readError && (
+                <AlertBanner className="mt-3" tone="error">原文读取失败，已保留旧内容。{activeDoc.source.readError}</AlertBanner>
+              )}
+              {activeDoc.indexStatus === 'FAILED' && (
+                <AlertBanner className="mt-3" tone="error">正文已保存，索引更新失败。{activeDoc.indexError} 可点击“立即同步”重试。</AlertBanner>
+              )}
+              <div className="kb-preview markdown my-4" aria-label="飞书文档正文">
                 <Markdown skipHtml remarkPlugins={markdownPlugins} components={{ img: ({ alt }) => alt }}>
                   {activeDoc.content || '原文暂无正文。'}
                 </Markdown>
               </div>
               {feedback}
-              <div className="kb-editor-actions">
-                <button className="primary-button" type="button" disabled={busy} onClick={() => void syncFeishu()}>
-                  {syncing ? '同步中…' : '立即同步'}
-                </button>
-                <button className="text-button danger-button" type="button" disabled={busy} onClick={() => void handleDeleteDoc()}>
-                  删除文档
-                </button>
+              <div className="action-bar">
+                <Button variant="danger" disabled={busy} onClick={() => void handleDeleteDoc()}>删除文档</Button>
+                <Button disabled={busy} onClick={() => void syncFeishu()}>
+                  <RefreshCw className={syncing ? 'animate-spin' : ''} />{syncing ? '同步中…' : '立即同步'}
+                </Button>
               </div>
             </div>
           ) : selectedKbId && (creatingDoc || selectedDocLoaded) ? (
-            <form className="kb-doc-form" onSubmit={event => void saveDocument(event)}>
-              <div className="kb-editor-toolbar">
-                <div className="kb-mode-tabs" role="tablist" aria-label="编辑与预览切换">
-                  <button
-                    type="button"
-                    className={`text-button ${editorMode === 'edit' ? 'is-active' : ''}`}
-                    onClick={() => setEditorMode('edit')}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    className={`text-button ${editorMode === 'preview' ? 'is-active' : ''}`}
-                    onClick={() => setEditorMode('preview')}
-                  >
-                    预览
-                  </button>
+            <form key={creatingDoc ? 'new' : selectedDocId} className="flex flex-1 flex-col" onSubmit={event => void saveDocument(event)}>
+              <label htmlFor="kb-doc-title">文档标题</label>
+              <Input id="kb-doc-title" required autoFocus={creatingDoc} value={docTitle}
+                onChange={event => setDocTitle(event.target.value)} placeholder="例如：净利润指标口径" disabled={busy} />
+              <div className="my-4 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex rounded-lg bg-zinc-100 p-0.5" role="group" aria-label="编辑与预览切换">
+                  <Button variant="ghost" size="sm" className="rounded-md aria-pressed:bg-white aria-pressed:text-zinc-900 aria-pressed:shadow-xs" aria-pressed={editorMode === 'edit'}
+                    onClick={() => setEditorMode('edit')}><Pencil className="size-3.5" />编辑</Button>
+                  <Button variant="ghost" size="sm" className="rounded-md aria-pressed:bg-white aria-pressed:text-zinc-900 aria-pressed:shadow-xs" aria-pressed={editorMode === 'preview'}
+                    onClick={() => setEditorMode('preview')}><Eye className="size-3.5" />预览</Button>
                 </div>
-                {activeDoc ? (
-                  <div className="kb-doc-status-bar" aria-live="polite">
+                {activeDoc && (
+                  <div className="flex items-center gap-2 text-xs text-zinc-500 tabular-nums" aria-live="polite">
                     {renderIndexStatus(activeDoc)}
-                    {activeDoc.indexStatus === 'INDEXED' && !savingDoc ? (
-                      <span className="kb-item-meta">{activeDoc.chunkCount} 分块</span>
-                    ) : null}
+                    {activeDoc.indexStatus === 'INDEXED' && !savingDoc && <span>{activeDoc.chunkCount} 分块</span>}
                   </div>
-                ) : null}
+                )}
               </div>
 
-              {activeDoc?.indexStatus === 'FAILED' && !savingDoc ? (
-                <p className="account-error" role="alert">
+              {activeDoc?.indexStatus === 'FAILED' && !savingDoc && (
+                <AlertBanner className="mb-3" tone="error">
                   文档已保存，索引更新失败{activeDoc.indexError ? `（${activeDoc.indexError}）` : ''}。再次保存即可重试。
-                </p>
-              ) : null}
-
-              <label htmlFor="kb-doc-title">文档标题</label>
-              <input
-                id="kb-doc-title"
-                required
-                value={docTitle}
-                onChange={event => setDocTitle(event.target.value)}
-                placeholder="例如：净利润指标口径"
-                disabled={busy}
-              />
+                </AlertBanner>
+              )}
 
               {editorMode === 'edit' ? (
                 <>
-                  <label htmlFor="kb-doc-content">Markdown 正文</label>
-                  <textarea
-                    id="kb-doc-content"
-                    rows={14}
-                    value={docContent}
-                    onChange={event => setDocContent(event.target.value)}
-                    placeholder="# 标题&#10;&#10;在此编写 Markdown 格式的业务规则与口径说明…"
-                    disabled={busy}
-                  />
+                  <label className="sr-only" htmlFor="kb-doc-content">Markdown 正文</label>
+                  <Textarea id="kb-doc-content" className="min-h-52 flex-1 rounded-xl p-4 font-mono text-[13px] leading-6 max-lg:min-h-72"
+                    value={docContent} onChange={event => setDocContent(event.target.value)}
+                    placeholder="# 标题&#10;&#10;在此编写 Markdown 格式的业务规则与口径说明…" disabled={busy} />
                 </>
               ) : (
                 <div className="kb-preview markdown">
                   <Markdown skipHtml remarkPlugins={markdownPlugins}>{docContent || '*暂无内容*'}</Markdown>
                 </div>
               )}
-
-              <div className="kb-editor-actions">
-                <button className="primary-button" type="submit" disabled={busy}>
+              <div className="action-bar">
+                {activeDoc && !creatingDoc &&
+                  <Button variant="danger" disabled={busy} onClick={() => void handleDeleteDoc()}>删除文档</Button>}
+                <Button type="submit" disabled={busy}>
                   {savingDoc ? '正在保存并索引…' : creatingDoc ? '保存文档' : '保存并重新计算向量'}
-                </button>
-                {activeDoc && !creatingDoc ? (
-                  <button className="text-button danger-button" type="button" disabled={busy} onClick={() => void handleDeleteDoc()}>
-                    删除文档
-                  </button>
-                ) : null}
+                </Button>
               </div>
             </form>
           ) : (
-            <p className="field-help">选择文档查看内容，或新建文档、绑定飞书文档。</p>
+            <p className="kb-empty"><FileText />选择文档查看内容，或新建文档、绑定飞书文档。</p>
           )}
         </section>
       </div>
-    </dialog>
+    </Dialog>
   );
 }

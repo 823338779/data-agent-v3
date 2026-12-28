@@ -5,6 +5,8 @@ import App from './App';
 
 vi.mock('./api', async importOriginal => ({
   ...await importOriginal<typeof import('./api')>(), apiJson: vi.fn(), apiFetch: vi.fn(),
+  fetchRepository: async () => ({ repository: null, tokenConfigured: false, platformTokenConfigured: false, configVersion: 1 }),
+  fetchBlockers: async () => [],
 }));
 
 const source = { id: 'store', name: '电商生产', schema: 'ods_shop', scopeVersion: 2, host: 'secret-host', username: 'reader',
@@ -20,7 +22,7 @@ function type() { fireEvent.change(input(), { target: { value: original } }); }
 function send() { fireEvent.click(screen.getByRole('button', { name: '发送消息' })); }
 function body() { return JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]!.body)); }
 async function choose() {
-  fireEvent.click(await screen.findByText('未选择 ODS'));
+  fireEvent.click(await screen.findByText('未选择上游数据源'));
   fireEvent.click(await screen.findByText('电商生产 / ods_shop'));
 }
 
@@ -32,8 +34,6 @@ beforeEach(() => {
     if (path === '/api/config') return { configured: true, model: 'test', missing: [] };
     if (path === '/api/conversations') return [{ sessionId: 'old', title: '原会话' }];
     if (path === '/api/account/ods-data-sources') return sources;
-    if (path === '/api/account/repository') return { repository: null, configVersion: 1 };
-    if (path === '/api/account/repository/blockers') return [];
     if (path === '/api/account/ods-data-sources/second') return other;
     if (snapshot.notFound) throw new ApiError(404, 'NOT_FOUND', '未找到');
     return { id: path.split('/').at(-1), ...snapshot };
@@ -53,9 +53,10 @@ afterEach(() => {
 it('neverAutoSelectsOnlySource', async () => {
   open();
   await screen.findByText('原会话');
-  fireEvent.click(screen.getByText('未选择 ODS'));
+  fireEvent.click(screen.getByText('未选择上游数据源'));
   await screen.findByText('电商生产 / ods_shop');
-  fireEvent.keyDown(screen.getByText('未选择 ODS'), { key: 'Escape' });
+  expect(screen.getByText(/原始业务表/)).toBeTruthy();
+  fireEvent.keyDown(screen.getByText('未选择上游数据源'), { key: 'Escape' });
   expect(screen.queryByText('电商生产 / ods_shop')).toBeNull();
   type(); send();
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
@@ -92,7 +93,7 @@ it('recoversAnUnacceptedFirstRequest', async () => {
   vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, 'ODS_BINDING_CONFLICT', '来源已变化'));
   send();
   await waitFor(() => expect(input().value).toBe(original));
-  expect(screen.getByText('未选择 ODS')).toBeTruthy();
+  expect(screen.getByText('未选择上游数据源')).toBeTruthy();
   await waitFor(() => expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(false));
 });
 
@@ -125,7 +126,7 @@ it('locksThePickerWhileAnswering', async () => {
   snapshot.pendingQuestion = { toolCallId: 'q', question: '口径', options: [] };
   snapshot.odsBinding = { invalid: true };
   open(); await screen.findByText('订单需求');
-  const picker = screen.getByRole('button', { name: /原数据源已变更或删除/ }) as HTMLButtonElement;
+  const picker = screen.getByRole('button', { name: /上游数据源已变更或删除/ }) as HTMLButtonElement;
   expect(picker.disabled).toBe(true);
   type(); send();
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
@@ -153,13 +154,44 @@ it('observesServerBindingOnARequestWithNoManualChoice', async () => {
   expect(apiFetch).toHaveBeenCalledOnce();
 });
 
+it('opens source settings from the picker and returns focus on Escape', async () => {
+  open();
+  const picker = await screen.findByRole('button', { name: '未选择上游数据源' });
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole('button', { name: '去账号设置' }));
+  const dialog = await screen.findByRole('dialog', { name: '账号设置' });
+  expect(screen.getByRole('tab', { name: '上游数据源', selected: true })).toBe(document.activeElement);
+  expect(screen.getByRole('tabpanel', { name: '上游数据源' })).toBeTruthy();
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expect(document.activeElement).toBe(picker));
+});
+
+it('keeps unsaved settings while navigating tabs by keyboard', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '账号设置' }));
+  const repository = await screen.findByRole('textbox', { name: '仓库' });
+  fireEvent.change(repository, { target: { value: 'team/metrics' } });
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Git 仓库' }), { key: 'ArrowDown' });
+  const platform = screen.getByRole('tab', { name: '指标平台', selected: true });
+  expect(document.activeElement).toBe(platform);
+  expect(screen.queryByRole('button', { name: '保存仓库设置' })).toBeNull();
+  expect(screen.getByRole('button', { name: '保存平台令牌' })).toBeTruthy();
+  fireEvent.keyDown(platform, { key: 'End' });
+  fireEvent.click(await screen.findByRole('button', { name: '添加数据源' }));
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '测试库' } });
+  fireEvent.keyDown(screen.getByRole('tab', { name: '上游数据源' }), { key: 'Home' });
+  expect(screen.getByRole('textbox', { name: '仓库' })).toHaveProperty('value', 'team/metrics');
+  fireEvent.click(screen.getByRole('tab', { name: '上游数据源' }));
+  expect(screen.getByRole('textbox', { name: '名称' })).toHaveProperty('value', '测试库');
+});
+
 it('retainsPendingSelectionWhenEditingAnotherSource', async () => {
   sources = [source, other];
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
-    configurable: true, value() { this.setAttribute('open', ''); },
-  });
   open(); await choose(); type();
   fireEvent.click(screen.getByRole('button', { name: '账号设置' }));
+  expect(screen.getByRole('tab', { name: 'Git 仓库', selected: true })).toBeTruthy();
+  fireEvent.click(screen.getByRole('tab', { name: '上游数据源' }));
   const actions = await screen.findAllByText('编辑');
   fireEvent.click(actions[1]);
   fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新名称' } });
@@ -168,5 +200,4 @@ it('retainsPendingSelectionWhenEditingAnotherSource', async () => {
   fireEvent.click(screen.getByRole('button', { name: '关闭账号设置' }));
   expect(input().value).toBe(original);
   expect(screen.getByRole('button', { name: /电商生产 \/ ods_shop/ })).toBeTruthy();
-  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
 });

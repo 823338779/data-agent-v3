@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Icon } from './Icons';
+import { ChevronRight, ListTree, Loader2 } from 'lucide-react';
 import type { MessagePart } from './types';
 
 export type TracePart = Extract<MessagePart, { kind: 'reasoning' | 'tool' }>;
@@ -70,19 +70,19 @@ export function TraceGroup({
   const summary = summarizeTrace(items, active);
 
   return (
-    <details className={active ? 'trace-group trace-group-active' : 'trace-group'} open={open}>
+    <details open={open}>
       <summary
-        className="trace-group-summary"
+        className="trace-summary"
         onClick={event => {
           event.preventDefault();
           setManualOpen(!open);
         }}
       >
-        {active ? <span className="activity-dot" /> : null}
-        <span className="trace-group-label">{summary}</span>
-        <Icon name="chevron" className="trace-chevron" />
+        {active ? <Loader2 className="animate-spin" /> : <ListTree />}
+        <span>{summary}</span>
+        <ChevronRight />
       </summary>
-      <div className="trace-group-body">{children}</div>
+      <div className="trace-body">{children}</div>
     </details>
   );
 }

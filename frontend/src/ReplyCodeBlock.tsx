@@ -2,6 +2,7 @@ import { createContext, isValidElement, useContext, useState } from 'react';
 import type { ComponentProps, PropsWithChildren } from 'react';
 import type { ExtraProps } from 'react-markdown';
 import type { AssistantMessage } from './types';
+import { Button } from './components/ui/Button';
 
 export const ReplyMarkdownContext = createContext<{ text: string; state: AssistantMessage['state'] }>({
   text: '', state: 'streaming',
@@ -53,7 +54,9 @@ export function ReplyCodeBlock({ node, children }: PropsWithChildren<ExtraProps>
     return <pre>{children}</pre>;
   }
   if (state === 'streaming') {
-    return <div className="preview-pending"><span className="activity-dot" />正在生成交互预览…</div>;
+    return <div className="flex items-center gap-2 text-[13px] text-zinc-500">
+      <span className="size-1.5 animate-pulse rounded-full bg-zinc-500" />正在生成交互预览…
+    </div>;
   }
 
   // Markdown 解析器也会把未闭合的围栏视为代码块，执行前核对原文中的结束标记。
@@ -65,12 +68,12 @@ export function ReplyCodeBlock({ node, children }: PropsWithChildren<ExtraProps>
     return <pre>{children}</pre>;
   }
 
-  return <div className="interactive-preview">
-    <div className="preview-toolbar">
+  return <div className="interactive-preview overflow-hidden rounded-xl border border-zinc-200">
+    <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 py-1.5 pr-2 pl-4 text-xs font-medium text-zinc-600">
       <span>{showSource ? 'HTML 源码' : '交互预览'}</span>
-      <button className="text-button" type="button" onClick={() => setShowSource(!showSource)}>
+      <Button variant="secondary" size="sm" onClick={() => setShowSource(!showSource)}>
         {showSource ? '返回预览' : '查看源码'}
-      </button>
+      </Button>
     </div>
     <iframe title="交互预览" sandbox="allow-scripts" referrerPolicy="no-referrer"
       hidden={showSource} srcDoc={previewHead + html} />

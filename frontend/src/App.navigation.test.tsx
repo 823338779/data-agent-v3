@@ -50,6 +50,26 @@ it('uses the chat request session ID in the path and keeps unrelated URL parts',
   expect(window.location.pathname).toMatch(/^\/chat\/[a-f\d-]{36}$/);
 });
 
+it('keeps Enter for the IME and Shift+Enter for newlines before submitting a prompt', async () => {
+  openApp();
+  await screen.findByText('最近会话');
+  const input = screen.getByRole('textbox');
+  fireEvent.click(screen.getByRole('button', { name: '帮我计算 128 × 36' }));
+  expect(input).toBe(document.activeElement);
+  expect(input).toHaveProperty('value', '请帮我计算 128 × 36。');
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: 'Enter' });
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+  expect(fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })).toBe(true);
+  expect(apiFetch).not.toHaveBeenCalled();
+  vi.mocked(apiFetch).mockRejectedValueOnce(new Error('测试请求已结束'));
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await screen.findByText('测试请求已结束');
+  expect(apiFetch).toHaveBeenCalledOnce();
+});
+
 it('opens a linked session outside the recent list and follows back and forward', async () => {
   window.history.replaceState(null, '', '/chat/older_1');
   openApp();

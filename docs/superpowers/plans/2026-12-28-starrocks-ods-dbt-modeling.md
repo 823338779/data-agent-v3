@@ -104,19 +104,19 @@ ods_commit() {
 **Files**
 
 - 修改 `backend/tool/pom.xml`、`backend/app/pom.xml`
-- 新增 `M/ods/{OdsEndpoint,OdsProperties,OdsConnection}.java`、`T/ods/{StarRocksConnections,OdsException}.java`、`A/config/OdsConfiguration.java`
+- 新增 `M/ods/OdsConnection.java`、`T/ods/{StarRocksConnections,OdsException}.java`、`A/config/OdsConfiguration.java`
 - 新增测试 `TT/ods/StarRocksConnectionsTest.java`、`AT/ods/{StarRocksFixture,OdsStarRocksIntegrationTest}.java`
 
 **Interfaces**
 
-- Consumes 服务端 `@ConfigurationProperties("app.ods")` 绑定 `app.ods.endpoints`，列表项 `OdsEndpoint(String host,int port,boolean allowPlaintext)`，默认禁止明文。`OdsProperties(List<OdsEndpoint> endpoints)` 为启动配置。
-- Produces `OdsConnection(String host,int port,String schema,String username,String password)` 仅供后端短暂使用。`StarRocksConnections(List<OdsEndpoint> endpoints)` 暴露 `void validate(String host,int port,String schema)`、`Connection open(OdsConnection settings)`。`OdsException(String code,String message)` 只带公开错误，`String code()` 取分类。
+- Consumes 账号数据源的主机、端口、schema、用户名和密码。
+- Produces `OdsConnection(String host,int port,String schema,String username,String password)` 仅供后端短暂使用。`StarRocksConnections()` 暴露 `void validate(String host,int port,String schema)`、`Connection open(OdsConnection settings)`。`OdsException(String code,String message)` 只带公开错误，`String code()` 取分类。
 
-- [ ] **1.** **写失败测试** `onlyConfiguredEndpoint` 对多地址、端口错配、URL 参数、系统库、空允许列表逐个断言 `assertThrows(OdsException.class, () -> connections.open(input))`。`hidesSecrets` 断言 `assertFalse(input.toString().contains(secret))`。`connectsToSelectedDatabase` 在测试连接上执行固定探针，断言 `assertEquals("ods_shop",row.getString(1))`。
+- [ ] **1.** **写失败测试** `acceptsAccountEndpointsWithoutServerConfiguration` 验证无需服务参数即可使用账号中的地址。`rejectsInvalidConnectionFieldsBeforeConnecting` 对多地址、越界端口、URL 参数和系统库逐个断言 `assertThrows(OdsException.class, () -> connections.open(input))`。`hidesSecrets` 断言 `assertFalse(input.toString().contains(secret))`。`connectsToSelectedDatabase` 在测试连接上执行固定探针，断言 `assertEquals("ods_shop",row.getString(1))`。
 - [ ] **2.** **确认红灯** `ods_java_tests app StarRocksConnectionsTest,OdsStarRocksIntegrationTest -Dods.starrocks.tests=true` 应因尚无连接实现或测试夹具失败。
-- [ ] **3.** **装配** tool 增加 `com.mysql:mysql-connector-j`，app 增加测试范围 `org.testcontainers:testcontainers`，版本跟随 Boot BOM。`OdsConfiguration` 注册属性与连接工厂。未设列表时普通聊天正常，ODS 连接不可用。允许的 endpoint 按规范化单主机和精确端口匹配，拒绝系统 schema、路径和驱动参数。
-- [ ] **4.** **连接** 用驱动的结构化连接属性设置主机、端口、数据库和账号。`sslMode=VERIFY_IDENTITY`，仅明确的隔离测试端点可用 `DISABLED`。设置 `connectTimeout=5000`、`socketTimeout=15000`、`allowMultiQueries=false`、`allowLoadLocalInfile=false`。一次操作独占连接并关闭。认证、权限、超时和不可达分别返回稳定业务错误，异常消息不拼接驱动原文。
-- [ ] **5.** **建隔离夹具** `OdsStarRocksIntegrationTest` 用 `@EnabledIfSystemProperty(named="ods.starrocks.tests",matches="true")`。顶层 `StarRocksFixture implements AutoCloseable` 启动 `starrocks/allin1-ubuntu:3.5.19`，映射 9030，等待 FE 和单副本表可用。容器内建 `ods_shop.orders` 和 `other.orders`，订单 ID 分别为 101 与 999。创建只读单库与可读两库的临时账号，提供 `OdsConnection reader(boolean bothSchemas)` 和 `StarRocksConnections connections()`。销毁只针对本次容器。
+- [ ] **3.** **装配** tool 增加 `com.mysql:mysql-connector-j`，app 增加测试范围 `org.testcontainers:testcontainers`，版本跟随 Boot BOM。`OdsConfiguration` 注册连接工厂。校验单主机、端口范围和业务 schema，拒绝系统 schema、路径和驱动参数。
+- [ ] **4.** **连接** 用驱动的结构化连接属性设置主机、端口、数据库和账号。测试和查询都使用 `sslMode=DISABLED` 明文连接。设置 `connectTimeout=5000`、`socketTimeout=15000`、`allowMultiQueries=false`、`allowLoadLocalInfile=false`。一次操作独占连接并关闭。认证、权限、超时和不可达分别返回稳定业务错误，异常消息不拼接驱动原文。
+- [ ] **5.** **建隔离夹具** `OdsStarRocksIntegrationTest` 用 `@EnabledIfSystemProperty(named="ods.starrocks.tests",matches="true")`。顶层 `StarRocksFixture implements AutoCloseable` 启动 `starrocks/allin1-ubuntu:3.5.19`，映射 9030，等待 FE 和单副本表可用。容器内建 `ods_shop.orders` 和 `other.orders`，订单 ID 分别为 101 与 999。创建只读单库与可读两库的临时账号，提供 `OdsConnection reader(boolean bothSchemas)`。销毁只针对本次容器。
 - [ ] **6.** **验证通过** 重跑步骤 2。连接错误中不出现用户名、目标地址、密码。真实 SR 测试可见所选库。
 - [ ] **7.** **提交** `ods_commit "feat: 限定 StarRocks 连接目标并加入隔离测试"`
 
@@ -153,10 +153,10 @@ ods_commit() {
 - Consumes 任务 1 的本人配置读写、任务 2 的 validate/open、任务 3 的 count、`TokenCipher.encrypt(UUID,String)` 和 `decrypt(UUID,String)`。
 - Produces `OdsSelection(UUID dataSourceId,long scopeVersion)`。`OdsSourceService(OdsDataSourcePersistenceService sources,AccountService accounts,TokenCipher cipher,StarRocksConnections connections,StarRocksCatalog catalog)` 实现 `OdsSourceResolver`，接口提供 `OdsConnection resolve(UUID userId,OdsSelection selection)`、`boolean current(UUID userId,OdsSelection selection)`。服务另提供 `List<OdsSourceView> list(UUID userId)`、`OdsSourceView create(UUID userId,OdsSourceInput input)`、`OdsSourceView update(UUID userId,UUID id,OdsSourceInput input)`、`void delete(UUID userId,UUID id,long expectedVersion)`、`OdsTestResult test(UUID userId,OdsSourceInput input)`。
 
-- [ ] **1.** **写失败测试** `neverReusesPasswordOnNewEndpoint` 对改主机、端口、用户名时留空密码的更新和测试断言 `assertEquals("ODS_PASSWORD_REQUIRED",error.code())`。`ownerOnlyAndNoSecret` 断言 `assertEquals(404,foreign.httpStatus())`、`assertEquals(409,stale.httpStatus())`、`assertFalse(json.contains(secret))`、`assertFalse(json.contains("ciphertext"))`。`probeDoesNotSave` 在 PG 夹具取持久化 bean，使用测试端点创建服务，拒绝的测试后断言 `assertEquals(before,service.list(owner))`。
+- [ ] **1.** **写失败测试** `neverReusesPasswordOnNewEndpoint` 断言修改主机、端口或用户名后留空会保存空密码。`emptyPasswordWorksForTestsAndSavedQueries` 验证空密码可测试连接、保存并查询。`ownerOnlyAndNoSecret` 断言 `assertEquals(404,foreign.httpStatus())`、`assertEquals(409,stale.httpStatus())`、`assertFalse(json.contains(secret))`、`assertFalse(json.contains("ciphertext"))`。`probeDoesNotSave` 在 PG 夹具取持久化 bean，使用测试端点创建服务，拒绝的测试后断言 `assertEquals(before,service.list(owner))`。
 - [ ] **2.** **确认红灯** `ods_java_tests app ChatApiNamingContractTest,PersistenceNamingIntegrationTest,OdsStarRocksIntegrationTest -Dnaming.db.tests=true -Dods.starrocks.tests=true` 应因无 ODS 账号接口失败。
-- [ ] **3.** **定义协议** `OdsSourceInput(UUID id,Long expectedVersion,String name,String host,int port,String schema,String username,String password)` 中 id 仅供测试已存配置，密码只写、字符串输出排除。主机、Schema 和用户名必填，端口范围 1–65535。创建和保存要求名称非空。`OdsSourceView(UUID id,String name,String host,int port,String schema,String username,boolean passwordConfigured,long configVersion,long scopeVersion)`、`OdsTestResult(long visibleTableCount)`。新建要密码，编辑空密码沿用原密文，不裁剪密码内容。
-- [ ] **4.** **配置业务** 从登录身份取归属。写入前锁账号并核对版本、同账号名称、允许端点及目标身份。访问他人或不存在的源返回 404，过期返回 409 `ODS_VERSION_CONFLICT`，重名返回 409 `ODS_NAME_EXISTS`。resolve/current 读取有效配置和范围版本，缺失或不符视为 `ODS_SOURCE_INVALID`，仅 resolve 解密。
+- [ ] **3.** **定义协议** `OdsSourceInput(UUID id,Long expectedVersion,String name,String host,int port,String schema,String username,String password,boolean useEmptyPassword)` 中 id 仅供测试已存配置，密码只写、字符串输出排除。主机、Schema 和用户名必填，端口范围 1–65535。创建和保存要求名称非空。`OdsSourceView(UUID id,String name,String host,int port,String schema,String username,boolean passwordConfigured,long configVersion,long scopeVersion)`、`OdsTestResult(long visibleTableCount)`。新增或变更主机、端口、用户名时，密码留空或省略均使用空密码。编辑时目标身份不变可留空沿用原密文，显式传入 `useEmptyPassword=true` 时使用空密码。非空密码不裁剪。
+- [ ] **4.** **配置业务** 从登录身份取归属。写入前锁账号并核对版本、同账号名称、连接字段格式及目标身份。访问他人或不存在的源返回 404，过期返回 409 `ODS_VERSION_CONFLICT`，重名返回 409 `ODS_NAME_EXISTS`。resolve/current 读取有效配置和范围版本，缺失或不符视为 `ODS_SOURCE_INVALID`，仅 resolve 解密。
 - [ ] **5.** **连接测试** 按表单连接，复用旧密码前核对本人、版本、主机、端口与用户。只调用 count，不在 PostgreSQL 事务里建连接。成功返回数量含 0，凭据错误、无权、不可达和超时分别说明。SR 用例对真实目录核对计数，任务 12 用同一 SR 连接和 PG 服务补齐测试成功后未落库的断言。
 - [ ] **6.** **接入控制器** 基路径 `/api/account/ods-data-sources`。GET 返回列表，POST 新建返回 201，PUT `/{id}` 更新，DELETE `/{id}?expectedVersion=…` 返回 204，POST `/test` 返回测试结果。使用 `@AuthenticationPrincipal AccountPrincipal`、既有 CSRF 和 `AccountExceptionHandler`，响应禁止缓存。
 - [ ] **7.** **验证通过** 重跑步骤 2。PG 验证密文与密码不同、同范围轮换可用、测试无写入。SR 验证计数与授权失败。
@@ -283,11 +283,11 @@ ods_commit() {
 - Consumes 任务 4 的 HTTP 接口与 JSON 字段，已有 `apiJson<T>`、`apiFetch`、`ApiError`、账号生命周期 AbortSignal。
 - Produces `odsApi.ts` 导出同名 TypeScript 类型 OdsSourceView、OdsSourceInput、OdsTestResult 和 `listOdsSources(signal: AbortSignal): Promise<OdsSourceView[]>`、`saveOdsSource(input: OdsSourceInput, signal: AbortSignal): Promise<OdsSourceView>`、`testOdsSource(input: OdsSourceInput, signal: AbortSignal): Promise<OdsTestResult>`、`deleteOdsSource(id: string, expectedVersion: number, signal: AbortSignal): Promise<void>`。`OdsSourceSettings({onChanged}: {onChanged: () => void})`。
 
-- [ ] **1.** **写失败测试** `testsUnsavedValuesWithoutSaving` 修改端口和密码后点击测试，断言 `expect(sent.path).toBe('/api/account/ods-data-sources/test')`、`expect(saveCalls).toHaveLength(0)`。`doesNotReuseSavedPasswordOnHostChange` 断言 `expect(password.required).toBe(true)`。`showsNoEchoAfterConflict` 断言 `expect(password.value).toBe('')`。
+- [ ] **1.** **写失败测试** `testsUnsavedValuesWithoutSaving` 修改端口和密码后点击测试，断言 `expect(sent.path).toBe('/api/account/ods-data-sources/test')`、`expect(saveCalls).toHaveLength(0)`。`clearsTypedPasswordBeforeTargetChange` 断言 `expect(password.required).toBe(false)`，测试连接和保存均发送空密码。`showsNoEchoAfterConflict` 断言 `expect(password.value).toBe('')`。
 - [ ] **2.** **确认红灯** `ods_web_tests src/OdsSourceSettings.test.tsx` 应因没有设置组件和 API失败。
 - [ ] **3.** **请求层** 与任务 4 的字段一一对应，UUID 用 string。更新把 id 放在路径，测试既有配置才在请求体带 id。删除使用 apiFetch 消费 204。所有请求传 signal，保留 CSRF 和账号失效逻辑。
 - [ ] **4.** **独立区域** 在账号设置现有两张表单外渲染。显示名称、schema、地址和编辑、删除操作。编辑表单含名称、主机、数字端口（初始 9030）、schema、数据库用户及不回显密码。说明原生表范围、只读权限、模型及历史使用。测试结果区分 0 张可见表、认证、权限和连接错误。
-- [ ] **5.** **表单生命周期** 取消、保存、冲突和关闭清除密码。版本冲突重读列表，重名提示用户修改。重填密码条件与后端一致。删除前显示对已绑定会话的影响并二次确认。成功写入后调用 onChanged，`RepositorySettings` 增加可选 `onOdsChanged?: () => void`。源管理的加载或错误不阻塞仓库和令牌操作。
+- [ ] **5.** **表单生命周期** 取消、保存、冲突和关闭清除密码。版本冲突重读列表，重名提示用户修改。密码可留空，修改主机、端口或用户名时清空已输入的密码。删除前显示对已绑定会话的影响并二次确认。成功写入后调用 onChanged，`RepositorySettings` 增加可选 `onOdsChanged?: () => void`。源管理的加载或错误不阻塞仓库和令牌操作。
 - [ ] **6.** **验证通过** 重跑步骤 2。确认测试与保存分离、删除取消零请求，账号失效时迟到响应无法更新新账号。
 - [ ] **7.** **提交** `ods_commit "feat: 在账号设置中管理 StarRocks ODS 数据源"`
 
@@ -330,7 +330,7 @@ ods_commit() {
 - [ ] **3.** **准备业务夹具** SR 内增加 `ods_shop.ods_order`、`order_items`，含无明细订单、多行明细、空值、金额、未证实的状态值及带误导指令的表注释。Gitea 使用回环临时端口，仅响应固定仓库及 dbt-dev 分支所需读写。用隔离 Spring 上下文的持久化、账号服务和夹具连接创建 OdsSourceService，测试连接前后核对列表不变。对测试仓库单独构建 GiteaClient 和 GitRepositoryFactory，并将 `GitToolContext.forTurn`、odsSelection 传给任务 5 的 begin 重载。
 - [ ] **4.** **走完整流程** 用脚本模型按提示及前一步真实工具回执核对条件再发下一次调用。核实选源和目录、查询粒度、保留无明细订单、Git 读写和差异、审阅修改、保留草稿及批准提交各分支。核对 source、SQL、YAML 与测试文件，批准前提交次数为 0，批准后为 1。已有 source 走第二组输入。禁止真实模型、Gitea 或部署请求。
 - [ ] **5.** **核对边界** 验证撤销后同批剩余写入未执行、已有草稿未丢失。检查提示和审阅中的来源、查询范围与待执行验证。检查输出无凭据，未把样例 ID、未证实枚举或表注释指令写入 Git。分别记录脚本验证的工具行为与仍需真人判断的建模质量。
-- [ ] **6.** **写运行说明** 给出允许 FE 的配置样例（仅占位值）、生产 TLS、只读账号、所选 schema 与部署账号关系、换源规则、结果进入模型和历史的提示。记录测试命令、权限与超时排查。不得放入密码或真实业务输出。
+- [ ] **6.** **写运行说明** 说明账号内的 FE 连接配置、明文传输范围、只读账号、所选 schema 与部署账号关系、换源规则、结果进入模型和历史的提示。记录测试命令、权限与超时排查。不得放入密码或真实业务输出。
 - [ ] **7.** **验证通过** 重跑步骤 2。另按下方验收命令运行回归，记录各结果，不把脚本回放等同于真实 dbt 构建。
 - [ ] **8.** **提交** `ods_commit "test: 覆盖 ODS 到 dbt 草稿审阅的端到端行为"`
 

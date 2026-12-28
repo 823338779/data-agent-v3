@@ -1,5 +1,9 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { Pencil } from 'lucide-react';
+import { AlertBanner } from './components/ui/AlertBanner';
+import { Button } from './components/ui/Button';
+import { Input } from './components/ui/Input';
 import { renameConversation } from './history';
 
 export default function ConversationTitle({ sessionId, title, canRename, onRenamed }: {
@@ -39,17 +43,21 @@ export default function ConversationTitle({ sessionId, title, canRename, onRenam
   }
 
   if (draft === null) {
-    return <><h1>{title}</h1>{canRename && <button className="text-button rename-title" type="button"
-      onClick={() => setDraft(title)}>重命名</button>}</>;
+    return <>
+      <h1 className="truncate text-sm font-semibold" title={title}>{title}</h1>
+      {canRename && <Button variant="ghost" size="icon" title="重命名" aria-label="重命名" onClick={() => setDraft(title)}>
+        <Pencil className="size-3.5" />
+      </Button>}
+    </>;
   }
 
-  return <form className="title-editor" onSubmit={event => void save(event)} onKeyDown={event => {
-    if (event.key === 'Escape' && !saving) cancel();
+  return <form className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5" onSubmit={event => void save(event)} onKeyDown={event => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing && !saving) cancel();
   }}>
-    <input autoFocus type="text" aria-label="会话标题" value={draft} maxLength={100} required
-      readOnly={saving} onChange={event => setDraft(event.target.value)} />
-    <button className="text-button" type="submit" disabled={saving || !draft.trim()}>保存</button>
-    <button className="text-button" type="button" disabled={saving} onClick={cancel}>取消</button>
-    {error && <span role="alert">{error}</span>}
+    <Input autoFocus className="h-8 max-w-sm flex-1" type="text" aria-label="会话标题" value={draft} maxLength={100}
+      required readOnly={saving} onChange={event => setDraft(event.target.value)} />
+    <Button size="sm" type="submit" disabled={saving || !draft.trim()}>保存</Button>
+    <Button size="sm" variant="ghost" disabled={saving} onClick={cancel}>取消</Button>
+    {error && <AlertBanner className="basis-full" tone="error">{error}</AlertBanner>}
   </form>;
 }
