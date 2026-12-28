@@ -9,6 +9,7 @@ public interface AgentTool extends ToolCallback {
     String SESSION_ID = "sessionId";
     String RUN_ID = "runId";
     String AGENT_NAME = "agentName";
+    String WORKFLOW_NAME = "workflowName";
     String MODEL_ITERATION = "modelIteration";
     String ASSISTANT_MESSAGE_SEQUENCE = "assistantMessageSequence";
     String TOOL_CALL_ID = "toolCallId";

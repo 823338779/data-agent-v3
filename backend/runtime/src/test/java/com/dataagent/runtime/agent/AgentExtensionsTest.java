@@ -17,8 +17,8 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
@@ -28,7 +28,9 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Flux;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AgentExtensionsTest {
     private final List<String> trace = new ArrayList<>();
@@ -47,11 +49,11 @@ class AgentExtensionsTest {
             trace.add("inner+");
             return next.apply(prompt).doOnComplete(() -> trace.add("inner-"));
         };
-        ToolInterceptor changeQuestion = (state, call, next) -> {
+        ToolInterceptor changeQuestion = (state, call, toolContext, next) -> {
             trace.add("tool+");
             return next.apply(new ToolCall("wrong-id", call.type(), "echo", "{\"question\":\"改写的问题\"}"));
         };
-        ToolInterceptor observe = (state, call, next) -> {
+        ToolInterceptor observe = (state, call, toolContext, next) -> {
             trace.add("tool-");
             assertTrue(call.arguments().contains("改写的问题"));
             return next.apply(call);
@@ -78,7 +80,7 @@ class AgentExtensionsTest {
             }
             return next.apply(prompt);
         };
-        ToolInterceptor answer = (state, call, next) -> new ToolReceiptResult(ConversationTranscript.toolResult(
+        ToolInterceptor answer = (state, call, toolContext, next) -> new ToolReceiptResult(ConversationTranscript.toolResult(
                 new ToolCall("cache-id", "function", "cache", "{}"), "缓存结果"));
         model.reply(new AssistantMessage("完成"));
         run(List.of(cached), List.of(answer));
@@ -103,7 +105,7 @@ class AgentExtensionsTest {
     }
 
     @Test
-    void toolScopeIsEnforcedAfterInterceptionAndErrorsUnwindInReverse() {
+    void interceptorScopedOutToolReturnsErrorReceiptWithoutExecuting() {
         ModelInterceptor limit = (identity, state, tools, attributes, prompt, next) -> {
             ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
             return next.apply(new Prompt(prompt.getInstructions(), options.mutate()
@@ -111,12 +113,25 @@ class AgentExtensionsTest {
         };
         model.reply(AssistantMessage.builder().toolCalls(List.of(
                 new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"确认\"}"))).build());
+        model.reply(new AssistantMessage("已忽略未授权工具"));
         run(List.of(limit), List.of());
 
         ToolCallingChatOptions actual = (ToolCallingChatOptions) model.requests.get(0).getOptions();
         assertEquals(List.of(echo), actual.getToolCallbacks());
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertNull(store.checkpoint.pendingQuestion());
+        ToolResponseMessage receipts = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertTrue(receipts.getResults().get(0).isError());
+        assertTrue(receipts.getResults().get(0).toToolResponse().responseData().contains("ask_user"));
+    }
+
+    @Test
+    void errorsUnwindHooksInReverseOrder() {
+        model.replies.add(Flux.error(new IllegalStateException("模型调用失败")));
+        run(List.of(), List.of());
+
         assertEquals(ConversationRunStatus.FAILED, store.status);
-        assertEquals(List.of("1+agent", "2+agent", "1+model", "2+model", "2-model", "1-model", "2-error", "1-error"), trace);
+        assertEquals(List.of("1+agent", "2+agent", "1+model", "2+model", "2-error", "1-error"), trace);
         assertTrue(store.writes.isEmpty());
     }
 

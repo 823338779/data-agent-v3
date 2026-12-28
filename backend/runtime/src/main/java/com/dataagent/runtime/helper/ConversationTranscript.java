@@ -30,6 +30,7 @@ public final class ConversationTranscript {
     public static AgentState copyState(AgentState source) {
         AgentState copy = new AgentState(copyMessages(source.messages()), copyValues(source.getBusinessData()));
         copy.setAgentIteration(source.getAgentIteration());
+        copy.setStopCode(source.getStopCode());
         PendingToolBatch pending = source.getPendingToolBatch();
         if (pending != null) {
             List<ToolResultPart> receipts = pending.completedReceipts().stream()

@@ -1,25 +1,29 @@
 package com.dataagent.persistence.service;
 
+import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.agent.AgentState;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-
-import com.alibaba.fastjson2.JSONObject;
-import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.workflow.WorkflowSnapshot;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class PendingToolBatchCodecTest {
+
+    private static final AssistantMessage.ToolCall SEARCH_CALL = new AssistantMessage.ToolCall("call-1", "function", "git_search", "{}");
+    private static final AssistantMessage.ToolCall ASK_USER_CALL = new AssistantMessage.ToolCall("call-2", "function", "ask_user",
+            "{\"question\":\"选哪个分支？\"}");
+    private static final AssistantMessage.ToolCall READ_CALL = new AssistantMessage.ToolCall("call-3", "function", "git_read", "{}");
 
     @Test
     void fixedWireKeysSurviveRenaming() {
@@ -37,9 +41,9 @@ class PendingToolBatchCodecTest {
     }
 
     @Test
-    void workflowAnswerUsesLegacyKeys() {
+    void workflowAnswerRoundTripsCleanly() {
         String fixture = """
-                {"node":"plan","visitId":"visit-1","data":{},"activeReact":null,"pending":null,
+                {"node":"plan","visitId":"visit-1","data":{},"activeReact":null,"directQuestion":null,
                  "answer":{"feedback":{"toolCallId":"call-2","action":"revise"},
                            "text":"改日期口径","receivedAt":"2026-12-10T01:00:00Z"}}
                 """;
@@ -50,11 +54,6 @@ class PendingToolBatchCodecTest {
         assertEquals(Set.of("feedback", "text", "receivedAt"), answerJson.keySet());
         assertEquals(Set.of("toolCallId", "action"), answerJson.getJSONObject("feedback").keySet());
     }
-
-    private static final AssistantMessage.ToolCall SEARCH_CALL = new AssistantMessage.ToolCall("call-1", "function", "git_search", "{}");
-    private static final AssistantMessage.ToolCall ASK_USER_CALL = new AssistantMessage.ToolCall("call-2", "function", "ask_user",
-            "{\"question\":\"选哪个分支？\"}");
-    private static final AssistantMessage.ToolCall READ_CALL = new AssistantMessage.ToolCall("call-3", "function", "git_read", "{}");
 
     @Test
     void roundTripKeepsEveryBreakpointFieldIncludingWorkflowInstanceId() {
@@ -85,7 +84,7 @@ class PendingToolBatchCodecTest {
         AgentState node = new AgentState(List.of(batchMessage(Map.of())));
         node.setAgentIteration(2);
         node.setPendingToolBatch(batch);
-        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "dbt-modeling", 1, "plan", "visit-1", node, "planner", "visit-1", null, null);
+        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "dbt-modeling", 1, "plan", "visit-1", node, "planner", null, null);
 
         WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("instance", 3, "dbt-modeling", 1, WorkflowInstanceStore.encodeSnapshot(snapshot));
 
@@ -95,18 +94,18 @@ class PendingToolBatchCodecTest {
     }
 
     @Test
-    void nodeStateKeepsLegacyKeys() {
+    void workflowFrameEncodesWithoutDuplicatedPending() {
         AgentState state = new AgentState(List.of(batchMessage(Map.of())));
         state.setAgentIteration(100);
         state.setPendingToolBatch(new PendingToolBatch(question(), List.of(), List.of(), "run-1", 1));
-        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit", state, "planner", "visit", null, null);
+        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit", state, "planner", null, null);
 
         String stored = WorkflowInstanceStore.encodeSnapshot(snapshot);
         JSONObject json = CheckpointJsonCodec.readObject(stored);
-        assertEquals(Set.of("node", "visitId", "data", "activeReact", "pending", "answer"), json.keySet());
-        assertEquals(Set.of("visitId", "agentName", "iterations", "messages", "pendingBatch"),
+        assertEquals(Set.of("node", "visitId", "data", "activeReact", "directQuestion", "answer"), json.keySet());
+        assertEquals(Set.of("agentName", "iterations", "messages", "pendingBatch"),
                 json.getJSONObject("activeReact").keySet());
-        assertEquals(question(), CheckpointJsonCodec.decodeQuestion(json.getJSONObject("pending")));
+        assertNull(json.get("directQuestion"));
 
         WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot("instance", 3, "demo", 2, stored);
         assertEquals("instance", decoded.instanceId());
@@ -115,6 +114,22 @@ class PendingToolBatchCodecTest {
         assertEquals(List.of(), decoded.nodeState().getPendingToolBatch().allowedToolNames());
         assertEquals(decoded.nodeState().pendingQuestion(), decoded.pendingQuestion());
         assertNull(decoded.directQuestion());
+    }
+
+    @Test
+    void directHumanQuestionRoundTripsWithoutActiveReact() {
+        WorkflowSnapshot snapshot = WorkflowSnapshot.start("demo", 1, "review", Map.of("spec", "s1"))
+                .withDirectQuestion(question());
+
+        String stored = WorkflowInstanceStore.encodeSnapshot(snapshot);
+        JSONObject json = CheckpointJsonCodec.readObject(stored);
+        assertNull(json.get("activeReact"));
+        assertEquals(question(), CheckpointJsonCodec.decodeQuestion(json.getJSONObject("directQuestion")));
+
+        WorkflowSnapshot decoded = WorkflowInstanceStore.decodeSnapshot(snapshot.instanceId(), 1, "demo", 1, stored);
+        assertNull(decoded.activeAgentName());
+        assertEquals(question(), decoded.directQuestion());
+        assertEquals(question(), decoded.pendingQuestion());
     }
 
     private static PendingQuestion question() {

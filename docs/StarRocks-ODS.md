@@ -1,16 +1,11 @@
 # 从 StarRocks ODS 开发 dbt 模型
 
-## 配置读取入口
+## 在账号中配置数据源
 
-服务端启动时运行 Flyway V33。已有会话和账号默认不绑定 ODS，未配置端点时仍可普通聊天。管理员在服务端配置允许访问的 StarRocks FE 主机和 MySQL 协议端口，重启后生效。下面的地址是占位符。
+所有 ODS 连接信息都由用户在「账号设置 → ODS 数据源」中填写。保存后即可使用，无需配置服务启动参数或重启服务。未配置数据源时仍可普通聊天。
 
-```properties
-app.ods.endpoints[0].host=warehouse.example.invalid
-app.ods.endpoints[0].port=9030
-app.ods.endpoints[0].allow-plaintext=false
-```
-
-- 生产环境使用 TLS，证书须受 JVM 信任并包含配置的主机名。网络出站也仅放行批准的 FE。只有隔离测试实例允许显式开启明文。主机使用单个 DNS 名称或 IPv4 地址，不能包含 URL 或连接选项。业务 schema 使用 1 至 64 个英文字母、数字、下划线或连字符，首字符不能是连字符。
+- 填写 StarRocks FE 的单个 DNS 名称或 IPv4 地址和 MySQL 协议端口（默认 9030），主机不能包含 URL 或连接选项。业务 schema 使用 1 至 64 个英文字母、数字、下划线或连字符，首字符不能是连字符。
+- 测试连接和实际查询均使用明文连接。Agent 到 StarRocks 之间的 SQL 和查询结果不经 TLS 加密。请使用可信网络并限制出站访问范围。
 - 通过部署密钥管理配置独立的 `ACCOUNT_TOKEN_ENCRYPTION_KEY`，使用 Base64 编码的 32 字节随机值，不能依赖仓库中的开发默认值。ODS 与原有 Git、平台令牌共用 `TokenCipher`。已有实例更换此密钥前需要安排凭据迁移，否则原密文无法解密。可在账号设置中单独轮换数据库密码。
 - 使用只读账号，仅授予指定库必要原生表的 SELECT 权限，不授予写入、创建对象、外部资源或自定义函数权限。登录账号决定可以选择哪些配置。数仓账号决定可见表的范围。即使数仓账号可以读多个库，Agent 也只允许访问配置中的一个库。
 - 同一数仓的 dbt 部署账号由指标平台环境管理。该账号需要能读取所用 ODS 表，并能在目标 schema 中建模。无需在 Agent 中填写部署账号、部署目标或环境。ODS 连接测试不能验证部署权限。
@@ -29,7 +24,7 @@ app.ods.endpoints[0].allow-plaintext=false
 
 | 现象 | 建议 |
 | --- | --- |
-| 主机或端口未授权、连接失败 | 核对服务端允许的地址、网络、证书、数据库名称和凭据。连接超时为 5 秒 |
+| 连接失败 | 核对账号中填写的主机、端口、数据库名称和凭据，检查网络及数据库是否允许明文连接。连接超时为 5 秒 |
 | 认证失败、无权限、可见表数为 0 | 分别检查密码、库表 SELECT 授权、当前库是否有可见的原生表。只支持 default_catalog 的原生 OLAP 表，排除系统库、视图、物化视图、外表。字段和键以 [StarRocks 目录](https://docs.starrocks.io/docs/sql-reference/information_schema/tables_config/) 为准 |
 | 单条查询被拒绝 | 通过 `ods_query` 使用 `SHOW TABLES [LIKE '模式']`、`DESC 表名` 或单条只读 `SELECT`（支持非递归 CTE、子查询、JOIN、UNION、常见聚合或窗口函数）。禁止跨库、注释、会话命令、写入及未放行的函数。不要通过已发布资产的查询工具绕过拒绝 |
 | 结果截断或超时 | 默认最多返回 100 项，上限 500 项；`SHOW TABLES` 与 `DESC` 可按 `nextOffset` 传入 `offset` 翻页。SQL 最多 32 KiB，回执最多 64 KiB。缩小投影、分区和时间范围，优先聚合。查询时限为 15 秒，行数上限不能控制扫描量 |

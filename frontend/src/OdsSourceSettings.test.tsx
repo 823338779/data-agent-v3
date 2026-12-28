@@ -45,6 +45,24 @@ it('testsUnsavedValuesWithoutSaving', async () => {
   expect(changed).not.toHaveBeenCalled();
 });
 
+it('testsAndSavesTheSameConnectionFields', async () => {
+  render(<OdsSourceSettings onChanged={changed} />);
+  fireEvent.click(await screen.findByText('添加数据源'));
+  for (const [label, value] of [['名称', '订单库'], ['主机', 'shop.example'], ['Schema', 'ods_shop'],
+    ['数据库用户名', 'reader'], ['密码', 'test-password']]) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
+  fireEvent.click(screen.getByText('测试连接'));
+  await screen.findByText(/未发现可读原生表/);
+  fireEvent.click(screen.getByText('保存数据源'));
+  await screen.findByText('数据源已保存。');
+  const body = { name: '订单库', host: 'shop.example', port: 9030, schema: 'ods_shop', username: 'reader', password: 'test-password' };
+  expect(calls.filter(call => call.method === 'POST')).toEqual([
+    { path: base + '/test', method: 'POST', body },
+    { path: base, method: 'POST', body },
+  ]);
+});
+
 it('doesNotReuseSavedPasswordOnHostChange', async () => {
   const password = await edit();
   expect(password.value).toBe('');

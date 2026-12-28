@@ -3,6 +3,7 @@ package com.dataagent.runtime.persistence;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
@@ -14,9 +15,6 @@ public interface ConversationStore {
 
     /** 在同一 Run 内推进工作流到下一个节点快照并返回更新后的绑定版本。 */
     WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
-
-    /** 将工作流提交为 WAITING 态（仅更新工作流实例，不结束 Run）。 */
-    void pauseWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
 
     /** 将工作流提交为 COMPLETED 态（仅更新工作流实例，不结束 Run）。 */
     void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
@@ -31,9 +29,9 @@ public interface ConversationStore {
     void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration, int assistantMessageSequence,
             ToolResultPart result, long durationMs);
 
-    /** 一并提交最终回答、完整状态和成功终态；state 中已包含最终回答。 */
+    /** 同一事务内提交工作流暂停变更（若有）、公开回复、主对话快照和 Run 成功终态。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer);
+            AgentState state, AssistantMessage answer, WorkflowPauseCommit workflowPause);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,

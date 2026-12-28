@@ -1,17 +1,24 @@
 package com.dataagent.runtime.workflow;
 
-import com.dataagent.model.exception.WorkflowPausedException;
+import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.experimental.Accessors;
+import org.springframework.ai.chat.messages.SystemMessage;
+import org.springframework.ai.chat.messages.UserMessage;
 
-/** 每次只推进一个节点，调用方持久化结果后才能继续。 */
+/** 每次只推进一个结构化节点，暂停直接返回等待快照，不依赖异常重入。 */
 @RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class WorkflowGraph {
@@ -20,11 +27,25 @@ public final class WorkflowGraph {
 
     @Getter private final String workflowName;
     @Getter private final int definitionVersion;
-    private final Map<String, Consumer<WorkflowNodeContext>> nodes = new HashMap<>();
+    private final Map<String, WorkflowNode> nodes = new HashMap<>();
     private final Map<String, Function<WorkflowNodeContext, String>> edges = new HashMap<>();
 
-    public void addNode(String id, Consumer<WorkflowNodeContext> action) {
-        nodes.put(id, action);
+    public void addActionNode(String id, Consumer<WorkflowNodeContext> action) {
+        nodes.put(id, new WorkflowActionNode(action));
+    }
+
+    public void addHumanNode(String id, Function<WorkflowNodeContext, PendingQuestion> questionFactory,
+            BiConsumer<WorkflowNodeContext, UserAnswer> answerHandler) {
+        nodes.put(id, new WorkflowHumanNode(questionFactory, answerHandler));
+    }
+
+    public void addAgentNode(String id, ReactAgent agent, String instructionTemplate, String outputKey) {
+        addAgentNode(id, agent, instructionTemplate, outputKey, null);
+    }
+
+    public void addAgentNode(String id, ReactAgent agent, String instructionTemplate, String outputKey,
+            Consumer<WorkflowNodeContext> afterComplete) {
+        nodes.put(id, new WorkflowAgentNode(agent, instructionTemplate, outputKey, afterComplete));
     }
 
     public void addEdge(String from, String to) {
@@ -40,26 +61,80 @@ public final class WorkflowGraph {
     }
 
     /**
-     * 执行快照当前所在的节点：
-     * - 节点正常完成：根据出边计算下一跳，返回指向下一个节点（或 END）的新快照；
-     * - 节点中途暂停：捕获 WorkflowPausedException，返回仍停留在当前节点、携带待答问题的等待快照。
+     * 按节点类型推进快照当前所在的节点：
+     * - 节点暂停：直接返回停留在当前节点的等待快照；
+     * - 节点完成：按出边计算下一节点并返回新的访问快照。
      */
     WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
         WorkflowNodeContext context = new WorkflowNodeContext(snapshot, runExecution);
-        try {
-            nodes.get(snapshot.nodeId()).accept(context);
-        } catch (WorkflowPausedException waiting) {
-            // 节点内通过 askHuman 或子 Agent 的 ask_user 暂停：不计算下一跳，保留当前节点与待答状态。
-            return context.snapshot();
+        WorkflowNode node = nodes.get(snapshot.nodeId());
+        if (node instanceof WorkflowActionNode actionNode) {
+            actionNode.action().accept(context);
+            return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
         }
-        // 当前节点执行完成：按边/条件边算出下一个节点 ID；返工即使回到同名节点，也要分配新的访问 ID。
-        String next = next(snapshot.nodeId(), context);
-        return snapshot.nextNode(next, context.businessData());
+        if (node instanceof WorkflowHumanNode humanNode) {
+            return stepHuman(humanNode, snapshot, context);
+        }
+        if (node instanceof WorkflowAgentNode agentNode) {
+            return stepAgent(agentNode, snapshot, context, runExecution);
+        }
+        throw new IllegalStateException("未注册的工作流节点：" + snapshot.nodeId());
+    }
+
+    private WorkflowSnapshot stepHuman(WorkflowHumanNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context) {
+        PendingQuestion existing = snapshot.directQuestion();
+        if (existing == null) {
+            PendingQuestion question = node.questionFactory().apply(context);
+            return context.snapshot().withDirectQuestion(question);
+        }
+        UserAnswer answer = snapshot.answer();
+        if (answer == null) {
+            throw new IllegalStateException("人工节点缺少待消费的用户答复");
+        }
+        if (!existing.accepts(answer.questionReply(), answer.answerText())) {
+            throw new IllegalStateException("答复与待答问题不匹配");
+        }
+        node.answerHandler().accept(context, answer);
+        return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
+    }
+
+    private WorkflowSnapshot stepAgent(WorkflowAgentNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context,
+            RunExecution runExecution) {
+        AgentState state = context.snapshot().nodeState();
+        ReactAgent agent = node.agent();
+        if (snapshot.activeAgentName() == null) {
+            String instruction = context.renderInstruction(node.instructionTemplate());
+            state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(instruction)));
+            agent.run(runExecution, state, null, null);
+        } else {
+            if (!snapshot.activeAgentName().equals(agent.agentName())) {
+                throw new IllegalStateException("活动 ReAct 与当前节点不匹配");
+            }
+            if (snapshot.answer() == null) {
+                throw new IllegalStateException("子 Agent 节点缺少待消费的用户答复");
+            }
+            agent.run(runExecution, state, snapshot.answer(), null);
+        }
+
+        if (state.getPendingToolBatch() != null) {
+            return context.snapshot().withAgent(agent.agentName(), state);
+        }
+        if (state.getStopCode() != null) {
+            context.markStopped(state.getStopCode());
+        } else {
+            context.businessData().put(node.outputKey(), state.lastAssistant().getText());
+            if (node.afterComplete() != null) {
+                node.afterComplete().accept(context);
+            }
+        }
+        return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
     }
 
     private String next(String id, WorkflowNodeContext context) {
         String next = edges.get(id).apply(context);
-        if (!END.equals(next) && !nodes.containsKey(next)) throw new IllegalStateException("节点没有可用的出边：" + id);
+        if (!END.equals(next) && !nodes.containsKey(next)) {
+            throw new IllegalStateException("节点没有可用的出边：" + id);
+        }
         return next;
     }
 }

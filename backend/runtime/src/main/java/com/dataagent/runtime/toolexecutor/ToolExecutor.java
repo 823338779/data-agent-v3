@@ -2,6 +2,7 @@ package com.dataagent.runtime.toolexecutor;
 
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -46,19 +47,25 @@ public final class ToolExecutor {
         for (int i = interceptors.size() - 1; i >= 0; i--) {
             ToolInterceptor interceptor = interceptors.get(i);
             Function<ToolCall, ToolExecutionResult> next = chain;
-            chain = request -> interceptor.interceptToolCall(state, request, next);
+            chain = request -> interceptor.interceptToolCall(state, request, toolContext, next);
         }
         try {
             ToolExecutionResult result = chain.apply(call);
             if (result instanceof ToolReceiptResult received) {
-                ToolResultPart receipt = received.receipt();
-                return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(), receipt.content(),
-                        receipt.isError(), receipt.payload(), receipt.attributes()));
+                return new ToolReceiptResult(normalizeReceipt(call, received.receipt()));
+            }
+            if (result instanceof StopBatchResult stopped) {
+                return new StopBatchResult(normalizeReceipt(call, stopped.receipt()), stopped.signal());
             }
             return result;
         } catch (RuntimeException failure) {
             return error(call, failure);
         }
+    }
+
+    private static ToolResultPart normalizeReceipt(ToolCall call, ToolResultPart receipt) {
+        return new ToolResultPart(call.id(), call.name(), receipt.content(),
+                receipt.isError(), receipt.payload(), receipt.attributes());
     }
 
     private ToolExecutionResult execute(AgentTool tool, ToolCall call, ToolContext context) {

@@ -5,19 +5,18 @@ import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import java.util.List;
-import java.util.Optional;
-import java.util.UUID;
 
 /** 保存一个实例的唯一执行现场，执行权同时受账号、Run 和版本约束。 */
 @Service
@@ -25,8 +24,8 @@ import java.util.UUID;
 public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, WorkflowInstanceEntity> {
     private static final String BUMP_VERSION = "version = version + 1";
     private static final String FOR_UPDATE = "FOR UPDATE";
-    /** Run 失败或超轮次时需要收尾的工作流状态；已 COMPLETED 的实例不受影响。 */
-    public static final List<String> INCOMPLETE_TARGET_STATUSES = List.of("RUNNING", "WAITING");
+    /** Run 失败或超轮次时需要收尾的工作流状态；WAITING 随 COMPLETED 原子提交，COMPLETED 实例不受影响。 */
+    public static final List<String> INCOMPLETE_TARGET_STATUSES = List.of("RUNNING");
     private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
@@ -130,24 +129,7 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
                 .update();
     }
 
-    public List<WorkflowInstanceEntity> waitingWithAbnormalOwner() {
-        return lambdaQuery().eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
-                .exists("""
-                        SELECT 1 FROM chat_run r WHERE r.run_id = workflow_instance.owner_run_id
-                        AND r.user_id = workflow_instance.user_id AND r.session_id = workflow_instance.session_id
-                        AND r.status NOT IN ('RUNNING', 'COMPLETED') AND NOT r.is_deleted
-                        """).list();
-    }
-
-    public void interruptWaiting(UUID userId, String instanceId, long version) {
-        lambdaUpdate().eq(WorkflowInstanceEntity::getUserId, userId)
-                .eq(WorkflowInstanceEntity::getWorkflowInstanceId, instanceId)
-                .eq(WorkflowInstanceEntity::getInstanceVersion, version)
-                .eq(WorkflowInstanceEntity::getWorkflowStatus, "WAITING")
-                .set(WorkflowInstanceEntity::getWorkflowStatus, "INTERRUPTED").setSql(BUMP_VERSION).update();
-    }
-
-    // 冷启动只把原来运行中的实例标为中断，不重放外部操作；等待实例保留。
+    // 冷启动只把原来运行中的实例标为中断，不重放外部操作；已原子提交的等待实例保留。
     public void interruptActive() {
         lambdaUpdate().eq(WorkflowInstanceEntity::getWorkflowStatus, "RUNNING")
                 .set(WorkflowInstanceEntity::getWorkflowStatus, "INTERRUPTED")
@@ -160,14 +142,21 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
     }
 
     static String encodeSnapshot(WorkflowSnapshot snapshot) {
-        // 业务数据、节点帧和待答信息一起保存，不把临时工具上下文写进去。
+        // 业务数据、活动子 Agent 帧与人工直接提问互斥保存，不再在顶层重复序列化子 Agent 的待答问题。
         AgentState node = snapshot.nodeState();
         JSONObject react = snapshot.activeAgentName() == null ? null : JSONObject.of(
-                "visitId", snapshot.activeVisitId(), "agentName", snapshot.activeAgentName(),
-                "iterations", node.getAgentIteration(), "messages", node.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
+                "agentName", snapshot.activeAgentName(),
+                "iterations", node.getAgentIteration(),
+                "messages", node.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
                 "pendingBatch", CheckpointJsonCodec.encodePendingBatch(node.getPendingToolBatch()));
-        return CheckpointJsonCodec.write(JSONObject.of("node", snapshot.nodeId(), "visitId", snapshot.nodeVisitId(), "data", snapshot.businessData(),
-                "activeReact", react, "pending", snapshot.pendingQuestion() == null ? null : CheckpointJsonCodec.encodeQuestion(snapshot.pendingQuestion()),
+        JSONObject direct = snapshot.activeAgentName() == null && snapshot.directQuestion() != null
+                ? CheckpointJsonCodec.encodeQuestion(snapshot.directQuestion()) : null;
+        return CheckpointJsonCodec.write(JSONObject.of(
+                "node", snapshot.nodeId(),
+                "visitId", snapshot.nodeVisitId(),
+                "data", snapshot.businessData(),
+                "activeReact", react,
+                "directQuestion", direct,
                 "answer", snapshot.answer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.answer())));
     }
 
@@ -181,7 +170,8 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
             int definitionVersion, String workflowSnapshotJson) {
         JSONObject value = CheckpointJsonCodec.readObject(workflowSnapshotJson);
         JSONObject react = value.getJSONObject("activeReact");
-        PendingQuestion pending = value.get("pending") == null ? null : CheckpointJsonCodec.decodeQuestion(value.getJSONObject("pending"));
+        JSONObject directJson = value.getJSONObject("directQuestion");
+        PendingQuestion direct = directJson == null ? null : CheckpointJsonCodec.decodeQuestion(directJson);
         List<Message> messages = react == null ? List.of() : CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
         AgentState state = new AgentState(messages, value.getJSONObject("data"));
         if (react != null) {
@@ -193,7 +183,8 @@ public class WorkflowInstanceStore extends ServiceImpl<WorkflowInstanceMapper, W
         }
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
                 value.getString("node"), value.getString("visitId"),
-                state, react == null ? null : react.getString("agentName"), react == null ? null : react.getString("visitId"),
-                react == null ? pending : null, value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
+                state, react == null ? null : react.getString("agentName"),
+                react == null ? direct : null,
+                value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
     }
 }

@@ -141,8 +141,8 @@ class MemoryBatchTest {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
         ReactAgent planner = agent.forNode("planner");
         ReactAgent developer = agent.forNode("developer", AskUserTool.NAME);
-        graph.addNode("plan", context -> context.runAgent(planner, "规划 {request}", "plan"));
-        graph.addNode("develop", context -> context.runAgent(developer, "开发 {plan}", "result"));
+        graph.addAgentNode("plan", planner, "规划 {request}", "plan");
+        graph.addAgentNode("develop", developer, "开发 {plan}", "result");
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", "develop");
         graph.addEdge("develop", WorkflowGraph.END);
@@ -174,7 +174,7 @@ class MemoryBatchTest {
             ToolResponseMessage response = model.requests.get(index).getInstructions().stream()
                     .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
             assertTrue(response.getResults().stream().anyMatch(receipt -> receipt.isError()
-                    && receipt.toToolResponse().responseData().contains("工作流只能查询长期记忆")));
+                    && receipt.toToolResponse().responseData().contains("工具未提供或无权调用")));
         }
         assertEquals(0, userMemoryService.updateCount);
         assertEquals(0, userMemoryService.deleteCount);

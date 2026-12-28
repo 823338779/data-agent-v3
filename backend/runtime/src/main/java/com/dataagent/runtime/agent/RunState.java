@@ -2,6 +2,8 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.tool.BatchStopSignal;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,13 +38,10 @@ public final class RunState {
     @Getter private WorkflowSnapshot claimedWorkflow;
     /** 当前正在工作流节点内执行的活动快照；仅在 WorkflowRunner.enterWorkflow 与 exitWorkflow 之间非空。 */
     @Getter private WorkflowSnapshot workflow;
-
-    /** dbt 工作流失去 ODS 来源后，父批次也须停止操作。仅本次 Run 有效。 */
-    @Getter private boolean odsStopped;
-
-    public void stopForOds() {
-        odsStopped = true;
-    }
+    /** 工作流暂停后等待随 finishCompleted 原子提交的快照变更。 */
+    @Getter private WorkflowPauseCommit pendingWorkflowPause;
+    /** 工具拦截器或执行器发出的通用批次中止信号，仅本次 Run 有效。 */
+    @Getter private BatchStopSignal batchStop;
 
     /** 从刚受理的 Run 建立内存状态。 */
     public RunState(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
@@ -52,7 +51,6 @@ public final class RunState {
         this.runId = runId;
         this.toolContext = toolContext;
         this.chatState = chatState;
-        // 仅暂存已领取快照，保持 workflow == null，确保主 Agent 进入时仍具备完整工具权限与流式输出能力。
         this.claimedWorkflow = claimedWorkflow;
     }
 
@@ -61,9 +59,24 @@ public final class RunState {
         this.chatState = chatState;
     }
 
-    /** 判断当前是否正处于工作流节点执行期（用于屏蔽子节点流式正文与禁用记忆写工具）。 */
+    /** 判断当前是否正处于工作流节点执行期（用于屏蔽子节点流式正文与剥离公开文本）。 */
     public boolean inWorkflow() {
         return workflow != null;
+    }
+
+    /** 记录本次 Run 中止后续工具批次的通用信号。 */
+    public void stopBatch(BatchStopSignal signal) {
+        this.batchStop = signal;
+    }
+
+    /** 主 Agent 汇总阶段是否因批次中止信号被禁止继续调用工具。 */
+    public boolean rootToolsDisabled() {
+        return batchStop != null && batchStop.disableRootTools();
+    }
+
+    /** 暂存待随主对话终态同一事务落库的工作流暂停变更。 */
+    public void recordWorkflowPause(WorkflowPauseCommit pause) {
+        this.pendingWorkflowPause = pause;
     }
 
     /** 校验并返回受理时领取的工作流快照；在推进或落库前保留引用，便于范围校验失败时归还待答。 */
@@ -74,7 +87,7 @@ public final class RunState {
         return claimedWorkflow;
     }
 
-    /** 工作流成功推进、暂停或完成后清除待归还引用。 */
+    /** 工作流成功推进或完成后清除待归还引用。 */
     public void clearClaimedWorkflow() {
         claimedWorkflow = null;
     }

@@ -3,23 +3,24 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Queue;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 final class RecordingConversationStore implements ConversationStore {
     final List<String> writes = new ArrayList<>();
+    final List<AssistantMessage> persistedAssistants = new ArrayList<>();
     AgentState checkpoint;
     WorkflowSnapshot workflow;
     AssistantMessage answer;
     ConversationRunStatus status;
     boolean failOnReceipt;
+    boolean failOnFinish;
     boolean interruptedDuringReceipt;
     boolean interruptedDuringIncomplete;
 
@@ -43,14 +44,6 @@ final class RecordingConversationStore implements ConversationStore {
     }
 
     @Override
-    public void pauseWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
-        writes.add("wf-pause/" + next.instanceId());
-        workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
-                .withVersion(current.instanceVersion() + 1);
-        workflowStatus = "WAITING";
-    }
-
-    @Override
     public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
         writes.add("wf-complete/" + next.instanceId());
         workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
@@ -68,6 +61,7 @@ final class RecordingConversationStore implements ConversationStore {
     @Override
     public void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message) {
         writes.add("assistant/" + messageSequence + "/" + modelIteration);
+        persistedAssistants.add(message);
     }
 
     @Override
@@ -81,7 +75,14 @@ final class RecordingConversationStore implements ConversationStore {
 
     @Override
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer) {
+            AgentState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
+        if (failOnFinish) throw new IllegalStateException("finish storage unavailable");
+        if (workflowPause != null) {
+            writes.add("wf-pause/" + workflowPause.next().instanceId());
+            workflow = workflowPause.next().withNodeState(ConversationTranscript.copyState(workflowPause.next().nodeState()))
+                    .withVersion(workflowPause.current().instanceVersion() + 1);
+            workflowStatus = "WAITING";
+        }
         writes.add("finish/" + messageSequence + "/" + modelIteration);
         this.checkpoint = ConversationTranscript.copyChatState(state);
         this.answer = answer;

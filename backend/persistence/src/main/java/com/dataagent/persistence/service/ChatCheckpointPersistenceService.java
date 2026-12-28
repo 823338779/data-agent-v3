@@ -9,44 +9,59 @@ import com.dataagent.persistence.mapper.ChatCheckpointMapper;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 按会话存取完整 Agent 状态，所有快照列均用 Fastjson2 读写。 */
+/** 按会话原位存取唯一当前 Agent 状态快照，所有快照列均用 Fastjson2 读写。 */
 @Service
-@RequiredArgsConstructor
 public class ChatCheckpointPersistenceService extends ServiceImpl<ChatCheckpointMapper, ChatCheckpointEntity> {
-    private final ChatRunPersistenceService chatRunPersistenceService;
 
     public Optional<ChatCheckpointEntity> getLatestCompleted(UUID userId, String sessionId) {
-        // 供对话恢复使用：只选择属于已完成 Run 的快照，不是简单取最新写入。
-        List<String> completedRunIds = chatRunPersistenceService.completedRunIds(userId, sessionId);
-        if (completedRunIds.isEmpty()) return Optional.empty();
+        // 每个会话至多保留一条未删除快照，仅当其关联 Run 已 COMPLETED 时用于对话恢复。
         return lambdaQuery()
                 .eq(ChatCheckpointEntity::getUserId, userId)
                 .eq(ChatCheckpointEntity::getSessionId, sessionId)
-                .in(ChatCheckpointEntity::getRunId, completedRunIds)
-                .orderByDesc(ChatCheckpointEntity::getCheckpointId)
-                .last("LIMIT 1")
+                .exists("""
+                        SELECT 1 FROM chat_run r
+                        WHERE r.user_id = chat_checkpoint.user_id
+                          AND r.session_id = chat_checkpoint.session_id
+                          AND r.run_id = chat_checkpoint.run_id
+                          AND r.status = 'COMPLETED'
+                          AND NOT r.is_deleted
+                        """)
                 .oneOpt();
     }
 
     @Transactional
     public void put(UUID userId, String sessionId, String runId, AgentState state) {
-        // 内部模型消息、待答问题和业务数据分别写入各自的字段。
         List<JSONObject> encodedMessages = state.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
         PendingToolBatch pending = state.getPendingToolBatch();
-        ChatCheckpointEntity row = new ChatCheckpointEntity();
-        row.setUserId(userId);
-        row.setSessionId(sessionId);
-        row.setRunId(runId);
-        row.setModelMessagesJson(CheckpointJsonCodec.write(encodedMessages));
-        // 断点整体写入原 pending_question 列，不新增表结构。
-        row.setPendingToolBatchJson(pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending)));
-        row.setBusinessDataJson(CheckpointJsonCodec.write(state.getBusinessData()));
-        save(row);
+        String messagesJson = CheckpointJsonCodec.write(encodedMessages);
+        String pendingBatchJson = pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending));
+        String businessDataJson = CheckpointJsonCodec.write(state.getBusinessData());
+
+        Optional<ChatCheckpointEntity> existing = lambdaQuery()
+                .eq(ChatCheckpointEntity::getUserId, userId)
+                .eq(ChatCheckpointEntity::getSessionId, sessionId)
+                .oneOpt();
+        if (existing.isPresent()) {
+            ChatCheckpointEntity row = existing.get();
+            row.setRunId(runId);
+            row.setModelMessagesJson(messagesJson);
+            row.setPendingToolBatchJson(pendingBatchJson);
+            row.setBusinessDataJson(businessDataJson);
+            updateById(row);
+        } else {
+            ChatCheckpointEntity row = new ChatCheckpointEntity();
+            row.setUserId(userId);
+            row.setSessionId(sessionId);
+            row.setRunId(runId);
+            row.setModelMessagesJson(messagesJson);
+            row.setPendingToolBatchJson(pendingBatchJson);
+            row.setBusinessDataJson(businessDataJson);
+            save(row);
+        }
     }
 
     public AgentState decode(ChatCheckpointEntity row) {

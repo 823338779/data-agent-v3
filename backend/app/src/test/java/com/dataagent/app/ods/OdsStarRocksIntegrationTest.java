@@ -15,10 +15,12 @@ import java.util.UUID;
 import java.util.List;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import tools.jackson.databind.json.JsonMapper;
 
 @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
 class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     private static StarRocksFixture fixture;
+    private final StarRocksConnections connections = new StarRocksConnections();
 
     @BeforeAll
     static void start() throws Exception {
@@ -34,14 +36,14 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     @Test
     void connectsToSelectedDatabase() throws SQLException {
         OdsConnection reader = fixture.reader(false);
-        try (Connection db = fixture.connections().open(reader);
+        try (Connection db = connections.open(reader);
                 Statement statement = db.createStatement();
                 ResultSet row = statement.executeQuery("SELECT DATABASE()")) {
             assertTrue(row.next());
             assertEquals("ods_shop", row.getString(1));
         }
         OdsConnection wrong = new OdsConnection(reader.host(), reader.port(), reader.schema(), reader.username(), "wrong");
-        OdsException failure = assertThrows(OdsException.class, () -> fixture.connections().open(wrong));
+        OdsException failure = assertThrows(OdsException.class, () -> connections.open(wrong));
         assertEquals("ODS_AUTH_FAILED", failure.code());
         for (String secret : java.util.List.of(reader.host(), reader.username(), "wrong")) {
             assertFalse(failure.toString().contains(secret));
@@ -54,7 +56,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 + "GRANT SELECT ON VIEW ods_shop.order_view TO USER broad_reader; "
                 + "CREATE TABLE ods_shop.`line_items-1` LIKE ods_shop.orders; CREATE DATABASE empty_ods");
         StarRocksCatalog catalog = new StarRocksCatalog();
-        try (Connection db = fixture.connections().open(fixture.reader(true))) {
+        try (Connection db = connections.open(fixture.reader(true))) {
             List<String> names = catalog.list(db, "ods_shop", "%order%", 0, 50).items().stream().map(OdsTable::name).toList();
             assertEquals(List.of("orders"), names);
             assertEquals("line_items-1", catalog.list(db, "ods_shop", "line%", 0, 1).items().get(0).name());
@@ -67,7 +69,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 assertThrows(OdsException.class, () -> catalog.requireTable(db, "ods_shop", table));
             }
         }
-        try (Connection db = fixture.connections().open(fixture.reader(false))) {
+        try (Connection db = connections.open(fixture.reader(false))) {
             assertThrows(OdsException.class, () -> catalog.requireTable(db, "ods_shop", "order_view"));
             assertEquals(0L, catalog.count(db, "empty_ods"));
         }
@@ -76,7 +78,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     @Test
     void readsOrderedColumns() throws SQLException {
         StarRocksCatalog catalog = new StarRocksCatalog();
-        try (Connection db = fixture.connections().open(fixture.reader(false))) {
+        try (Connection db = connections.open(fixture.reader(false))) {
             OdsTableDetail detail = catalog.describe(db, "ods_shop", "orders", 0, 1);
             assertEquals("order_id", detail.columns().items().get(0).name());
             assertEquals(1, detail.columns().nextOffset());
@@ -93,11 +95,12 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
 
     @Test
     void testsCurrentFormAndRejectsForbiddenSchema() {
-        OdsSourceService service = new OdsSourceService(null, null, null, fixture.connections(), new StarRocksCatalog());
+        OdsSourceService service = new OdsSourceService(null, null, null, connections, new StarRocksCatalog());
         OdsConnection reader = fixture.reader(false);
         UUID userId = UUID.randomUUID();
-        OdsSourceInput form = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
-                "ods_shop", reader.username(), reader.password());
+        OdsSourceInput form = JsonMapper.builder().build().convertValue(Map.of(
+                "host", reader.host(), "port", reader.port(), "schema", "ods_shop",
+                "username", reader.username(), "password", reader.password()), OdsSourceInput.class);
         assertTrue(service.test(userId, form).visibleTableCount() >= 1);
         OdsSourceInput forbidden = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
                 "other", reader.username(), reader.password());
@@ -105,7 +108,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     }
 
     private OdsQueryResult query(String sql, int limit) throws SQLException {
-        try (Connection db = fixture.connections().open(fixture.reader(true))) {
+        try (Connection db = connections.open(fixture.reader(true))) {
             StarRocksCatalog catalog = new StarRocksCatalog();
             OdsPreparedSql prepared = new OdsSqlPolicy().parse("ods_shop", sql, limit, null,
                     name -> catalog.requireTable(db, "ods_shop", name)).preparedSql();
@@ -158,7 +161,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     }
 
     @Test void interruptedReadIsCancelled() throws SQLException {
-        try (Connection db = fixture.connections().open(fixture.reader(false))) {
+        try (Connection db = connections.open(fixture.reader(false))) {
             OdsPreparedSql prepared = new OdsSqlPolicy().parse("ods_shop", "SELECT 1", 1, null, name -> name).preparedSql();
             Thread.currentThread().interrupt();
             try {
@@ -188,7 +191,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     }
 
     @Test void revokedWhileReading() {
-        OdsQueryTool tool = new OdsQueryTool(this, fixture.connections(), new OdsReceiptWriter(),
+        OdsQueryTool tool = new OdsQueryTool(this, connections, new OdsReceiptWriter(),
                 new StarRocksCatalog(), new OdsSqlPolicy(), new OdsQueryRunner());
         OdsBinding binding = new OdsBinding(selection.dataSourceId(), 1L, "店铺", "ods_shop", false);
         ToolContext context = new ToolContext(Map.of(OdsBinding.CONTEXT_KEY, binding,

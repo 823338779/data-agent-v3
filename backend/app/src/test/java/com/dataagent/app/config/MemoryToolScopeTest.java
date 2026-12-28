@@ -155,12 +155,33 @@ class MemoryToolScopeTest {
 
     @Test
     void deleteOnlyDoesNotLoadTags() {
-        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
+        spring.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of("app.rag.enabled", "false")));
+        spring.registerBean(UserMemoryService.class, () -> userMemoryService);
+        spring.register(MemoryConfiguration.class, AgentHooks.class);
+        spring.refresh();
+        AgentHooks hooks = spring.getBean(AgentHooks.class);
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
+        ModelInterceptor capture = (identity, state, tools, attributes, prompt, next) -> {
             assertEquals(Set.of(MemoryDeleteTool.NAME), tools.keySet());
             return reply(new AssistantMessage("完成"));
-        });
-        run(agent.forNode("delete-only", MemorySearchTool.NAME, MemoryUpsertTool.NAME), UUID.randomUUID());
+        };
+        ReactAgent deleteOnly = new ReactAgent("delete-only", "规则",
+                new com.dataagent.runtime.agent.ModelStreamCaller(prompt -> fail("不应访问外部模型"), List.of(capture)),
+                hooks, executor, () -> java.util.stream.Stream.of(spring.getBean(MemoryDeleteTool.class)));
+        run(deleteOnly, UUID.randomUUID());
         assertEquals(0, userMemoryService.catalogCalls.get());
+    }
+
+    @Test
+    void workflowNodeExcludesMemoryWriteTools() {
+        ReactAgent agent = agent((identity, state, tools, attributes, prompt, next) -> {
+            assertEquals(Set.of(MemorySearchTool.NAME), tools.keySet());
+            return reply(new AssistantMessage("完成"));
+        });
+        UUID id = UUID.randomUUID();
+        userMemoryService.catalogs.put(id, List.of());
+        run(agent.forNode("planner"), id);
+        assertEquals(1, userMemoryService.catalogCalls.get());
     }
 
     private JsonNode tagsParameter(ToolCallback tool) {

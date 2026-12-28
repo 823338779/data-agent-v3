@@ -99,6 +99,7 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -170,27 +171,23 @@ class PersistenceNamingIntegrationTest {
         WorkflowSnapshot first = store.startWorkflow(owner, session, id, WorkflowSnapshot.start("demo", 1, "a", Map.of()));
         String other = UUID.randomUUID().toString();
         assertFalse(runs.bindWorkflowInstance(owner.userId(), session, id, other));
-        store.pauseWorkflow(owner, id, first, first.withDirectQuestion(new PendingQuestion("q", "继续?", List.of())));
-        assertFalse(runs.bindWorkflowInstance(owner.userId(), session, id, other));
         assertFalse(runs.bindWorkflowInstance(createUser(), session, id, other));
         assertFalse(runs.bindWorkflowInstance(owner.userId(), "other", id, other));
         store.finishIncomplete(owner, id, ConversationRunStatus.FAILED, "模拟失败", 1, 1, null);
     }
 
-    @Test void interruptsOnlyOrphans() {
+    @Test void interruptsRunningAndPreservesAtomicallyPausedWaiting() {
         AccountIdentity owner = new AccountIdentity(createUser());
-        String session = UUID.randomUUID().toString();
+        String runningSession = UUID.randomUUID().toString();
         String valid = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
         waitForQuestion(owner, begin(owner, valid, new UserMessage("保留"), null), true);
-        waitForQuestion(owner, begin(owner, session, new UserMessage("开始"), null), true);
-        RunExecution second = begin(owner, session, new UserMessage("继续"), new QuestionReply("q", null));
-        WorkflowSnapshot claimed = second.state().claimedWorkflow();
-        store.pauseWorkflow(owner, second.state().runId(), claimed,
-                claimed.withAnswer(null).withDirectQuestion(new PendingQuestion("q", "重复 ID 的新问题", List.of())));
+        RunExecution activeRun = begin(owner, runningSession, new UserMessage("运行中"), null);
+        WorkflowSnapshot running = store.startWorkflow(owner, runningSession, activeRun.state().runId(),
+                WorkflowSnapshot.start("demo", 1, "spec", Map.of()));
         store.interruptActive();
-        assertEquals("INTERRUPTED", workflows.getById(claimed.instanceId()).getWorkflowStatus());
+        assertEquals("INTERRUPTED", workflows.getById(running.instanceId()).getWorkflowStatus());
         assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
         assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).state().claimedWorkflow());
     }
@@ -201,13 +198,14 @@ class PersistenceNamingIntegrationTest {
         PendingQuestion question = new PendingQuestion("q", "请确认口径", List.of());
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         String instanceId = null;
+        WorkflowPauseCommit pauseCommit = null;
         if (workflow) {
             WorkflowSnapshot current = execution.state().claimedWorkflow();
             if (current == null) {
                 current = store.startWorkflow(owner, execution.state().sessionId(), id,
                         WorkflowSnapshot.start("demo", 1, "review", Map.of()));
             }
-            store.pauseWorkflow(owner, id, current, current.withAnswer(null).withDirectQuestion(question));
+            pauseCommit = new WorkflowPauseCommit(current, current.withAnswer(null).withDirectQuestion(question));
             instanceId = current.instanceId();
         }
         if (state == null || !workflow) {
@@ -216,7 +214,7 @@ class PersistenceNamingIntegrationTest {
             state = new AgentState(List.of(call));
             state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), id, 1, instanceId));
         }
-        store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()));
+        store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()), pauseCommit);
     }
 
     private static ConfigurableApplicationContext context;
@@ -232,14 +230,10 @@ class PersistenceNamingIntegrationTest {
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
         }
-        int odsPort = 9030;
-        String odsHost = "unconfigured";
         if (Boolean.getBoolean("ods.starrocks.tests")) {
             odsWarehouse = new StarRocksFixture();
             odsWarehouse.start();
             odsWarehouse.seedOrderModel();
-            odsPort = odsWarehouse.reader(false).port();
-            odsHost = odsWarehouse.reader(false).host();
         }
         byte[] testKey = new byte[32];
         new java.security.SecureRandom().nextBytes(testKey);
@@ -247,11 +241,6 @@ class PersistenceNamingIntegrationTest {
         context = SpringApplication.run(AgentApplication.class,
                 "--spring.config.location=classpath:/naming-test.properties",
                 "--app.account.token-encryption-key=" + java.util.Base64.getEncoder().encodeToString(testKey),
-                "--app.ods.endpoints[0].host=warehouse", "--app.ods.endpoints[0].port=9030",
-                "--app.ods.endpoints[1].host=other", "--app.ods.endpoints[1].port=9030",
-                "--app.ods.endpoints[2].host=warehouse", "--app.ods.endpoints[2].port=9031",
-                "--app.ods.endpoints[3].host=" + odsHost, "--app.ods.endpoints[3].port=" + odsPort,
-                "--app.ods.endpoints[3].allow-plaintext=true",
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + dbUser,
                 "--spring.datasource.password=" + dbPassword,
@@ -304,6 +293,20 @@ class PersistenceNamingIntegrationTest {
         assertTrue(jdbc.queryForObject("SELECT pending_question::text FROM chat_checkpoint WHERE run_id=?", String.class, runId)
                 .contains("originAssistantSequence"));
 
+        // 同一会话原位 Upsert 清除 pending_question 后，仅保留单行快照且 pending_question 变为 NULL。
+        String secondRunId = UUID.randomUUID().toString();
+        bean(ChatRunPersistenceService.class).create(userId, secondRunId, sessionId);
+        AgentState clearedState = new AgentState(List.of(new AssistantMessage("已收敛")), Map.of("node", "done"));
+        bean(ChatCheckpointPersistenceService.class).put(userId, sessionId, secondRunId, clearedState);
+        assertTrue(bean(ChatRunPersistenceService.class).finish(userId, secondRunId, ConversationRunStatus.COMPLETED, null));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM chat_checkpoint WHERE user_id=? AND session_id=? AND NOT is_deleted",
+                Integer.class, userId, sessionId));
+        assertNull(jdbc.queryForObject("SELECT pending_question::text FROM chat_checkpoint WHERE user_id=? AND session_id=? AND NOT is_deleted",
+                String.class, userId, sessionId));
+        AgentState afterUpsert = latestState(new AccountIdentity(userId), sessionId);
+        assertNull(afterUpsert.getPendingToolBatch());
+        assertEquals("done", afterUpsert.getBusinessData().get("node"));
+
         GitChangeSet draft = new GitChangeSet();
         draft.setChangeSetId(UUID.randomUUID().toString());
         draft.setSessionId(sessionId);
@@ -319,6 +322,7 @@ class PersistenceNamingIntegrationTest {
         bean(ChatSessionPersistenceService.class).removeById(sessionId);
         assertNull(bean(ChatSessionPersistenceService.class).getById(sessionId));
         assertDeleted("chat_session", "session_id", sessionId);
+        assertDeleted("chat_checkpoint", "session_id", sessionId);
         UUID deletedUser = createUser();
         bean(UserAccountPersistenceService.class).removeById(deletedUser);
         assertNull(bean(UserAccountPersistenceService.class).getById(deletedUser));
@@ -348,7 +352,7 @@ class PersistenceNamingIntegrationTest {
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRunExecution.state().runId(), 1);
         AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch);
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 1, 1, state, batch, null);
 
         RunExecution claimedRunExecution = begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
         assertEquals("search", claimedRunExecution.state().chatState().getPendingToolBatch().completedReceipts().get(0).id());
@@ -392,14 +396,13 @@ class PersistenceNamingIntegrationTest {
         WorkflowSnapshot binding = conversationStore.startWorkflow(identity, sessionId, firstRunExecution.state().runId(), initial);
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
         WorkflowSnapshot firstWaiting = binding.withDirectQuestion(firstQuestion);
-        conversationStore.pauseWorkflow(identity, firstRunExecution.state().runId(), binding, firstWaiting);
-
         AssistantMessage parentBatch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("call-wf", "function", "startWorkFlow", "{\"workflow\":\"test-workflow\",\"request\":\"start\"}"))).build();
         AgentState firstChat = new AgentState(List.of(new UserMessage("start"), parentBatch));
         firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow"),
                 firstRunExecution.state().runId(), 1, binding.instanceId()));
-        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat, new AssistantMessage("First?"));
+        conversationStore.finishCompleted(identity, firstRunExecution.state().runId(), 2, 1, firstChat,
+                new AssistantMessage("First?"), new WorkflowPauseCommit(binding, firstWaiting));
 
         ConversationHistoryView snap = conversationStore.getConversationHistoryView(identity, sessionId).orElseThrow();
         assertEquals(firstQuestion, snap.getPendingQuestion());
@@ -412,10 +415,10 @@ class PersistenceNamingIntegrationTest {
         assertEquals(2L, second.instanceVersion());
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         WorkflowSnapshot secondWaiting = second.withDirectQuestion(secondQuestion).withAnswer(null);
-        conversationStore.pauseWorkflow(identity, secondRunExecution.state().runId(), second, secondWaiting);
         AgentState secondChat = secondRunExecution.state().chatState();
         secondChat.setPendingToolBatch(secondChat.getPendingToolBatch().withWorkflowQuestion(secondQuestion));
-        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat, new AssistantMessage("Second?"));
+        conversationStore.finishCompleted(identity, secondRunExecution.state().runId(), 2, 1, secondChat,
+                new AssistantMessage("Second?"), new WorkflowPauseCommit(second, secondWaiting));
 
         RunExecution thirdRunExecution = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
         WorkflowSnapshot third = thirdRunExecution.state().requireClaimedWorkflow(binding.instanceId());
@@ -1095,8 +1098,8 @@ class PersistenceNamingIntegrationTest {
         OdsSourceService service = bean(OdsSourceService.class);
         OdsSourceView source = service.create(owner, shop("店铺", null, "before"));
         List<OdsSourceView> before = service.list(owner);
-        OdsSourceInput denied = new OdsSourceInput(source.id(), 1L, "修改", "outside", 9030, "ods_shop", "reader", "new");
-        assertEquals("ODS_ENDPOINT_DENIED", assertThrows(AccountException.class, () -> service.test(owner, denied)).code());
+        OdsSourceInput invalid = new OdsSourceInput(source.id(), 1L, "修改", "host/path", 9030, "ods_shop", "reader", "new");
+        assertEquals("ODS_INVALID_ENDPOINT", assertThrows(AccountException.class, () -> service.test(owner, invalid)).code());
         assertEquals(before, service.list(owner));
     }
 

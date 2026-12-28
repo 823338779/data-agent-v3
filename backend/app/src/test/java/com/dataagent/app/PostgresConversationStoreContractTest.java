@@ -1,15 +1,21 @@
 package com.dataagent.app;
 
+import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstanceStore;
+import com.dataagent.runtime.persistence.ConversationStore;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,12 +23,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PostgresConversationStoreContractTest {
 
     @Test
-    void workflowStoreExposesNonLockingFindWaitingAndMarksBothRunningAndWaitingIncomplete() throws NoSuchMethodException {
+    void workflowStoreExposesNonLockingFindWaitingAndMarksOnlyRunningIncomplete() throws NoSuchMethodException {
         Method findWaiting = WorkflowInstanceStore.class.getMethod("findWaiting", UUID.class, String.class);
         assertNotNull(findWaiting);
-        assertTrue(WorkflowInstanceStore.INCOMPLETE_TARGET_STATUSES.contains("RUNNING"));
-        assertTrue(WorkflowInstanceStore.INCOMPLETE_TARGET_STATUSES.contains("WAITING"));
-        assertFalse(WorkflowInstanceStore.INCOMPLETE_TARGET_STATUSES.contains("COMPLETED"));
+        assertEquals(List.of("RUNNING"), WorkflowInstanceStore.INCOMPLETE_TARGET_STATUSES);
+        assertTrue(Arrays.stream(ConversationStore.class.getMethods())
+                .noneMatch(method -> "pauseWorkflow".equals(method.getName())));
+    }
+
+    @Test
+    void historyViewUsesRepeatableReadOnlyTransaction() throws NoSuchMethodException {
+        Method historyView = PostgresConversationStore.class.getMethod(
+                "getConversationHistoryView", AccountIdentity.class, String.class);
+        Transactional transactional = historyView.getAnnotation(Transactional.class);
+        assertNotNull(transactional);
+        assertTrue(transactional.readOnly());
+        assertEquals(Isolation.REPEATABLE_READ, transactional.isolation());
     }
 
     @Test

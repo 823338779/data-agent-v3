@@ -14,6 +14,9 @@ import com.dataagent.model.knowledge.KnowledgeRetriever;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.tool.BatchStopSignal;
+import com.dataagent.model.tool.StopBatchResult;
+import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
@@ -106,58 +109,62 @@ class ChatRuntimeTest {
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
     }
 
-    @Test void stopsRemainingBatchAfterOdsLoss() {
+    @Test void stopsRemainingBatchAfterStopSignal() {
         java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
-        AgentState state = simulateOdsBatch(edits, "ODS_SOURCE_REQUIRED", false);
+        AgentState state = simulateStopBatch(edits, true, false);
         assertEquals(1, edits.get());
         assertNull(state.getPendingToolBatch());
         List<ToolResultPart> receipts = ((ToolResponseMessage) state.messages().get(3)).getResults();
         assertEquals(4, receipts.size());
-        assertEquals(List.of("first", "missing", "second", "ask"), receipts.stream().map(ToolResultPart::id).toList());
-        assertEquals("ODS_SOURCE_REQUIRED", state.getBusinessData().get("odsStopCode"));
+        assertEquals(List.of("first", "trigger", "second", "ask"), receipts.stream().map(ToolResultPart::id).toList());
+        assertEquals("STOP_CODE", state.getStopCode());
         assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
         assertEquals(1, model.requests.size());
     }
 
-    @Test void stopsResumedBatchAfterOdsLoss() {
+    @Test void stopsResumedBatchAfterStopSignal() {
         java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
-        AgentState state = simulateOdsBatch(edits, "ODS_SOURCE_INVALID", true);
+        AgentState state = simulateStopBatch(edits, true, true);
         assertEquals(1, edits.get());
         assertNull(state.getPendingToolBatch());
-        assertEquals("ODS_SOURCE_INVALID", state.getBusinessData().get("odsStopCode"));
+        assertEquals("STOP_CODE", state.getStopCode());
         assertEquals(1, model.requests.size());
     }
 
     @Test void ordinaryErrorDoesNotEndNode() {
         java.util.concurrent.atomic.AtomicInteger edits = new java.util.concurrent.atomic.AtomicInteger();
-        AgentState state = simulateOdsBatch(edits, "ODS_SQL_SYNTAX", false);
+        AgentState state = simulateStopBatch(edits, false, false);
         assertEquals(2, edits.get());
         assertNotNull(state.getPendingToolBatch());
-        assertFalse(state.getBusinessData().containsKey("odsStopCode"));
+        assertNull(state.getStopCode());
     }
 
-    private AgentState simulateOdsBatch(java.util.concurrent.atomic.AtomicInteger edits, String code, boolean resume) {
+    private AgentState simulateStopBatch(java.util.concurrent.atomic.AtomicInteger edits, boolean emitStop, boolean resume) {
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
-                List.of((state, call, next) -> {
+                List.of((state, call, toolContext, next) -> {
                     if ("git_edit".equals(call.name())) edits.incrementAndGet();
-                    if ("ods_query".equals(call.name())) {
-                        return new com.dataagent.model.tool.ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
-                                List.of(TextPart.of("ODS_SOURCE_REQUIRED")), true, null, Map.of("odsError", code)));
+                    if ("probe".equals(call.name())) {
+                        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(),
+                                List.of(TextPart.of("probe error")), true, null, Map.of());
+                        if (emitStop) {
+                            return new StopBatchResult(receipt, new BatchStopSignal("STOP_CODE", "依赖不可用，后续已跳过", true));
+                        }
+                        return new ToolReceiptResult(receipt);
                     }
                     return next.apply(call);
                 }));
         ReactAgent node = new ReactAgent("developer", "开发", new ModelStreamCaller(model, List.of()), hooks, executor,
-                () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("ods_query"),
+                () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("probe"),
                         new AskUserTool()));
         RunExecution execution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
-        execution.state().enterWorkflow(WorkflowSnapshot.start("dbt-modeling", 1, "draft", Map.of()));
+        execution.state().enterWorkflow(WorkflowSnapshot.start("demo", 1, "draft", Map.of()));
         AgentState state = new AgentState(List.of(new org.springframework.ai.chat.messages.SystemMessage("开发"),
                 new org.springframework.ai.chat.messages.UserMessage("生成模型")));
         List<ToolCall> calls = new ArrayList<>();
         calls.add(new ToolCall("first", "function", "git_edit", "{}"));
         if (resume) calls.add(new ToolCall("q", "function", "ask_user", "{\"question\":\"确认？\"}"));
-        calls.add(new ToolCall("missing", "function", "ods_query", "{\"sql\":\"SHOW TABLES\"}"));
+        calls.add(new ToolCall("trigger", "function", "probe", "{}"));
         calls.add(new ToolCall("second", "function", "git_edit", "{}"));
         calls.add(ask());
         model.reply(batch(calls.toArray(ToolCall[]::new)));
@@ -166,44 +173,76 @@ class ChatRuntimeTest {
         return state;
     }
 
-    @Test void missingSourceSkipsParentBatch() {
-        parentAfterMissingOds(false);
-    }
-
-    @Test void resumedWorkflowSkipsParentBatch() {
-        parentAfterMissingOds(true);
-    }
-
-    private void parentAfterMissingOds(boolean pause) {
-        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+    @Test void stopSignalOnRootToolSkipsTrailingAndStillGeneratesFinalSummary() {
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
-                List.of((state, call, next) -> {
-                    if (call.name().startsWith("git_")) writes.incrementAndGet();
+                List.of((state, call, toolContext, next) -> {
+                    if ("probe".equals(call.name())) {
+                        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(),
+                                List.of(TextPart.of("SOURCE_MISSING")), true, null, Map.of());
+                        return new StopBatchResult(receipt, new BatchStopSignal("SOURCE_MISSING", "来源不可用，本批后续已跳过", true));
+                    }
                     return next.apply(call);
                 }));
         ReactAgent root = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
-                () -> Stream.of(new StartWorkflowTool(Map.of("dbt-modeling", "建模")), new AskUserTool(),
+                () -> Stream.of(new NamedStubToolCallback("probe"), new NamedStubToolCallback("echo")));
+        runtime = new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of()));
+        model.reply(batch(new ToolCall("p1", "function", "probe", "{}"), echo("skipped")));
+        model.reply(new AssistantMessage("已停止后续操作，请先配置来源。"));
+
+        chat("查询");
+
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals("已停止后续操作，请先配置来源。", store.answer.getText());
+        assertEquals(2, model.requests.size());
+        assertEquals(1, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
+        ToolCallingChatOptions finalOptions = (ToolCallingChatOptions) model.requests.get(1).getOptions();
+        assertTrue(finalOptions.getToolCallbacks().isEmpty());
+    }
+
+    @Test void stopSignalSkipsParentBatchAndDisablesRootTools() {
+        parentAfterStopSignal(false);
+    }
+
+    @Test void resumedWorkflowStopSignalSkipsParentBatch() {
+        parentAfterStopSignal(true);
+    }
+
+    private void parentAfterStopSignal(boolean pause) {
+        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
+                List.of((state, call, toolContext, next) -> {
+                    if (call.name().startsWith("git_")) writes.incrementAndGet();
+                    if ("probe".equals(call.name()) && "demo".equals(toolContext.getContext().get(AgentTool.WORKFLOW_NAME))) {
+                        ToolResultPart receipt = new ToolResultPart(call.id(), call.name(),
+                                List.of(TextPart.of("SOURCE_MISSING")), true, null, Map.of());
+                        return new StopBatchResult(receipt, new BatchStopSignal("SOURCE_MISSING", "来源不可用，本批后续操作已跳过", true));
+                    }
+                    return next.apply(call);
+                }));
+        ReactAgent root = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
+                () -> Stream.of(new StartWorkflowTool(Map.of("demo", "演示")), new AskUserTool(),
                         new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("git_commit"),
-                        new com.dataagent.tool.ods.OdsQueryTool(null, null,
-                                new com.dataagent.tool.ods.OdsReceiptWriter(), null,
-                                new com.dataagent.tool.ods.OdsSqlPolicy(), null)));
-        WorkflowGraph graph = new WorkflowGraph("dbt-modeling", 1);
-        graph.addNode("draft", context -> {
-            context.runAgent(root.forNode("developer"), "核实来源", "draft");
-            context.businessData().put("result", "请选源后继续");
+                        new NamedStubToolCallback("probe")));
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addAgentNode("draft", root.forNode("developer"), "核实来源", "draft");
+        graph.addConditionEdge("draft", context -> {
+            if (context.isStopped()) {
+                context.businessData().put("result", "停止原因：" + context.stopCode());
+            }
+            return WorkflowGraph.END;
         });
         graph.addEdge(WorkflowGraph.START, "draft");
-        graph.addEdge("draft", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(graph)));
         model.reply(batch(new ToolCall("start", "function", StartWorkflowTool.NAME,
-                        "{\"workflow\":\"dbt-modeling\",\"request\":\"核实订单\"}"),
+                        "{\"workflow\":\"demo\",\"request\":\"核实订单\"}"),
                 new ToolCall("modify", "function", "git_edit", "{}"),
                 new ToolCall("commit", "function", "git_commit", "{}"), ask()));
         if (pause) model.reply(batch(ask()));
-        model.reply(batch(new ToolCall("source", "function", "ods_query", "{\"sql\":\"SHOW TABLES\"}")));
-        model.reply(new AssistantMessage("请选源后继续"));
-        chat("建模");
+        model.reply(batch(new ToolCall("source", "function", "probe", "{}")));
+        model.reply(new AssistantMessage("请先处理依赖后继续"));
+        chat("开始");
         if (pause) {
             UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
             resume("继续", answer.questionReply(), store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1));
@@ -214,7 +253,7 @@ class ChatRuntimeTest {
         assertEquals(3, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
         ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(model.requests.size() - 1).getOptions();
         assertTrue(options.getToolCallbacks().isEmpty());
-        assertFalse(store.checkpoint.getBusinessData().containsKey("odsStopCode"));
+        assertTrue(store.checkpoint.getBusinessData().isEmpty());
     }
 
     private void chat(String input) {
@@ -230,10 +269,8 @@ class ChatRuntimeTest {
     @Test
     void directQuestionResumesWorkflowAndReturnsResultToMainAgentForSummary() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addNode("review", context -> {
-            UserAnswer answer = context.askHuman(new PendingQuestion("review", "继续吗？", List.of()));
-            context.businessData().put("result", "工作流结果：" + answer.answerText());
-        });
+        graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
+                (context, answer) -> context.businessData().put("result", "工作流结果：" + answer.answerText()));
         graph.addEdge(WorkflowGraph.START, "review");
         graph.addEdge("review", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
@@ -259,17 +296,16 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void independentAgentDoesNotConsumeDirectAnswer() {
+    void humanNodeFollowedByAgentNodePassesAnswerViaBusinessData() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
         ReactAgent reviewer = agent.forNode("reviewer", AskUserTool.NAME);
-        PendingQuestion question = new PendingQuestion("review", "继续吗？", List.of());
-        graph.addNode("review", context -> {
-            if (context.pendingQuestion() != null) context.runAgent(reviewer, "核对草稿", "note");
-            UserAnswer reply = context.askHuman(question);
-            context.businessData().put("result", reply.answerText() + context.businessData().get("note"));
-        });
+        graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
+                (context, reply) -> context.businessData().put("decision", reply.answerText()));
+        graph.addAgentNode("verify", reviewer, "核对草稿：{decision}", "note",
+                context -> context.businessData().put("result", context.businessData().get("decision") + "" + context.businessData().get("note")));
         graph.addEdge(WorkflowGraph.START, "review");
-        graph.addEdge("review", WorkflowGraph.END);
+        graph.addEdge("review", "verify");
+        graph.addEdge("verify", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
         model.reply(batch(start()));
         chat("开始");
@@ -281,6 +317,23 @@ class ChatRuntimeTest {
 
         assertNull(store.workflow.pendingQuestion());
         assertEquals("汇总：继续核对完成", store.answer.getText());
+    }
+
+    @Test
+    void failedFinishDuringWorkflowPauseMarksWorkflowFailedWithoutOrphanWaiting() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
+                (context, answer) -> context.businessData().put("result", answer.answerText()));
+        graph.addEdge(WorkflowGraph.START, "review");
+        graph.addEdge("review", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        store.failOnFinish = true;
+        model.reply(batch(start()));
+
+        chat("开始");
+
+        assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals("FAILED", store.workflowStatus);
     }
 
     @Test
@@ -485,12 +538,67 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void rejectsTheWholeBatchBeforeWritingOrExecutingAnyCall() {
-        model.reply(batch(echo("first"), new ToolCall("other", "function", "absent", "{}")));
+    void subAgentAssistantMessagePersistsOnlyToolCallsWithoutReasoningOrText() {
+        plannerGraph(agent.forNode("planner"));
+        model.reply(batch(start()));
+        model.reply(AssistantMessage.builder()
+                .parts(List.of(ReasoningPart.of("子节点内部思考"), TextPart.of("子节点引导语")))
+                .toolCalls(List.of(echo("sub-tool"))).build());
+        model.reply(new AssistantMessage("子节点结论"));
+        model.reply(new AssistantMessage("主代理结论"));
+
         chat("开始");
-        assertEquals(ConversationRunStatus.FAILED, store.status);
-        assertTrue(store.writes.isEmpty());
-        assertTrue(events.stream().noneMatch(event -> event.getEventType() == AgentEventType.TOOL_STARTED));
+
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals(2, store.persistedAssistants.size());
+        AssistantMessage subPersisted = store.persistedAssistants.get(1);
+        assertEquals(1, subPersisted.getToolCalls().size());
+        assertEquals("sub-tool", subPersisted.getToolCalls().get(0).id());
+        assertEquals("", subPersisted.getText());
+        assertTrue(subPersisted.getParts().stream().noneMatch(ReasoningPart.class::isInstance));
+        assertTrue(events.stream().noneMatch(e -> e.getEventType() == AgentEventType.REASONING_DELTA));
+    }
+
+    @Test
+    void toolContextReceivesRunModelIterationInsteadOfAgentIteration() {
+        List<Integer> observedIterations = new ArrayList<>();
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
+                List.of((state, call, toolContext, next) -> {
+                    if ("echo".equals(call.name())) {
+                        observedIterations.add((Integer) toolContext.getContext().get(AgentTool.MODEL_ITERATION));
+                    }
+                    return next.apply(call);
+                }));
+        ReactAgent root = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
+                () -> Stream.of(new NamedStubToolCallback("echo"), new StartWorkflowTool(Map.of("demo", "演示"))));
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addAgentNode("plan", root.forNode("planner"), "规划 {request}", "result");
+        graph.addEdge(WorkflowGraph.START, "plan");
+        graph.addEdge("plan", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(graph)));
+
+        model.reply(batch(start()));
+        model.reply(batch(echo("sub")));
+        model.reply(new AssistantMessage("规划完成"));
+        model.reply(new AssistantMessage("总结完成"));
+
+        chat("开始");
+
+        assertEquals(List.of(2), observedIterations);
+    }
+
+    @Test
+    void unlistedToolReturnsErrorReceiptWithoutExecutingAndBatchContinues() {
+        model.reply(batch(echo("first"), new ToolCall("other", "function", "absent", "{}")));
+        model.reply(new AssistantMessage("已忽略不存在的工具"));
+        chat("开始");
+
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        ToolResponseMessage receipts = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertFalse(receipts.getResults().get(0).isError());
+        assertTrue(receipts.getResults().get(1).isError());
+        assertTrue(receipts.getResults().get(1).toToolResponse().responseData().contains("absent"));
     }
 
     @Test
@@ -534,7 +642,7 @@ class ChatRuntimeTest {
     @Test
     void oneShotWorkflowCompletesAndMainAgentSummarizesWithTrailingTools() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addNode("done", context -> context.businessData().put("result", "建模完成"));
+        graph.addActionNode("done", context -> context.businessData().put("result", "建模完成"));
         graph.addEdge(WorkflowGraph.START, "done");
         graph.addEdge("done", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
@@ -556,11 +664,12 @@ class ChatRuntimeTest {
     @Test
     void multiPauseWorkflowPreservesOriginAndSummarizesAtEnd() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addNode("review", context -> {
+        graph.addHumanNode("review", context -> {
             int round = (int) context.businessData().getOrDefault("round", 1);
-            PendingQuestion q = new PendingQuestion("review-" + round, "第" + round + "次审阅", List.of(),
+            return new PendingQuestion("review-" + round, "第" + round + "次审阅", List.of(),
                     "review", List.of("revise", "commit"), true);
-            UserAnswer reply = context.askHuman(q);
+        }, (context, reply) -> {
+            int round = (int) context.businessData().getOrDefault("round", 1);
             context.businessData().put("action", reply.questionReply().selectedAction());
             if ("revise".equals(reply.questionReply().selectedAction())) {
                 context.businessData().put("round", round + 1);
@@ -598,7 +707,7 @@ class ChatRuntimeTest {
     @Test
     void mainAgentFailureAfterWorkflowCompletionDoesNotRevertWorkflowStatus() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addNode("done", context -> context.businessData().put("result", "已提交"));
+        graph.addActionNode("done", context -> context.businessData().put("result", "已提交"));
         graph.addEdge(WorkflowGraph.START, "done");
         graph.addEdge("done", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
@@ -613,7 +722,7 @@ class ChatRuntimeTest {
 
     private void plannerGraph(ReactAgent planner) {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addNode("plan", context -> context.runAgent(planner, "规划 {request}", "result"));
+        graph.addAgentNode("plan", planner, "规划 {request}", "result");
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
@@ -647,13 +756,13 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void mismatchedVisitDoesNotResume() {
+    void mismatchedAgentDoesNotResume() {
         pausePlanner();
         int requestsBeforeResume = model.requests.size();
         WorkflowSnapshot saved = store.workflow;
         WorkflowSnapshot mismatch = new WorkflowSnapshot(saved.instanceId(), saved.instanceVersion(),
                 saved.workflowName(), saved.definitionVersion(), saved.nodeId(), saved.nodeVisitId(),
-                saved.nodeState(), saved.activeAgentName(), "other", null, null);
+                saved.nodeState(), "other-agent", null, null);
 
         resumePlanner(mismatch);
 

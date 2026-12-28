@@ -1,0 +1,198 @@
+package com.dataagent.app.workflow;
+
+import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.AgentEventType;
+import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.QuestionReply;
+import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.git.GitChangeSetStatus;
+import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.tool.ToolReceiptResult;
+import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.agent.ChatRuntime;
+import com.dataagent.runtime.agent.ModelStreamCaller;
+import com.dataagent.runtime.agent.ReactAgent;
+import com.dataagent.runtime.agent.RunExecution;
+import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.interceptor.ModelInterceptor;
+import com.dataagent.runtime.interceptor.ToolInterceptor;
+import com.dataagent.runtime.toolexecutor.ToolExecutor;
+import com.dataagent.runtime.workflow.WorkflowRunner;
+import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.git.GitChangeSetService;
+import com.dataagent.tool.git.GitCommitTool;
+import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.git.GitRepositoryFactory;
+import com.dataagent.tool.git.GitToolContext;
+import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.ods.OdsQueryTool;
+import com.dataagent.tool.workflow.StartWorkflowTool;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.Test;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolResultPart;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import reactor.core.publisher.Flux;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DbtModelingWorkflowTest {
+
+    private final UUID userId = UUID.randomUUID();
+    private final AccountIdentity identity = new AccountIdentity(userId);
+    private final String sessionId = "dbt-session";
+    private final InMemoryGitChangeSetRepository repository = new InMemoryGitChangeSetRepository();
+    private final WorkflowTestConversationStore store = new WorkflowTestConversationStore();
+    private final List<AgentEvent> events = new ArrayList<>();
+    private final List<Prompt> prompts = new ArrayList<>();
+
+    @Test
+    void unknownCommitRoutesToConfirmCommitAndLoopsLookupUntilCommitted() throws Exception {
+        GitChangeSet draft = createDraft();
+        repository.save(userId, draft);
+        try (StubGiteaCommitServer server = new StubGiteaCommitServer()) {
+            GitChangeSetService changeSetService = new GitChangeSetService(repository);
+            GitCommitTool commitTool = new GitCommitTool(changeSetService,
+                    new GitRepositoryFactory(new GiteaClient(server.apiUrl()), repository));
+            Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                    toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"改订单模型\"}"),
+                    new AssistantMessage("需求：订单模型"),
+                    new AssistantMessage("计划：改 orders.sql"),
+                    new AssistantMessage("草稿已完成"),
+                    new AssistantMessage("主助手总结：已提交")));
+            ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of());
+
+            runTurn(runtime, "r1", "改订单模型", null, null);
+            assertEquals("WAITING", store.workflowStatus);
+            assertEquals("review", store.workflow.nodeId());
+            PendingQuestion reviewQ = store.workflow.pendingQuestion();
+            assertTrue(reviewQ.allowedActions().contains("commit"));
+
+            UserAnswer approve = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"), "提交", "2026-12-28T00:00:00Z");
+            runTurn(runtime, "r2", "提交", approve.questionReply(),
+                    store.workflow.withAnswer(approve).withVersion(store.workflow.instanceVersion() + 1));
+            assertEquals("WAITING", store.workflowStatus);
+            assertEquals("confirmCommit", store.workflow.nodeId());
+            String firstConfirmVisitId = store.workflow.nodeVisitId();
+            PendingQuestion firstLookupQ = store.workflow.pendingQuestion();
+            assertEquals(List.of("lookupCommit"), firstLookupQ.allowedActions());
+
+            UserAnswer lookup1 = new UserAnswer(new QuestionReply(firstLookupQ.toolCallId(), "lookupCommit"), "查询", "2026-12-28T00:01:00Z");
+            runTurn(runtime, "r3", "查询", lookup1.questionReply(),
+                    store.workflow.withAnswer(lookup1).withVersion(store.workflow.instanceVersion() + 1));
+            assertEquals("WAITING", store.workflowStatus);
+            assertEquals("confirmCommit", store.workflow.nodeId());
+            assertNotEquals(firstConfirmVisitId, store.workflow.nodeVisitId());
+            PendingQuestion secondLookupQ = store.workflow.pendingQuestion();
+            assertNotEquals(firstLookupQ.toolCallId(), secondLookupQ.toolCallId());
+
+            UserAnswer lookup2 = new UserAnswer(new QuestionReply(secondLookupQ.toolCallId(), "lookupCommit"), "再查一次", "2026-12-28T00:02:00Z");
+            runTurn(runtime, "r4", "再查一次", lookup2.questionReply(),
+                    store.workflow.withAnswer(lookup2).withVersion(store.workflow.instanceVersion() + 1));
+            assertEquals("COMPLETED", store.workflowStatus);
+            assertEquals(ConversationRunStatus.COMPLETED, store.status);
+            assertEquals("主助手总结：已提交", store.answer.getText());
+            assertNull(store.workflow.businessData().get("approval"));
+            assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains(StubGiteaCommitServer.COMMIT_SHA));
+        }
+    }
+
+    @Test
+    void odsSourceRequiredInPlanStopsBatchDisablesRootToolsAndRoutesToEnd() {
+        GitChangeSetService changeSetService = new GitChangeSetService(repository);
+        GitCommitTool commitTool = new GitCommitTool(changeSetService,
+                new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), repository));
+        ToolInterceptor stubOds = (state, call, toolContext, next) -> {
+            if (OdsQueryTool.NAME.equals(call.name())) {
+                return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
+                        List.of(TextPart.of("未选择 ODS")), true, null, Map.of("odsError", "ODS_SOURCE_REQUIRED")));
+            }
+            return next.apply(call);
+        };
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                AssistantMessage.builder().toolCalls(List.of(
+                        new ToolCall("start", "function", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"核实订单\"}"),
+                        new ToolCall("ask-after", "function", AskUserTool.NAME, "{\"question\":\"不会被执行\"}"))).build(),
+                new AssistantMessage("需求：订单表"),
+                AssistantMessage.builder().toolCalls(List.of(
+                        new ToolCall("ods", "function", OdsQueryTool.NAME, "{\"sql\":\"SHOW TABLES\"}"),
+                        new ToolCall("ask-sub", "function", AskUserTool.NAME, "{\"question\":\"子节点后续跳过\"}"))).build(),
+                new AssistantMessage("请先在输入框选择数据源后再继续")));
+        ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of(new DbtOdsStopInterceptor(), stubOds));
+
+        runTurn(runtime, "r1", "核实订单", null, null);
+
+        assertEquals("COMPLETED", store.workflowStatus);
+        assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertEquals("请先在输入框选择数据源后再继续", store.answer.getText());
+        assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains("本会话未选择 ODS 数据源"));
+        assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
+        ToolCallingChatOptions finalOptions = (ToolCallingChatOptions) prompts.get(prompts.size() - 1).getOptions();
+        assertTrue(finalOptions.getToolCallbacks().isEmpty());
+    }
+
+    private ChatRuntime buildRuntime(Queue<AssistantMessage> script, GitChangeSetService changeSetService,
+            GitCommitTool commitTool, List<ToolInterceptor> interceptors) {
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, interceptors);
+        ModelInterceptor scripted = (account, state, tools, attributes, prompt, next) -> {
+            prompts.add(prompt);
+            return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
+        };
+        GitDiffTool diffTool = new GitDiffTool(changeSetService);
+        DbtModelingWorkflow workflow = new DbtModelingWorkflow(repository, diffTool, commitTool);
+        AgentTool odsStub = new StubAgentTool(OdsQueryTool.NAME);
+        ReactAgent root = new ReactAgent("assistant", "规则",
+                new ModelStreamCaller(prompt -> {
+                    throw new AssertionError("不应调用外部模型");
+                }, List.of(scripted)),
+                hooks, executor,
+                () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
+                        new AskUserTool(), odsStub));
+        return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))));
+    }
+
+    private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
+        AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
+        RunExecution execution = new RunExecution(identity, sessionId, runId,
+                GitToolContext.forTurn(account, sessionId), events::add, store, store.restoreChat(), claimed);
+        runtime.run(execution, message, reply);
+    }
+
+    private GitChangeSet createDraft() {
+        GitChangeSet draft = new GitChangeSet();
+        draft.setChangeSetId("cs-1");
+        draft.setSessionId(sessionId);
+        draft.setRepositoryName("org/repo");
+        draft.setBranchName("dbt-dev");
+        draft.setBaseCommitSha(StubGiteaCommitServer.BASE_SHA);
+        draft.setStatus(GitChangeSetStatus.DRAFT);
+        draft.getFileChangesByPath().put("models/orders.sql", new GitFileChange(null, null, "select 1"));
+        return draft;
+    }
+
+    private static AssistantMessage toolCall(String id, String name, String arguments) {
+        return AssistantMessage.builder().toolCalls(List.of(new ToolCall(id, "function", name, arguments))).build();
+    }
+}

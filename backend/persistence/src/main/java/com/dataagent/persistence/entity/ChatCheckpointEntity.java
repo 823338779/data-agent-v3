@@ -1,5 +1,6 @@
 package com.dataagent.persistence.entity;
 
+import com.baomidou.mybatisplus.annotation.FieldStrategy;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
@@ -20,7 +21,8 @@ public class ChatCheckpointEntity extends BaseEntity {
     private String runId;
     @TableField(value = "model_messages", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
     private String modelMessagesJson;
-    @TableField(value = "pending_question", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
+    @TableField(value = "pending_question", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER,
+            updateStrategy = FieldStrategy.ALWAYS)
     private String pendingToolBatchJson;
     @TableField(value = "business_data", typeHandler = JsonbTypeHandler.class, jdbcType = JdbcType.OTHER)
     private String businessDataJson;

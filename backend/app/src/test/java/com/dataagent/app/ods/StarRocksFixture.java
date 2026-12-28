@@ -1,10 +1,7 @@
 package com.dataagent.app.ods;
 
 import com.dataagent.model.ods.OdsConnection;
-import com.dataagent.model.ods.OdsEndpoint;
-import com.dataagent.tool.ods.StarRocksConnections;
 import java.time.Duration;
-import java.util.List;
 import java.util.UUID;
 import org.testcontainers.containers.Container;
 import org.testcontainers.containers.GenericContainer;
@@ -62,10 +59,6 @@ public class StarRocksFixture implements AutoCloseable {
     public OdsConnection reader(boolean bothSchemas) {
         return new OdsConnection(database.getHost(), database.getMappedPort(9030), "ods_shop",
                 bothSchemas ? "broad_reader" : "narrow_reader", password);
-    }
-
-    public StarRocksConnections connections() {
-        return new StarRocksConnections(List.of(new OdsEndpoint(database.getHost(), database.getMappedPort(9030), true)));
     }
 
     @Override

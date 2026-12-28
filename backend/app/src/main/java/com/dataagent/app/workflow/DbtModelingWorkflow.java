@@ -1,27 +1,26 @@
 package com.dataagent.app.workflow;
 
-import com.dataagent.model.git.GitFileChange;
-import com.dataagent.model.git.GitChangeSetStatus;
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONObject;
+import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.git.GitChangeSetRepository;
+import com.dataagent.model.git.GitChangeSetStatus;
+import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.runtime.agent.ReactAgent;
+import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
+import com.dataagent.runtime.workflow.WorkflowGraph;
+import com.dataagent.runtime.workflow.WorkflowNodeContext;
+import com.dataagent.tool.git.GitCommitTool;
+import com.dataagent.tool.git.GitDiffTool;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-
-import com.alibaba.fastjson2.JSON;
-import com.alibaba.fastjson2.JSONObject;
-import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitChangeSetRepository;
-import com.dataagent.tool.git.GitCommitTool;
-import com.dataagent.tool.git.GitDiffTool;
-import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
-import com.dataagent.runtime.workflow.WorkflowNodeContext;
-import com.dataagent.runtime.workflow.WorkflowGraph;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.stereotype.Component;
@@ -59,8 +58,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         ReactAgent planner = agent.forNode("planner", "git_begin_edit", "git_edit", "git_commit", "git_discard");
         ReactAgent developer = agent.forNode("developer", "git_commit", "git_discard");
 
-        graph.addNode("spec", context -> {
-            context.runAgent(analyst, KNOWLEDGE_RULE + """
+        graph.addAgentNode("spec", analyst, KNOWLEDGE_RULE + """
                         分析用户要改的对象，保留已确认要求，区分「仅物理模型」「仅语义定义」「两者都改」。需求足以规划时直接给出需求说明。
                         不设必填项；需要用户决定时调用 ask_user。仓库可核实的口径交给规划阶段。
 
@@ -69,18 +67,15 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         上次计划：{plan}
                         上次草稿：{draftSummary}
                         用户变更：{feedback}
-                        """, "spec");
-            context.businessData().remove("feedback");
-        });
-        graph.addNode("plan", context -> context.runAgent(planner, KNOWLEDGE_RULE + """
+                        """, "spec", context -> context.businessData().remove("feedback"));
+        graph.addAgentNode("plan", planner, KNOWLEDGE_RULE + """
                         制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
                         需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
                         计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
 
                         需求说明：{spec}
-                        """, "plan"));
-        graph.addNode("draft", context -> {
-            context.runAgent(developer, KNOWLEDGE_RULE + """
+                        """, "plan");
+        graph.addAgentNode("draft", developer, KNOWLEDGE_RULE + """
                         按计划的变更范围调用 read_skill：物理模型读 dbt-model-development；语义定义读 metricflow-metric-development。
                         两层都改时按物理、语义的顺序，基于同一草稿的实际输出字段维护语义定义。仅改语义时不修改物理 SQL，且保留与需求无关的定义。
                         按 schema 和 identifier 核对真实表，优先复用已有模型和 source，缺失时按项目约定补 YAML。
@@ -94,12 +89,17 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         开发计划：{plan}
                         已有草稿：{draftSummary}
                         修改意见：{feedback}
-                        """, "draftSummary");
+                        """, "draftSummary", context -> {
             context.businessData().remove("feedback");
             context.businessData().remove("reviewAction");
         });
-        graph.addNode("review", this::review);
-        graph.addNode("commit", this::commit);
+        graph.addHumanNode("review", this::buildReviewQuestion, this::handleReviewAnswer);
+        graph.addActionNode("commit", this::commit);
+        graph.addHumanNode("confirmCommit",
+                context -> question("提交结果待核实。可查询原修改集的提交结果。", "lookup", List.of("lookupCommit")),
+                (context, reply) -> {});
+        graph.addActionNode("lookupCommit", this::lookupCommit);
+
         graph.addEdge(WorkflowGraph.START, "spec");
         graph.addConditionEdge("spec", context -> nextAfterOds(context, "plan"));
         graph.addConditionEdge("plan", context -> nextAfterOds(context, "draft"));
@@ -111,12 +111,16 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
             case "keepDraft" -> WorkflowGraph.END;
             default -> throw new IllegalArgumentException("未知的审阅动作");
         });
-        graph.addEdge("commit", WorkflowGraph.END);
+        graph.addConditionEdge("commit", context -> "UNKNOWN".equals(context.businessData().get("commitStatus"))
+                ? "confirmCommit" : WorkflowGraph.END);
+        graph.addEdge("confirmCommit", "lookupCommit");
+        graph.addConditionEdge("lookupCommit", context -> "UNKNOWN".equals(context.businessData().get("commitStatus"))
+                ? "confirmCommit" : WorkflowGraph.END);
     }
 
     private String nextAfterOds(WorkflowNodeContext context, String next) {
-        if (!context.stoppedForOds()) return next;
-        boolean missing = "ODS_SOURCE_REQUIRED".equals(context.businessData().get("odsStopCode"));
+        if (!context.isStopped()) return next;
+        boolean missing = "ODS_SOURCE_REQUIRED".equals(context.stopCode());
         String reason = missing ? "本会话未选择 ODS 数据源" : "原 ODS 数据源已变更或删除";
         String action = missing ? "请从输入框选择数据源并发送「继续」。"
                 : "请在新会话选择数据源后重新核实。原草稿可在本会话查看。";
@@ -130,21 +134,18 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         return WorkflowGraph.END;
     }
 
-    private void review(WorkflowNodeContext nodeContext) {
+    private PendingQuestion buildReviewQuestion(WorkflowNodeContext nodeContext) {
+        Map<String, Object> capturedDiff = reviewDiff(nodeContext.toolContext());
+        boolean hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
+        return question(reviewText(nodeContext.businessData(), capturedDiff), "review", hasChanges
+                ? List.of("commit", "keepDraft", "revise", "changeSpec")
+                : List.of("keepDraft", "revise", "changeSpec"));
+    }
+
+    private void handleReviewAnswer(WorkflowNodeContext nodeContext, UserAnswer reply) {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
         Map<String, Object> data = nodeContext.businessData();
-        PendingQuestion question;
-        if (nodeContext.pendingQuestion() == null) {
-            Map<String, Object> capturedDiff = reviewDiff(toolContextValues);
-            boolean hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
-            question = question(reviewText(data, capturedDiff), "review", hasChanges
-                    ? List.of("commit", "keepDraft", "revise", "changeSpec")
-                    : List.of("keepDraft", "revise", "changeSpec"));
-        } else {
-            // 恢复直接消费已审阅的那份问题，不重新取 diff 替换之前的展示内容。
-            question = nodeContext.pendingQuestion();
-        }
-        UserAnswer reply = nodeContext.askHuman(question);
+        PendingQuestion question = nodeContext.pendingQuestion();
         String action = reply.questionReply().selectedAction();
         data.put("reviewAction", action);
         switch (action) {
@@ -167,23 +168,31 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         Map<String, Object> data = nodeContext.businessData();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String approvedChangeSetId = (String) approved.get("changeSetId");
-        Map<String, Object> result;
-        if (nodeContext.pendingQuestion() != null) {
-            nodeContext.askHuman(nodeContext.pendingQuestion());
-            // 提交节点在这里等待的是原提交结果，回复后只查被批准的原修改集。
-            result = lookupCommit(toolContextValues, approvedChangeSetId);
-        } else if (approvedChangeSetId.isEmpty()) {
-            result = Map.of("status", "REJECTED", "message", "当前会话没有待提交的草稿。");
-        } else {
-            result = submitDraft(toolContextValues, "dbt: " + firstLine((String) data.get("spec")));
+        Map<String, Object> result = approvedChangeSetId.isEmpty()
+                ? Map.of("status", "REJECTED", "message", "当前会话没有待提交的草稿。")
+                : submitDraft(toolContextValues, "dbt: " + firstLine((String) data.get("spec")));
+        applyCommitOutcome(data, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private void lookupCommit(WorkflowNodeContext nodeContext) {
+        Map<String, Object> toolContextValues = nodeContext.toolContext();
+        Map<String, Object> data = nodeContext.businessData();
+        Map<String, Object> approved = (Map<String, Object>) data.get("approval");
+        String approvedChangeSetId = (String) approved.get("changeSetId");
+        Map<String, Object> result = lookupCommitStatus(toolContextValues, approvedChangeSetId);
+        applyCommitOutcome(data, result);
+    }
+
+    private void applyCommitOutcome(Map<String, Object> data, Map<String, Object> result) {
+        String status = (String) result.get("status");
+        if ("UNKNOWN".equals(status)) {
+            data.put("commitStatus", "UNKNOWN");
+            return;
         }
-        // 结果未确认继续保存待答快照，不把通信失败当成提交未发生。
-        if ("UNKNOWN".equals(result.get("status"))) {
-            nodeContext.askHuman(question("提交结果待核实。可查询原修改集的提交结果。",
-                    "lookup", List.of("lookupCommit")));
-        }
+        data.remove("commitStatus");
         data.remove("approval");
-        switch ((String) result.get("status")) {
+        switch (status) {
             case "COMMITTED" -> data.put("result", "已提交到 " + result.get("repository") + " 的 "
                     + result.get("branch") + " 分支。\n\n" + result.get("committedSha") + "\n"
                     + result.get("commitUrl") + "\n\n已提交文件：" + ((List<?>) result.get("files")).stream()
@@ -232,7 +241,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         }
     }
 
-    private Map<String, Object> lookupCommit(Map<String, Object> toolContextValues, String changeSetId) {
+    private Map<String, Object> lookupCommitStatus(Map<String, Object> toolContextValues, String changeSetId) {
         // 只有原修改集处于已发送状态时，git_commit 才具有只读查询语义。
         if (currentChangeSet(toolContextValues).filter(change -> change.getChangeSetId().equals(changeSetId)
                 && change.getStatus() != GitChangeSetStatus.DRAFT).isEmpty()) return Map.of("status", "UNKNOWN");

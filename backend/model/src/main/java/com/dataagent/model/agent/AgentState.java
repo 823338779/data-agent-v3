@@ -17,6 +17,7 @@ public final class AgentState {
     private List<Message> messages;
     @Getter @Setter private PendingToolBatch pendingToolBatch;
     @Getter @Setter private int agentIteration;
+    @Getter @Setter private String stopCode;
     @Getter private final Map<String, Object> businessData;
 
     public AgentState(List<Message> messages) {

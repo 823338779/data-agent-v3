@@ -39,10 +39,10 @@ public final class RunPersistence {
         return receipt.withAttributes(attributes);
     }
 
-    /** 普通聊天回答或待答时，一并提交公开回复、聊天快照和 Run 成功终态。 */
+    /** 普通聊天回答、待答或工作流暂停时，一并提交工作流暂停变更（若有）、公开回复、聊天快照和 Run 成功终态。 */
     void finishCompleted(RunState state, AssistantMessage visible) {
         store.finishCompleted(state.identity(), state.runId(), state.nextSequence(), state.modelIteration(),
-                state.chatState(), visible);
+                state.chatState(), visible, state.pendingWorkflowPause());
     }
 
     /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
