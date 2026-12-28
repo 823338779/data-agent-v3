@@ -42,6 +42,9 @@ import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.persistence.entity.OdsDataSourceEntity;
+import com.dataagent.model.ods.*;
+import com.dataagent.model.account.AccountException;
+import com.dataagent.app.ods.OdsSourceService;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -548,9 +551,15 @@ class PersistenceNamingIntegrationTest {
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
         }
+        byte[] testKey = new byte[32];
+        new java.security.SecureRandom().nextBytes(testKey);
         String passwordHash = new BCryptPasswordEncoder(4).encode("naming-test-only");
         context = SpringApplication.run(AgentApplication.class,
                 "--spring.config.location=classpath:/naming-test.properties",
+                "--app.account.token-encryption-key=" + java.util.Base64.getEncoder().encodeToString(testKey),
+                "--app.ods.endpoints[0].host=warehouse", "--app.ods.endpoints[0].port=9030",
+                "--app.ods.endpoints[1].host=other", "--app.ods.endpoints[1].port=9030",
+                "--app.ods.endpoints[2].host=warehouse", "--app.ods.endpoints[2].port=9031",
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + dbUser,
                 "--spring.datasource.password=" + dbPassword,
@@ -1334,6 +1343,68 @@ class PersistenceNamingIntegrationTest {
         assertNull(sessions.find(a, s).getOdsSourceId());
         UUID foreign = odsRow(b, "shop").getId();
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> sessions.bindOds(a, s, foreign, 1));
+    }
+
+
+    private OdsSourceInput shop(String name, Long version, String password) {
+        return new OdsSourceInput(null, version, name, "warehouse", 9030, "ods_shop", "reader", password);
+    }
+
+    @Test void neverReusesPasswordOnNewEndpoint() {
+        UUID owner = createUser();
+        OdsSourceService service = bean(OdsSourceService.class);
+        UUID id = service.create(owner, shop("订单", null, "secret")).id();
+        for (OdsSourceInput input : List.of(
+                new OdsSourceInput(id, 1L, "订单", "other", 9030, "ods_shop", "reader", ""),
+                new OdsSourceInput(id, 1L, "订单", "warehouse", 9031, "ods_shop", "reader", null),
+                new OdsSourceInput(id, 1L, "订单", "warehouse", 9030, "ods_shop", "reader2", ""))) {
+            assertEquals("ODS_PASSWORD_REQUIRED", assertThrows(AccountException.class,
+                    () -> service.update(owner, id, input)).code());
+            assertEquals("ODS_PASSWORD_REQUIRED", assertThrows(AccountException.class,
+                    () -> service.test(owner, input)).code());
+        }
+    }
+
+    @Test void ownerOnlyAndNoSecret() {
+        UUID owner = createUser(), other = createUser();
+        OdsSourceService service = bean(OdsSourceService.class);
+        String secret = " test-only secret ";
+        OdsSourceView source = service.create(owner, shop("店铺", null, secret));
+        UUID id = source.id();
+        OdsSelection selection = new OdsSelection(id, 1);
+        assertTrue(service.list(other).isEmpty());
+        assertFalse(service.current(other, selection));
+        assertEquals(404, assertThrows(AccountException.class, () -> service.delete(other, id, 1)).httpStatus());
+        assertEquals(404, assertThrows(AccountException.class,
+                () -> service.update(other, id, shop("店铺", 1L, secret))).httpStatus());
+        assertEquals("ODS_NAME_EXISTS", assertThrows(AccountException.class,
+                () -> service.create(owner, shop("店铺", null, secret))).code());
+        String json = JsonMapper.builder().build().writeValueAsString(service.list(owner));
+        assertFalse(json.contains(secret));
+        assertFalse(json.toLowerCase().contains("ciphertext"));
+        String encrypted = bean(OdsDataSourcePersistenceService.class).findOwned(owner, id).getPasswordCiphertext();
+        assertFalse(encrypted.contains(secret));
+        service.update(owner, id, shop("新名称", 1L, ""));
+        assertEquals(secret, service.resolve(owner, selection).password());
+        service.update(owner, id, shop("新名称", 2L, "rotated"));
+        assertEquals("rotated", service.resolve(owner, selection).password());
+        assertEquals(409, assertThrows(AccountException.class, () -> service.delete(owner, id, 1)).httpStatus());
+        service.update(owner, id, new OdsSourceInput(null, 3L, "新名称", "warehouse", 9030, "new_ods", "reader", ""));
+        assertFalse(service.current(owner, selection));
+        assertEquals("ODS_SOURCE_INVALID", assertThrows(com.dataagent.tool.ods.OdsException.class,
+                () -> service.resolve(owner, selection)).code());
+        service.delete(owner, id, 4);
+        assertTrue(service.list(owner).isEmpty());
+    }
+
+    @Test void probeDoesNotSave() {
+        UUID owner = createUser();
+        OdsSourceService service = bean(OdsSourceService.class);
+        OdsSourceView source = service.create(owner, shop("店铺", null, "before"));
+        List<OdsSourceView> before = service.list(owner);
+        OdsSourceInput denied = new OdsSourceInput(source.id(), 1L, "修改", "outside", 9030, "ods_shop", "reader", "new");
+        assertEquals("ODS_ENDPOINT_DENIED", assertThrows(AccountException.class, () -> service.test(owner, denied)).code());
+        assertEquals(before, service.list(owner));
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }

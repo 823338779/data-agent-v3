@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.dataagent.model.ods.*;
 import com.dataagent.tool.ods.*;
 import java.sql.*;
+import com.dataagent.model.account.AccountException;
+import java.util.UUID;
 import java.util.List;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -85,5 +87,18 @@ class OdsStarRocksIntegrationTest {
             assertTrue(last.ddl().contains("order_id"));
             assertFalse(last.ddl().contains("replication_num"));
         }
+    }
+
+    @Test
+    void testsCurrentFormAndRejectsForbiddenSchema() {
+        OdsSourceService service = new OdsSourceService(null, null, null, fixture.connections(), new StarRocksCatalog());
+        OdsConnection reader = fixture.reader(false);
+        UUID userId = UUID.randomUUID();
+        OdsSourceInput form = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
+                "ods_shop", reader.username(), reader.password());
+        assertTrue(service.test(userId, form).visibleTableCount() >= 1);
+        OdsSourceInput forbidden = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
+                "other", reader.username(), reader.password());
+        assertEquals("ODS_FORBIDDEN", assertThrows(AccountException.class, () -> service.test(userId, forbidden)).code());
     }
 }

@@ -22,6 +22,16 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatApiNamingContractTest {
+    @Test void odsCredentialsAreWriteOnly() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        com.dataagent.model.ods.OdsSourceInput input = mapper.readValue(
+                "{\"host\":\"warehouse\",\"port\":9030,\"password\":\"private-token\"}",
+                com.dataagent.model.ods.OdsSourceInput.class);
+        assertEquals("private-token", input.password());
+        assertFalse(input.toString().contains("private-token"));
+        assertFalse(mapper.writeValueAsString(input).contains("private-token"));
+    }
+
 
     @Test void planFeedbackReadsWaitingRunId() {
         com.dataagent.model.api.ChatRequest request = jsonMapper.readValue("""
