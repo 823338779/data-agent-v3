@@ -101,4 +101,71 @@ class OdsStarRocksIntegrationTest {
                 "other", reader.username(), reader.password());
         assertEquals("ODS_FORBIDDEN", assertThrows(AccountException.class, () -> service.test(userId, forbidden)).code());
     }
+
+    private OdsQueryResult query(String sql, int limit) throws SQLException {
+        try (Connection db = fixture.connections().open(fixture.reader(true))) {
+            StarRocksCatalog catalog = new StarRocksCatalog();
+            OdsPreparedSql prepared = new OdsSqlPolicy().prepare("ods_shop", sql, limit,
+                    name -> catalog.requireTable(db, "ods_shop", name));
+            return new OdsQueryRunner().read(db, prepared, limit);
+        }
+    }
+
+    @Test void limitsRowsWithoutFalsePositive() throws Exception {
+        fixture.execute("CREATE TABLE ods_shop.numbers (id BIGINT) DUPLICATE KEY(id) DISTRIBUTED BY HASH(id) "
+                + "BUCKETS 1 PROPERTIES ('replication_num'='1'); "
+                + "INSERT INTO ods_shop.numbers SELECT generate_series FROM TABLE(generate_series(1, 501))");
+        try {
+            assertRowLimits();
+        } finally {
+            fixture.execute("DROP TABLE ods_shop.numbers");
+        }
+    }
+
+    private void assertRowLimits() throws SQLException {
+        for (int limit : List.of(1, 100, 500)) {
+            OdsQueryResult exact = query("SELECT id FROM numbers WHERE id<=" + limit, limit);
+            assertEquals(limit, exact.returnedRows());
+            assertFalse(exact.truncated());
+            OdsQueryResult more = query("SELECT id FROM numbers ORDER BY id", limit);
+            assertEquals(limit, more.returnedRows());
+            assertTrue(more.truncated());
+            assertEquals("ROW_LIMIT", more.reason());
+        }
+        assertFalse(query("SELECT id FROM numbers LIMIT 1", 100).truncated());
+    }
+
+    @Test void executesOnlyPreparedProjection() throws SQLException {
+        OdsQueryResult data = query("WITH orders AS (SELECT * FROM ods_shop.orders) "
+                + "SELECT a.order_id FROM orders a JOIN orders b ON a.order_id=b.order_id WHERE a.amount>0", 10);
+        assertEquals(1, data.returnedRows());
+        assertEquals("101", data.rows().get(0).get(0).toString());
+        assertFalse(data.rows().toString().contains("999"));
+        OdsException error = assertThrows(OdsException.class, () -> query("SELECT unknown_field FROM orders", 1));
+        assertFalse(error.getMessage().contains("unknown_field"));
+    }
+
+    @Test void keepsPrecisionAndNull() throws SQLException {
+        OdsQueryResult data = query("SELECT CAST('10000000000000000.01' AS DECIMAL(20,2)) AS v, NULL AS v, "
+                + "CAST('9007199254740993' AS BIGINT) AS b FROM orders", 1);
+        assertEquals(List.of("v", "v", "b"), data.columns().stream().map(OdsResultColumn::name).toList());
+        List<Object> cells = data.rows().get(0);
+        assertEquals("10000000000000000.01", cells.get(0));
+        assertNull(cells.get(1));
+        assertEquals("9007199254740993", cells.get(2));
+    }
+
+    @Test void interruptedReadIsCancelled() throws SQLException {
+        try (Connection db = fixture.connections().open(fixture.reader(false))) {
+            OdsPreparedSql prepared = new OdsSqlPolicy().prepare("ods_shop", "SELECT 1", 1, name -> name);
+            Thread.currentThread().interrupt();
+            try {
+                assertEquals("ODS_CANCELLED", assertThrows(OdsException.class,
+                        () -> new OdsQueryRunner().read(db, prepared, 1)).code());
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
+        }
+    }
 }
