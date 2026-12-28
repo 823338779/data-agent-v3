@@ -85,7 +85,7 @@ class KnowledgeToolScopeTest {
             };
             AgentHooks hooks = spring.getBean(AgentHooks.class);
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
-            ReactAgent agent = new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
+            ReactAgent agent = new ChatConfiguration().mainAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
                     List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
             CompletableFuture.allOf(CompletableFuture.runAsync(() -> run(agent, first)),
                     CompletableFuture.runAsync(() -> run(agent, second))).join();

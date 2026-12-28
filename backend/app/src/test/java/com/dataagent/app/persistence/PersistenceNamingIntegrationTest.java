@@ -31,7 +31,6 @@ import org.springframework.dao.DuplicateKeyException;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.api.ChatService;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.api.ChatRequest;
@@ -82,7 +81,6 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.agent.ChatRuntime;
 import com.dataagent.runtime.agent.ModelStreamCaller;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -483,15 +481,17 @@ class PersistenceNamingIntegrationTest {
         assertEquals(x.tags(), memory.listTags(b));
     }
 
-    @Test void memoryToolsWriteDirectlyForTheBoundUser() {
+    private Map<String, Object> memoryContext(UUID userId) {
+        return Map.of(AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(userId, null, null, 1L, null));
+    }
+
+    @Test void memoryToolsUseTheAccountOfEachInvocation() {
         UUID owner = createUser();
         UUID other = createUser();
         UserMemoryService memory = bean(UserMemoryService.class);
-        ToolContext invocation = new ToolContext(Map.of());
+        ToolContext invocation = new ToolContext(memoryContext(owner));
         MemoryUpsertTool upsert = bean(MemoryUpsertTool.class);
         MemoryDeleteTool delete = bean(MemoryDeleteTool.class);
-        upsert.bind(owner);
-        delete.bind(owner);
         MemoryWriteResponse created = upsert.execute(new MemoryUpsertArguments(null, "万元", List.of("金额")), invocation);
         assertEquals("created", created.status());
         UUID id = created.id();
@@ -500,14 +500,11 @@ class PersistenceNamingIntegrationTest {
 
         MemoryUpsertArguments edit = new MemoryUpsertArguments(id, "亿元", List.of("单位"));
         MemoryDeleteArguments removal = new MemoryDeleteArguments(id);
-        MemoryUpsertTool otherUpsert = bean(MemoryUpsertTool.class);
-        MemoryDeleteTool otherDelete = bean(MemoryDeleteTool.class);
-        otherUpsert.bind(other);
-        otherDelete.bind(other);
+        ToolContext otherInvocation = new ToolContext(memoryContext(other));
         assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class,
-                () -> otherUpsert.execute(edit, invocation)).getMessage());
+                () -> upsert.execute(edit, otherInvocation)).getMessage());
         assertEquals("记忆不存在", assertThrows(IllegalArgumentException.class,
-                () -> otherDelete.execute(removal, invocation)).getMessage());
+                () -> delete.execute(removal, otherInvocation)).getMessage());
         assertEquals(original, memory.find(owner, id).orElseThrow());
         assertTrue(memory.listTags(other).isEmpty());
 
@@ -735,7 +732,7 @@ class PersistenceNamingIntegrationTest {
 
     private RunExecution begin(AccountIdentity owner, String session, UserMessage question, QuestionReply reply) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        return store.begin(owner, session, question, reply, Map.of(), event -> {});
+        return store.begin(owner, session, question, reply, memoryContext(owner.userId()), event -> {});
     }
 
     private AgentState latestState(AccountIdentity owner, String session) {

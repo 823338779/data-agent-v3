@@ -1,5 +1,6 @@
 package com.dataagent.app.config;
 
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.tool.AgentTool;
@@ -61,7 +62,7 @@ class MemoryToolScopeTest {
         spring.refresh();
         AgentHooks hooks = spring.getBean(AgentHooks.class);
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
-        return new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
+        return new ChatConfiguration().mainAgent(Optional.of(prompt -> fail("不应访问外部模型")), hooks,
                 List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
     }
 
@@ -71,7 +72,9 @@ class MemoryToolScopeTest {
                     assertTrue(List.of("appendAssistant", "appendToolResult").contains(method.getName()));
                     return null;
                 });
-        RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, store, null, null);
+        AccountToolContext account = new AccountToolContext(userId, null, null, 1L, null);
+        RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(),
+                Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account), event -> {}, store, null, null);
         agent.run(runExecution, new AgentState(List.of(new SystemMessage("规则"))), null, null);
     }
 

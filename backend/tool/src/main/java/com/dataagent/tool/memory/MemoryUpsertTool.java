@@ -32,12 +32,13 @@ public final class MemoryUpsertTool extends MemoryTool<MemoryUpsertArguments, Me
 
     @Override
     public MemoryWriteResponse execute(MemoryUpsertArguments input, ToolContext context) {
+        UUID userId = userId(context);
         if (input.id() == null) {
             MemoryItem item = new MemoryItem(UUID.randomUUID(), input.content(), input.tags());
             userMemoryService.insert(userId, item);
             return new MemoryWriteResponse("created", item.id());
         }
-        MemorySnapshot before = find(input.id());
+        MemorySnapshot before = find(userId, input.id());
         MemoryItem item = new MemoryItem(input.id(), input.content(), input.tags());
         boolean updated = userMemoryService.replace(userId, item, before.version());
         return new MemoryWriteResponse(updated ? "updated" : "conflict", item.id());

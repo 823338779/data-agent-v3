@@ -96,8 +96,8 @@ public class ChatConfiguration {
     }
 
     @Bean
-    ReactAgent chatAgent(Optional<ChatModel> chatModel, AgentHooks hooks, List<ModelInterceptor> interceptors,
-            ToolExecutor executor, ObjectProvider<AgentTool> tools) {
+    ReactAgent mainAgent(Optional<ChatModel> chatModel, AgentHooks hooks, List<ModelInterceptor> interceptors,
+                         ToolExecutor executor, ObjectProvider<AgentTool> tools) {
         if (chatModel.isEmpty()) return null;
         String systemPrompt = "你是本平台的数据助手，帮助用户完成业务开发、数据查询和数据分析。\n"
                 + "本平台基于 dbt 的模型与语义层约定进行二次开发。业务模型和指标定义在 dbt 项目中维护，指标平台按环境发布资产并提供查询服务。\n"

@@ -1,5 +1,6 @@
 package com.dataagent.tool.memory;
 
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.memory.MemoryDeleteArguments;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemorySearchArguments;
@@ -12,7 +13,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.model.ToolContext;
@@ -22,18 +22,15 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryToolTest {
-    private final ToolContext context = new ToolContext(Map.of());
     private final UUID owner = UUID.randomUUID();
+    private final ToolContext context = new ToolContext(Map.of(AccountToolContext.TOOL_CONTEXT_KEY,
+            new AccountToolContext(owner, null, null, 1L, null)));
     private final UUID id = UUID.randomUUID();
     private final StubUserMemoryService userMemoryService = new StubUserMemoryService();
     private final MemoryTool<MemorySearchArguments, MemorySearchResponse> search = new MemorySearchTool(userMemoryService);
     private final MemoryTool<MemoryUpsertArguments, MemoryWriteResponse> upsert = new MemoryUpsertTool(userMemoryService);
     private final MemoryTool<MemoryDeleteArguments, MemoryWriteResponse> delete = new MemoryDeleteTool(userMemoryService);
     private final JsonMapper json = JsonMapper.builder().build();
-
-    @BeforeEach void bind() {
-        for (MemoryTool<?, ?> tool : List.of(search, upsert, delete)) tool.bind(owner);
-    }
 
     private ToolCall call(MemoryTool<?, ?> tool, String input) {
         return new ToolCall("c1", "function", tool.getToolDefinition().name(), input);
@@ -175,7 +172,7 @@ class MemoryToolTest {
 
     @Test void stringCallbackKeepsDistinctTagsAndEscapedCharacters() {
         String save = "{\"content\":\"万元\",\"tags\":[\"金额、偏好\",\"金额\",\"偏好\",\"金\\\"额\",\"金额\\n单位\"]}";
-        MemoryWriteResponse created = json.readValue(upsert.call(save), MemoryWriteResponse.class);
+        MemoryWriteResponse created = json.readValue(upsert.call(save, context), MemoryWriteResponse.class);
         assertEquals("created", created.status());
         assertEquals(new MemoryItem(created.id(), "万元", List.of("金额、偏好", "金额", "偏好", "金\"额", "金额\n单位")),
                 userMemoryService.stored.item());

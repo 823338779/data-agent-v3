@@ -1,5 +1,6 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -9,7 +10,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
-import com.dataagent.runtime.hookImpl.MemoryContextHook;
+import com.dataagent.runtime.hookImpl.MemoryTagsHook;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -39,6 +40,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class MemoryBatchTest {
     private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());
+    private final Map<String, Object> toolContext = Map.of(AccountToolContext.TOOL_CONTEXT_KEY,
+            new AccountToolContext(identity.userId(), null, null, 1L, null));
     private final ScriptedChatModel model = new ScriptedChatModel();
     private final RecordingConversationStore store = new RecordingConversationStore();
     private final FixedUserMemoryService userMemoryService = new FixedUserMemoryService();
@@ -46,7 +49,7 @@ class MemoryBatchTest {
     private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");
     private final ToolCall update = update("update", x);
     private final ToolCall delete = new ToolCall("delete", "function", "memory_delete", "{\"id\":\"" + x + "\"}");
-    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryContextHook(userMemoryService)));
+    private final AgentHooks hooks = new AgentHooks(List.of(new MemoryTagsHook(userMemoryService)));
     private final ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()),
             hooks, new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of()), this::tools);
 
@@ -62,7 +65,7 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunExecution runExecution = new RunExecution(identity, "s", runId, Map.of(), event -> {}, store, store.restoreChat(), null);
+        RunExecution runExecution = new RunExecution(identity, "s", runId, toolContext, event -> {}, store, store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
         runtime.run(runExecution, reply == null ? "开始" : "确认", reply);
     }
@@ -149,7 +152,7 @@ class MemoryBatchTest {
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        RunExecution firstRunExecution = new RunExecution(identity, "s", "r1", Map.of(), event -> {}, store, null, null);
+        RunExecution firstRunExecution = new RunExecution(identity, "s", "r1", toolContext, event -> {}, store, null, null);
         runtime.run(firstRunExecution, "开发", null);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
@@ -158,7 +161,7 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
-        RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", Map.of(), event -> {}, store, store.restoreChat(), claimed);
+        RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", toolContext, event -> {}, store, store.restoreChat(), claimed);
         runtime.run(secondRunExecution, "继续", answer.questionReply());
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);

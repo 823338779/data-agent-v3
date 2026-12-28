@@ -56,7 +56,7 @@ class WebSearchToolScopeTest {
             };
             AgentHooks hooks = new AgentHooks(List.of());
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
-            ReactAgent agent = new ChatConfiguration().chatAgent(Optional.of(prompt -> fail("不调用真实模型")),
+            ReactAgent agent = new ChatConfiguration().mainAgent(Optional.of(prompt -> fail("不调用真实模型")),
                     hooks, List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
             AgentState state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
             RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(),

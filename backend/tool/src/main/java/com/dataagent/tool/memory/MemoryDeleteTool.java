@@ -5,6 +5,7 @@ import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.model.memory.MemoryWriteResponse;
 import com.dataagent.persistence.service.UserMemoryService;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.ai.chat.model.ToolContext;
 
 public final class MemoryDeleteTool extends MemoryTool<MemoryDeleteArguments, MemoryWriteResponse> {
@@ -24,7 +25,8 @@ public final class MemoryDeleteTool extends MemoryTool<MemoryDeleteArguments, Me
 
     @Override
     public MemoryWriteResponse execute(MemoryDeleteArguments input, ToolContext context) {
-        MemorySnapshot before = find(input.id());
+        UUID userId = userId(context);
+        MemorySnapshot before = find(userId, input.id());
         boolean deleted = userMemoryService.softDelete(userId, input.id(), before.version());
         return new MemoryWriteResponse(deleted ? "deleted" : "conflict", input.id());
     }

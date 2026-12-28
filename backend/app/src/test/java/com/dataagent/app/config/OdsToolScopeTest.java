@@ -85,7 +85,7 @@ class OdsToolScopeTest implements OdsSourceResolver {
         };
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
-        return new ChatConfiguration().chatAgent(Optional.of(prompt -> fail()), hooks,
+        return new ChatConfiguration().mainAgent(Optional.of(prompt -> fail()), hooks,
                 List.of(new OdsContextInterceptor(), capture), executor, spring.getBeanProvider(AgentTool.class));
     }
 

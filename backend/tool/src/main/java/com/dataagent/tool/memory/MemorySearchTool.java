@@ -23,6 +23,6 @@ public final class MemorySearchTool extends MemoryTool<MemorySearchArguments, Me
 
     @Override
     public MemorySearchResponse execute(MemorySearchArguments input, ToolContext context) {
-        return new MemorySearchResponse(userMemoryService.search(userId, input.tags()));
+        return new MemorySearchResponse(userMemoryService.search(userId(context), input.tags()));
     }
 }

@@ -1,5 +1,6 @@
 package com.dataagent.tool.memory;
 
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.memory.MemorySnapshot;
 import com.dataagent.persistence.service.UserMemoryService;
 import com.dataagent.tool.AbstractTool;
@@ -10,12 +11,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import lombok.Getter;
+import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 每次 Agent 执行独享的记忆工具。共用账号、标签目录和参数校验。 */
+/** 每次 Agent 执行独享的记忆工具。执行时从工具上下文获取当前账号。 */
 public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
     protected static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String CATALOG = """
@@ -25,7 +27,6 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
             """;
 
     protected final UserMemoryService userMemoryService;
-    protected UUID userId;
     private final String name;
     private final String instructions;
     private final Class<I> inputType;
@@ -41,10 +42,6 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
 
     public static boolean isWrite(String name) {
         return MemoryUpsertTool.NAME.equals(name) || MemoryDeleteTool.NAME.equals(name);
-    }
-
-    public final void bind(UUID userId) {
-        this.userId = userId;
     }
 
     public final boolean hasTagsParameter() {
@@ -66,7 +63,12 @@ public abstract class MemoryTool<I, O> extends AbstractTool<I, O> {
         return Map.of("description", description, "items", Map.of(keyword, tags));
     }
 
-    protected MemorySnapshot find(UUID id) {
+    protected static UUID userId(ToolContext context) {
+        AccountToolContext account = (AccountToolContext) context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY);
+        return account.userId();
+    }
+
+    protected MemorySnapshot find(UUID userId, UUID id) {
         return userMemoryService.find(userId, id).orElseThrow(() -> new IllegalArgumentException("记忆不存在"));
     }
 
