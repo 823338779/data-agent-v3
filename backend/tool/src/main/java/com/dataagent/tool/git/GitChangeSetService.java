@@ -30,6 +30,7 @@ import org.springframework.stereotype.Service;
 public class GitChangeSetService {
     private final GitChangeSetRepository changeSetRepository;
 
+    /** 同一仓库和分支复用未完成的变更集，保留首次编辑时选定的基准版本。 */
     GitChangeSetResponse begin(String sessionId, GitRepository repository, String branchName) {
         GitRepositorySnapshot snapshot = repository.snapshot(branchName);
         GitChangeSet existing = changeSetRepository.find(repository.userId(), sessionId).orElse(null);
@@ -117,6 +118,10 @@ public class GitChangeSetService {
         return describe(changeSet);
     }
 
+    /**
+     * 将整个草稿提交到远端。重复调用时，已确认成功的提交直接返回原结果，
+     * 结果未知的提交只按变更集 ID 查询远端，避免重复创建 Git 提交。
+     */
     GitChangeSetResponse commit(String sessionId, GitRepository repository, String commitMessage) {
         GitChangeSet changeSet = current(sessionId, repository.userId());
         if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
@@ -132,11 +137,13 @@ public class GitChangeSetService {
             if (changeSet.getFileChangesByPath().isEmpty()) throw failure("NO_CHANGES", "没有需要提交的修改。");
             if (commitMessage == null || commitMessage.isBlank()) throw failure("INVALID_ARGUMENT", "提交说明不能为空。");
             changeSet.setCommitMessage(commitMessage.strip() + "\n\nAgent-Change-Set: " + changeSet.getChangeSetId());
+            // 先持久化 SUBMITTING 冻结草稿，即使远端已提交但响应丢失，也能在下次调用时核对结果。
             changeSet.setStatus(GitChangeSetStatus.SUBMITTING);
             changeSetRepository.save(repository.userId(), changeSet);
             try {
                 result = repository.client().commit(changeSet);
             } catch (GitRepositoryException failure) {
+                // 只有远端明确拒绝提交时，才允许继续编辑和重新提交。
                 if ("COMMIT_REJECTED".equals(failure.code())) {
                     changeSet.setStatus(GitChangeSetStatus.DRAFT);
                     changeSetRepository.save(repository.userId(), changeSet);

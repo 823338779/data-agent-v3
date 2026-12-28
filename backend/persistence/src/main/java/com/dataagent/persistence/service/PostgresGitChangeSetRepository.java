@@ -17,7 +17,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 每次工具修改独立提交，不依赖聊天成功结束时的 checkpoint。 */
+/**
+ * git_change_set 按会话保存当前变更集的仓库、分支、基准版本和提交状态。
+ * git_file_change 通过 session_id 关联变更集，每个有改动的文件占一行。
+ * 刚开始编辑时可以没有文件明细，之后只替换内容或顺序发生变化的明细。
+ * 每次编辑都在同一个数据库事务中保存主表和明细，聊天中断后仍可继续编辑。
+ */
 @Service
 @RequiredArgsConstructor
 public class PostgresGitChangeSetRepository implements GitChangeSetRepository {
