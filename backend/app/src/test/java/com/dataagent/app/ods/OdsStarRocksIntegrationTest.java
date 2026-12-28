@@ -5,6 +5,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.dataagent.model.ods.*;
 import com.dataagent.tool.ods.*;
 import java.sql.*;
+import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.tool.ToolReceiptResult;
+import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.model.ToolContext;
+import java.util.Map;
 import com.dataagent.model.account.AccountException;
 import java.util.UUID;
 import java.util.List;
@@ -12,7 +17,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
-class OdsStarRocksIntegrationTest {
+class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     private static StarRocksFixture fixture;
 
     @BeforeAll
@@ -167,5 +172,42 @@ class OdsStarRocksIntegrationTest {
                 Thread.interrupted();
             }
         }
+    }
+
+    private boolean current = true;
+    private final UUID owner = UUID.randomUUID();
+    private final OdsSelection selection = new OdsSelection(UUID.randomUUID(), 1);
+
+    @Override public OdsConnection resolve(UUID user, OdsSelection request) {
+        assertEquals(owner, user);
+        assertEquals(selection, request);
+        return fixture.reader(true);
+    }
+
+    @Override public boolean current(UUID user, OdsSelection request) {
+        assertEquals(owner, user);
+        assertEquals(selection, request);
+        return current;
+    }
+
+    @Test void revokedWhileReading() {
+        OdsQuerySqlTool tool = new OdsQuerySqlTool(this, fixture.connections(), new OdsReceiptWriter(),
+                new StarRocksCatalog(), new OdsSqlPolicy(), new OdsQueryRunner());
+        OdsBinding binding = new OdsBinding(selection.dataSourceId(), 1L, "店铺", "ods_shop", false);
+        ToolContext context = new ToolContext(Map.of(OdsBinding.CONTEXT_KEY, binding,
+                AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(owner, null, null, 1, null)));
+        ToolCall call = new ToolCall("c1", "function", "ods_query_sql", """
+                {"sql":"SELECT a.order_id, sum(b.amount) FROM orders a JOIN orders b ON a.order_id=b.order_id GROUP BY a.order_id"}
+                """);
+        ToolReceiptResult good = (ToolReceiptResult) tool.invoke(call, context);
+        String result = good.receipt().toToolResponse().responseData();
+        assertFalse(good.receipt().isError(), result);
+        assertTrue(result.contains("101"));
+        OdsConnection reader = fixture.reader(true);
+        for (String secret : List.of(reader.password(), reader.username(), reader.host())) assertFalse(result.contains(secret));
+        current = false;
+        ToolReceiptResult revoked = (ToolReceiptResult) tool.invoke(call, context);
+        assertEquals("ODS_SOURCE_INVALID", revoked.receipt().attributes().get("odsError"));
+        assertFalse(revoked.receipt().toToolResponse().responseData().contains("101"));
     }
 }

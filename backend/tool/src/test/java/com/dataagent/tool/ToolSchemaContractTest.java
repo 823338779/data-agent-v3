@@ -41,6 +41,15 @@ import org.springframework.ai.util.json.schema.JsonSchemaGenerator;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
+    @Test void odsToolsHaveNoConnectionArguments() throws Exception {
+        check(new com.dataagent.tool.ods.OdsListTablesTool(null, null, null, null), "ods_list_tables",
+                Set.of("keyword", "offset", "limit"), Set.of());
+        check(new com.dataagent.tool.ods.OdsDescribeTableTool(null, null, null, null), "ods_describe_table",
+                Set.of("table", "offset", "limit", "includeDdl"), Set.of("table"));
+        check(new com.dataagent.tool.ods.OdsQuerySqlTool(null, null, null, null, null, null), "ods_query_sql",
+                Set.of("sql", "limit"), Set.of("sql"));
+    }
+
     @TempDir Path skillsDirectory;
     private final GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
     private final GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
