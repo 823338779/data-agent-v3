@@ -1754,12 +1754,19 @@ class PersistenceNamingIntegrationTest {
         GitCommitTool commit = new GitCommitTool(changes, repos);
         ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
             String instructions = prompt.getInstructions().get(0).getText();
-            assertTrue(instructions.contains("ods_shop"));
+            Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
+            boolean stopped = last instanceof ToolResponseMessage reply && reply.getResults().stream().anyMatch(part ->
+                    part.id().equals("start") && part.toToolResponse().responseData().contains("原 ODS 数据源已变更"));
+            if (stopped) {
+                assertTrue(tools.isEmpty());
+                assertFalse(instructions.contains("ods_shop"));
+            } else {
+                assertTrue(instructions.contains("ods_shop"));
+            }
             String visible = prompt.getInstructions().toString();
             for (String secret : List.of(reader.host(), reader.username(), reader.password(), "fixture-token")) {
                 assertFalse(visible.contains(secret));
             }
-            Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
             if (last instanceof ToolResponseMessage response) {
                 for (ToolResultPart part : response.getResults()) {
                     String body = part.toToolResponse().responseData();

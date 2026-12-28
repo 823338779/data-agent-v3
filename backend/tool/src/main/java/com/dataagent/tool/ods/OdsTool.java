@@ -74,15 +74,29 @@ public abstract class OdsTool<I> extends AbstractTool<I, Object> {
                 instanceof AccountToolContext account)) throw invalidSource();
         OdsSelection selection = new OdsSelection(binding.dataSourceId(), binding.scopeVersion());
         OdsConnection settings = sources.resolve(account.userId(), selection);
+        String receipt;
+        try {
+            receipt = readReceipt(input, binding, settings);
+        } catch (OdsException failure) {
+            requireCurrent(account, selection);
+            throw failure;
+        }
+        requireCurrent(account, selection);
+        return receipt;
+    }
+
+    private void requireCurrent(AccountToolContext account, OdsSelection selection) {
+        if (!sources.current(account.userId(), selection)) throw invalidSource();
+    }
+
+    private String readReceipt(I input, OdsBinding binding, OdsConnection settings) {
         Object data;
         try (Connection db = connections.open(settings)) {
             data = read(input, db, settings.schema());
         } catch (SQLException failure) {
             throw OdsException.database(failure);
         }
-        String receipt = writer.success(binding, Instant.now(), data);
-        if (!sources.current(account.userId(), selection)) throw invalidSource();
-        return receipt;
+        return writer.success(binding, Instant.now(), data);
     }
 
     private OdsException invalidSource() {

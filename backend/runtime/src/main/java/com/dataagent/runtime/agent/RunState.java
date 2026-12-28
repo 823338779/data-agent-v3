@@ -37,6 +37,13 @@ public final class RunState {
     /** 当前正在工作流节点内执行的活动快照；仅在 WorkflowRunner.enterWorkflow 与 exitWorkflow 之间非空。 */
     @Getter private WorkflowSnapshot workflow;
 
+    /** dbt 工作流失去 ODS 来源后，父批次也须停止操作。仅本次 Run 有效。 */
+    @Getter private boolean odsStopped;
+
+    public void stopForOds() {
+        odsStopped = true;
+    }
+
     /** 从刚受理的 Run 建立内存状态。 */
     public RunState(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
             AgentState chatState, WorkflowSnapshot claimedWorkflow) {

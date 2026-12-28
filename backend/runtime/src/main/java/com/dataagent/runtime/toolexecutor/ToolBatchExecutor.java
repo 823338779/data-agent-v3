@@ -170,9 +170,8 @@ public final class ToolBatchExecutor {
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
         ToolContext invocation = new ToolContext(values);
         // 从已完成前缀之后开始，按原顺序逐个执行剩余工具调用。
-        boolean stopped = false;
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            if (stopped) {
+            if (runState.odsStopped() && !WriteTodosTool.NAME.equals(call.name())) {
                 ToolResultPart skipped = new ToolResultPart(call.id(), call.name(),
                         List.of(TextPart.of("ODS 来源不可用，本批后续操作已跳过")), true, null,
                         Map.of(ConversationTranscript.TOOL_SKIPPED, "true"));
@@ -238,7 +237,7 @@ public final class ToolBatchExecutor {
             receipts.add(receipt);
             if (lostOdsSource(runState, call, receipt)) {
                 state.getBusinessData().put("odsStopCode", receipt.attributes().get("odsError"));
-                stopped = true;
+                runState.stopForOds();
             }
         }
         // 整批所有工具均已拿到回执：将完整 ToolResponseMessage 插入状态，驱动 ReactAgent 进入下一轮模型调用汇总。

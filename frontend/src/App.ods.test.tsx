@@ -7,7 +7,8 @@ vi.mock('./api', async importOriginal => ({
   ...await importOriginal<typeof import('./api')>(), apiJson: vi.fn(), apiFetch: vi.fn(),
 }));
 
-const source = { id: 'store', name: '电商生产', schema: 'ods_shop', scopeVersion: 2, host: 'secret-host', username: 'reader' };
+const source = { id: 'store', name: '电商生产', schema: 'ods_shop', scopeVersion: 2, host: 'secret-host', username: 'reader',
+  port: 9030, passwordConfigured: true, configVersion: 1 };
 const other = { ...source, id: 'second', name: '第二来源', schema: 'ods_second' };
 const bound = { dataSourceId: 'store', scopeVersion: 2, name: source.name, schema: source.schema, invalid: false };
 const original = '核对订单粒度';
@@ -31,6 +32,9 @@ beforeEach(() => {
     if (path === '/api/config') return { configured: true, model: 'test', missing: [] };
     if (path === '/api/conversations') return [{ sessionId: 'old', title: '原会话' }];
     if (path === '/api/account/ods-data-sources') return sources;
+    if (path === '/api/account/repository') return { repository: null, configVersion: 1 };
+    if (path === '/api/account/repository/blockers') return [];
+    if (path === '/api/account/ods-data-sources/second') return other;
     if (snapshot.notFound) throw new ApiError(404, 'NOT_FOUND', '未找到');
     return { id: path.split('/').at(-1), ...snapshot };
   });
@@ -127,4 +131,42 @@ it('locksThePickerWhileAnswering', async () => {
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(body().feedback).toEqual({ toolCallId: 'q' });
   expect(body().odsSelection).toBeUndefined();
+});
+
+it('refreshesTheSourceWhenAnotherTabBindsTheConversation', async () => {
+  window.history.replaceState(null, '', '/chat/old');
+  open(); await screen.findByText('订单需求'); type();
+  snapshot.odsBinding = bound;
+  fireEvent.focus(window);
+  await screen.findByRole('button', { name: /电商生产 \/ ods_shop/ });
+  expect(input().value).toBe(original);
+  expect(apiFetch).not.toHaveBeenCalled();
+});
+
+it('observesServerBindingOnARequestWithNoManualChoice', async () => {
+  window.history.replaceState(null, '', '/chat/old');
+  open(); await screen.findByText('订单需求');
+  snapshot.odsBinding = bound;
+  type(); send();
+  await screen.findByRole('button', { name: /电商生产 \/ ods_shop/ });
+  expect(body().odsSelection).toBeUndefined();
+  expect(apiFetch).toHaveBeenCalledOnce();
+});
+
+it('retainsPendingSelectionWhenEditingAnotherSource', async () => {
+  sources = [source, other];
+  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+    configurable: true, value() { this.setAttribute('open', ''); },
+  });
+  open(); await choose(); type();
+  fireEvent.click(screen.getByRole('button', { name: '账号设置' }));
+  const actions = await screen.findAllByText('编辑');
+  fireEvent.click(actions[1]);
+  fireEvent.change(screen.getByLabelText('名称'), { target: { value: '新名称' } });
+  fireEvent.click(screen.getByText('保存数据源'));
+  await screen.findByText('数据源已保存。');
+  fireEvent.click(screen.getByRole('button', { name: '关闭账号设置' }));
+  expect(input().value).toBe(original);
+  expect(screen.getByRole('button', { name: /电商生产 \/ ods_shop/ })).toBeTruthy();
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
 });

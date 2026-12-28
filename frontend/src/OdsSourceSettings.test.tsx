@@ -85,3 +85,14 @@ it('ignoresLateSaveAfterAccountChange', async () => {
   await new Promise(resolve => setTimeout(resolve, 0));
   expect(changed).not.toHaveBeenCalled();
 });
+
+it.each([['主机', 'other'], ['端口', '9031'], ['数据库用户名', 'new_reader']])(
+  'clearsTypedPasswordBeforeTargetChange %s', async (label, value) => {
+    const password = await edit();
+    fireEvent.change(password, { target: { value: 'only-for-first-host' } });
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    expect(password.value).toBe('');
+    fireEvent.click(screen.getByText('测试连接'));
+    fireEvent.click(screen.getByText('保存数据源'));
+    expect(calls).toHaveLength(1);
+  });

@@ -196,6 +196,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [odsRevision, setOdsRevision] = useState(0);
   const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | undefined>>({});
   const [odsNotices, setOdsNotices] = useState<Record<string, string>>({});
+  const loadedHistoryId = useRef<string | undefined>(undefined);
   const rejectedNewSessions = useRef(new Set<string>());
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [workspace, setWorkspace] = useState(() => {
@@ -295,6 +296,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         const snapshot = await fetchHistory(id, controller.signal);
         if (controller.signal.aborted || activeRequestsBySession.current.has(id)) return;
         rejectedNewSessions.current.delete(id);
+        loadedHistoryId.current = id;
         setWorkspace(current => ({
           ...current, conversations: mergeHistory(current.conversations, snapshot, activeRequestsBySession.current.has(id)),
         }));
@@ -313,6 +315,36 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     void load();
     return () => { controller.abort(); clearTimeout(timer); };
   }, [selected.id, selected.unloaded, running, historyRevision]);
+
+  // 其他页面可能已首次绑定会话。只同步来源，保留本地草稿和刚接收的流式回复。
+  useEffect(() => {
+    const id = selected.id;
+    if (selected.unloaded || running || !selected.messages.length) return;
+    let request: AbortController | undefined;
+    async function syncBinding() {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      try {
+        const snapshot = await fetchHistory(id, controller.signal);
+        if (controller.signal.aborted || activeRequestsBySession.current.has(id) || !snapshot.odsBinding) return;
+        setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+          item.id === id ? { ...item, odsBinding: snapshot.odsBinding } : item) }));
+        setPendingOds(current => ({ ...current, [id]: undefined }));
+      } catch {
+        if (!controller.signal.aborted) {
+          setOdsNotices(current => ({ ...current, [id]: '暂时无法同步会话的 ODS 来源，请刷新后核对。' }));
+        }
+      }
+    }
+    if (loadedHistoryId.current !== id) void syncBinding();
+    loadedHistoryId.current = undefined;
+    window.addEventListener('focus', syncBinding);
+    return () => {
+      request?.abort();
+      window.removeEventListener('focus', syncBinding);
+    };
+  }, [selected.id, selected.unloaded, selected.messages.length, running]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 760px)');
@@ -382,9 +414,20 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     setOdsNotices(current => ({ ...current, [id]: '' }));
   }
 
-  function refreshOds() {
+  function refreshOds(sources: OdsChoice[]) {
     setOdsRevision(value => value + 1);
-    setPendingOds({});
+    setPendingOds(current => {
+      const pending: Record<string, OdsChoice> = {};
+      for (const [sessionId, choice] of Object.entries(current)) {
+        if (!choice) continue;
+        const source = sources.find(item => item.id === choice.id && item.scopeVersion === choice.scopeVersion);
+        if (source) {
+          const { id, name, schema, scopeVersion } = source;
+          pending[sessionId] = { id, name, schema, scopeVersion };
+        }
+      }
+      return pending;
+    });
     setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
       item.odsBinding && !activeRequestsBySession.current.has(item.id) ? { ...item, unloaded: true } : item) }));
     setHistoryRevision(value => value + 1);

@@ -166,6 +166,56 @@ class ChatRuntimeTest {
         return state;
     }
 
+    @Test void missingSourceSkipsParentBatch() {
+        parentAfterMissingOds(false);
+    }
+
+    @Test void resumedWorkflowSkipsParentBatch() {
+        parentAfterMissingOds(true);
+    }
+
+    private void parentAfterMissingOds(boolean pause) {
+        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
+                List.of((state, call, next) -> {
+                    if (call.name().startsWith("git_")) writes.incrementAndGet();
+                    return next.apply(call);
+                }));
+        ReactAgent root = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
+                () -> Stream.of(new StartWorkflowTool(Map.of("dbt-modeling", "建模")), new AskUserTool(),
+                        new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("git_commit"),
+                        new com.dataagent.tool.ods.OdsListTablesTool(null, null,
+                                new com.dataagent.tool.ods.OdsReceiptWriter(), null)));
+        WorkflowGraph graph = new WorkflowGraph("dbt-modeling", 1);
+        graph.addNode("draft", context -> {
+            context.runAgent(root.forNode("developer"), "核实来源", "draft");
+            context.businessData().put("result", "请选源后继续");
+        });
+        graph.addEdge(WorkflowGraph.START, "draft");
+        graph.addEdge("draft", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(graph)));
+        model.reply(batch(new ToolCall("start", "function", StartWorkflowTool.NAME,
+                        "{\"workflow\":\"dbt-modeling\",\"request\":\"核实订单\"}"),
+                new ToolCall("modify", "function", "git_edit", "{}"),
+                new ToolCall("commit", "function", "git_commit", "{}"), ask()));
+        if (pause) model.reply(batch(ask()));
+        model.reply(batch(new ToolCall("source", "function", "ods_list_tables", "{}")));
+        model.reply(new AssistantMessage("请选源后继续"));
+        chat("建模");
+        if (pause) {
+            UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
+            resume("继续", answer.questionReply(), store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1));
+        }
+        assertEquals("COMPLETED", store.workflowStatus);
+        assertEquals(0, writes.get());
+        assertNull(store.checkpoint.getPendingToolBatch());
+        assertEquals(3, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
+        ToolCallingChatOptions options = (ToolCallingChatOptions) model.requests.get(model.requests.size() - 1).getOptions();
+        assertTrue(options.getToolCallbacks().isEmpty());
+        assertFalse(store.checkpoint.getBusinessData().containsKey("odsStopCode"));
+    }
+
     private void chat(String input) {
         RunExecution runExecution = new RunExecution(identity, "s", "r1", Map.of(), events::add, store, null, null);
         runtime.run(runExecution, input, null);

@@ -9,7 +9,14 @@ function fields(source?: OdsSourceView): OdsSourceInput {
   return { id, name, host, port, schema, username, expectedVersion: configVersion, password: '' };
 }
 
-export default function OdsSourceSettings({ onChanged }: { onChanged: () => void }) {
+type Target = Pick<OdsSourceInput, 'host' | 'port' | 'username'>;
+
+function sameTarget(left: Target, right: Target) {
+  return left.host.toLowerCase() === right.host.toLowerCase()
+    && left.port === right.port && left.username === right.username;
+}
+
+export default function OdsSourceSettings({ onChanged }: { onChanged: (sources: OdsSourceView[]) => void }) {
   const lifetime = useRef<AbortController | null>(null);
   const [sources, setSources] = useState<OdsSourceView[]>();
   const [form, setForm] = useState<OdsSourceInput>();
@@ -18,8 +25,7 @@ export default function OdsSourceSettings({ onChanged }: { onChanged: () => void
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const original = sources?.find(item => item.id === form?.id);
-  const passwordRequired = !original || !original.passwordConfigured || original.host.toLowerCase() !== form?.host.toLowerCase()
-    || original.port !== form?.port || original.username !== form?.username;
+  const passwordRequired = !form || !original?.passwordConfigured || !sameTarget(original, form);
 
   async function load(signal: AbortSignal) {
     try {
@@ -56,8 +62,8 @@ export default function OdsSourceSettings({ onChanged }: { onChanged: () => void
       else await saveOdsSource(form!, signal);
       reset();
       setMessage(action === 'delete' ? '数据源已删除。' : '数据源已保存。');
-      onChanged();
-      await load(signal);
+      const latest = await load(signal);
+      if (latest && !signal.aborted) onChanged(latest);
     } catch (failure) {
       if (signal.aborted) return;
       if (failure instanceof ApiError && failure.code === 'ODS_VERSION_CONFLICT') {
@@ -67,7 +73,7 @@ export default function OdsSourceSettings({ onChanged }: { onChanged: () => void
         const current = latest?.find(item => item.id === form?.id);
         if (current) setForm(fields(current));
         if (latest) setError('配置已在其他页面修改。已加载最新值，请重新核对后保存。');
-        onChanged();
+        if (latest) onChanged(latest);
       } else {
         setError(failure instanceof Error ? failure.message : '数据源操作失败，请重试。');
       }
@@ -77,7 +83,8 @@ export default function OdsSourceSettings({ onChanged }: { onChanged: () => void
   }
 
   function update(change: Partial<OdsSourceInput>) {
-    setForm({ ...form!, ...change });
+    const next = { ...form!, ...change };
+    setForm(sameTarget(form!, next) ? next : { ...next, password: '' });
     setMessage(''); setError('');
   }
 

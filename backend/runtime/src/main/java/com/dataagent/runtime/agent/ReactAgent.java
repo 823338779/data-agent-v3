@@ -97,8 +97,15 @@ public final class ReactAgent {
         }
     }
 
-    private Map<String, AgentTool> turnTools(Map<String, AgentTool> tools, AgentState state) {
+    private Map<String, AgentTool> turnTools(Map<String, AgentTool> tools, AgentState state, boolean odsStopped) {
         ExecutionPlan plan = PlanState.current(state);
+        if (odsStopped) {
+            // 已停止建模，仅允许主 Agent 收尾已有计划或直接总结。
+            if (plan != null && plan.status() == PlanStatus.RUNNING && tools.containsKey(WriteTodosTool.NAME)) {
+                return Map.of(WriteTodosTool.NAME, tools.get(WriteTodosTool.NAME));
+            }
+            return Map.of();
+        }
         if (plan != null) return plan.status() == PlanStatus.RUNNING ? tools : Map.of();
         if (!tools.containsKey(DelegateAgentTool.NAME)) return tools;
         Map<String, AgentTool> available = new LinkedHashMap<>(tools);
@@ -127,7 +134,7 @@ public final class ReactAgent {
             }
             // 推进当前 Agent 的本地迭代计数。
             state.setAgentIteration(state.getAgentIteration() + 1);
-            Map<String, AgentTool> available = root ? turnTools(tools, state) : tools;
+            Map<String, AgentTool> available = root ? turnTools(tools, state, runState.odsStopped()) : tools;
             ToolCallingChatOptions options = model.options(runExecution, agentName, available);
             // 调用模型前触发 Hook（例如历史消息超阈值时触发 ConversationSummarizerHook 压缩）。
             hooks.before(hook -> hook.beforeModel(runState.identity(), state, options));

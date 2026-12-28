@@ -209,5 +209,12 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         ToolReceiptResult revoked = (ToolReceiptResult) tool.invoke(call, context);
         assertEquals("ODS_SOURCE_INVALID", revoked.receipt().attributes().get("odsError"));
         assertFalse(revoked.receipt().toToolResponse().responseData().contains("101"));
+        ToolCall failing = new ToolCall("c2", "function", "ods_query_sql",
+                "{\"sql\":\"SELECT unknown_field FROM orders\"}");
+        ToolReceiptResult failed = (ToolReceiptResult) tool.invoke(failing, context);
+        assertEquals("ODS_SOURCE_INVALID", failed.receipt().attributes().get("odsError"));
+        current = true;
+        ToolReceiptResult queryError = (ToolReceiptResult) tool.invoke(failing, context);
+        assertEquals("ODS_QUERY_FAILED", queryError.receipt().attributes().get("odsError"));
     }
 }
