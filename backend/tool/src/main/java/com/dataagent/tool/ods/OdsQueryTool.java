@@ -54,7 +54,7 @@ public final class OdsQueryTool extends AbstractTool<OdsQueryArguments, Object> 
         this.runner = runner;
         this.definition = ToolDefinition.builder()
                 .name(NAME)
-                .description("只在本会话所选 StarRocks ODS 库内执行单条只读查询：SHOW TABLES [LIKE '模式'] 查原生表，DESC 表名 查结构与键，SELECT 核实字段、粒度或关联（优先聚合）。")
+                .description("在本会话所选的上游数据源中查询原始业务表。仅限指定 StarRocks schema 的单条只读查询。用 SHOW TABLES [LIKE '模式'] 列出原生表，用 DESC 表名 查看结构与键，用 SELECT 核实字段、粒度或关联（优先聚合）。")
                 .inputSchema(ToolSchemaGenerator.generateForType(OdsQueryArguments.class))
                 .build();
     }
@@ -87,7 +87,7 @@ public final class OdsQueryTool extends AbstractTool<OdsQueryArguments, Object> 
 
     @Override public Object execute(OdsQueryArguments input, ToolContext context) {
         if (context == null || !(context.getContext().get(OdsBinding.CONTEXT_KEY) instanceof OdsBinding binding)) {
-            throw new OdsException("ODS_SOURCE_REQUIRED", "请先在输入框选择 ODS 数据源，然后发送「继续」");
+            throw new OdsException("ODS_SOURCE_REQUIRED", "请先在输入框选择上游数据源，然后发送「继续」");
         }
         if (binding.invalid() || !(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY)
                 instanceof AccountToolContext account)) {
@@ -136,7 +136,7 @@ public final class OdsQueryTool extends AbstractTool<OdsQueryArguments, Object> 
     }
 
     private OdsException invalidSource() {
-        return new OdsException("ODS_SOURCE_INVALID", "原数据源已变更或删除，请选择数据源新建会话");
+        return new OdsException("ODS_SOURCE_INVALID", "上游数据源已变更或删除，请在新会话中选择数据源");
     }
 
     @Override protected String serialize(Object value) {

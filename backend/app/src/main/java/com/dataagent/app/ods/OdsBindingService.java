@@ -51,6 +51,6 @@ public class OdsBindingService {
     }
 
     private AccountException conflict() {
-        return new AccountException(409, "ODS_BINDING_CONFLICT", "本会话的 ODS 来源或状态已变化，请刷新后核对");
+        return new AccountException(409, "ODS_BINDING_CONFLICT", "本会话的上游数据源或状态已变化，请刷新后核对");
     }
 }

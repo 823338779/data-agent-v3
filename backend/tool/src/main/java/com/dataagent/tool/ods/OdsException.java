@@ -19,15 +19,15 @@ public class OdsException extends RuntimeException {
     public static OdsException database(SQLException error) {
         for (Throwable cause : error) {
             if (cause instanceof SQLTimeoutException || cause instanceof SocketTimeoutException) {
-                return new OdsException("ODS_TIMEOUT", "访问 ODS 超时，请缩小查询范围或稍后重试");
+                return new OdsException("ODS_TIMEOUT", "访问上游数据源超时，请缩小查询范围或稍后重试");
             }
         }
         return switch (error.getErrorCode()) {
-            case 1045 -> new OdsException("ODS_AUTH_FAILED", "ODS 账号认证失败");
-            case 1044, 1142, 1143, 1227, 5203 -> new OdsException("ODS_FORBIDDEN", "ODS 账号无权读取指定对象");
-            case 1049, 5501 -> new OdsException("ODS_SCHEMA_NOT_FOUND", "找不到指定的 ODS schema");
-            case 3024 -> new OdsException("ODS_TIMEOUT", "ODS 查询超时，请缩小范围");
-            default -> new OdsException("ODS_QUERY_FAILED", "ODS 查询失败，请核对字段、语法和读取权限");
+            case 1045 -> new OdsException("ODS_AUTH_FAILED", "上游数据源账号认证失败");
+            case 1044, 1142, 1143, 1227, 5203 -> new OdsException("ODS_FORBIDDEN", "上游数据源账号无权读取指定对象");
+            case 1049, 5501 -> new OdsException("ODS_SCHEMA_NOT_FOUND", "在上游数据源中找不到指定的 schema");
+            case 3024 -> new OdsException("ODS_TIMEOUT", "上游数据源查询超时，请缩小范围");
+            default -> new OdsException("ODS_QUERY_FAILED", "上游数据源查询失败，请核对字段、语法和读取权限");
         };
     }
 }

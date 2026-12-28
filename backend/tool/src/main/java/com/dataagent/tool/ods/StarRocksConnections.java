@@ -39,7 +39,7 @@ public class StarRocksConnections {
         } catch (SQLException error) {
             OdsException failure = OdsException.database(error);
             if ("ODS_QUERY_FAILED".equals(failure.code())) {
-                throw new OdsException("ODS_CONNECT_FAILED", "无法连接到 ODS，请检查主机、端口和网络");
+                throw new OdsException("ODS_CONNECT_FAILED", "无法连接到上游数据源，请检查主机、端口和网络");
             }
             throw failure;
         }

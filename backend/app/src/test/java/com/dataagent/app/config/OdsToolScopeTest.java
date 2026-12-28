@@ -51,6 +51,23 @@ class OdsToolScopeTest implements OdsSourceResolver {
         }
     }
 
+    @Test void prefersSelectedOdsForTableListsEvenWithAnExistingSystemPrompt() {
+        try (AnnotationConfigApplicationContext spring = context()) {
+            ReactAgent agent = agent(spring);
+            run(agent, "ecommerce_dw");
+            run(agent, null);
+            String selected = prompts.get(0);
+            assertTrue(agent.systemPrompt().contains("上游数据源") && agent.systemPrompt().contains("原始业务表"));
+            assertTrue(selected.contains("上游数据源") && selected.contains("原始业务表"));
+            assertTrue(selected.contains("当前仓库中有哪些表"));
+            assertTrue(selected.contains("优先调用 ods_query") && selected.contains("SHOW TABLES"));
+            assertTrue(selected.contains("不询问分支"));
+            assertTrue(selected.contains("dbt") && selected.contains("Git"));
+            assertFalse(prompts.get(1).contains("SHOW TABLES"));
+            assertTrue(prompts.get(1).contains("未选择上游数据源"));
+        }
+    }
+
     @Test void keepsExistingTools() {
         try (AnnotationConfigApplicationContext spring = context()) {
             ReactAgent agent = agent(spring);

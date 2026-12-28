@@ -148,7 +148,7 @@ public class OdsSqlPolicy {
     }
 
     static OdsException schemaDenied() {
-        return new OdsException("ODS_SCHEMA_DENIED", "只能查询会话选择的 ODS schema；查表请用 SHOW TABLES，查结构请用 DESC 表名");
+        return new OdsException("ODS_SCHEMA_DENIED", "只能查询所选上游数据源指定的 schema。查表请用 SHOW TABLES，查结构请用 DESC 表名");
     }
 
     static OdsException unsupported() {

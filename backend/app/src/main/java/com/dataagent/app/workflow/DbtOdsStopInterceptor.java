@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 /** dbt 建模工作流内遇到 ODS 数据源缺失或失效时，将错误回执升级为通用批次中止信号。 */
 @Component
 public final class DbtOdsStopInterceptor implements ToolInterceptor {
-    private static final String SKIP_REASON = "ODS 来源不可用，本批后续操作已跳过";
+    private static final String SKIP_REASON = "上游数据源不可用，本批后续操作已跳过";
 
     @Override
     public ToolExecutionResult interceptToolCall(AgentState state, ToolCall call, ToolContext toolContext,

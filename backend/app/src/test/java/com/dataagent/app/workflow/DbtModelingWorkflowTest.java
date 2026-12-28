@@ -126,7 +126,7 @@ class DbtModelingWorkflowTest {
         ToolInterceptor stubOds = (state, call, toolContext, next) -> {
             if (OdsQueryTool.NAME.equals(call.name())) {
                 return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
-                        List.of(TextPart.of("未选择 ODS")), true, null, Map.of("odsError", "ODS_SOURCE_REQUIRED")));
+                        List.of(TextPart.of("未选择上游数据源")), true, null, Map.of("odsError", "ODS_SOURCE_REQUIRED")));
             }
             return next.apply(call);
         };
@@ -146,7 +146,7 @@ class DbtModelingWorkflowTest {
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
         assertEquals("请先在输入框选择数据源后再继续", store.answer.getText());
-        assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains("本会话未选择 ODS 数据源"));
+        assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains("本会话未选择上游数据源"));
         assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
         ToolCallingChatOptions finalOptions = (ToolCallingChatOptions) prompts.get(prompts.size() - 1).getOptions();
         assertTrue(finalOptions.getToolCallbacks().isEmpty());

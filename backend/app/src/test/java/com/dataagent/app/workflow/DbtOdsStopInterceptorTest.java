@@ -38,7 +38,7 @@ class DbtOdsStopInterceptorTest {
             StopBatchResult stopped = assertInstanceOf(StopBatchResult.class, result);
             assertSame(errorReceipt, stopped.receipt());
             assertEquals(code, stopped.signal().stopCode());
-            assertEquals("ODS 来源不可用，本批后续操作已跳过", stopped.signal().skipReason());
+            assertEquals("上游数据源不可用，本批后续操作已跳过", stopped.signal().skipReason());
             assertTrue(stopped.signal().disableRootTools());
         }
     }

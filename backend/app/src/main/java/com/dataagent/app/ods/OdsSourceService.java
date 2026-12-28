@@ -67,7 +67,7 @@ public class OdsSourceService implements OdsSourceResolver {
         } catch (OdsException error) {
             throw new AccountException(400, error.code(), error.getMessage());
         } catch (SQLException error) {
-            throw new AccountException(400, "ODS_CONNECT_FAILED", "ODS 连接测试失败");
+            throw new AccountException(400, "ODS_CONNECT_FAILED", "上游数据源连接测试失败");
         }
     }
 
@@ -75,7 +75,7 @@ public class OdsSourceService implements OdsSourceResolver {
     public OdsConnection resolve(UUID userId, OdsSelection selection) {
         OdsDataSourceEntity row = sources.findOwned(userId, selection.dataSourceId());
         if (row == null || row.getScopeVersion() != selection.scopeVersion()) {
-            throw new OdsException("ODS_SOURCE_INVALID", "原数据源已变更或删除，请选择数据源新建会话");
+            throw new OdsException("ODS_SOURCE_INVALID", "上游数据源已变更或删除，请在新会话中选择数据源");
         }
         return new OdsConnection(row.getHost(), row.getPort(), row.getSchemaName(), row.getUsername(), savedPassword(row));
     }

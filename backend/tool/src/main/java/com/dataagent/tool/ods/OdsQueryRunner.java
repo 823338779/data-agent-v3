@@ -65,7 +65,7 @@ public class OdsQueryRunner {
     private void checkCancelled(PreparedStatement statement) throws SQLException {
         if (Thread.currentThread().isInterrupted()) {
             statement.cancel();
-            throw new OdsException("ODS_CANCELLED", "ODS 查询已取消");
+            throw new OdsException("ODS_CANCELLED", "上游数据源查询已取消");
         }
     }
 }

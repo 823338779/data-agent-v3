@@ -1410,7 +1410,7 @@ class PersistenceNamingIntegrationTest {
             assertEquals(partial.get(0), draft);
             assertEquals(Set.of("models/orders.sql"), draft.getFileChangesByPath().keySet());
             assertTrue(workflows.findWaiting(owner.userId(), session).isEmpty());
-            assertTrue(receipts.stream().anyMatch(text -> text.contains("原 ODS 数据源已变更") && text.contains("models/orders.sql")));
+            assertTrue(receipts.stream().anyMatch(text -> text.contains("上游数据源已变更") && text.contains("models/orders.sql")));
             return;
         }
         PendingQuestion review = workflows.findWaiting(owner.userId(), session).orElseThrow().pendingQuestion();
@@ -1468,7 +1468,7 @@ class PersistenceNamingIntegrationTest {
             String instructions = prompt.getInstructions().get(0).getText();
             Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
             boolean stopped = last instanceof ToolResponseMessage reply && reply.getResults().stream().anyMatch(part ->
-                    part.id().equals("start") && part.toToolResponse().responseData().contains("原 ODS 数据源已变更"));
+                    part.id().equals("start") && part.toToolResponse().responseData().contains("上游数据源已变更"));
             if (stopped) {
                 assertTrue(tools.isEmpty());
                 assertFalse(instructions.contains("ods_shop"));

@@ -108,6 +108,23 @@ class FileSystemSkillRegistryTest {
     }
 
     @Test
+    void distinguishesDbtAssetDefinitionsFromUpstreamTables() throws IOException {
+        FileSystemSkillRegistry registry = new FileSystemSkillRegistry(Path.of("..", "..", "skills"));
+        String description = registry.listSkills().stream().filter(skill -> "dbt-asset-discovery".equals(skill.name()))
+                .findFirst().orElseThrow().description();
+        for (String term : new String[]{"指标", "维度", "数据集", "数据资产", "Git"}) {
+            assertTrue(description.contains(term), term);
+        }
+        String body = registry.readSkill("dbt-asset-discovery");
+        assertTrue(body.contains("当前仓库中有哪些表"));
+        assertTrue(body.contains("ods_query") && body.contains("SHOW TABLES"));
+        for (String name : new String[]{"dbt-asset-discovery", "dbt-mql-query", "dbt-model-development"}) {
+            String instructions = registry.readSkill(name);
+            assertTrue(instructions.contains("上游数据源") && instructions.contains("原始业务表"), name);
+        }
+    }
+
+    @Test
     void loadsWorkspaceDbtMqlQuerySkillAndAllReferences() throws IOException {
         Path workspaceSkills = Path.of("..", "..", "skills").toAbsolutePath().normalize();
         FileSystemSkillRegistry registry = new FileSystemSkillRegistry(workspaceSkills);
