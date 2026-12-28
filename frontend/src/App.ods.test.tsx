@@ -89,7 +89,7 @@ it('recoversAnUnacceptedFirstRequest', async () => {
   send();
   await waitFor(() => expect(input().value).toBe(original));
   expect(screen.getByText('未选择 ODS')).toBeTruthy();
-  expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(false);
+  await waitFor(() => expect((screen.getByRole('button', { name: '发送消息' }) as HTMLButtonElement).disabled).toBe(false));
 });
 
 it('restoresBoundSessionBeforeSending', async () => {

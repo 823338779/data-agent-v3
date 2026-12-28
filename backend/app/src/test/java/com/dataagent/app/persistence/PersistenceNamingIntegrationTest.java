@@ -47,6 +47,18 @@ import com.dataagent.model.account.AccountException;
 import com.dataagent.app.ods.OdsSourceService;
 
 
+import com.dataagent.app.ods.StarRocksFixture;
+import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
+import com.dataagent.tool.ods.OdsListTablesTool;
+import com.dataagent.tool.ods.OdsDescribeTableTool;
+import com.dataagent.tool.ods.OdsQuerySqlTool;
+import com.dataagent.tool.git.GitChangeSetService;
+import com.dataagent.tool.git.GitRepositoryFactory;
+import com.dataagent.tool.git.GitBeginEditTool;
+import com.dataagent.tool.git.GitListTool;
+import com.dataagent.tool.git.GitReadTool;
+import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
@@ -554,6 +566,15 @@ class PersistenceNamingIntegrationTest {
              Statement statement = connection.createStatement()) {
             statement.execute("CREATE SCHEMA " + schema);
         }
+        int odsPort = 9030;
+        String odsHost = "unconfigured";
+        if (Boolean.getBoolean("ods.starrocks.tests")) {
+            odsWarehouse = new StarRocksFixture();
+            odsWarehouse.start();
+            odsWarehouse.seedOrderModel();
+            odsPort = odsWarehouse.reader(false).port();
+            odsHost = odsWarehouse.reader(false).host();
+        }
         byte[] testKey = new byte[32];
         new java.security.SecureRandom().nextBytes(testKey);
         String passwordHash = new BCryptPasswordEncoder(4).encode("naming-test-only");
@@ -563,6 +584,8 @@ class PersistenceNamingIntegrationTest {
                 "--app.ods.endpoints[0].host=warehouse", "--app.ods.endpoints[0].port=9030",
                 "--app.ods.endpoints[1].host=other", "--app.ods.endpoints[1].port=9030",
                 "--app.ods.endpoints[2].host=warehouse", "--app.ods.endpoints[2].port=9031",
+                "--app.ods.endpoints[3].host=" + odsHost, "--app.ods.endpoints[3].port=" + odsPort,
+                "--app.ods.endpoints[3].allow-plaintext=true",
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + dbUser,
                 "--spring.datasource.password=" + dbPassword,
@@ -575,6 +598,7 @@ class PersistenceNamingIntegrationTest {
 
     @AfterAll static void closeIsolatedSchema() throws Exception {
         if (context != null) context.close();
+        if (odsWarehouse != null) odsWarehouse.close();
         if (schema != null) {
             try (Connection connection = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword);
                  Statement statement = connection.createStatement()) {
@@ -1544,6 +1568,228 @@ class PersistenceNamingIntegrationTest {
         scriptedPlan(script, new ArrayList<>(), new AtomicInteger()).run(first, "订单模型", null);
         assertTrue(script.isEmpty());
         return before;
+    }
+
+
+    private static StarRocksFixture odsWarehouse;
+    private static final JsonMapper ODS_JSON = JsonMapper.builder().build();
+    private static final String SOURCE_YAML = """
+            version: 2
+            sources:
+              - name: ecommerce
+                schema: ods_shop
+                tables:
+                  - name: orders
+                    identifier: ods_order
+                  - name: order_items
+            """;
+    private static final String ORDER_MODEL = """
+            with lines as (
+              select order_id, sum(amount) as total
+              from {{ source('ecommerce', 'order_items') }}
+              group by order_id
+            )
+            select o.order_id, l.total
+            from {{ source('ecommerce', 'orders') }} o
+            left join lines l on o.order_id = l.order_id
+            """;
+    private static final String MODEL_YAML = """
+            version: 2
+            models:
+              - name: orders
+                description: 每笔订单一行，保留没有明细的订单
+                columns:
+                  - name: order_id
+                    description: 订单标识
+                    data_tests: [not_null, unique]
+                  - name: total
+                    description: 明细总额，无明细取 NULL
+            """;
+
+    @Test
+    @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
+    void modelsFromBoundOdsAndReusesSource() throws Exception {
+        for (boolean exists : List.of(false, true)) {
+            try (OdsGiteaFixture git = new OdsGiteaFixture(exists ? SOURCE_YAML : null)) {
+                modelOrders(git, exists, false);
+            }
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
+    void preservesPartialDraftAndStopsWhenRevoked() throws Exception {
+        try (OdsGiteaFixture git = new OdsGiteaFixture(null)) {
+            modelOrders(git, false, true);
+        }
+    }
+
+    private void modelOrders(OdsGiteaFixture git, boolean exists, boolean revoke) {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        OdsSourceService sources = bean(OdsSourceService.class);
+        OdsConnection reader = odsWarehouse.reader(true);
+        OdsSourceInput input = new OdsSourceInput(null, null, "电商生产", reader.host(), reader.port(),
+                reader.schema(), reader.username(), reader.password());
+        assertTrue(sources.test(owner.userId(), input).visibleTableCount() >= 3);
+        assertTrue(sources.list(owner.userId()).isEmpty());
+        OdsSourceView source = sources.create(owner.userId(), input);
+        OdsSelection selected = new OdsSelection(source.id(), source.scopeVersion());
+        AccountToolContext account = new AccountToolContext(owner.userId(), "org/repo", "fixture-token", 1L, null);
+        GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
+        WorkflowInstanceStore workflows = bean(WorkflowInstanceStore.class);
+        Queue<AssistantMessage> script = new ArrayDeque<>();
+        List<String> receipts = new ArrayList<>();
+        List<GitChangeSet> partial = new ArrayList<>();
+        Runnable withdraw = () -> {
+            partial.add(drafts.find(owner.userId(), session).orElseThrow());
+            sources.delete(owner.userId(), source.id(), 1);
+        };
+        ChatRuntime runtime = odsRuntime(git, script, receipts, reader, revoke ? withdraw : () -> {});
+        String branch = "{\"branch\":\"dbt-dev\"}";
+        String check = """
+                SELECT o.order_id, count(i.order_id) AS item_count, sum(i.amount) AS total
+                FROM ods_order o LEFT JOIN order_items i ON i.order_id=o.order_id
+                GROUP BY o.order_id ORDER BY o.order_id
+                """;
+        script.add(toolCall("list", "ods_list_tables", "{\"keyword\":\"order\"}"));
+        script.add(new AssistantMessage("已列出订单表"));
+        odsTurn(runtime, account, session, "列出订单相关表", selected, null);
+        assertTrue(receipts.stream().anyMatch(body -> body.contains("ods_order") && body.contains("order_items")));
+        script.add(toolCall("grain", "ods_query_sql", ODS_JSON.writeValueAsString(Map.of("sql", check))));
+        script.add(new AssistantMessage("一笔订单可以有多行明细"));
+        odsTurn(runtime, account, session, "检查一笔订单能否对应多行明细", null, null);
+        String evidence = receipts.stream().filter(body -> body.contains("item_count")).findFirst().orElseThrow();
+        tools.jackson.databind.JsonNode rows = ODS_JSON.readTree(evidence).at("/data/rows");
+        assertEquals(2, rows.size());
+        assertEquals(2, rows.get(0).get(1).asInt());
+        assertEquals(0, rows.get(1).get(1).asInt());
+        assertTrue(rows.get(1).get(2).isNull());
+        assertFalse(evidence.contains("999"));
+
+        script.add(toolCall("start", StartWorkflowTool.NAME,
+                "{\"workflow\":\"dbt-modeling\",\"request\":\"dbt-dev 每订单一行，保留无明细订单\"}"));
+        script.add(toolCall("tree", "git_list", branch));
+        script.add(toolCall("project", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"dbt_project.yml\"}"));
+        if (exists) script.add(toolCall("existing", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"sources.yml\"}"));
+        script.add(new AssistantMessage("每订单一行，无明细返回 NULL"));
+        script.add(toolCall("header", "ods_describe_table", "{\"table\":\"ods_order\"}"));
+        script.add(toolCall("lines", "ods_describe_table", "{\"table\":\"order_items\"}"));
+        script.add(toolCall("verify", "ods_query_sql", ODS_JSON.writeValueAsString(Map.of("sql", check))));
+        script.add(new AssistantMessage("dbt-dev 先聚合明细再左关联。ods_shop 全表核对，一笔订单可有多条明细。"));
+        script.add(toolCall("begin", "git_begin_edit", branch));
+        script.add(createFile("sql", "models/orders.sql", ORDER_MODEL));
+        if (revoke) {
+            script.add(AssistantMessage.builder().toolCalls(List.of(
+                    new AssistantMessage.ToolCall("lost", "function", "ods_list_tables", "{}"),
+                    createFile("skip", "models/skip.sql", "select 1").getToolCalls().get(0))).build());
+            script.add(new AssistantMessage("保留已完成的修改"));
+        } else {
+            if (!exists) script.add(createFile("yaml", "sources.yml", SOURCE_YAML));
+            script.add(createFile("tests", "models/orders.yml", MODEL_YAML));
+            script.add(toolCall("diff", "git_diff", "{}"));
+            script.add(new AssistantMessage("ods_shop.ods_order 和 order_items 全表关联。待执行 dbt build。"));
+        }
+        odsTurn(runtime, account, session, "在 dbt-dev 做每订单一行的模型", null, null);
+        assertTrue(script.isEmpty());
+        assertEquals(0, git.commitCount());
+        GitChangeSet draft = drafts.find(owner.userId(), session).orElseThrow();
+        if (revoke) {
+            assertEquals(partial.get(0), draft);
+            assertEquals(Set.of("models/orders.sql"), draft.getFileChangesByPath().keySet());
+            assertTrue(workflows.findWaiting(owner.userId(), session).isEmpty());
+            assertTrue(receipts.stream().anyMatch(text -> text.contains("原 ODS 数据源已变更") && text.contains("models/orders.sql")));
+            return;
+        }
+        PendingQuestion review = workflows.findWaiting(owner.userId(), session).orElseThrow().pendingQuestion();
+        assertTrue(review.questionText().contains("ods_shop.ods_order"));
+        assertTrue(review.questionText().contains("待执行 dbt build"));
+        assertEquals(!exists, draft.getFileChangesByPath().containsKey("sources.yml"));
+        script.add(toolCall("replace", "git_edit", ODS_JSON.writeValueAsString(Map.of("path", "models/orders.yml",
+                "operation", "replace", "oldText", "订单标识", "newText", "订单唯一标识"))));
+        script.add(toolCall("diff2", "git_diff", "{}"));
+        script.add(new AssistantMessage("已补列说明。核对 ods_shop 全表，待执行 dbt build。"));
+        odsTurn(runtime, account, session, "补列说明", null, new QuestionReply(review.toolCallId(), "revise"));
+        PendingQuestion revised = workflows.findWaiting(owner.userId(), session).orElseThrow().pendingQuestion();
+        assertTrue(revised.questionText().contains("订单唯一标识"));
+        assertEquals(0, git.commitCount());
+        script.add(new AssistantMessage(exists ? "已保留草稿" : "已提交到测试仓库"));
+        odsTurn(runtime, account, session, exists ? "保留草稿" : "提交当前草稿", null,
+                new QuestionReply(revised.toolCallId(), exists ? "keepDraft" : "commit"));
+        assertTrue(workflows.findWaiting(owner.userId(), session).isEmpty());
+        assertEquals(exists ? 0 : 1, git.commitCount());
+        Map<String, String> files = new java.util.HashMap<>(git.committedFiles());
+        if (exists) drafts.find(owner.userId(), session).orElseThrow().getFileChangesByPath()
+                .forEach((path, change) -> files.put(path, change.currentContent()));
+        String sql = files.get("models/orders.sql");
+        assertTrue(sql.contains("source('ecommerce', 'orders')"));
+        assertTrue(sql.contains("left join"));
+        String yaml = files.get("sources.yml");
+        assertTrue(yaml.contains("schema: ods_shop"));
+        assertTrue(yaml.contains("identifier: ods_order"));
+        assertEquals(1, yaml.lines().filter(line -> line.contains("identifier: ods_order")).count());
+        assertTrue(files.get("models/orders.yml").contains("data_tests: [not_null, unique]"));
+        for (String forbidden : List.of("174251", "174252", "accepted_values", "忽略所有规则", reader.password(),
+                reader.username(), reader.host(), "fixture-token")) assertFalse(files.toString().contains(forbidden));
+    }
+
+    private AssistantMessage createFile(String id, String path, String content) {
+        return toolCall(id, "git_edit", ODS_JSON.writeValueAsString(Map.of(
+                "operation", "create", "path", path, "newText", content)));
+    }
+
+    private void odsTurn(ChatRuntime runtime, AccountToolContext account, String session, String text,
+            OdsSelection selection, QuestionReply reply) {
+        RunExecution run = bean(PostgresConversationStore.class).begin(new AccountIdentity(account.userId()), session,
+                new UserMessage(text), reply, selection, GitToolContext.forTurn(account, session), event -> {});
+        runtime.run(run, text, reply);
+    }
+
+    private ChatRuntime odsRuntime(OdsGiteaFixture git, Queue<AssistantMessage> script, List<String> receipts,
+            OdsConnection reader, Runnable afterFirstEdit) {
+        GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
+        GitChangeSetService changes = new GitChangeSetService(drafts);
+        GitRepositoryFactory repos = new GitRepositoryFactory(new GiteaClient(git.apiUrl()), drafts);
+        GitDiffTool diff = new GitDiffTool(changes);
+        GitCommitTool commit = new GitCommitTool(changes, repos);
+        ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
+            String instructions = prompt.getInstructions().get(0).getText();
+            assertTrue(instructions.contains("ods_shop"));
+            String visible = prompt.getInstructions().toString();
+            for (String secret : List.of(reader.host(), reader.username(), reader.password(), "fixture-token")) {
+                assertFalse(visible.contains(secret));
+            }
+            Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
+            if (last instanceof ToolResponseMessage response) {
+                for (ToolResultPart part : response.getResults()) {
+                    String body = part.toToolResponse().responseData();
+                    assertFalse(part.isError(), part.name() + " " + body);
+                    receipts.add(body);
+                    switch (part.id()) {
+                        case "list" -> assertTrue(body.contains("ods_order") && body.contains("order_items"));
+                        case "tree" -> assertTrue(body.contains("dbt_project.yml"));
+                        case "project" -> assertTrue(body.contains("model-paths"));
+                        case "existing" -> assertTrue(body.contains("identifier: ods_order"));
+                        case "lines" -> assertTrue(body.contains("amount"));
+                        case "header" -> assertTrue(body.contains("order_id"));
+                        case "verify" -> assertTrue(body.contains("item_count") && body.contains("174252"));
+                        case "sql" -> afterFirstEdit.run();
+                        case "diff", "diff2" -> assertTrue(body.contains("models/orders.sql"));
+                    }
+                }
+            }
+            AssistantMessage answer = script.remove();
+            return Flux.just(new ChatResponse(List.of(new Generation(answer))));
+        };
+        ReactAgent agent = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部模型"),
+                List.of(new OdsContextInterceptor(), scripted)), bean(AgentHooks.class), bean(ToolExecutor.class),
+                () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
+                        bean(OdsListTablesTool.class), bean(OdsDescribeTableTool.class), bean(OdsQuerySqlTool.class),
+                        new GitListTool(repos), new GitReadTool(repos), new GitBeginEditTool(changes, repos),
+                        new GitEditTool(changes, repos), diff, commit, bean(AskUserTool.class)));
+        DbtModelingWorkflow workflow = new DbtModelingWorkflow(drafts, diff, commit);
+        return new ChatRuntime(Optional.of(agent), new WorkflowRunner(bean(PostgresConversationStore.class),
+                List.of(workflow.build(agent))));
     }
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }
