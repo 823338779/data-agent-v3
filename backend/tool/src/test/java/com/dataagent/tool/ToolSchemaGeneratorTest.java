@@ -19,18 +19,16 @@ class ToolSchemaGeneratorTest {
     void supplementsMultipleFieldsWithoutReplacingAnnotations() {
         JsonNode base = json.readTree(JsonSchemaGenerator.generateForType(GitListArguments.class));
         JsonNode schema = json.readTree(ToolSchemaGenerator.generateForType(GitListArguments.class, Map.of(
-                "branch", Map.of("description", "当前可用分支", "enum", List.of("main", "release")),
+                "path", Map.of("description", "当前目录", "enum", List.of("models", "macros")),
                 "offset", Map.of("default", 0))));
 
-        assertEquals(base.at("/properties/branch/description").asString() + "\n当前可用分支",
-                schema.at("/properties/branch/description").asString());
-        assertEquals(List.of("main", "release"), List.of(json.treeToValue(schema.at("/properties/branch/enum"), String[].class)));
-        assertTrue("main".matches(schema.at("/properties/branch/pattern").asString()));
+        assertEquals(base.at("/properties/path/description").asString() + "\n当前目录",
+                schema.at("/properties/path/description").asString());
+        assertEquals(List.of("models", "macros"), List.of(json.treeToValue(schema.at("/properties/path/enum"), String[].class)));
         assertEquals(0, schema.at("/properties/offset/default").asInt());
-        assertEquals(base.at("/properties/path"), schema.at("/properties/path"));
         assertEquals(base.get("required"), schema.get("required"));
         assertFalse(schema.get("additionalProperties").asBoolean());
-        assertEquals(base, json.readTree(ToolSchemaGenerator.generateForType(GitListArguments.class)));
+        assertEquals(base, json.readTree(JsonSchemaGenerator.generateForType(GitListArguments.class)));
     }
 
     @Test
@@ -50,9 +48,9 @@ class ToolSchemaGeneratorTest {
         SchemaOption[] options = {SchemaOption.UPPER_CASE_TYPE_VALUES, SchemaOption.ALLOW_ADDITIONAL_PROPERTIES_BY_DEFAULT};
         JsonNode expected = json.readTree(JsonSchemaGenerator.generateForType(GitListArguments.class, options));
         JsonNode actual = json.readTree(ToolSchemaGenerator.generateForType(GitListArguments.class,
-                Map.of("branch", Map.of("enum", List.of("main"))), options));
-        assertEquals("main", actual.at("/properties/branch/enum/0").asString());
-        actual.at("/properties/branch").asObject().remove("enum");
+                Map.of("path", Map.of("enum", List.of("models"))), options));
+        assertEquals("models", actual.at("/properties/path/enum/0").asString());
+        actual.at("/properties/path").asObject().remove("enum");
         assertEquals(expected, actual);
         assertEquals(json.readTree(JsonSchemaGenerator.generateForType(Void.class)),
                 json.readTree(ToolSchemaGenerator.generateForType(Void.class)));

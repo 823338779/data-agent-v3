@@ -17,7 +17,7 @@ public final class GitListTool extends AbstractGiteaTool<GitListArguments, GitSn
     static final String NAME = "git_list";
 
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name(NAME)
-            .description("列出指定分支上目录的直接子项。path 省略时从根目录开始，续页时把回执 data.nextOffset 填入 offset，沿用原 branch 和 path。")
+            .description("列出当前会话绑定分支上目录的直接子项。path 省略时从根目录开始，续页时把回执 data.nextOffset 填入 offset，沿用原 path。")
             .inputSchema(JsonSchemaGenerator.generateForType(GitListArguments.class)).build();
 
     private final GitRepositoryFactory repositoryFactory;
@@ -34,7 +34,7 @@ public final class GitListTool extends AbstractGiteaTool<GitListArguments, GitSn
 
     @Override
     public GitSnapshotResponse<GitListData> execute(GitListArguments input, ToolContext context) {
-        GitRepositorySnapshot snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot(input.branch());
+        GitRepositorySnapshot snapshot = GitToolContext.from(context).repository(repositoryFactory).snapshot();
         try {
             return snapshot.list(input.path(), Objects.requireNonNullElse(input.offset(), 0));
         } catch (GitRepositoryException failure) {

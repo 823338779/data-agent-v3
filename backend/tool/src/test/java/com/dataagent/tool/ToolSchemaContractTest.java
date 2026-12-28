@@ -58,9 +58,7 @@ class ToolSchemaContractTest {
         AbstractTool<ConvertTimeZoneArguments, ConvertTimeZoneResponse> convertTimeZone = new ConvertTimeZoneTool();
         check(convertTimeZone, "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));
         AbstractTool<GitBeginEditArguments, GitChangeSetResponse> gitBeginEdit = new GitBeginEditTool(changeSets, repositories);
-        check(gitBeginEdit, "git_begin_edit", Set.of("branch"), Set.of("branch"));
-        AbstractTool<GitBranchesArguments, GitBranchesResponse> gitBranches = new GitBranchesTool(repositories);
-        check(gitBranches, "git_branches", Set.of("page"), Set.of());
+        check(gitBeginEdit, "git_begin_edit", Set.of(), Set.of());
         AbstractTool<GitCommitArguments, GitChangeSetResponse> gitCommit = new GitCommitTool(changeSets, repositories);
         check(gitCommit, "git_commit", Set.of("message"), Set.of("message"));
         AbstractTool<GitDiffArguments, GitDiffResponse> gitDiff = new GitDiffTool(changeSets);
@@ -70,11 +68,11 @@ class ToolSchemaContractTest {
         AbstractTool<GitEditArguments, GitChangeSetResponse> gitEdit = new GitEditTool(changeSets, repositories);
         check(gitEdit, "git_edit", Set.of("path", "operation", "oldText", "newText"), Set.of("path", "operation"));
         AbstractTool<GitListArguments, GitSnapshotResponse<GitListData>> gitList = new GitListTool(repositories);
-        check(gitList, "git_list", Set.of("branch", "path", "offset"), Set.of("branch"));
+        check(gitList, "git_list", Set.of("path", "offset"), Set.of());
         AbstractTool<GitReadArguments, GitSnapshotResponse<GitReadData>> gitRead = new GitReadTool(repositories);
-        check(gitRead, "git_read", Set.of("branch", "path", "startLine", "endLine"), Set.of("branch", "path"));
+        check(gitRead, "git_read", Set.of("path", "startLine", "endLine"), Set.of("path"));
         AbstractTool<GitSearchArguments, GitSnapshotResponse<GitSearchData>> gitSearch = new GitSearchTool(repositories);
-        check(gitSearch, "git_search", Set.of("branch", "query", "target", "path", "offset"), Set.of("branch", "query"));
+        check(gitSearch, "git_search", Set.of("query", "target", "path", "offset"), Set.of("query"));
         AbstractTool<ReadSkillArguments, ReadSkillResponse> readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
         check(readSkill, "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
         check(new AskUserTool(), "ask_user", Set.of("question", "options"), Set.of("question"));
@@ -85,10 +83,6 @@ class ToolSchemaContractTest {
         ReadSkillTool readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
         assertAll(
                 () -> checkNonBlank(readSkill, "skill_name", "dbt-asset-discovery"),
-                () -> checkNonBlank(new GitListTool(repositories), "branch", "main"),
-                () -> checkNonBlank(new GitReadTool(repositories), "branch", "codex/multi-path-dimension-demo"),
-                () -> checkNonBlank(new GitSearchTool(repositories), "branch", "main"),
-                () -> checkNonBlank(new GitBeginEditTool(changeSets, repositories), "branch", "main"),
                 () -> checkNonBlank(new GitCommitTool(changeSets, repositories), "message", "更新模型说明"),
                 () -> checkNonBlank(new CurrentTimeTool(), "zone", "Asia/Shanghai"),
                 () -> checkNonBlank(new ConvertTimeZoneTool(), "targetZone", "Asia/Tokyo"),

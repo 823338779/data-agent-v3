@@ -30,14 +30,11 @@ import org.springframework.stereotype.Service;
 public class GitChangeSetService {
     private final GitChangeSetRepository changeSetRepository;
 
-    /** 同一仓库和分支复用未完成的变更集，保留首次编辑时选定的基准版本。 */
-    GitChangeSetResponse begin(String sessionId, GitRepository repository, String branchName) {
-        GitRepositorySnapshot snapshot = repository.snapshot(branchName);
+    /** 复用当前会话未完成的变更集，保留首次编辑时选定的基准版本。 */
+    GitChangeSetResponse begin(String sessionId, GitRepository repository) {
+        GitRepositorySnapshot snapshot = repository.snapshot();
         GitChangeSet existing = changeSetRepository.find(repository.userId(), sessionId).orElse(null);
         if (existing != null && existing.getStatus() != GitChangeSetStatus.COMMITTED) {
-            if (!existing.getRepositoryName().equals(snapshot.target.repositoryName()) || !existing.getBranchName().equals(snapshot.target.branchName())) {
-                throw failure("ACTIVE_CHANGE_SET", "当前会话已有其他仓库或分支的修改集，请先提交或放弃草稿。");
-            }
             return describe(existing);
         }
         GitChangeSet changeSet = new GitChangeSet();
@@ -53,7 +50,7 @@ public class GitChangeSetService {
     GitChangeSetResponse edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
         GitChangeSet changeSet = draft(sessionId, repository.userId());
         requirePath(path);
-        GitRepositorySnapshot draftSnapshot = repository.snapshot(changeSet.getRepositoryName(), changeSet.getBranchName());
+        GitRepositorySnapshot draftSnapshot = repository.snapshot();
         String currentContent = draftSnapshot.content(path);
         String updatedContent;
         if ("create".equals(operation)) {
@@ -109,7 +106,7 @@ public class GitChangeSetService {
         GitChangeSet changeSet = draft(gitToolContext.sessionId(), gitToolContext.userId());
         if (path == null) {
             changeSetRepository.delete(gitToolContext.userId(), gitToolContext.sessionId());
-            gitToolContext.refresh(changeSet.getRepositoryName(), changeSet.getBranchName());
+            gitToolContext.refresh();
             return new GitDiscardMessage("已放弃草稿，远端未改变。");
         }
         requirePath(path);
@@ -125,7 +122,7 @@ public class GitChangeSetService {
     GitChangeSetResponse commit(String sessionId, GitRepository repository, String commitMessage) {
         GitChangeSet changeSet = current(sessionId, repository.userId());
         if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
-            repository.useCommit(changeSet.getRepositoryName(), changeSet.getBranchName(), changeSet.getCommittedCommitSha());
+            repository.useCommit(changeSet.getCommittedCommitSha());
             return describe(changeSet);
         }
         repository.requireRepository(changeSet.getRepositoryName());
@@ -155,12 +152,12 @@ public class GitChangeSetService {
         changeSet.setCommitUrl(result.commitUrl());
         changeSet.setStatus(GitChangeSetStatus.COMMITTED);
         changeSetRepository.save(repository.userId(), changeSet);
-        repository.useCommit(changeSet.getRepositoryName(), changeSet.getBranchName(), result.commitSha());
+        repository.useCommit(result.commitSha());
         return describe(changeSet);
     }
 
     private GitChangeSet current(String sessionId, UUID userId) {
-        return changeSetRepository.find(userId, sessionId).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 指定仓库和已有分支。"));
+        return changeSetRepository.find(userId, sessionId).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 开始代码修改集。"));
     }
 
     private GitChangeSet draft(String sessionId, UUID userId) {

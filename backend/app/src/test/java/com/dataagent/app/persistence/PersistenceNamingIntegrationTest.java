@@ -6,7 +6,6 @@ import com.dataagent.model.knowledge.KnowledgeSyncTarget;
 import com.dataagent.app.workflow.DbtModelingWorkflow;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
-import com.dataagent.model.tool.AgentTool;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GitDiscardTool;
@@ -57,6 +56,9 @@ import com.dataagent.persistence.entity.UserAccountEntity;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.model.git.GitFileChange;
+import com.dataagent.model.git.GitCreateBranchRequest;
+import com.dataagent.model.git.GitRepositoryBranch;
+import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.memory.MemoryItem;
 import com.dataagent.model.memory.MemoryDeleteArguments;
 import com.dataagent.model.memory.MemorySearchResponse;
@@ -220,6 +222,7 @@ class PersistenceNamingIntegrationTest {
     }
 
     private static ConfigurableApplicationContext context;
+    private static OdsGiteaFixture modelingGit;
     private static String jdbcUrl, dbUser, dbPassword, schema;
     private static JdbcTemplate jdbc;
 
@@ -240,8 +243,10 @@ class PersistenceNamingIntegrationTest {
         byte[] testKey = new byte[32];
         new java.security.SecureRandom().nextBytes(testKey);
         String passwordHash = new BCryptPasswordEncoder(4).encode("naming-test-only");
+        modelingGit = new OdsGiteaFixture(null);
         context = SpringApplication.run(AgentApplication.class,
                 "--spring.config.location=classpath:/naming-test.properties",
+                "--app.chat.gitea.api-url=" + modelingGit.apiUrl(),
                 "--app.account.token-encryption-key=" + java.util.Base64.getEncoder().encodeToString(testKey),
                 "--spring.datasource.url=" + jdbcUrl,
                 "--spring.datasource.username=" + dbUser,
@@ -255,6 +260,7 @@ class PersistenceNamingIntegrationTest {
 
     @AfterAll static void closeIsolatedSchema() throws Exception {
         if (context != null) context.close();
+        if (modelingGit != null) modelingGit.close();
         if (odsWarehouse != null) odsWarehouse.close();
         if (schema != null) {
             try (Connection connection = DriverManager.getConnection(jdbcUrl, dbUser, dbPassword);
@@ -594,6 +600,49 @@ class PersistenceNamingIntegrationTest {
         assertTrue(script.isEmpty());
     }
 
+    @Test void pickerUsesBoundRepositoryAndPassesCreatedBranchToChat() {
+        AccountService accounts = bean(AccountService.class);
+        UUID user = accounts.register("test-" + UUID.randomUUID(), "local-test").userId();
+        accounts.saveConfiguration(user, "org/repo", "picker-token", accounts.configuration(user).configVersion());
+        assertEquals(List.of("main", "dbt-dev"), accounts.branches(user, 1).data().branches());
+        GitRepositoryBranch created = accounts.createBranch(user, new GitCreateBranchRequest("org/repo", "dbt-dev", "feat/orders"));
+        assertEquals(new GitRepositoryBranch("org/repo", "feat/orders"), created);
+        assertEquals("BRANCH_EXISTS", assertThrows(GitRepositoryException.class, () ->
+                accounts.createBranch(user, new GitCreateBranchRequest("org/repo", "dbt-dev", "main"))).code());
+        assertEquals("REPOSITORY_MISMATCH", assertThrows(GitRepositoryException.class, () ->
+                accounts.createBranch(user, new GitCreateBranchRequest("other/repo", "dbt-dev", "feat/orders"))).code());
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        List<Object> selections = new ArrayList<>();
+        ChatRuntime runtime = memoryRuntime(store, (identity, state, tools, attributes, prompt, next) -> {
+            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+            selections.add(options.getToolContext().get(GitToolContext.SELECTION));
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
+        });
+        ChatService service = new ChatService(bean(ChatProperties.class), store, accounts, runtime, bean(TransactionTemplate.class));
+        ChatRequest request = new ChatRequest(UUID.randomUUID().toString(), "开始");
+        request.setGitBranch(created);
+        service.stream(new AccountIdentity(user), request).collectList().block(Duration.ofSeconds(10));
+        assertEquals(created, service.history(new AccountIdentity(user), request.getSessionId()).orElseThrow().gitBranch());
+        service.stream(new AccountIdentity(user), new ChatRequest(request.getSessionId(), "继续")).collectList().block(Duration.ofSeconds(10));
+        assertEquals(List.of(created, created), selections);
+        request.setGitBranch(new GitRepositoryBranch("org/repo", "main"));
+        assertEquals("GIT_BRANCH_CONFLICT", assertThrows(AccountException.class, () ->
+                service.stream(new AccountIdentity(user), request)).code());
+        request.setGitBranch(new GitRepositoryBranch("other/repo", "feat/orders"));
+        assertEquals("REPOSITORY_MISMATCH", assertThrows(AccountException.class, () ->
+                service.stream(new AccountIdentity(user), request)).code());
+        assertEquals(created, service.history(new AccountIdentity(user), request.getSessionId()).orElseThrow().gitBranch());
+
+        String defaultSession = UUID.randomUUID().toString();
+        service.stream(new AccountIdentity(user), new ChatRequest(defaultSession, "默认分支")).collectList().block(Duration.ofSeconds(10));
+        assertEquals(new GitRepositoryBranch("org/repo", "main"),
+                service.history(new AccountIdentity(user), defaultSession).orElseThrow().gitBranch());
+        ChatRequest switchRequest = new ChatRequest(defaultSession, "切换");
+        switchRequest.setGitBranch(created);
+        assertEquals("GIT_BRANCH_CONFLICT", assertThrows(AccountException.class, () ->
+                service.stream(new AccountIdentity(user), switchRequest)).code());
+    }
+
     @Test void streamRunsOnlyAfterSuccessfulAdmission() {
         AccountService accounts = bean(AccountService.class);
         AccountIdentity owner = new AccountIdentity(accounts.register("test-" + UUID.randomUUID(), "local-test").userId());
@@ -627,9 +676,9 @@ class PersistenceNamingIntegrationTest {
     private WorkflowSnapshot runDbt(ChatRuntime runtime, AccountIdentity owner, String session, String input,
             QuestionReply reply, AtomicInteger edits) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
+        AccountToolContext account = new AccountToolContext(owner.userId(), "org/repo", "token", 1L, null);
         RunExecution runExecution = store.begin(owner, session, new UserMessage(input), reply,
-                Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account, AgentTool.SESSION_ID, session), event -> {
+                GitToolContext.forTurn(account, session), event -> {
                     if (event.getEventType() == AgentEventType.TOOL_STARTED
                             && "git_edit".equals(event.getToolCall().getToolName())) {
                         edits.incrementAndGet();

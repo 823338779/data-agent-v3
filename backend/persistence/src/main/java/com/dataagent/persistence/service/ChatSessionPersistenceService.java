@@ -1,6 +1,7 @@
 package com.dataagent.persistence.service;
 
 import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
+import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.mapper.ChatSessionMapper;
 import java.util.Collection;
@@ -35,13 +36,26 @@ public class ChatSessionPersistenceService {
                 .update();
     }
 
+    public boolean bindGit(UUID userId, String sessionId, GitRepositoryBranch selection) {
+        return ChainWrappers.lambdaUpdateChain(mapper)
+                .eq(ChatSessionEntity::getUserId, userId)
+                .eq(ChatSessionEntity::getSessionId, sessionId)
+                .isNull(ChatSessionEntity::getGitBranch)
+                .set(ChatSessionEntity::getGitRepository, selection.repositoryName())
+                .set(ChatSessionEntity::getGitBranch, selection.branchName())
+                .update();
+    }
+
     public boolean lock(UUID userId, String sessionId) {
+        return lockAndGet(userId, sessionId) != null;
+    }
+
+    public ChatSessionEntity lockAndGet(UUID userId, String sessionId) {
         return ChainWrappers.lambdaQueryChain(mapper)
-                .select(ChatSessionEntity::getSessionId)
                 .eq(ChatSessionEntity::getUserId, userId)
                 .eq(ChatSessionEntity::getSessionId, sessionId)
                 .last(FOR_UPDATE)
-                .one() != null;
+                .one();
     }
 
     public ChatSessionEntity find(UUID userId, String sessionId) {

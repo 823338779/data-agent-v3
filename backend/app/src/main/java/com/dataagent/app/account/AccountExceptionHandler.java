@@ -2,6 +2,7 @@ package com.dataagent.app.account;
 
 import com.dataagent.model.account.RepositoryConfigurationBlockedException;
 import com.dataagent.model.account.AccountException;
+import com.dataagent.model.git.GitRepositoryException;
 
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -17,6 +18,18 @@ import java.util.Map;
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class AccountExceptionHandler {
+    @ExceptionHandler(GitRepositoryException.class)
+    public ResponseEntity<?> repositoryFailure(GitRepositoryException failure) {
+        int status = switch (failure.code()) {
+            case "BRANCH_EXISTS", "REPOSITORY_MISMATCH" -> 409;
+            case "BRANCH_FORBIDDEN" -> 403;
+            case "BRANCH_NOT_FOUND" -> 404;
+            case "REPOSITORY_UNAVAILABLE", "RESPONSE_TOO_LARGE" -> 502;
+            default -> 400;
+        };
+        return accountFailure(new AccountException(status, failure.code(), failure.getMessage()));
+    }
+
     @ExceptionHandler(AccountException.class)
     public ResponseEntity<?> accountFailure(AccountException failure) {
         Object body = failure instanceof RepositoryConfigurationBlockedException blocked

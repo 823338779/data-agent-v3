@@ -1,27 +1,35 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitBranchesResponse;
+import com.dataagent.model.git.GitCreateBranchRequest;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.git.GitChangeSetStatus;
 
 import java.nio.charset.StandardCharsets;
-import java.util.*;
+import java.util.UUID;
 import java.util.function.Supplier;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.account.AccountToolContext;
 
-/** 首次读取时固定远端分支提交，随后只浏览该提交的树和普通文件。 */
+/** 首次读取时固定会话绑定分支的远端提交，随后只浏览该提交的树和普通文件。 */
 public final class GitRepository {
     private final GiteaClient giteaClient;
-    private final Map<GitRepositoryBranch, GitRepositorySnapshot> snapshots = new HashMap<>();
     private final Supplier<GitChangeSet> changeSetSupplier;
     private final AccountToolContext account;
+    private final GitRepositoryBranch boundBranch;
+    private GitRepositorySnapshot snapshot;
 
     public GitRepository(GiteaClient giteaClient, AccountToolContext account, Supplier<GitChangeSet> changeSetSupplier) {
+        this(giteaClient, account, changeSetSupplier, null);
+    }
+
+    public GitRepository(GiteaClient giteaClient, AccountToolContext account, Supplier<GitChangeSet> changeSetSupplier,
+            GitRepositoryBranch boundBranch) {
         this.giteaClient = giteaClient.forToken(account.giteaToken() == null ? "" : account.giteaToken());
         this.account = account;
         this.changeSetSupplier = changeSetSupplier;
+        this.boundBranch = boundBranch;
     }
 
     UUID userId() { return account.userId(); }
@@ -43,36 +51,37 @@ public final class GitRepository {
     void requireRepository(String repositoryName) {
         client();
         if (!account.repositoryName().equals(giteaClient.repositoryName(repositoryName))) {
-            throw new GitRepositoryException("REPOSITORY_MISMATCH", "该草稿不属于当前账号绑定的仓库，请先检查账号配置。");
+            throw new GitRepositoryException("REPOSITORY_MISMATCH", "仓库与当前账号绑定的仓库不一致，请核对账号设置。");
         }
     }
 
-    GitBranchesResponse branches(int page) { return client().branches(account.repositoryName(), page); }
+    public GitBranchesResponse branches(int page) { return client().branches(account.repositoryName(), page); }
 
-    GitRepositorySnapshot snapshot(String branchName) { return snapshot(account.repositoryName(), branchName); }
+    public GitRepositoryBranch createBranch(GitCreateBranchRequest request) {
+        requireRepository(request.repositoryName());
+        return giteaClient.createBranch(account.repositoryName(), request.baseBranch(), request.branchName());
+    }
 
-    synchronized GitRepositorySnapshot snapshot(String repositoryName, String branchName) {
-        requireRepository(repositoryName);
-        List<String> missing = new ArrayList<>(2);
-        if (repositoryName == null || repositoryName.isBlank()) missing.add("repository");
-        if (branchName == null || branchName.isBlank()) missing.add("branch");
-        if (!missing.isEmpty()) throw new GitRepositoryException(missing);
-        GitRepositoryBranch target = new GitRepositoryBranch(giteaClient.repositoryName(repositoryName), branchName.strip());
+    synchronized GitRepositorySnapshot snapshot() {
+        client();
+        GitRepositoryBranch target = new GitRepositoryBranch(
+                giteaClient.repositoryName(boundBranch.repositoryName()), boundBranch.branchName().strip());
         GitChangeSet draft = changeSetSupplier.get();
-        if (draft != null && draft.getStatus() != GitChangeSetStatus.COMMITTED
-                && target.repositoryName().equals(draft.getRepositoryName()) && target.branchName().equals(draft.getBranchName())) {
+        if (draft != null && draft.getStatus() != GitChangeSetStatus.COMMITTED) {
             return new GitRepositorySnapshot(giteaClient, target, draft.getBaseCommitSha(), draft.getFileChangesByPath());
         }
-        return snapshots.computeIfAbsent(target, key -> new GitRepositorySnapshot(giteaClient, key, giteaClient.head(key)));
+        if (snapshot == null) {
+            snapshot = new GitRepositorySnapshot(giteaClient, target, giteaClient.head(target));
+        }
+        return snapshot;
     }
 
-    void useCommit(String repositoryName, String branchName, String commitSha) {
-        GitRepositoryBranch target = new GitRepositoryBranch(repositoryName, branchName);
-        snapshots.put(target, new GitRepositorySnapshot(giteaClient, target, commitSha));
+    synchronized void useCommit(String commitSha) {
+        snapshot = new GitRepositorySnapshot(giteaClient, boundBranch, commitSha);
     }
 
-    void refresh(String repositoryName, String branchName) {
-        snapshots.remove(new GitRepositoryBranch(repositoryName, branchName));
+    synchronized void refresh() {
+        snapshot = null;
     }
 
     static String scope(String path) {

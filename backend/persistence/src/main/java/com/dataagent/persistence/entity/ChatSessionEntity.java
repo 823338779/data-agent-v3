@@ -3,6 +3,7 @@ package com.dataagent.persistence.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.dataagent.model.git.GitRepositoryBranch;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
@@ -20,5 +21,10 @@ public class ChatSessionEntity extends BaseEntity {
     private String title;
     private UUID odsSourceId;
     private Long odsScopeVersion;
+    private String gitRepository;
+    private String gitBranch;
 
+    public GitRepositoryBranch gitSelection() {
+        return gitRepository == null ? null : new GitRepositoryBranch(gitRepository, gitBranch);
+    }
 }

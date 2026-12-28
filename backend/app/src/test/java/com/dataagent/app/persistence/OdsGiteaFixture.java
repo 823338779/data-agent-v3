@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 final class OdsGiteaFixture implements AutoCloseable {
     private static final String ROOT = "/api/v1/repos/org/repo/";
-    private static final String BASE = "b".repeat(40);
+    static final String BASE = "b".repeat(40);
     private final JsonMapper json = JsonMapper.builder().build();
     private final HttpServer server;
     private final AtomicInteger commits = new AtomicInteger();
@@ -32,6 +32,20 @@ final class OdsGiteaFixture implements AutoCloseable {
 
     private void handle(HttpExchange request) throws IOException {
         String path = request.getRequestURI().getPath().substring(ROOT.length());
+        if (path.equals("branches")) {
+            if (!"token picker-token".equals(request.getRequestHeaders().getFirst("Authorization"))) {
+                reply(request, 403, Map.of());
+            } else if ("GET".equals(request.getRequestMethod())) {
+                reply(request, 200, List.of(Map.of("name", "main"), Map.of("name", "dbt-dev")));
+            } else {
+                JsonNode body = json.readTree(request.getRequestBody());
+                String name = body.get("new_branch_name").asString();
+                if (!"dbt-dev".equals(body.get("old_ref_name").asString())) reply(request, 404, Map.of());
+                else if ("main".equals(name)) reply(request, 409, Map.of());
+                else reply(request, 201, Map.of("name", name));
+            }
+            return;
+        }
         if ("GET".equals(request.getRequestMethod())) {
             if (path.equals("branches/dbt-dev")) {
                 reply(request, 200, Map.of("commit", Map.of("id", BASE)));

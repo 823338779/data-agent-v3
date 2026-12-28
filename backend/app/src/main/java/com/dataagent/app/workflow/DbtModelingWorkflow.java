@@ -69,9 +69,9 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         用户变更：{feedback}
                         """, "spec", context -> context.businessData().remove("feedback"));
         graph.addAgentNode("plan", planner, KNOWLEDGE_RULE + """
-                        制定 dbt 开发计划。结合目标分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
-                        需要确定分支或仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
-                        计划写明目标分支、来源、粒度、日期及金额口径、文件与待执行的验证。已有其他分支草稿时先与用户确认处理方式，不提交或丢弃旧草稿来解锁。
+                        制定 dbt 开发计划。结合当前会话分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
+                        仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
+                        计划写明来源、粒度、日期及金额口径、文件与待执行的验证。
 
                         需求说明：{spec}
                         """, "plan");
@@ -82,7 +82,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         引用 dbt 模型用 ref()，引用上游原始业务表用 source()。保留冲突的原声明，不写连接、部署账号或目标 schema。
                         先聚合多行一侧再关联，按需求保留未匹配行。为粒度写测试，仅用有完整业务依据的枚举。
                         审阅摘要列出实际库表、验证依据、未定口径、修改文件和待执行的 dbt 测试。
-                        用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。若旧草稿绑定另一分支，不继续编辑旧草稿；报告阻塞，不自行提交或丢弃。
+                        用 git_begin_edit 和 git_edit 修改草稿，用 git_diff 核对实际文件。
                         本节点不能执行 dbt 或查询草稿数据。区分已完成的源码核对、已编写的测试和待运行的验证；列出文件、口径和验收入口。
                         完成后交给审阅节点，不自行提交。零改动时列出核对过的分支和文件。
 

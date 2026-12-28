@@ -99,12 +99,36 @@ public final class GiteaClient {
         return new GitBranchesResponse(repositoryName, new GitBranchesData(names, hasMore ? (long) page + 1 : null));
     }
 
+    GitRepositoryBranch createBranch(String repositoryName, String baseBranch, String branchName) {
+        try {
+            HttpResponse<byte[]> response = post(repositoryName, "/branches",
+                    Map.of("old_ref_name", baseBranch, "new_branch_name", branchName));
+            int status = response.statusCode();
+            return switch (status) {
+                case 201 -> new GitRepositoryBranch(repositoryName, parseJson(response.body()).path("name").asText());
+                case 409 -> throw new GitRepositoryException("BRANCH_EXISTS", "分支已存在，请更换名称或直接选择该分支。");
+                case 400, 422 -> throw new GitRepositoryException("INVALID_ARGUMENT", "请检查新分支名称是否符合 Git 命名规则。");
+                case 401, 403 -> throw new GitRepositoryException("BRANCH_FORBIDDEN", "请检查 Gitea 令牌及仓库创建分支的权限。");
+                case 404 -> throw new GitRepositoryException("BRANCH_NOT_FOUND", "找不到仓库或基准分支，请重新选择。");
+                default -> throw unavailable("Gitea 返回 HTTP " + status + "，请重新查看分支列表确认创建结果。");
+            };
+        } catch (InterruptedException failure) {
+            Thread.currentThread().interrupt();
+            throw unavailable("创建分支请求已中断，请重新查看分支列表确认结果。");
+        } catch (IOException failure) {
+            throw unavailable("无法确认创建结果，请重新查看分支列表。");
+        }
+    }
+
     List<GitTreeEntry> children(String repositoryName, GitTreeEntry directory, long deadlineNanos) {
         List<GitTreeEntry> entries = new ArrayList<>();
         String prefix = directory.path().isEmpty() ? "" : directory.path() + "/";
         for (int page = 1; ; page++) {
             JsonNode result = json(repositoryName, "/git/trees/" + directory.objectSha() + "?page=" + page, MAX_TREE_RESPONSE_BYTES, deadlineNanos);
             JsonNode tree = result.path("tree");
+            // Gitea 将没有文件的提交返回为 tree: null、total_count: 0。
+            if (page == 1 && tree.isNull() && result.path("total_count").asInt(-1) == 0
+                    && !result.path("truncated").asBoolean()) return List.of();
             if (!tree.isArray()) throw unavailable("Gitea 目录响应缺少条目列表。");
             appendEntries(entries, prefix, tree);
             if (!result.path("truncated").asBoolean()) break;
@@ -135,6 +159,16 @@ public final class GiteaClient {
                 "application/octet-stream", MAX_BLOB_RESPONSE_BYTES, deadlineNanos).body());
     }
 
+    private HttpResponse<byte[]> post(String repositoryName, String path, Map<String, Object> payload)
+            throws IOException, InterruptedException {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + repositoryName + path))
+                .timeout(TIMEOUT).header("Accept", JSON_MEDIA_TYPE).header("Content-Type", JSON_MEDIA_TYPE)
+                .POST(HttpRequest.BodyPublishers.ofByteArray(jsonMapper.writeValueAsBytes(payload)));
+        if (!token.isEmpty()) request.header("Authorization", "token " + token);
+        return HTTP_CLIENT.send(request.build(), info ->
+                new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), MAX_TREE_RESPONSE_BYTES));
+    }
+
     /** 单次请求提交所有文件；发生通信异常时不重试写入。 */
     GitCommitResult commit(GitChangeSet changeSet) {
         List<Map<String, Object>> files = new ArrayList<>();
@@ -149,13 +183,8 @@ public final class GiteaClient {
             files.add(file);
         });
         try {
-            byte[] body = jsonMapper.writeValueAsBytes(Map.of("branch", changeSet.getBranchName(), "message", changeSet.getCommitMessage(), "files", files));
-            HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + changeSet.getRepositoryName() + "/contents"))
-                    .timeout(TIMEOUT).header("Accept", JSON_MEDIA_TYPE).header("Content-Type", JSON_MEDIA_TYPE)
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(body));
-            if (!token.isEmpty()) request.header("Authorization", "token " + token);
-            HttpResponse<byte[]> response = HTTP_CLIENT.send(request.build(), info ->
-                    new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), MAX_TREE_RESPONSE_BYTES));
+            HttpResponse<byte[]> response = post(changeSet.getRepositoryName(), "/contents",
+                    Map.of("branch", changeSet.getBranchName(), "message", changeSet.getCommitMessage(), "files", files));
             int status = response.statusCode();
             if (status == 401 || status == 403) {
                 throw new GitRepositoryException("COMMIT_REJECTED", status == 401

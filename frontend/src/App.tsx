@@ -18,10 +18,11 @@ import { Button } from './components/ui/Button';
 import { cn } from './components/ui/cn';
 import { fetchHistory, fetchRecent, mergeHistory, mergeRecent } from './history';
 import { readAgentStream } from './stream';
-import type { AgentConfig, AssistantMessage, Conversation, MessagePart, WorkflowAction } from './types';
+import type { AgentConfig, AssistantMessage, BranchChoice, Conversation, MessagePart, WorkflowAction } from './types';
 import { ApiError, apiFetch, apiJson } from './api';
 import type { Account } from './api';
 import RepositorySettings from './RepositorySettings';
+import GitBranchPicker from './GitBranchPicker';
 import OdsSourcePicker from './OdsSourcePicker';
 import type { OdsChoice } from './OdsSourcePicker';
 import KnowledgeBaseManager from './KnowledgeBaseManager';
@@ -222,6 +223,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const [settingsTab, setSettingsTab] = useState<'repository' | 'ods' | null>(null);
   const [odsRevision, setOdsRevision] = useState(0);
   const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | undefined>>({});
+  const [pendingGitBranch, setPendingGitBranch] = useState<Record<string, BranchChoice | undefined>>({});
   const [odsNotices, setOdsNotices] = useState<Record<string, string>>({});
   const loadedHistoryId = useRef<string | undefined>(undefined);
   const rejectedNewSessions = useRef(new Set<string>());
@@ -252,6 +254,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
   const pendingSource = selected.odsBinding ? undefined : pendingOds[selected.id];
+  const pendingBranch = selected.gitBranch ? undefined : pendingGitBranch[selected.id];
+  const gitBranch = selected.gitBranch ?? pendingBranch;
   const draft = Object.hasOwn(drafts, selected.id) ? drafts[selected.id] : '';
   const lastMessage = selected.messages.at(-1);
   const running = lastMessage?.role === 'assistant' && lastMessage.state === 'streaming';
@@ -343,7 +347,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     return () => { controller.abort(); clearTimeout(timer); };
   }, [selected.id, selected.unloaded, running, historyRevision]);
 
-  // 其他页面可能已首次绑定会话。只同步来源，保留本地草稿和刚接收的流式回复。
+  // 其他页面可能已首次绑定会话。同步分支和来源，保留本地草稿和刚接收的流式回复。
   useEffect(() => {
     const id = selected.id;
     if (selected.unloaded || running || !selected.messages.length) return;
@@ -354,10 +358,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
       request = controller;
       try {
         const snapshot = await fetchHistory(id, controller.signal);
-        if (controller.signal.aborted || activeRequestsBySession.current.has(id) || !snapshot.odsBinding) return;
+        if (controller.signal.aborted || activeRequestsBySession.current.has(id)) return;
         setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
-          item.id === id ? { ...item, odsBinding: snapshot.odsBinding } : item) }));
-        setPendingOds(current => ({ ...current, [id]: undefined }));
+          item.id === id ? { ...item, odsBinding: snapshot.odsBinding ?? item.odsBinding, gitBranch: snapshot.gitBranch ?? item.gitBranch } : item) }));
+        if (snapshot.odsBinding) setPendingOds(current => ({ ...current, [id]: undefined }));
+        if (snapshot.gitBranch) setPendingGitBranch(current => ({ ...current, [id]: undefined }));
       } catch {
         if (!controller.signal.aborted) {
           setOdsNotices(current => ({ ...current, [id]: '暂时无法同步会话的上游数据源，请刷新后核对。' }));
@@ -461,7 +466,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   }
 
   function startConversation() {
-    const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0 && !drafts[item.id] && !pendingOds[item.id]);
+    const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0
+      && !drafts[item.id] && !pendingOds[item.id] && !pendingGitBranch[item.id]);
     selectConversation(empty ?? newConversation());
     textarea.current?.focus();
   }
@@ -503,7 +509,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     try {
       const response = await apiFetch('/api/chat/stream', {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-        body: JSON.stringify({ sessionId, message, feedback, odsSelection }), signal: run.controller.signal,
+        body: JSON.stringify({ sessionId, message, feedback, odsSelection, gitBranch }), signal: run.controller.signal,
       });
       if (activeRequestsBySession.current.get(sessionId) !== run) return;
       admitted = true;
@@ -512,6 +518,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         const binding = { ...odsSelection, invalid: false as const, name: choice.name, schema: choice.schema };
         setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
           item.id === sessionId ? { ...item, odsBinding: binding } : item) }));
+      }
+      if (pendingBranch) {
+        setPendingGitBranch(current => ({ ...current, [sessionId]: undefined }));
+        setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+          item.id === sessionId ? { ...item, gitBranch: pendingBranch } : item) }));
       }
       if (choice || selected.odsBinding) reloadHistory = true;
       await readAgentStream(response, sessionId, agentEvent => {
@@ -536,6 +547,13 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         if (admitted) {
           // 连接断开不代表 Run 结束；从历史恢复，不重发提问。
           reloadHistory = true;
+          return;
+        }
+        if (error instanceof ApiError && (error.code === 'REPOSITORY_MISMATCH' || error.code === 'GIT_BRANCH_CONFLICT')) {
+          setDrafts(current => ({ ...current, [sessionId]: current[sessionId] || draft }));
+          setOdsNotices(current => ({ ...current, [sessionId]: error.message }));
+          setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
+            item.id === sessionId ? { ...selected, unloaded: error.code === 'GIT_BRANCH_CONFLICT' } : item) }));
           return;
         }
         if (!feedback && (error instanceof ApiError && (error.status === 409 || error.code === 'ODS_NOT_FOUND')
@@ -743,7 +761,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
             onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'}
             aria-describedby="composer-help" />
-          <div className="mt-3 flex items-center gap-3">
+          <div className="mt-3 flex items-center gap-2 sm:gap-3">
             <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource}
               disabled={Boolean(running || selected.unloaded || pendingQuestion)} revision={odsRevision}
               onSelect={source => chooseOds(selected.id, source)} onOpenSettings={() => setSettingsTab('ods')}
@@ -752,6 +770,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                 chooseOds(fresh.id, source);
                 selectConversation(fresh);
               }} />
+            <GitBranchPicker key={'git-' + selected.id} binding={selected.gitBranch} pending={pendingBranch}
+              locked={Boolean(selected.gitBranch || selected.messages.length > 0)}
+              disabled={Boolean(running || selected.unloaded || hasActions)}
+              onSelect={choice => setPendingGitBranch(current => ({ ...current, [selected.id]: choice }))}
+              onOpenSettings={() => setSettingsTab('repository')} />
             <span className={cn('ml-auto shrink-0 text-[11px] text-zinc-500 tabular-nums', draft.length <= 14000 && 'max-sm:hidden')}>{hint}</span>
             <Button className="max-sm:ml-auto" size="icon" type="submit" disabled={!canSend} aria-label="发送消息" title="发送消息">
               <ArrowUp className="size-5" />

@@ -14,6 +14,8 @@ const source = { id: 'store', name: '电商生产', schema: 'ods_shop', scopeVer
 const other = { ...source, id: 'second', name: '第二来源', schema: 'ods_second' };
 const bound = { dataSourceId: 'store', scopeVersion: 2, name: source.name, schema: source.schema, invalid: false };
 const original = '核对订单粒度';
+const branchUrl = '/api/account/repository/branches';
+const repo = 'org/repo';
 let sources = [source];
 let snapshot: Record<string, unknown>;
 function open() { render(<App account={{ userId: 'u', username: '用户' }} onLogout={vi.fn()} />); }
@@ -30,17 +32,25 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   sources = [source];
   snapshot = { title: '原会话', messages: [{ id: 'm', role: 'user', content: '订单需求' }] };
-  vi.mocked(apiJson).mockImplementation(async path => {
+  vi.mocked(apiJson).mockImplementation(async (path, options) => {
     if (path === '/api/config') return { configured: true, model: 'test', missing: [] };
     if (path === '/api/conversations') return [{ sessionId: 'old', title: '原会话' }];
     if (path === '/api/account/ods-data-sources') return sources;
     if (path === '/api/account/ods-data-sources/second') return other;
+    if (path === branchUrl + '?page=1') return { repository: repo, data: { branches: ['main'], nextPage: 2 } };
+    if (path === branchUrl + '?page=2') return { repository: repo, data: { branches: ['dev/demo'] } };
+    if (path === branchUrl && options?.method === 'POST') {
+      const { repositoryName, branchName } = JSON.parse(String(options.body));
+      if (branchName === 'main') throw new ApiError(409, 'BRANCH_EXISTS', '分支已存在');
+      return { repositoryName, branchName };
+    }
     if (snapshot.notFound) throw new ApiError(404, 'NOT_FOUND', '未找到');
     return { id: path.split('/').at(-1), ...snapshot };
   });
   vi.mocked(apiFetch).mockImplementation(async (_path, init) => {
-    const { sessionId, odsSelection } = JSON.parse(String(init!.body));
+    const { sessionId, odsSelection, gitBranch } = JSON.parse(String(init!.body));
     if (odsSelection) snapshot.odsBinding = bound;
+    if (gitBranch) snapshot.gitBranch = gitBranch;
     const event = { sessionId, iteration: 1, type: 'COMPLETED', text: null, tool: null, status: 'COMPLETED' };
     return new Response('event: COMPLETED\ndata: ' + JSON.stringify(event) + '\n\n',
       { headers: { 'Content-Type': 'text/event-stream' } });
@@ -48,6 +58,64 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup(); window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); vi.resetAllMocks();
+});
+
+it('defaults to main, allows switching before first message, and locks after sending', async () => {
+  open(); await choose();
+  const picker = screen.getByRole('button', { name: 'main' }) as HTMLButtonElement;
+  expect(picker.disabled).toBe(false);
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole('button', { name: 'dev/demo' }));
+  // 发送第一条消息前仍可切换分支
+  const chosen = screen.getByRole('button', { name: 'dev/demo' }) as HTMLButtonElement;
+  expect(chosen.disabled).toBe(false);
+  type(); send();
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  expect(body().gitBranch).toEqual({ repositoryName: repo, branchName: 'dev/demo' });
+  expect(body().odsSelection).toEqual({ dataSourceId: source.id, scopeVersion: 2 });
+  expect(body().message).toBe(original);
+  expect((screen.getByRole('button', { name: 'dev/demo' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('locks the previously chosen branch after reload and resets new conversations to main', async () => {
+  window.history.replaceState(null, '', '/chat/old');
+  snapshot.gitBranch = { repositoryName: repo, branchName: 'dev/demo' };
+  open();
+  const current = await screen.findByRole('button', { name: 'dev/demo' });
+  expect((current as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(current);
+  expect(screen.queryByText('新建分支')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+  expect((screen.getByRole('button', { name: 'main' }) as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('creates from the selected base, keeps a duplicate error editable, and stays editable until first send', async () => {
+  open();
+  await screen.findByText('原会话');
+  type();
+  fireEvent.click(screen.getByRole('button', { name: 'main' }));
+  fireEvent.click(await screen.findByRole('button', { name: '新建分支' }));
+  const base = screen.getByLabelText('基准分支') as HTMLSelectElement;
+  expect(base.value).toBe('');
+  fireEvent.change(base, { target: { value: 'dev/demo' } });
+  const name = screen.getByLabelText('新分支名称');
+  fireEvent.change(name, { target: { value: 'main' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并选择' }));
+  await screen.findByText('分支已存在');
+  fireEvent.change(name, { target: { value: 'feat/orders' } });
+  fireEvent.click(screen.getByRole('button', { name: '创建并选择' }));
+  expect((await screen.findByRole('button', { name: 'feat/orders' }) as HTMLButtonElement).disabled).toBe(false);
+  expect(apiFetch).not.toHaveBeenCalled();
+  const post = vi.mocked(apiJson).mock.calls.filter(([path]) => path === branchUrl);
+  expect(post).toHaveLength(2);
+  expect(JSON.parse(String(post[1][1]?.body))).toEqual({
+    repositoryName: repo, baseBranch: 'dev/demo', branchName: 'feat/orders',
+  });
+  expect(input().value).toBe(original);
+  send();
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  expect(body().gitBranch).toEqual({ repositoryName: repo, branchName: 'feat/orders' });
+  expect((screen.getByRole('button', { name: 'feat/orders' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('neverAutoSelectsOnlySource', async () => {

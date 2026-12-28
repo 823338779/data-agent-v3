@@ -3,6 +3,7 @@ package com.dataagent.app;
 import com.dataagent.app.ods.OdsBindingService;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
@@ -11,6 +12,7 @@ import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ActiveConversationRunException;
 import com.dataagent.model.exception.StaleQuestionReplyException;
+import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.model.ods.OdsSelection;
 import com.dataagent.model.persistence.ConversationHistoryView;
@@ -33,6 +35,7 @@ import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
+import com.dataagent.tool.git.GitToolContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -88,7 +91,8 @@ public class PostgresConversationStore implements ConversationStore {
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
         chatSessionPersistenceService.createIfAbsent(userId, sessionId, ConversationSummary.titleFrom(question.getText()));
-        if (!chatSessionPersistenceService.lock(userId, sessionId)) {
+        ChatSessionEntity session = chatSessionPersistenceService.lockAndGet(userId, sessionId);
+        if (session == null) {
             throw new AccountException(404, "NOT_FOUND", "会话不存在");
         }
         if (chatRunPersistenceService.hasActive(userId, sessionId)) {
@@ -108,6 +112,7 @@ public class PostgresConversationStore implements ConversationStore {
         }
         OdsBinding binding = odsBindings.bind(userId, sessionId, requested, pending != null);
         Map<String, Object> turn = new HashMap<>(toolContext);
+        bindGit(session, turn);
         if (binding != null) turn.put(OdsBinding.CONTEXT_KEY, binding);
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
             // 普通 ask_user 领取后原位更新本会话唯一快照，防止本次 Run 失败后旧问题被重放。
@@ -122,6 +127,33 @@ public class PostgresConversationStore implements ConversationStore {
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
         return new RunExecution(identity, sessionId, runId, Map.copyOf(turn), events, transactionalStore.getObject(), state, claimed);
+    }
+
+    private void bindGit(ChatSessionEntity session, Map<String, Object> turn) {
+        GitRepositoryBranch bound = session.gitSelection();
+        GitRepositoryBranch requested = GitToolContext.boundBranch(turn);
+        AccountToolContext account = (AccountToolContext) turn.get(AccountToolContext.TOOL_CONTEXT_KEY);
+        if (bound != null) {
+            if (requested != null && !bound.equals(requested)) {
+                throw new AccountException(409, "GIT_BRANCH_CONFLICT", "当前会话已绑定分支 " + bound.branchName() + "，切换分支请新建对话。");
+            }
+            if (!bound.repositoryName().equals(account.repositoryName())) {
+                throw new AccountException(409, "REPOSITORY_MISMATCH", "当前会话绑定的仓库与账号设置不一致，请新建对话。");
+            }
+            GitToolContext.bindBranch(turn, bound);
+            return;
+        }
+        GitRepositoryBranch choice = requested;
+        if (choice == null) {
+            if (account.repositoryName() == null || account.repositoryName().isBlank()) return;
+            choice = new GitRepositoryBranch(account.repositoryName(), GitToolContext.DEFAULT_BRANCH);
+        } else if (!choice.repositoryName().equals(account.repositoryName())) {
+            throw new AccountException(409, "REPOSITORY_MISMATCH", "当前会话绑定的仓库与账号设置不一致，请新建对话。");
+        }
+        if (!chatSessionPersistenceService.bindGit(session.getUserId(), session.getSessionId(), choice)) {
+            throw new AccountException(409, "GIT_BRANCH_CONFLICT", "当前会话分支状态已变化，请刷新后重试。");
+        }
+        GitToolContext.bindBranch(turn, choice);
     }
 
     private static AgentState closeClaimedQuestion(AgentState state, String answer) {
@@ -260,14 +292,14 @@ public class PostgresConversationStore implements ConversationStore {
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
                         return new ConversationHistoryView(summary(session), readRuns(userId, sessionId), null, null, null,
-                                odsBindings.view(session));
+                                odsBindings.view(session), session.gitSelection());
                     }
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
                     String pendingToolCallId = pendingBatch == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
                     String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.originRunId();
                     return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
-                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session));
+                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session), session.gitSelection());
                 });
     }
 

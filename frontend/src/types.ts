@@ -93,7 +93,10 @@ export interface UserMessage {
 export type OdsSelection = { dataSourceId: string; scopeVersion: number };
 export type OdsBinding = { invalid: true } | (OdsSelection & { invalid: false; name: string; schema: string });
 
+export type BranchChoice = { repositoryName: string; branchName: string };
+
 export interface Conversation {
+  gitBranch?: BranchChoice;
   odsBinding?: OdsBinding;
   /** 仅从最近列表获知该会话时为 true，选中后再拉取详情。 */
   unloaded?: boolean;

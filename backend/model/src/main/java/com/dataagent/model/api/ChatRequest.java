@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.Valid;
 import com.dataagent.model.ods.OdsSelection;
+import com.dataagent.model.git.GitRepositoryBranch;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.dataagent.model.chat.QuestionReply;
 import lombok.AllArgsConstructor;
@@ -36,8 +37,11 @@ public class ChatRequest {
     @Valid
     private OdsSelection odsSelection;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private GitRepositoryBranch gitBranch;
+
     public ChatRequest(String sessionId, String message, QuestionReply questionReply) {
-        this(sessionId, message, questionReply, null);
+        this(sessionId, message, questionReply, null, null);
     }
 
     public ChatRequest(String sessionId, String message) {

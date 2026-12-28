@@ -2,6 +2,9 @@ package com.dataagent.app.account;
 
 import com.dataagent.model.account.RepositoryConfigurationBlockedException;
 import com.dataagent.model.git.GitRepositoryException;
+import com.dataagent.model.git.GitBranchesResponse;
+import com.dataagent.model.git.GitCreateBranchRequest;
+import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.account.RepositoryConfigurationBlocker;
 import com.dataagent.model.account.RepositoryConfigurationResponse;
 import com.dataagent.model.account.AccountProfileResponse;
@@ -18,6 +21,7 @@ import com.dataagent.persistence.service.GitChangeSetPersistenceService;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.UserRepositoryConfigPersistenceService;
 import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.GitRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -82,6 +86,14 @@ public class AccountService {
         UserRepositoryConfigEntity stored = storedConfiguration(userId);
         return new RepositoryConfigurationResponse(stored.getMetricStoreRepository(), stored.getGiteaTokenCiphertext() != null,
                 stored.getPlatformTokenCiphertext() != null, stored.getConfigVersion(), stored.getUpdatedAt());
+    }
+
+    public GitBranchesResponse branches(UUID userId, int page) {
+        return new GitRepository(giteaClient, toolContext(userId), () -> null).branches(page);
+    }
+
+    public GitRepositoryBranch createBranch(UUID userId, GitCreateBranchRequest request) {
+        return new GitRepository(giteaClient, toolContext(userId), () -> null).createBranch(request);
     }
 
     /** 仅在执行指标查询时解密当前账号的平台令牌。 */

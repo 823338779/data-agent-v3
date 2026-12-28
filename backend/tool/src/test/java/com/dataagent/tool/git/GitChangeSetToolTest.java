@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import tools.jackson.databind.JsonNode;
@@ -45,6 +47,37 @@ class GitChangeSetToolTest {
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void emptyGiteaTreeAllowsDiscoveryAndFirstDraftFile() {
+        server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 200,
+                "{\"tree\":null,\"truncated\":false,\"page\":1,\"total_count\":0}"));
+        GitListTool list = new GitListTool(repositories);
+        GitReadTool read = new GitReadTool(repositories);
+        String file = "{\"path\":\"model.sql\"}";
+
+        JsonNode root = json.readTree(list.call("{}", context));
+        assertEquals(BASE, root.path("commitSha").asString());
+        assertEquals(json.readTree("[]"), root.at("/data/entries"));
+        JsonNode search = json.readTree(new GitSearchTool(repositories).call("{\"query\":\"select\"}", context));
+        assertEquals(json.readTree("[]"), search.at("/data/matches"));
+        ToolExecutionException missing = assertThrows(ToolExecutionException.class, () -> read.call(file, context));
+        assertEquals("NOT_FOUND", json.readTree(missing.getCause().getMessage()).path("code").asString());
+
+        createDraft();
+        assertEquals("model.sql", json.readTree(list.call("{}", context)).at("/data/entries/0/path").asString());
+        assertEquals("select 1", json.readTree(read.call(file, context)).at("/data/lines/0/text").asString());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"total_count\":0}", "{\"tree\":null,\"total_count\":1}",
+            "{\"tree\":null,\"total_count\":0,\"truncated\":true}"})
+    void incompleteTreeIsNotAnEmptyBranch(String body) {
+        server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 200, body));
+        GitListTool list = new GitListTool(repositories);
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> list.call("{}", context));
+        assertEquals("REPOSITORY_UNAVAILABLE", json.readTree(failure.getCause().getMessage()).path("code").asString());
     }
 
     @Test
@@ -110,7 +143,7 @@ class GitChangeSetToolTest {
     }
 
     private void createDraft() {
-        String begin = new GitBeginEditTool(service, repositories).call("{\"branch\":\"main\"}", context);
+        String begin = new GitBeginEditTool(service, repositories).call("{}", context);
         String edit = new GitEditTool(service, repositories).call(
                 "{\"path\":\"model.sql\",\"operation\":\"create\",\"newText\":\"select 1\"}", context);
         assertEquals(json.readTree(begin).path("changeSetId"), json.readTree(edit).path("changeSetId"));

@@ -84,7 +84,7 @@ public class ChatService {
             accountService.lock(userId);
             AccountToolContext account = accountService.toolContext(userId);
             return conversationStore.begin(identity, sessionId, new UserMessage(message), request.getQuestionReply(),
-                    request.getOdsSelection(), GitToolContext.forTurn(account, sessionId), eventSink::tryEmitNext);
+                    request.getOdsSelection(), GitToolContext.forTurn(account, sessionId, request.getGitBranch()), eventSink::tryEmitNext);
         });
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {

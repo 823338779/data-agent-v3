@@ -23,6 +23,10 @@ final class StubGiteaCommitServer implements AutoCloseable {
     StubGiteaCommitServer() throws IOException {
         this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         this.server.createContext("/api/v1/repos/org/repo/contents", this::handleCommitPost);
+        this.server.createContext("/api/v1/repos/org/repo/branches/main", exchange ->
+                respond(exchange, 200, "application/json", "{\"commit\":{\"id\":\"" + BASE_SHA + "\"}}"));
+        this.server.createContext("/api/v1/repos/org/repo/branches/archive", exchange ->
+                respond(exchange, 200, "application/json", "{\"commit\":{\"id\":\"" + COMMIT_SHA + "\"}}"));
         this.server.createContext("/api/v1/repos/org/repo/branches/dbt-dev", this::handleBranch);
         this.server.createContext("/api/v1/repos/org/repo/commits", this::handleCommits);
         this.server.createContext("/api/v1/repos/org/repo/git/trees", this::handleTrees);
@@ -61,7 +65,7 @@ final class StubGiteaCommitServer implements AutoCloseable {
     private void handleTrees(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
         if (path.endsWith("/" + BASE_SHA)) {
-            respond(exchange, 200, "application/json", JSON.toJSONString(Map.of("tree", List.of())));
+            respond(exchange, 200, "application/json", "{\"tree\":null,\"total_count\":0,\"truncated\":false}");
             return;
         }
         if (path.endsWith("/" + DIR_SHA)) {

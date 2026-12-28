@@ -100,6 +100,15 @@ class ChatApiNamingContractTest {
         assertEquals("model", json.get("model"));
     }
 
+    @Test void chatRequestReadsPickerSelectionSeparatelyFromMessage() {
+        ChatRequest request = jsonMapper.readValue("""
+                {"sessionId":"s1","message":"从零建模","gitBranch":{"repositoryName":"org/repo","branchName":"feat/orders"}}
+                """, ChatRequest.class);
+        assertEquals("从零建模", request.getMessage());
+        assertEquals("org/repo", request.getGitBranch().repositoryName());
+        assertEquals("feat/orders", request.getGitBranch().branchName());
+    }
+
     @Test void chatRequestReadsLegacyFeedback() {
         ChatRequest request = jsonMapper.readValue("""
                 {"sessionId":"s1","message":"修改","feedback":{"toolCallId":"call-2","action":"revise"}}
