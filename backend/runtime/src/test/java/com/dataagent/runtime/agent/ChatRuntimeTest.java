@@ -588,6 +588,10 @@ class ChatRuntimeTest {
         chat("开始");
 
         assertEquals(List.of(2), observedIterations);
+        AgentEvent startCompleted = events.stream()
+                .filter(e -> e.getEventType() == AgentEventType.TOOL_COMPLETED && "start".equals(e.getToolCall().getToolCallId()))
+                .findFirst().orElseThrow();
+        assertEquals(1, startCompleted.getModelIteration());
     }
 
     @Test

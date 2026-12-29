@@ -82,15 +82,44 @@ class PendingToolBatchCodecTest {
     }
 
     @Test
-    void legacyChatCheckpointWithNonEmptyBusinessDataDecodesCleanly() {
-        ChatCheckpointPersistenceService service = new ChatCheckpointPersistenceService(null);
-        ChatCheckpointEntity row = new ChatCheckpointEntity();
-        row.setModelMessagesJson(CheckpointJsonCodec.write(List.of(CheckpointJsonCodec.encodeMessage(batchMessage(Map.of())))));
-        row.setBusinessDataJson("{\"legacy\":\"value\"}");
+    void legacyChatCheckpointWithNonEmptyOrEmptyBusinessDataDecodesCleanlyAndPutWritesEmptyObject() {
+        List<ChatCheckpointEntity> savedRows = new java.util.ArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<ChatCheckpointEntity> existing = new java.util.concurrent.atomic.AtomicReference<>();
+        com.dataagent.persistence.mapper.ChatCheckpointMapper mapper =
+                (com.dataagent.persistence.mapper.ChatCheckpointMapper) java.lang.reflect.Proxy.newProxyInstance(
+                        com.dataagent.persistence.mapper.ChatCheckpointMapper.class.getClassLoader(),
+                        new Class<?>[]{com.dataagent.persistence.mapper.ChatCheckpointMapper.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "selectOne" -> existing.get();
+                            case "insert", "updateById" -> {
+                                ChatCheckpointEntity entity = (ChatCheckpointEntity) args[0];
+                                savedRows.add(entity);
+                                existing.set(entity);
+                                yield 1;
+                            }
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        });
+        ChatCheckpointPersistenceService service = new ChatCheckpointPersistenceService(mapper);
 
-        AgentLoopState decoded = service.decode(row);
-        assertEquals(1, decoded.messages().size());
-        assertNull(decoded.getPendingToolBatch());
+        ChatCheckpointEntity legacyRow = new ChatCheckpointEntity();
+        legacyRow.setModelMessagesJson(CheckpointJsonCodec.write(List.of(CheckpointJsonCodec.encodeMessage(batchMessage(Map.of())))));
+        legacyRow.setBusinessDataJson("{\"legacy\":\"value\"}");
+        AgentLoopState decodedLegacy = service.decode(legacyRow);
+        assertEquals(1, decodedLegacy.messages().size());
+        assertNull(decodedLegacy.getPendingToolBatch());
+
+        ChatCheckpointEntity emptyRow = new ChatCheckpointEntity();
+        emptyRow.setModelMessagesJson(legacyRow.getModelMessagesJson());
+        emptyRow.setBusinessDataJson("{}");
+        assertEquals(1, service.decode(emptyRow).messages().size());
+
+        java.util.UUID userId = java.util.UUID.randomUUID();
+        service.put(userId, "s1", "r1", decodedLegacy);
+        assertEquals("{}", savedRows.get(0).getBusinessDataJson());
+
+        existing.get().setBusinessDataJson("{\"legacy\":\"still-present\"}");
+        service.put(userId, "s1", "r2", decodedLegacy);
+        assertEquals("{}", savedRows.get(1).getBusinessDataJson());
     }
 
     @Test

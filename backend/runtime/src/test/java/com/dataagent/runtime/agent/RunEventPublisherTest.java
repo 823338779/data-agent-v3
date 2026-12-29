@@ -54,6 +54,7 @@ class RunEventPublisherTest {
         assertEquals(List.of(AgentEventType.TOOL_STARTED, AgentEventType.TOOL_COMPLETED, AgentEventType.TOOL_SKIPPED),
                 events.stream().map(AgentEvent::getEventType).toList());
         assertEquals(1, events.get(1).getModelIteration());
+        assertEquals(1, events.get(2).getModelIteration());
         assertEquals(receipt.toToolResponse().responseData(), events.get(1).getToolCall().getResultText());
         assertEquals(3L, events.get(1).getToolCall().getDurationMs());
     }
