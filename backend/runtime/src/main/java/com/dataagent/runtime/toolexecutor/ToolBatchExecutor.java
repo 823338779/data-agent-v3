@@ -16,7 +16,7 @@ import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
 import com.dataagent.runtime.agent.RunExecution;
-import com.dataagent.runtime.agent.RunState;
+import com.dataagent.runtime.agent.RunProgress;
 import com.dataagent.runtime.agent.RunWorkflowTrack;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -57,26 +57,25 @@ public final class ToolBatchExecutor {
             Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
         }
         RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
+        RunProgress progress = runExecution.progress();
         boolean inWorkflow = runExecution.workflow().inWorkflow();
-        int sequence = runState.nextSequence();
+        int sequence = progress.nextMessageSequence();
         // 工作流子节点实时流已屏蔽思考与正文，公开历史只落库工具调用本身以保证视图一致。
         AssistantMessage persisted = inWorkflow
                 ? AssistantMessage.builder().toolCalls(reply.getToolCalls()).build()
                 : reply;
-        runExecution.persistence().appendAssistant(context, runState, persisted);
-        runState.clearPartialText();
-        runState.advanceSequence();
+        runExecution.persistence().appendAssistant(persisted);
+        progress.clearPartialOutput();
+        progress.advanceMessageSequence();
         if (!inWorkflow) {
-            runExecution.events().modelCompleted(runState.modelIteration(), reply.getText());
+            runExecution.events().modelCompleted(reply.getText());
         }
         ToolBatchOrigin origin = new ToolBatchOrigin(context.runId(), sequence);
         executeRemaining(origin, options, allowed, new ArrayList<>(), null);
     }
 
     public void resume(ToolCallingChatOptions options, UserAnswer answer) {
-        RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
+        RunProgress progress = runExecution.progress();
         PendingToolBatch pending = state.getPendingToolBatch();
         if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
@@ -112,17 +111,17 @@ public final class ToolBatchExecutor {
             ToolResultPart receipt = ConversationTranscript.toolResult(pausedCall, workflowResult.result());
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
             state.setPendingToolBatch(null);
-            runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
-            runState.advanceSequence();
-            runExecution.events().toolCommitted(runState.modelIteration(), pausedCall, receipt, duration);
+            runExecution.persistence().appendTool(origin, receipt, duration);
+            progress.advanceMessageSequence();
+            runExecution.events().toolCommitted(progress.modelCallCount(), pausedCall, receipt, duration);
             receipts.add(receipt);
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
         } else {
             ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
             receipts.add(reply);
             state.setPendingToolBatch(null);
-            runExecution.persistence().appendTool(context, runState, origin, reply, 0);
-            runState.advanceSequence();
+            runExecution.persistence().appendTool(origin, reply, 0);
+            progress.advanceMessageSequence();
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
         }
     }
@@ -130,31 +129,31 @@ public final class ToolBatchExecutor {
     private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
         RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
+        RunProgress progress = runExecution.progress();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
         values.put(AgentTool.RUN_ID, context.runId());
-        values.put(AgentTool.MODEL_ITERATION, runState.modelIteration());
+        values.put(AgentTool.MODEL_ITERATION, progress.modelCallCount());
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.assistantMessageSequence());
         if (workflowTrack.inWorkflow()) {
-            values.put(AgentTool.WORKFLOW_NAME, workflowTrack.active().workflowName());
+            values.put(AgentTool.WORKFLOW_NAME, workflowTrack.runningSnapshot().workflowName());
         }
         ToolContext invocation = new ToolContext(values);
         for (ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            BatchStopSignal activeStop = runState.batchStop();
+            BatchStopSignal activeStop = progress.batchStopSignal();
             if (activeStop != null) {
                 ToolResultPart skipped = new ToolResultPart(call.id(), call.name(),
                         List.of(TextPart.of(activeStop.skipReason())), true, null,
                         Map.of(ConversationTranscript.TOOL_SKIPPED, "true"));
-                runExecution.persistence().appendTool(context, runState, origin, skipped, 0);
-                runState.advanceSequence();
-                runExecution.events().toolCommitted(runState.modelIteration(), call, skipped, 0L);
+                runExecution.persistence().appendTool(origin, skipped, 0);
+                progress.advanceMessageSequence();
+                runExecution.events().toolCommitted(progress.modelCallCount(), call, skipped, 0L);
                 receipts.add(skipped);
                 continue;
             }
             long started = System.nanoTime();
-            int callIteration = runState.modelIteration();
+            int callIteration = progress.modelCallCount();
             runExecution.events().toolStarted(callIteration, call);
             ToolExecutionResult result = invoke(call, allowed, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
@@ -170,8 +169,8 @@ public final class ToolBatchExecutor {
                 }
                 ToolResultPart receipt = ConversationTranscript.toolResult(call, workflowResult.result());
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
-                runState.advanceSequence();
+                runExecution.persistence().appendTool(origin, receipt, duration);
+                progress.advanceMessageSequence();
                 runExecution.events().toolCommitted(callIteration, call, receipt, duration);
                 receipts.add(receipt);
                 continue;
@@ -179,21 +178,21 @@ public final class ToolBatchExecutor {
             if (result instanceof StopBatchResult stopped) {
                 ToolResultPart receipt = stopped.receipt();
                 long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
-                runState.advanceSequence();
+                runExecution.persistence().appendTool(origin, receipt, duration);
+                progress.advanceMessageSequence();
                 runExecution.events().toolCommitted(callIteration, call, receipt, duration);
                 receipts.add(receipt);
                 if (workflowTrack.inWorkflow()) {
                     state.setStopCode(stopped.signal().stopCode());
                 }
-                runState.stopBatch(stopped.signal());
+                progress.stopBatch(stopped.signal());
                 continue;
             }
 
             ToolResultPart receipt = ((ToolReceiptResult) result).receipt();
             long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-            runExecution.persistence().appendTool(context, runState, origin, receipt, duration);
-            runState.advanceSequence();
+            runExecution.persistence().appendTool(origin, receipt, duration);
+            progress.advanceMessageSequence();
             runExecution.events().toolCommitted(callIteration, call, receipt, duration);
             receipts.add(receipt);
         }

@@ -19,16 +19,19 @@ class RunEventPublisherTest {
     private final ToolResultPart receipt = ConversationTranscript.toolResult(call, "ok");
 
     @Test
-    void publishesLifecycleAndModelEvents() {
+    void publishesLifecycleAndModelEventsFromBoundProgress() {
         List<AgentEvent> events = new ArrayList<>();
-        RunEventPublisher publisher = new RunEventPublisher("s", events::add);
+        RunProgress progress = new RunProgress();
+        RunEventPublisher publisher = new RunEventPublisher("s", progress, events::add);
         publisher.started();
-        publisher.modelStarted(1);
-        publisher.textDelta(1, "hi");
-        publisher.modelCompleted(1, "hi");
-        publisher.complete(1, "hi", null, null);
-        publisher.iterationLimit(2);
-        publisher.error(2, "boom");
+        progress.nextModelCall();
+        publisher.modelStarted();
+        publisher.textDelta("hi");
+        publisher.modelCompleted("hi");
+        publisher.complete("hi", null, null);
+        progress.nextModelCall();
+        publisher.iterationLimit();
+        publisher.error("boom");
         assertEquals(List.of(
                 AgentEvent.started("s"), AgentEvent.modelStarted("s", 1), AgentEvent.textDelta("s", 1, "hi"),
                 AgentEvent.modelCompleted("s", 1, "hi"),
@@ -38,21 +41,26 @@ class RunEventPublisherTest {
     }
 
     @Test
-    void publishesToolStartedCompletedAndSkippedEvents() {
+    void publishesToolStartedCompletedAndSkippedEventsKeepingCallModelIteration() {
         List<AgentEvent> events = new ArrayList<>();
-        RunEventPublisher publisher = new RunEventPublisher("s", events::add);
-        publisher.toolStarted(1, call);
-        publisher.toolCommitted(1, call, receipt, 3L);
-        publisher.toolCommitted(1, call, receipt.withAttributes(Map.of(ConversationTranscript.TOOL_SKIPPED, "true")), null);
+        RunProgress progress = new RunProgress();
+        progress.nextModelCall();
+        RunEventPublisher publisher = new RunEventPublisher("s", progress, events::add);
+        int callIteration = progress.modelCallCount();
+        publisher.toolStarted(callIteration, call);
+        progress.nextModelCall();
+        publisher.toolCommitted(callIteration, call, receipt, 3L);
+        publisher.toolCommitted(callIteration, call, receipt.withAttributes(Map.of(ConversationTranscript.TOOL_SKIPPED, "true")), null);
         assertEquals(List.of(AgentEventType.TOOL_STARTED, AgentEventType.TOOL_COMPLETED, AgentEventType.TOOL_SKIPPED),
                 events.stream().map(AgentEvent::getEventType).toList());
+        assertEquals(1, events.get(1).getModelIteration());
         assertEquals(receipt.toToolResponse().responseData(), events.get(1).getToolCall().getResultText());
         assertEquals(3L, events.get(1).getToolCall().getDurationMs());
     }
 
     @Test
     void swallowsRuntimeExceptionWhenPublishingToolEvents() {
-        RunEventPublisher publisher = new RunEventPublisher("s", event -> { throw new IllegalStateException("test"); });
+        RunEventPublisher publisher = new RunEventPublisher("s", new RunProgress(), event -> { throw new IllegalStateException("test"); });
         assertDoesNotThrow(() -> publisher.toolStarted(1, call));
         assertDoesNotThrow(() -> publisher.toolCommitted(1, call, receipt, 0L));
     }

@@ -85,7 +85,7 @@ public final class ReactAgent {
     private void react(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, UserAnswer answer, WorkflowRunner workflows) {
         RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
+        RunProgress progress = runExecution.progress();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         boolean root = !workflowTrack.inWorkflow();
         ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, workflows);
@@ -99,12 +99,12 @@ public final class ReactAgent {
             }
             state.setLoopIteration(state.getLoopIteration() + 1);
             // 若批次中止信号禁用了主 Agent 工具，则主 Agent 仅生成最终说明，不再调用工具。
-            Map<String, AgentTool> available = root && runState.rootToolsDisabled() ? Map.of() : tools;
+            Map<String, AgentTool> available = root && progress.rootToolsDisabled() ? Map.of() : tools;
             ToolCallingChatOptions options = model.options(runExecution, agentName, available);
             hooks.before(hook -> hook.beforeModel(context.identity(), state, options));
-            int iteration = runState.nextModelIteration();
+            progress.nextModelCall();
             if (root) {
-                runExecution.events().modelStarted(iteration);
+                runExecution.events().modelStarted();
             }
             ModelCallResult result = model.call(runExecution, state, available, attributes, options);
             state.appendMessage(result.reply());

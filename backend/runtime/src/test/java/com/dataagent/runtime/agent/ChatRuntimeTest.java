@@ -619,7 +619,7 @@ class ChatRuntimeTest {
 
         runtime.run(runExecution, "开始", null);
 
-        assertEquals(4, runExecution.state().nextSequence());
+        assertEquals(4, runExecution.progress().nextMessageSequence());
         assertEquals(2, events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED).count());
         assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
     }

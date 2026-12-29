@@ -1,7 +1,6 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentLoopState;
-import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -33,8 +32,6 @@ public final class ChatRuntime {
     }
 
     public void run(RunExecution runExecution, String userInput, QuestionReply reply) {
-        RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         runExecution.events().started();
         try {
@@ -51,35 +48,34 @@ public final class ChatRuntime {
             }
             agent.run(runExecution, chatState, answer, workflows);
             AssistantMessage visible = visibleReply(chatState);
-            runExecution.persistence().finishCompleted(context, runState, chatState, visible, workflowTrack.pendingPause());
-            int iteration = runState.modelIteration();
-            runExecution.events().modelCompleted(iteration, visible.getText());
-            runExecution.events().complete(iteration, visible.getText(), chatState.pendingQuestion(), pendingToolCallId(chatState));
+            runExecution.persistence().finishCompleted(chatState, visible, workflowTrack.pendingPauseCommit());
+            runExecution.events().modelCompleted(visible.getText());
+            runExecution.events().complete(visible.getText(), chatState.pendingQuestion(), pendingToolCallId(chatState));
         } catch (ReactIterationLimitException limit) {
-            runExecution.persistence().finishIncomplete(context, runState, ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
-            runExecution.events().iterationLimit(runState.modelIteration());
+            runExecution.persistence().finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            runExecution.events().iterationLimit();
         } catch (ToolScopeChangedException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
             String note = failure.getMessage();
             try {
-                if (workflowTrack.claimed() != null) {
-                    runExecution.persistence().rejectWorkflowResume(context, workflowTrack.claimed(), note);
+                if (workflowTrack.claimedForResume() != null) {
+                    runExecution.persistence().rejectWorkflowResume(workflowTrack.claimedForResume(), note);
                 } else {
-                    runExecution.persistence().finishIncomplete(context, runState, ConversationRunStatus.FAILED, note);
+                    runExecution.persistence().finishIncomplete(ConversationRunStatus.FAILED, note);
                 }
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
-            runExecution.events().error(runState.modelIteration(), note);
+            runExecution.events().error(note);
         } catch (RuntimeException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
             String note = "本轮未完成，请检查模型或对话存储后重试。";
             try {
-                runExecution.persistence().finishIncomplete(context, runState, ConversationRunStatus.FAILED, note);
+                runExecution.persistence().finishIncomplete(ConversationRunStatus.FAILED, note);
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
-            runExecution.events().error(runState.modelIteration(), note);
+            runExecution.events().error(note);
         }
     }
 

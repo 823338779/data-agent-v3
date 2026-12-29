@@ -81,7 +81,7 @@ public final class ModelStreamCaller {
     ModelCallResult call(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options) {
         RunContext context = runExecution.context();
-        RunState runState = runExecution.state();
+        RunProgress progress = runExecution.progress();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
             ToolCallingChatOptions scoped = scopeOptions(prompt.getOptions(), options, tools);
@@ -97,13 +97,13 @@ public final class ModelStreamCaller {
         Prompt prompt = new Prompt(state.messages(), options);
         ChatResponse response = aggregateStream(chain.apply(prompt), reasoning -> {
             if (publish) {
-                runState.appendPartialReasoning(reasoning);
-                runExecution.events().reasoningDelta(runState.modelIteration(), reasoning);
+                progress.appendPartialReasoning(reasoning);
+                runExecution.events().reasoningDelta(reasoning);
             }
         }, text -> {
             if (publish) {
-                runState.appendPartialText(text);
-                runExecution.events().textDelta(runState.modelIteration(), text);
+                progress.appendPartialText(text);
+                runExecution.events().textDelta(text);
             }
         });
         return new ModelCallResult(requireAssistant(response), effective.get());

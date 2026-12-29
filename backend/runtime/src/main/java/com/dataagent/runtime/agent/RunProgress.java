@@ -10,36 +10,36 @@ import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.TextPart;
 
-/** 保存本次 Run 的可变输出游标、流式缓存与批中止信号，不持有不可变上下文或嵌套对话历史。 */
+/** 保存本次 Run 的实时推进进度（消息序号、模型总调用数、流式缓存与批中止信号）。 */
 @Accessors(fluent = true)
-public final class RunState {
+public final class RunProgress {
     /** 本 Run 下一条公开消息的写入序号。 */
-    @Getter private int nextSequence = 1;
-    /** 本 Run 当前模型轮次。 */
-    @Getter private int modelIteration;
+    @Getter private int nextMessageSequence = 1;
+    /** 本 Run 累计调用模型的总次数（含主 Agent 与工作流子 Agent）。 */
+    @Getter private int modelCallCount;
     private final StringBuffer partialText = new StringBuffer();
     private final StringBuffer partialReasoning = new StringBuffer();
     /** 工具拦截器或执行器发出的通用批次中止信号，仅本次 Run 有效。 */
-    @Getter private BatchStopSignal batchStop;
+    @Getter private BatchStopSignal batchStopSignal;
 
     /** 记录本次 Run 中止后续工具批次的通用信号。 */
     public void stopBatch(BatchStopSignal signal) {
-        this.batchStop = signal;
+        this.batchStopSignal = signal;
     }
 
     /** 主 Agent 汇总阶段是否因批次中止信号被禁止继续调用工具。 */
     public boolean rootToolsDisabled() {
-        return batchStop != null && batchStop.disableRootTools();
+        return batchStopSignal != null && batchStopSignal.disableRootTools();
     }
 
     /** 在调用模型前推进并返回本次调用的轮次。 */
-    int nextModelIteration() {
-        return ++modelIteration;
+    int nextModelCall() {
+        return ++modelCallCount;
     }
 
     /** 公开消息或回执写入成功后推进序号。 */
-    public void advanceSequence() {
-        nextSequence++;
+    public void advanceMessageSequence() {
+        nextMessageSequence++;
     }
 
     /** 缓存已公开的思考过程增量，失败时可保存已有思考。 */
@@ -53,7 +53,7 @@ public final class RunState {
     }
 
     /** 完整助手消息写入成功后清理同一段流式缓存。 */
-    public void clearPartialText() {
+    public void clearPartialOutput() {
         partialText.setLength(0);
         partialReasoning.setLength(0);
     }

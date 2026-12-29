@@ -25,48 +25,48 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RunPersistenceTest {
 
     private final RunContext context = new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r2", Map.of());
-    private final RunState state = new RunState();
+    private final RunProgress progress = new RunProgress();
     private final AgentLoopState chatState = new AgentLoopState(List.of());
     private final ToolBatchOrigin origin = new ToolBatchOrigin("r1", 5);
     private final ToolResultPart receipt = ConversationTranscript.toolResult(new ToolCall("c1", "function", "echo", "{}"), "ok");
 
     @Test
-    void writesAssistantToolAndTerminalStatesWithoutMutatingRunState() {
+    void writesAssistantToolAndTerminalStatesWithoutMutatingRunProgress() {
         RecordingConversationStore store = new RecordingConversationStore();
-        RunPersistence persistence = new RunPersistence(store);
-        state.advanceSequence();
-        state.nextModelIteration();
-        state.appendPartialText("部分");
+        RunPersistence persistence = new RunPersistence(store, context, progress);
+        progress.advanceMessageSequence();
+        progress.nextModelCall();
+        progress.appendPartialText("部分");
         AssistantMessage answer = new AssistantMessage("答案");
-        persistence.appendAssistant(context, state, answer);
-        persistence.appendTool(context, state, origin, receipt, 3);
-        persistence.finishCompleted(context, state, chatState, answer, null);
+        persistence.appendAssistant(answer);
+        persistence.appendTool(origin, receipt, 3);
+        persistence.finishCompleted(chatState, answer, null);
         assertEquals(List.of("assistant/2/1", "c1/2/1/r1/5", "finish/2/1"), store.writes);
         assertSame(answer, store.answer);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
-        persistence.finishIncomplete(context, state, ConversationRunStatus.FAILED, "失败");
+        persistence.finishIncomplete(ConversationRunStatus.FAILED, "失败");
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals("部分", store.answer.getText());
-        assertEquals(2, state.nextSequence());
-        assertEquals("部分", state.partialAssistantMessage().getText());
-        assertDoesNotThrow(() -> new RunPersistence(null));
+        assertEquals(2, progress.nextMessageSequence());
+        assertEquals("部分", progress.partialAssistantMessage().getText());
+        assertDoesNotThrow(() -> new RunPersistence(null, context, progress));
     }
 
     @Test
     void failedWriteLeavesSequenceAndPartialTextUnchanged() {
         RecordingConversationStore store = new RecordingConversationStore();
         store.failOnReceipt = true;
-        RunPersistence persistence = new RunPersistence(store);
-        state.appendPartialText("保留");
-        assertThrows(IllegalStateException.class, () -> persistence.appendTool(context, state, origin, receipt, 0));
-        assertEquals(1, state.nextSequence());
-        assertEquals("保留", state.partialAssistantMessage().getText());
+        RunPersistence persistence = new RunPersistence(store, context, progress);
+        progress.appendPartialText("保留");
+        assertThrows(IllegalStateException.class, () -> persistence.appendTool(origin, receipt, 0));
+        assertEquals(1, progress.nextMessageSequence());
+        assertEquals("保留", progress.partialAssistantMessage().getText());
         assertTrue(store.writes.isEmpty());
     }
 
     @Test
     void locatedAddsOriginRunOnlyAcrossRunsWithoutMutatingOriginal() {
-        RunPersistence persistence = new RunPersistence(null);
+        RunPersistence persistence = new RunPersistence(null, context, progress);
         assertSame(receipt, persistence.located("r1", receipt, origin));
         ToolResultPart located = persistence.located("r2", receipt, origin);
         assertNotSame(receipt, located);
@@ -77,12 +77,12 @@ class RunPersistenceTest {
     @Test
     void appendToolAndFinishIncompleteRunUninterruptiblyAndRestoreInterruptFlag() {
         RecordingConversationStore store = new RecordingConversationStore();
-        RunPersistence persistence = new RunPersistence(store);
+        RunPersistence persistence = new RunPersistence(store, context, progress);
         try {
             Thread.currentThread().interrupt();
-            persistence.appendTool(context, state, origin, receipt, 0);
+            persistence.appendTool(origin, receipt, 0);
             assertTrue(Thread.currentThread().isInterrupted());
-            persistence.finishIncomplete(context, state, ConversationRunStatus.FAILED, "失败");
+            persistence.finishIncomplete(ConversationRunStatus.FAILED, "失败");
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();

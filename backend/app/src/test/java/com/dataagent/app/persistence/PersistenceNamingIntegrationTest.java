@@ -194,7 +194,7 @@ class PersistenceNamingIntegrationTest {
         store.interruptActive();
         assertEquals("INTERRUPTED", workflows.findById(owner.userId(), running.instanceId()).getWorkflowStatus());
         assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
-        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).workflow().claimed());
+        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).workflow().claimedForResume());
     }
 
     private void waitForQuestion(AccountIdentity owner, RunExecution execution, boolean workflow) {
@@ -205,7 +205,7 @@ class PersistenceNamingIntegrationTest {
         String instanceId = null;
         WorkflowPauseCommit pauseCommit = null;
         if (workflow) {
-            WorkflowSnapshot current = execution.workflow().claimed();
+            WorkflowSnapshot current = execution.workflow().claimedForResume();
             if (current == null) {
                 current = store.startWorkflow(owner, execution.context().sessionId(), id,
                         WorkflowSnapshot.start("demo", 1, "review", Map.of()));
@@ -420,7 +420,7 @@ class PersistenceNamingIntegrationTest {
 
         RunExecution secondRunExecution = begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
         assertFalse(secondRunExecution.workflow().inWorkflow());
-        WorkflowSnapshot second = secondRunExecution.workflow().requireClaimed(binding.instanceId());
+        WorkflowSnapshot second = secondRunExecution.workflow().requireClaimedForResume(binding.instanceId());
         assertEquals(2L, second.instanceVersion());
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         WorkflowSnapshot secondWaiting = second.withHumanQuestion(secondQuestion, second.variables());
@@ -430,7 +430,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage("Second?"), new WorkflowPauseCommit(second, secondWaiting));
 
         RunExecution thirdRunExecution = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
-        WorkflowSnapshot third = thirdRunExecution.workflow().requireClaimed(binding.instanceId());
+        WorkflowSnapshot third = thirdRunExecution.workflow().requireClaimedForResume(binding.instanceId());
         assertEquals(4L, third.instanceVersion());
         conversationStore.completeWorkflow(identity, thirdRunExecution.context().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")));
         conversationStore.finishIncomplete(identity, thirdRunExecution.context().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null);
@@ -685,7 +685,7 @@ class PersistenceNamingIntegrationTest {
                         edits.incrementAndGet();
                     }
                 });
-        WorkflowSnapshot claimed = runExecution.workflow().claimed();
+        WorkflowSnapshot claimed = runExecution.workflow().claimedForResume();
         runtime.run(runExecution, input, reply);
         return claimed;
     }

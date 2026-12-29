@@ -40,7 +40,7 @@ public final class WorkflowRunner {
     /** 恢复本 Run 已领取的工作流实例并推进到下一个暂停点或终点。 */
     public WorkflowExecutionResult resume(RunExecution runExecution, String workflowInstanceId) {
         RunWorkflowTrack workflowTrack = runExecution.workflow();
-        WorkflowSnapshot claimed = workflowTrack.requireClaimed(workflowInstanceId);
+        WorkflowSnapshot claimed = workflowTrack.requireClaimedForResume(workflowInstanceId);
         workflowTrack.enter(claimed);
         try {
             return drive(runExecution);
@@ -52,14 +52,14 @@ public final class WorkflowRunner {
     private WorkflowExecutionResult drive(RunExecution runExecution) {
         RunContext context = runExecution.context();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
-        WorkflowSnapshot snapshot = workflowTrack.active();
+        WorkflowSnapshot snapshot = workflowTrack.runningSnapshot();
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(snapshot.workflowName())
                         && candidate.definitionVersion() == snapshot.definitionVersion())
                 .findFirst().orElseThrow(() -> new IllegalStateException("工作流定义版本不可用："
                         + snapshot.workflowName() + "@" + snapshot.definitionVersion()));
         while (true) {
-            WorkflowSnapshot current = workflowTrack.active();
+            WorkflowSnapshot current = workflowTrack.runningSnapshot();
             WorkflowSnapshot next = graph.step(current, runExecution);
             if (next.pendingQuestion() != null) {
                 workflowTrack.recordPause(new WorkflowPauseCommit(current, next));
@@ -67,11 +67,11 @@ public final class WorkflowRunner {
             }
             if (WorkflowGraph.END.equals(next.nodeId())) {
                 store.completeWorkflow(context.identity(), context.runId(), current, next);
-                workflowTrack.clearClaimed();
+                workflowTrack.clearClaimedForResume();
                 return WorkflowExecutionResult.completed((String) next.variables().get("result"));
             }
             WorkflowSnapshot saved = store.advanceWorkflow(context.identity(), context.runId(), current, next);
-            workflowTrack.clearClaimed();
+            workflowTrack.clearClaimedForResume();
             workflowTrack.advance(saved);
         }
     }
