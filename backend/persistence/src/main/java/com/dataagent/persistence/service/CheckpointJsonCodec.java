@@ -1,6 +1,6 @@
 package com.dataagent.persistence.service;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -51,7 +51,7 @@ final class CheckpointJsonCodec {
         return encoded;
     }
 
-    static void restorePendingBatch(AgentState state, JSONObject stored) {
+    static void restorePendingBatch(AgentLoopState state, JSONObject stored) {
         JSONObject question = stored.getJSONObject("question");
         List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                 .map(part -> (ToolResultPart) decodePart(part)).toList();

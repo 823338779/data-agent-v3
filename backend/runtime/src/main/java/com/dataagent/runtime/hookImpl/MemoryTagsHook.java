@@ -1,7 +1,7 @@
 package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.tool.memory.MemoryTool;
@@ -21,7 +21,7 @@ public final class MemoryTagsHook implements Hook {
     private final UserMemoryPersistenceService userMemoryService;
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {
+    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
         List<String> tags = null;
         List<ToolCallback> toolCallbacks = options.getToolCallbacks();
         if (toolCallbacks != null) {

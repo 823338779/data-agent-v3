@@ -1,7 +1,7 @@
 package com.dataagent.runtime.persistence;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -31,7 +31,7 @@ public interface ConversationStore {
 
     /** 同一事务内提交工作流暂停变更（若有）、公开回复、主对话快照和 Run 成功终态。 */
     void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer, WorkflowPauseCommit workflowPause);
+            AgentLoopState state, AssistantMessage answer, WorkflowPauseCommit workflowPause);
 
     /** 保存未完成运行的终态和已输出的部分正文。 */
     void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,

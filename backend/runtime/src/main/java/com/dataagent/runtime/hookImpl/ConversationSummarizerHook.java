@@ -1,7 +1,7 @@
 package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.runtime.hook.Hook;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
@@ -61,7 +61,7 @@ public final class ConversationSummarizerHook implements Hook {
     }
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {
+    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
         Prompt prompt = new Prompt(state.messages(), options);
         List<Message> messages = prompt.getInstructions();
         if (messages.size() <= recentMessagesToKeep

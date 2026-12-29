@@ -1,6 +1,6 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
@@ -43,7 +43,7 @@ public final class RunPersistence {
     }
 
     /** 普通聊天回答、待答或工作流暂停时，一并提交工作流暂停变更（若有）、公开回复、聊天快照和 Run 成功终态。 */
-    void finishCompleted(RunContext context, RunState state, AgentState chatState,
+    void finishCompleted(RunContext context, RunState state, AgentLoopState chatState,
             AssistantMessage visible, WorkflowPauseCommit workflowPause) {
         store.finishCompleted(context.identity(), context.runId(), state.nextSequence(), state.modelIteration(),
                 chatState, visible, workflowPause);

@@ -5,7 +5,7 @@ import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -99,7 +99,7 @@ public class PostgresConversationStore implements ConversationStore {
             throw new ActiveConversationRunException();
         }
         Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
-        AgentState state = checkpoint.map(checkpoints::decode).orElse(null);
+        AgentLoopState state = checkpoint.map(checkpoints::decode).orElse(null);
         WorkflowSnapshot waiting = workflowStore.waiting(userId, sessionId).orElse(null);
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
         if (pendingBatch != null && pendingBatch.isWorkflowPause() && !matchesWaitingWorkflow(pendingBatch, waiting)) {
@@ -156,8 +156,8 @@ public class PostgresConversationStore implements ConversationStore {
         GitToolContext.bindBranch(turn, choice);
     }
 
-    private static AgentState closeClaimedQuestion(AgentState state, String answer) {
-        AgentState claimed = ConversationTranscript.copyState(state);
+    private static AgentLoopState closeClaimedQuestion(AgentLoopState state, String answer) {
+        AgentLoopState claimed = ConversationTranscript.copyState(state);
         AssistantMessage batch = claimed.lastAssistant();
         PendingToolBatch pending = claimed.getPendingToolBatch();
         pending.verifyAgainst(batch);
@@ -221,7 +221,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Override
     @Transactional
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
+            AgentLoopState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
         UUID userId = identity.userId();
         String sessionId = lockActiveRunAndGetSessionId(userId, runId);
         if (workflowPause != null) {
@@ -262,7 +262,7 @@ public class PostgresConversationStore implements ConversationStore {
     @Transactional
     public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
         String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
-        WorkflowSnapshot waiting = current.withAnswer(null);
+        WorkflowSnapshot waiting = current.withPendingAnswer(null);
         if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
@@ -287,7 +287,7 @@ public class PostgresConversationStore implements ConversationStore {
         UUID userId = identity.userId();
         return Optional.ofNullable(chatSessionPersistenceService.find(userId, sessionId))
                 .map(session -> {
-                    AgentState latest = checkpoints.getLatestCompleted(userId, sessionId).map(checkpoints::decode).orElse(null);
+                    AgentLoopState latest = checkpoints.getLatestCompleted(userId, sessionId).map(checkpoints::decode).orElse(null);
                     PendingToolBatch pendingBatch = latest == null ? null : latest.getPendingToolBatch();
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {

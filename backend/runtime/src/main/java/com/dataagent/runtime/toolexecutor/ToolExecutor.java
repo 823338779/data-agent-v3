@@ -1,6 +1,6 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -30,14 +30,14 @@ public final class ToolExecutor {
     private final AgentHooks hooks;
     private final List<ToolInterceptor> interceptors;
 
-    public ToolExecutionResult invoke(AgentState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
+    public ToolExecutionResult invoke(AgentLoopState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
         hooks.before(hook -> hook.beforeToolCall(state, call));
         ToolExecutionResult result = intercept(state, tool, call, toolContext);
         hooks.after(hook -> hook.afterToolCall(state, call, result));
         return result;
     }
 
-    private ToolExecutionResult intercept(AgentState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
+    private ToolExecutionResult intercept(AgentLoopState state, AgentTool tool, ToolCall call, ToolContext toolContext) {
         Function<ToolCall, ToolExecutionResult> chain = request -> {
             // 参数允许调整，实际执行的工具和回执关联始终以模型请求为准。
             String arguments = StringUtils.hasText(request.arguments()) ? request.arguments() : "{}";

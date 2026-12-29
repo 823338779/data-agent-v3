@@ -1,11 +1,13 @@
 package com.dataagent.runtime.workflow;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
+import com.dataagent.runtime.helper.ConversationTranscript;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -66,11 +68,12 @@ public final class WorkflowGraph {
      * - 节点完成：按出边计算下一节点并返回新的访问快照。
      */
     WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
-        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, runExecution);
+        Map<String, Object> toolContext = runExecution == null ? Map.of() : runExecution.context().toolContext();
+        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext);
         WorkflowNode node = nodes.get(snapshot.nodeId());
         if (node instanceof WorkflowActionNode actionNode) {
             actionNode.action().accept(context);
-            return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
+            return snapshot.nextNode(next(snapshot.nodeId(), context), context.variables());
         }
         if (node instanceof WorkflowHumanNode humanNode) {
             return stepHuman(humanNode, snapshot, context);
@@ -82,12 +85,12 @@ public final class WorkflowGraph {
     }
 
     private WorkflowSnapshot stepHuman(WorkflowHumanNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context) {
-        PendingQuestion existing = snapshot.directQuestion();
+        PendingQuestion existing = snapshot.humanQuestion();
         if (existing == null) {
             PendingQuestion question = node.questionFactory().apply(context);
-            return context.snapshot().withDirectQuestion(question);
+            return snapshot.withHumanQuestion(question, context.variables());
         }
-        UserAnswer answer = snapshot.answer();
+        UserAnswer answer = snapshot.pendingAnswer();
         if (answer == null) {
             throw new IllegalStateException("人工节点缺少待消费的用户答复");
         }
@@ -95,39 +98,41 @@ public final class WorkflowGraph {
             throw new IllegalStateException("答复与待答问题不匹配");
         }
         node.answerHandler().accept(context, answer);
-        return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
+        return snapshot.nextNode(next(snapshot.nodeId(), context), context.variables());
     }
 
     private WorkflowSnapshot stepAgent(WorkflowAgentNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context,
             RunExecution runExecution) {
-        AgentState state = context.snapshot().nodeState();
         ReactAgent agent = node.agent();
-        if (snapshot.activeAgentName() == null) {
+        PausedAgentNode paused = snapshot.pausedAgent();
+        AgentLoopState state;
+        if (paused == null) {
             String instruction = context.renderInstruction(node.instructionTemplate());
-            state.replaceMessages(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(instruction)));
+            state = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(instruction)));
             agent.run(runExecution, state, null, null);
         } else {
-            if (!snapshot.activeAgentName().equals(agent.agentName())) {
+            if (!paused.agentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前节点不匹配");
             }
-            if (snapshot.answer() == null) {
+            if (snapshot.pendingAnswer() == null) {
                 throw new IllegalStateException("子 Agent 节点缺少待消费的用户答复");
             }
-            agent.run(runExecution, state, snapshot.answer(), null);
+            state = ConversationTranscript.copyState(paused.agentState());
+            agent.run(runExecution, state, snapshot.pendingAnswer(), null);
         }
 
         if (state.getPendingToolBatch() != null) {
-            return context.snapshot().withAgent(agent.agentName(), state);
+            return snapshot.withPausedAgent(agent.agentName(), state, context.variables());
         }
         if (state.getStopCode() != null) {
             context.markStopped(state.getStopCode());
         } else {
-            context.businessData().put(node.outputKey(), state.lastAssistant().getText());
+            context.variables().put(node.outputKey(), state.lastAssistant().getText());
             if (node.afterComplete() != null) {
                 node.afterComplete().accept(context);
             }
         }
-        return snapshot.nextNode(next(snapshot.nodeId(), context), context.businessData());
+        return snapshot.nextNode(next(snapshot.nodeId(), context), context.variables());
     }
 
     private String next(String id, WorkflowNodeContext context) {

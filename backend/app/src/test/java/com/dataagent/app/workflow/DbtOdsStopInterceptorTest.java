@@ -1,6 +1,6 @@
 package com.dataagent.app.workflow;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -25,7 +25,7 @@ class DbtOdsStopInterceptorTest {
 
     @Test
     void wrapsOdsSourceErrorsIntoStopBatchResultInsideDbtWorkflow() {
-        AgentState state = new AgentState(List.of());
+        AgentLoopState state = new AgentLoopState(List.of());
         ToolCall call = new ToolCall("c1", "function", OdsQueryTool.NAME, "{\"sql\":\"SHOW TABLES\"}");
         ToolContext dbtContext = new ToolContext(Map.of(AgentTool.WORKFLOW_NAME, DbtModelingWorkflow.NAME));
 
@@ -45,7 +45,7 @@ class DbtOdsStopInterceptorTest {
 
     @Test
     void passesThroughOrdinaryOdsSqlErrorsAndCallsOutsideDbtWorkflow() {
-        AgentState state = new AgentState(List.of());
+        AgentLoopState state = new AgentLoopState(List.of());
         ToolCall call = new ToolCall("c1", "function", OdsQueryTool.NAME, "{\"sql\":\"SELECT 1\"}");
         ToolContext dbtContext = new ToolContext(Map.of(AgentTool.WORKFLOW_NAME, DbtModelingWorkflow.NAME));
         ToolContext chatContext = new ToolContext(Map.of());

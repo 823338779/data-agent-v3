@@ -1,7 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -30,32 +30,32 @@ final class RecordingHook implements Hook, Ordered {
     }
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {
+    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
         trace.add(order + "+model");
     }
 
     @Override
-    public void afterModel(AgentState state) {
+    public void afterModel(AgentLoopState state) {
         trace.add(order + "-model");
     }
 
     @Override
-    public void beforeToolCall(AgentState state, ToolCall call) {
+    public void beforeToolCall(AgentLoopState state, ToolCall call) {
         trace.add(order + "+" + call.name());
     }
 
     @Override
-    public void afterToolCall(AgentState state, ToolCall call, ToolExecutionResult result) {
+    public void afterToolCall(AgentLoopState state, ToolCall call, ToolExecutionResult result) {
         trace.add(order + "-" + call.name());
     }
 
     @Override
-    public void afterAgent(AgentState state) {
+    public void afterAgent(AgentLoopState state) {
         trace.add(order + "-agent");
     }
 
     @Override
-    public void onError(AgentState state, RuntimeException failure) {
+    public void onError(AgentLoopState state, RuntimeException failure) {
         trace.add(order + "-error");
     }
 }

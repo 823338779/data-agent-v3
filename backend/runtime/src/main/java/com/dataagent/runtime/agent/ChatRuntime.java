@@ -1,6 +1,6 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -39,9 +39,9 @@ public final class ChatRuntime {
         runExecution.events().started();
         try {
             ReactAgent agent = chatAgent.orElseThrow();
-            AgentState chatState = runExecution.initialChatState();
+            AgentLoopState chatState = runExecution.initialChatState();
             if (chatState == null) {
-                chatState = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
+                chatState = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             }
             UserAnswer answer = null;
             if (chatState.getPendingToolBatch() == null) {
@@ -84,7 +84,7 @@ public final class ChatRuntime {
     }
 
     /** 提问只展示正文，断点内仍保留原始调用批次。 */
-    private AssistantMessage visibleReply(AgentState state) {
+    private AssistantMessage visibleReply(AgentLoopState state) {
         AssistantMessage reply = state.lastAssistant();
         PendingQuestion question = state.pendingQuestion();
         if (question == null) {
@@ -95,7 +95,7 @@ public final class ChatRuntime {
     }
 
     /** 解析当前挂起批次对应的父工具调用 ID（ask_user 或 startWorkFlow）。 */
-    private String pendingToolCallId(AgentState state) {
+    private String pendingToolCallId(AgentLoopState state) {
         PendingToolBatch pending = state.getPendingToolBatch();
         if (pending == null) {
             return null;

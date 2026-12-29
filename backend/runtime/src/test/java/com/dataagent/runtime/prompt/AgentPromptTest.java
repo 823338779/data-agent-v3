@@ -1,7 +1,7 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.NamedStubToolCallback;
@@ -37,7 +37,7 @@ class AgentPromptTest {
 
     private final SearchKnowledgeTool search = new SearchKnowledgeTool((id, query, kb, k) -> List.of(), 5);
     private final AccountIdentity identity = new AccountIdentity(userId);
-    private final AgentState state = new AgentState(history);
+    private final AgentLoopState state = new AgentLoopState(history);
     private final Map<String, AgentTool> tools = Map.of(SearchKnowledgeTool.NAME, search);
     private final Map<String, Object> attributes = new HashMap<>();
 

@@ -155,7 +155,7 @@ class MemoryBatchTest {
         runtime.run(firstRunExecution, "开发", null);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
-        WorkflowSnapshot claimed = store.workflow.withAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
+        WorkflowSnapshot claimed = store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));

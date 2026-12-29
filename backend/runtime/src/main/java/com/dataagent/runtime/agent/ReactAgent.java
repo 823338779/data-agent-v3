@@ -1,6 +1,6 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.UserAnswer;
@@ -68,7 +68,7 @@ public final class ReactAgent {
                 () -> node.toolProvider.get().filter(tool -> allowed.contains(tool.getToolDefinition().name())));
     }
 
-    public void run(RunExecution runExecution, AgentState state, UserAnswer answer, WorkflowRunner workflows) {
+    public void run(RunExecution runExecution, AgentLoopState state, UserAnswer answer, WorkflowRunner workflows) {
         RunContext context = runExecution.context();
         Map<String, AgentTool> tools = resolveTools();
         Map<String, Object> attributes = new HashMap<>();
@@ -82,7 +82,7 @@ public final class ReactAgent {
         }
     }
 
-    private void react(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
+    private void react(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, UserAnswer answer, WorkflowRunner workflows) {
         RunContext context = runExecution.context();
         RunState runState = runExecution.state();
@@ -94,10 +94,10 @@ public final class ReactAgent {
         }
 
         while (state.getPendingToolBatch() == null && state.getStopCode() == null) {
-            if (state.getAgentIteration() >= MAX_MODEL_ITERATIONS) {
+            if (state.getLoopIteration() >= MAX_MODEL_ITERATIONS) {
                 throw new ReactIterationLimitException();
             }
-            state.setAgentIteration(state.getAgentIteration() + 1);
+            state.setLoopIteration(state.getLoopIteration() + 1);
             // 若批次中止信号禁用了主 Agent 工具，则主 Agent 仅生成最终说明，不再调用工具。
             Map<String, AgentTool> available = root && runState.rootToolsDisabled() ? Map.of() : tools;
             ToolCallingChatOptions options = model.options(runExecution, agentName, available);

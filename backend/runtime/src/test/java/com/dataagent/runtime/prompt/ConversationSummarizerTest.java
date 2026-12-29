@@ -1,7 +1,7 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,7 +21,7 @@ class ConversationSummarizerTest {
     void summarizationReplacesOlderMessages() {
         ChatModel summaryModel = new SummaryChatModel();
         ConversationSummarizerHook summarizer = new ConversationSummarizerHook(summaryModel, 20, 2);
-        AgentState state = new AgentState(List.of(
+        AgentLoopState state = new AgentLoopState(List.of(
                 new SystemMessage("system"),
                 new UserMessage("first question with enough content to exceed the small token threshold for summarization"),
                 new AssistantMessage("first answer with enough content to ensure summary is shorter than original history"),

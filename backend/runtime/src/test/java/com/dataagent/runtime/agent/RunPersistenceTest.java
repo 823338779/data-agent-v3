@@ -1,7 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
@@ -26,7 +26,7 @@ class RunPersistenceTest {
 
     private final RunContext context = new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r2", Map.of());
     private final RunState state = new RunState();
-    private final AgentState chatState = new AgentState(List.of());
+    private final AgentLoopState chatState = new AgentLoopState(List.of());
     private final ToolBatchOrigin origin = new ToolBatchOrigin("r1", 5);
     private final ToolResultPart receipt = ConversationTranscript.toolResult(new ToolCall("c1", "function", "echo", "{}"), "ok");
 

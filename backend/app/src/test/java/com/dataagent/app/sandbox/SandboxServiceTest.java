@@ -1,7 +1,7 @@
 package com.dataagent.app.sandbox;
 
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.model.sandbox.PythonOutput;
 import com.dataagent.model.sandbox.SandboxResult;
@@ -70,7 +70,7 @@ class SandboxServiceTest {
         AssistantMessage.ToolCall call = new AssistantMessage.ToolCall("c", "function", "run_python", "{\"code\":\"pass\"}");
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false),
                 new AgentHooks(List.of()), List.of());
-        ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class, executor.invoke(new AgentState(List.of()), tool, call, context));
+        ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class, executor.invoke(new AgentLoopState(List.of()), tool, call, context));
         assertTrue(result.receipt().isError());
         assertTrue(result.receipt().toString().contains("文件上传失败"));
         assertFalse(result.receipt().toString().contains("downloadUrl"));

@@ -3,7 +3,7 @@ package com.dataagent.app.config;
 import com.dataagent.runtime.hookImpl.KnowledgeContextHook;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.knowledge.KnowledgeRetriever;
@@ -107,6 +107,6 @@ class KnowledgeToolScopeTest {
 
     private void run(ReactAgent agent, UUID userId) {
         RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, null, null, null);
-        agent.run(runExecution, new AgentState(List.of(new SystemMessage("规则"))), null, null);
+        agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }
 }

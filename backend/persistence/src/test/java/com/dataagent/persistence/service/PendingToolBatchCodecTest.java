@@ -1,11 +1,13 @@
 package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSONObject;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -49,8 +51,9 @@ class PendingToolBatchCodecTest {
                            "text":"改日期口径","receivedAt":"2026-12-10T01:00:00Z"}}
                 """;
         WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1, fixture);
-        assertEquals("改日期口径", decoded.answer().answerText());
-        assertEquals("revise", decoded.answer().questionReply().selectedAction());
+        assertNull(decoded.pausedAgent());
+        assertEquals("改日期口径", decoded.pendingAnswer().answerText());
+        assertEquals("revise", decoded.pendingAnswer().questionReply().selectedAction());
         JSONObject answerJson = CheckpointJsonCodec.readObject(WorkflowInstancePersistenceService.encodeSnapshot(decoded)).getJSONObject("answer");
         assertEquals(Set.of("feedback", "text", "receivedAt"), answerJson.keySet());
         assertEquals(Set.of("toolCallId", "action"), answerJson.getJSONObject("feedback").keySet());
@@ -63,7 +66,7 @@ class PendingToolBatchCodecTest {
                 List.of("git_search", "startWorkFlow", "git_read"), new ToolBatchOrigin("run-1", 3), "wf-42");
 
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
-        AgentState restored = new AgentState(List.of(batchMessage(Map.of())));
+        AgentLoopState restored = new AgentLoopState(List.of(batchMessage(Map.of())));
         CheckpointJsonCodec.restorePendingBatch(restored, stored);
 
         PendingToolBatch decoded = restored.getPendingToolBatch();
@@ -79,26 +82,42 @@ class PendingToolBatchCodecTest {
     }
 
     @Test
+    void legacyChatCheckpointWithNonEmptyBusinessDataDecodesCleanly() {
+        ChatCheckpointPersistenceService service = new ChatCheckpointPersistenceService(null);
+        ChatCheckpointEntity row = new ChatCheckpointEntity();
+        row.setModelMessagesJson(CheckpointJsonCodec.write(List.of(CheckpointJsonCodec.encodeMessage(batchMessage(Map.of())))));
+        row.setBusinessDataJson("{\"legacy\":\"value\"}");
+
+        AgentLoopState decoded = service.decode(row);
+        assertEquals(1, decoded.messages().size());
+        assertNull(decoded.getPendingToolBatch());
+    }
+
+    @Test
     void workflowFrameRoundTripKeepsPendingBatch() {
         PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("ask_user"), new ToolBatchOrigin("run-1", 1));
-        AgentState node = new AgentState(List.of(batchMessage(Map.of())));
-        node.setAgentIteration(2);
+        AgentLoopState node = new AgentLoopState(List.of(batchMessage(Map.of())));
+        node.setLoopIteration(2);
         node.setPendingToolBatch(batch);
-        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "dbt-modeling", 1, "plan", "visit-1", node, "planner", null, null);
+        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "dbt-modeling", 1, "plan", "visit-1",
+                Map.of(), new PausedAgentNode("planner", node), null, null);
 
-        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1, WorkflowInstancePersistenceService.encodeSnapshot(snapshot));
+        WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1,
+                WorkflowInstancePersistenceService.encodeSnapshot(snapshot));
 
-        assertEquals(batch.allowedToolNames(), decoded.nodeState().getPendingToolBatch().allowedToolNames());
-        assertEquals(new ToolBatchOrigin("run-1", 1), decoded.nodeState().getPendingToolBatch().origin());
+        assertEquals("planner", decoded.pausedAgent().agentName());
+        assertEquals(batch.allowedToolNames(), decoded.pausedAgent().agentState().getPendingToolBatch().allowedToolNames());
+        assertEquals(new ToolBatchOrigin("run-1", 1), decoded.pausedAgent().agentState().getPendingToolBatch().origin());
         assertEquals(question(), decoded.pendingQuestion());
     }
 
     @Test
     void workflowFrameEncodesWithoutDuplicatedPending() {
-        AgentState state = new AgentState(List.of(batchMessage(Map.of())));
-        state.setAgentIteration(100);
+        AgentLoopState state = new AgentLoopState(List.of(batchMessage(Map.of())));
+        state.setLoopIteration(100);
         state.setPendingToolBatch(new PendingToolBatch(question(), List.of(), List.of(), new ToolBatchOrigin("run-1", 1)));
-        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit", state, "planner", null, null);
+        WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit",
+                Map.of(), new PausedAgentNode("planner", state), null, null);
 
         String stored = WorkflowInstancePersistenceService.encodeSnapshot(snapshot);
         JSONObject json = CheckpointJsonCodec.readObject(stored);
@@ -110,16 +129,16 @@ class PendingToolBatchCodecTest {
         WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "demo", 2, stored);
         assertEquals("instance", decoded.instanceId());
         assertEquals(3L, decoded.instanceVersion());
-        assertEquals(100, decoded.nodeState().getAgentIteration());
-        assertEquals(List.of(), decoded.nodeState().getPendingToolBatch().allowedToolNames());
-        assertEquals(decoded.nodeState().pendingQuestion(), decoded.pendingQuestion());
-        assertNull(decoded.directQuestion());
+        assertEquals(100, decoded.pausedAgent().agentState().getLoopIteration());
+        assertEquals(List.of(), decoded.pausedAgent().agentState().getPendingToolBatch().allowedToolNames());
+        assertEquals(decoded.pausedAgent().agentState().pendingQuestion(), decoded.pendingQuestion());
+        assertNull(decoded.humanQuestion());
     }
 
     @Test
     void directHumanQuestionRoundTripsWithoutActiveReact() {
         WorkflowSnapshot snapshot = WorkflowSnapshot.start("demo", 1, "review", Map.of("spec", "s1"))
-                .withDirectQuestion(question());
+                .withHumanQuestion(question(), Map.of("spec", "s1"));
 
         String stored = WorkflowInstancePersistenceService.encodeSnapshot(snapshot);
         JSONObject json = CheckpointJsonCodec.readObject(stored);
@@ -127,8 +146,9 @@ class PendingToolBatchCodecTest {
         assertEquals(question(), CheckpointJsonCodec.decodeQuestion(json.getJSONObject("directQuestion")));
 
         WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot(snapshot.instanceId(), 1, "demo", 1, stored);
-        assertNull(decoded.activeAgentName());
-        assertEquals(question(), decoded.directQuestion());
+        assertNull(decoded.pausedAgent());
+        assertEquals("s1", decoded.variables().get("spec"));
+        assertEquals(question(), decoded.humanQuestion());
         assertEquals(question(), decoded.pendingQuestion());
     }
 

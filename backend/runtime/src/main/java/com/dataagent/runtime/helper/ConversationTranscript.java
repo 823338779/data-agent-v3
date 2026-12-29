@@ -1,6 +1,6 @@
 package com.dataagent.runtime.helper;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingToolBatch;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -26,10 +26,10 @@ public final class ConversationTranscript {
     /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
 
-    /** 两份状态需要独立修改时，隔离消息、业务数据与已完成回执的内容。 */
-    public static AgentState copyState(AgentState source) {
-        AgentState copy = new AgentState(copyMessages(source.messages()), copyValues(source.getBusinessData()));
-        copy.setAgentIteration(source.getAgentIteration());
+    /** 两份状态需要独立修改时，隔离消息与已完成回执的内容。 */
+    public static AgentLoopState copyState(AgentLoopState source) {
+        AgentLoopState copy = new AgentLoopState(copyMessages(source.messages()));
+        copy.setLoopIteration(source.getLoopIteration());
         copy.setStopCode(source.getStopCode());
         PendingToolBatch pending = source.getPendingToolBatch();
         if (pending != null) {
@@ -42,9 +42,9 @@ public final class ConversationTranscript {
     }
 
     /** 普通聊天在下一个 Run 重新计数。 */
-    public static AgentState copyChatState(AgentState source) {
-        AgentState copy = copyState(source);
-        copy.setAgentIteration(0);
+    public static AgentLoopState copyChatState(AgentLoopState source) {
+        AgentLoopState copy = copyState(source);
+        copy.setLoopIteration(0);
         return copy;
     }
 

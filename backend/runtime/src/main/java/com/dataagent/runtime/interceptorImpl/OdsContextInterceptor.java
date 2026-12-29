@@ -1,7 +1,7 @@
 package com.dataagent.runtime.interceptorImpl;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
@@ -22,7 +22,7 @@ import reactor.core.publisher.Flux;
 public final class OdsContextInterceptor implements ModelInterceptor {
     private static final JsonHelper JSON = new JsonHelper();
 
-    @Override public Flux<ChatResponse> interceptModel(AccountIdentity identity, AgentState state,
+    @Override public Flux<ChatResponse> interceptModel(AccountIdentity identity, AgentLoopState state,
             Map<String, AgentTool> tools, Map<String, Object> attributes, Prompt prompt,
             Function<Prompt, Flux<ChatResponse>> next) {
         if (!AgentPrompt.hasTool(prompt, OdsQueryTool.NAME)) return next.apply(prompt);

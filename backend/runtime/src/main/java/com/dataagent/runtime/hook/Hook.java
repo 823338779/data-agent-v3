@@ -1,7 +1,7 @@
 package com.dataagent.runtime.hook;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -17,13 +17,13 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 public interface Hook {
     default void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
             UserAnswer answer, Map<String, Object> attributes) {}
-    default void afterAgent(AgentState state) {}
+    default void afterAgent(AgentLoopState state) {}
 
-    default void beforeModel(AccountIdentity identity, AgentState state, ToolCallingChatOptions options) {}
-    default void afterModel(AgentState state) {}
+    default void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {}
+    default void afterModel(AgentLoopState state) {}
 
-    default void beforeToolCall(AgentState state, ToolCall call) {}
-    default void afterToolCall(AgentState state, ToolCall call, ToolExecutionResult result) {}
+    default void beforeToolCall(AgentLoopState state, ToolCall call) {}
+    default void afterToolCall(AgentLoopState state, ToolCall call, ToolExecutionResult result) {}
 
-    default void onError(AgentState state, RuntimeException failure) {}
+    default void onError(AgentLoopState state, RuntimeException failure) {}
 }

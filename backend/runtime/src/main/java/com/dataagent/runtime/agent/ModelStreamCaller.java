@@ -1,6 +1,6 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.tool.AgentTool;
@@ -78,7 +78,7 @@ public final class ModelStreamCaller {
         }
     }
 
-    ModelCallResult call(RunExecution runExecution, AgentState state, Map<String, AgentTool> tools,
+    ModelCallResult call(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options) {
         RunContext context = runExecution.context();
         RunState runState = runExecution.state();

@@ -3,14 +3,16 @@ package com.dataagent.persistence.service;
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -76,7 +78,7 @@ public class WorkflowInstancePersistenceService {
 
     @Transactional
     public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting, UserAnswer answer) {
-        WorkflowSnapshot claimed = waiting.withAnswer(answer);
+        WorkflowSnapshot claimed = waiting.withPendingAnswer(answer);
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
         update.setWorkflowStatus("RUNNING");
@@ -148,21 +150,21 @@ public class WorkflowInstancePersistenceService {
     }
 
     static String encodeSnapshot(WorkflowSnapshot snapshot) {
-        AgentState node = snapshot.nodeState();
-        JSONObject react = snapshot.activeAgentName() == null ? null : JSONObject.of(
-                "agentName", snapshot.activeAgentName(),
-                "iterations", node.getAgentIteration(),
-                "messages", node.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
-                "pendingBatch", CheckpointJsonCodec.encodePendingBatch(node.getPendingToolBatch()));
-        JSONObject direct = snapshot.activeAgentName() == null && snapshot.directQuestion() != null
-                ? CheckpointJsonCodec.encodeQuestion(snapshot.directQuestion()) : null;
+        PausedAgentNode paused = snapshot.pausedAgent();
+        JSONObject react = paused == null ? null : JSONObject.of(
+                "agentName", paused.agentName(),
+                "iterations", paused.agentState().getLoopIteration(),
+                "messages", paused.agentState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
+                "pendingBatch", CheckpointJsonCodec.encodePendingBatch(paused.agentState().getPendingToolBatch()));
+        JSONObject direct = paused == null && snapshot.humanQuestion() != null
+                ? CheckpointJsonCodec.encodeQuestion(snapshot.humanQuestion()) : null;
         return CheckpointJsonCodec.write(JSONObject.of(
                 "node", snapshot.nodeId(),
                 "visitId", snapshot.nodeVisitId(),
-                "data", snapshot.businessData(),
+                "data", snapshot.variables(),
                 "activeReact", react,
                 "directQuestion", direct,
-                "answer", snapshot.answer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.answer())));
+                "answer", snapshot.pendingAnswer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.pendingAnswer())));
     }
 
     private WorkflowSnapshot decode(WorkflowInstanceEntity row) {
@@ -176,19 +178,22 @@ public class WorkflowInstancePersistenceService {
         JSONObject react = value.getJSONObject("activeReact");
         JSONObject directJson = value.getJSONObject("directQuestion");
         PendingQuestion direct = directJson == null ? null : CheckpointJsonCodec.decodeQuestion(directJson);
-        List<Message> messages = react == null ? List.of() : CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
-        AgentState state = new AgentState(messages, value.getJSONObject("data"));
+        Map<String, Object> variables = value.getJSONObject("data");
+        PausedAgentNode pausedAgent = null;
         if (react != null) {
-            state.setAgentIteration(react.getIntValue("iterations"));
+            List<Message> messages = CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
+            AgentLoopState state = new AgentLoopState(messages);
+            state.setLoopIteration(react.getIntValue("iterations"));
             JSONObject storedBatch = react.getJSONObject("pendingBatch");
             if (storedBatch != null) {
                 CheckpointJsonCodec.restorePendingBatch(state, storedBatch);
             }
+            pausedAgent = new PausedAgentNode(react.getString("agentName"), state);
         }
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
                 value.getString("node"), value.getString("visitId"),
-                state, react == null ? null : react.getString("agentName"),
-                react == null ? direct : null,
+                variables, pausedAgent,
+                pausedAgent == null ? direct : null,
                 value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
     }
 }

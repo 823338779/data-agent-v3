@@ -1,6 +1,6 @@
 package com.dataagent.runtime.toolexecutor;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
@@ -43,7 +43,7 @@ import org.springframework.util.Assert;
 @RequiredArgsConstructor
 public final class ToolBatchExecutor {
     private final RunExecution runExecution;
-    private final AgentState state;
+    private final AgentLoopState state;
     private final Map<String, AgentTool> tools;
     private final ToolExecutor executor;
     private final WorkflowRunner workflows;

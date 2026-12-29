@@ -68,7 +68,7 @@ public final class WorkflowRunner {
             if (WorkflowGraph.END.equals(next.nodeId())) {
                 store.completeWorkflow(context.identity(), context.runId(), current, next);
                 workflowTrack.clearClaimed();
-                return WorkflowExecutionResult.completed((String) next.businessData().get("result"));
+                return WorkflowExecutionResult.completed((String) next.variables().get("result"));
             }
             WorkflowSnapshot saved = store.advanceWorkflow(context.identity(), context.runId(), current, next);
             workflowTrack.clearClaimed();

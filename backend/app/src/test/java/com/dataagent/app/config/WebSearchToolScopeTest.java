@@ -1,7 +1,7 @@
 package com.dataagent.app.config;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
@@ -58,7 +58,7 @@ class WebSearchToolScopeTest {
             ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
             ReactAgent agent = new ChatConfiguration().mainAgent(Optional.of(prompt -> fail("不调用真实模型")),
                     hooks, List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
-            AgentState state = new AgentState(List.of(new SystemMessage(agent.systemPrompt())));
+            AgentLoopState state = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(),
                     event -> {}, null, state, null);
             agent.run(run, state, null, null);

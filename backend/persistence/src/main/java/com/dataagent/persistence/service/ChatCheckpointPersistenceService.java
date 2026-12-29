@@ -2,7 +2,7 @@ package com.dataagent.persistence.service;
 
 import com.alibaba.fastjson2.JSONObject;
 import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
 import com.dataagent.persistence.mapper.ChatCheckpointMapper;
@@ -36,12 +36,12 @@ public class ChatCheckpointPersistenceService {
     }
 
     @Transactional
-    public void put(UUID userId, String sessionId, String runId, AgentState state) {
+    public void put(UUID userId, String sessionId, String runId, AgentLoopState state) {
         List<JSONObject> encodedMessages = state.messages().stream().map(CheckpointJsonCodec::encodeMessage).toList();
         PendingToolBatch pending = state.getPendingToolBatch();
         String messagesJson = CheckpointJsonCodec.write(encodedMessages);
         String pendingBatchJson = pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending));
-        String businessDataJson = CheckpointJsonCodec.write(state.getBusinessData());
+        String businessDataJson = "{}";
 
         Optional<ChatCheckpointEntity> existing = ChainWrappers.lambdaQueryChain(mapper)
                 .eq(ChatCheckpointEntity::getUserId, userId)
@@ -66,9 +66,9 @@ public class ChatCheckpointPersistenceService {
         }
     }
 
-    public AgentState decode(ChatCheckpointEntity row) {
+    public AgentLoopState decode(ChatCheckpointEntity row) {
         List<Message> messages = CheckpointJsonCodec.readMessages(row.getModelMessagesJson());
-        AgentState state = new AgentState(messages, CheckpointJsonCodec.readObject(row.getBusinessDataJson()));
+        AgentLoopState state = new AgentLoopState(messages);
         if (row.getPendingToolBatchJson() != null) {
             CheckpointJsonCodec.restorePendingBatch(state, CheckpointJsonCodec.readObject(row.getPendingToolBatchJson()));
         }

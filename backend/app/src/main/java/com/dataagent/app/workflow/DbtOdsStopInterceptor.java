@@ -1,6 +1,6 @@
 package com.dataagent.app.workflow;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.BatchStopSignal;
 import com.dataagent.model.tool.StopBatchResult;
@@ -19,7 +19,7 @@ public final class DbtOdsStopInterceptor implements ToolInterceptor {
     private static final String SKIP_REASON = "上游数据源不可用，本批后续操作已跳过";
 
     @Override
-    public ToolExecutionResult interceptToolCall(AgentState state, ToolCall call, ToolContext toolContext,
+    public ToolExecutionResult interceptToolCall(AgentLoopState state, ToolCall call, ToolContext toolContext,
             java.util.function.Function<ToolCall, ToolExecutionResult> next) {
         ToolExecutionResult result = next.apply(call);
         if (!DbtModelingWorkflow.NAME.equals(toolContext.getContext().get(AgentTool.WORKFLOW_NAME))

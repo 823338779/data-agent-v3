@@ -3,31 +3,22 @@ package com.dataagent.model.agent;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import lombok.Getter;
 import lombok.Setter;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 
-/** 一次聊天或节点访问的工作状态。节点轮次跨待答恢复，整个 Run 的轮次独立计数。 */
-public final class AgentState {
+/** 单个 ReAct Agent（主聊天或工作流 Agent 节点）的推理循环与断点状态。节点轮次跨待答恢复，聊天新 Run 重置。 */
+public final class AgentLoopState {
     private List<Message> messages;
     @Getter @Setter private PendingToolBatch pendingToolBatch;
-    @Getter @Setter private int agentIteration;
+    @Getter @Setter private int loopIteration;
     @Getter @Setter private String stopCode;
-    @Getter private final Map<String, Object> businessData;
 
-    public AgentState(List<Message> messages) {
-        this(messages, new LinkedHashMap<>());
-    }
-
-    /** 聊天使用独立的业务数据，工作流节点和扩展共享本次访问的业务数据。 */
-    public AgentState(List<Message> messages, Map<String, Object> businessData) {
+    public AgentLoopState(List<Message> messages) {
         this.messages = new ArrayList<>(messages);
-        this.businessData = businessData;
     }
 
     public List<Message> messages() {

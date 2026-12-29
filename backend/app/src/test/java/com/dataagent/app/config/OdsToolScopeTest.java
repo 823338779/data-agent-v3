@@ -3,7 +3,7 @@ package com.dataagent.app.config;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -113,6 +113,6 @@ class OdsToolScopeTest implements OdsSourceResolver {
         if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "A", schema, false));
         RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(),
                 values, event -> {}, null, null, null);
-        agent.run(run, new AgentState(List.of(new SystemMessage("规则"))), null, null);
+        agent.run(run, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }
 }

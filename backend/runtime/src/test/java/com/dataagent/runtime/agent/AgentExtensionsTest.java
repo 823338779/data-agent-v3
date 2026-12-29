@@ -67,14 +67,14 @@ class AgentExtensionsTest {
         assertEquals(List.of("1+agent", "2+agent", "1+model", "2+model", "outer+", "inner+", "inner-", "outer-",
                 "2-model", "1-model", "1+ask_user", "2+ask_user", "tool+", "tool-", "2-ask_user", "1-ask_user",
                 "2-agent", "1-agent"), trace);
-        assertTrue(store.checkpoint.getBusinessData().isEmpty());
+        assertEquals(3, store.checkpoint.messages().size());
     }
 
     @Test
     void modelAndToolCanShortCircuitWithoutLosingTheOriginalCallId() {
         ToolCall original = new ToolCall("model-id", "function", "echo", "{}");
         ModelInterceptor cached = (identity, state, tools, attributes, prompt, next) -> {
-            if (state.getAgentIteration() == 1) {
+            if (state.getLoopIteration() == 1) {
                 AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(original)).build();
                 return Flux.just(new ChatResponse(List.of(new Generation(batch))));
             }

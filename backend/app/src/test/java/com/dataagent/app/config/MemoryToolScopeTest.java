@@ -2,7 +2,7 @@ package com.dataagent.app.config;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -76,7 +76,7 @@ class MemoryToolScopeTest {
         AccountToolContext account = new AccountToolContext(userId, null, null, 1L, null);
         RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(),
                 Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account), event -> {}, store, null, null);
-        agent.run(runExecution, new AgentState(List.of(new SystemMessage("规则"))), null, null);
+        agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }
 
     private Flux<ChatResponse> reply(AssistantMessage message) {

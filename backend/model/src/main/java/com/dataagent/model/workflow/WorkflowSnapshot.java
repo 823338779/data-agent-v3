@@ -1,47 +1,45 @@
 package com.dataagent.model.workflow;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.With;
 
-/** 同一次节点访问共享一份工作状态。人工直接提问与子 Agent 工具提问各有唯一来源。 */
+/** 工作流实例的当前节点快照。工作流共享变量在顶层保存，人工提问与子 Agent 暂停现场互斥。 */
 public record WorkflowSnapshot(String instanceId, long instanceVersion,
         String workflowName, int definitionVersion, String nodeId, String nodeVisitId,
-        @With AgentState nodeState, String activeAgentName,
-        @With PendingQuestion directQuestion, @With UserAnswer answer) {
+        Map<String, Object> variables, PausedAgentNode pausedAgent,
+        @With PendingQuestion humanQuestion, @With UserAnswer pendingAnswer) {
 
-    public static WorkflowSnapshot start(String workflowName, int definitionVersion, String firstNodeId, Map<String, Object> businessData) {
-        AgentState state = new AgentState(List.of(), new LinkedHashMap<>(businessData));
+    public static WorkflowSnapshot start(String workflowName, int definitionVersion, String firstNodeId, Map<String, Object> variables) {
         return new WorkflowSnapshot(UUID.randomUUID().toString(), 0, workflowName, definitionVersion,
-                firstNodeId, UUID.randomUUID().toString(), state, null, null, null);
+                firstNodeId, UUID.randomUUID().toString(), new LinkedHashMap<>(variables), null, null, null);
     }
 
-    public WorkflowSnapshot nextNode(String nextId, Map<String, Object> data) {
-        AgentState state = new AgentState(List.of(), new LinkedHashMap<>(data));
+    public WorkflowSnapshot nextNode(String nextId, Map<String, Object> updatedVariables) {
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
-                nextId, UUID.randomUUID().toString(), state, null, null, null);
+                nextId, UUID.randomUUID().toString(), new LinkedHashMap<>(updatedVariables), null, null, null);
     }
 
     public WorkflowSnapshot withVersion(long version) {
         return new WorkflowSnapshot(instanceId, version, workflowName, definitionVersion, nodeId, nodeVisitId,
-                nodeState, activeAgentName, directQuestion, answer);
-    }
-
-    public Map<String, Object> businessData() {
-        return nodeState.getBusinessData();
+                variables, pausedAgent, humanQuestion, pendingAnswer);
     }
 
     public PendingQuestion pendingQuestion() {
-        return activeAgentName == null ? directQuestion : nodeState.pendingQuestion();
+        return pausedAgent != null ? pausedAgent.agentState().pendingQuestion() : humanQuestion;
     }
 
-    public WorkflowSnapshot withAgent(String agentName, AgentState state) {
+    public WorkflowSnapshot withPausedAgent(String agentName, AgentLoopState agentState, Map<String, Object> updatedVariables) {
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion, nodeId, nodeVisitId,
-                state, agentName, null, null);
+                new LinkedHashMap<>(updatedVariables), new PausedAgentNode(agentName, agentState), null, null);
+    }
+
+    public WorkflowSnapshot withHumanQuestion(PendingQuestion question, Map<String, Object> updatedVariables) {
+        return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion, nodeId, nodeVisitId,
+                new LinkedHashMap<>(updatedVariables), null, question, null);
     }
 }

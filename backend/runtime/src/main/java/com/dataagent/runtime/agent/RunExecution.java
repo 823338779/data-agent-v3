@@ -2,7 +2,7 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -20,11 +20,11 @@ public final class RunExecution {
     private final RunWorkflowTrack workflow;
     private final RunEventPublisher events;
     private final RunPersistence persistence;
-    private final AgentState initialChatState;
+    private final AgentLoopState initialChatState;
 
     /** 由受理事务传入恢复状态与依赖；这里只装配协作者，不启动执行。 */
     public RunExecution(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            Consumer<AgentEvent> events, ConversationStore store, AgentState initialChatState, WorkflowSnapshot claimedWorkflow) {
+            Consumer<AgentEvent> events, ConversationStore store, AgentLoopState initialChatState, WorkflowSnapshot claimedWorkflow) {
         this.context = new RunContext(identity, sessionId, runId, toolContext);
         this.state = new RunState();
         this.workflow = new RunWorkflowTrack(claimedWorkflow);

@@ -1,7 +1,7 @@
 package com.dataagent.app.workflow;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -11,13 +11,13 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 final class WorkflowTestConversationStore implements ConversationStore {
-    AgentState checkpoint;
+    AgentLoopState checkpoint;
     WorkflowSnapshot workflow;
     String workflowStatus;
     AssistantMessage answer;
     ConversationRunStatus status;
 
-    AgentState restoreChat() {
+    AgentLoopState restoreChat() {
         return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
     }
 
@@ -36,14 +36,13 @@ final class WorkflowTestConversationStore implements ConversationStore {
 
     @Override
     public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
-        workflow = next.withNodeState(ConversationTranscript.copyState(next.nodeState()))
-                .withVersion(current.instanceVersion() + 1);
+        workflow = copySnapshot(next).withVersion(current.instanceVersion() + 1);
         workflowStatus = "COMPLETED";
     }
 
     @Override
     public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
-        workflow = current.withAnswer(null).withVersion(current.instanceVersion() + 1);
+        workflow = current.withPendingAnswer(null).withVersion(current.instanceVersion() + 1);
         workflowStatus = "WAITING";
         status = ConversationRunStatus.FAILED;
     }
@@ -59,15 +58,24 @@ final class WorkflowTestConversationStore implements ConversationStore {
 
     @Override
     public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
+            AgentLoopState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
         if (workflowPause != null) {
-            workflow = workflowPause.next().withNodeState(ConversationTranscript.copyState(workflowPause.next().nodeState()))
-                    .withVersion(workflowPause.current().instanceVersion() + 1);
+            workflow = copySnapshot(workflowPause.next()).withVersion(workflowPause.current().instanceVersion() + 1);
             workflowStatus = "WAITING";
         }
         this.checkpoint = ConversationTranscript.copyChatState(state);
         this.answer = answer;
         status = ConversationRunStatus.COMPLETED;
+    }
+
+    private static WorkflowSnapshot copySnapshot(WorkflowSnapshot source) {
+        com.dataagent.model.workflow.PausedAgentNode paused = source.pausedAgent() == null ? null
+                : new com.dataagent.model.workflow.PausedAgentNode(source.pausedAgent().agentName(),
+                        ConversationTranscript.copyState(source.pausedAgent().agentState()));
+        return new WorkflowSnapshot(source.instanceId(), source.instanceVersion(), source.workflowName(),
+                source.definitionVersion(), source.nodeId(), source.nodeVisitId(),
+                ConversationTranscript.copyValues(source.variables()), paused,
+                source.humanQuestion(), source.pendingAnswer());
     }
 
     @Override

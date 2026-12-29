@@ -1,6 +1,6 @@
 package com.dataagent.runtime.hook;
 
-import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.agent.AgentLoopState;
 import java.util.List;
 import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +20,7 @@ public final class AgentHooks {
         for (int i = hooks.size() - 1; i >= 0; i--) action.accept(hooks.get(i));
     }
 
-    public void onError(AgentState state, RuntimeException failure) {
+    public void onError(AgentLoopState state, RuntimeException failure) {
         after(hook -> {
             try {
                 hook.onError(state, failure);

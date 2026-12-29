@@ -91,7 +91,7 @@ class DbtModelingWorkflowTest {
 
             UserAnswer approve = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"), "提交", "2026-12-28T00:00:00Z");
             runTurn(runtime, "r2", "提交", approve.questionReply(),
-                    store.workflow.withAnswer(approve).withVersion(store.workflow.instanceVersion() + 1));
+                    store.workflow.withPendingAnswer(approve).withVersion(store.workflow.instanceVersion() + 1));
             assertEquals("WAITING", store.workflowStatus);
             assertEquals("confirmCommit", store.workflow.nodeId());
             String firstConfirmVisitId = store.workflow.nodeVisitId();
@@ -100,7 +100,7 @@ class DbtModelingWorkflowTest {
 
             UserAnswer lookup1 = new UserAnswer(new QuestionReply(firstLookupQ.toolCallId(), "lookupCommit"), "查询", "2026-12-28T00:01:00Z");
             runTurn(runtime, "r3", "查询", lookup1.questionReply(),
-                    store.workflow.withAnswer(lookup1).withVersion(store.workflow.instanceVersion() + 1));
+                    store.workflow.withPendingAnswer(lookup1).withVersion(store.workflow.instanceVersion() + 1));
             assertEquals("WAITING", store.workflowStatus);
             assertEquals("confirmCommit", store.workflow.nodeId());
             assertNotEquals(firstConfirmVisitId, store.workflow.nodeVisitId());
@@ -109,12 +109,12 @@ class DbtModelingWorkflowTest {
 
             UserAnswer lookup2 = new UserAnswer(new QuestionReply(secondLookupQ.toolCallId(), "lookupCommit"), "再查一次", "2026-12-28T00:02:00Z");
             runTurn(runtime, "r4", "再查一次", lookup2.questionReply(),
-                    store.workflow.withAnswer(lookup2).withVersion(store.workflow.instanceVersion() + 1));
+                    store.workflow.withPendingAnswer(lookup2).withVersion(store.workflow.instanceVersion() + 1));
             assertEquals("COMPLETED", store.workflowStatus);
             assertEquals(ConversationRunStatus.COMPLETED, store.status);
             assertEquals("主助手总结：已提交", store.answer.getText());
-            assertNull(store.workflow.businessData().get("approval"));
-            assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains(StubGiteaCommitServer.COMMIT_SHA));
+            assertNull(store.workflow.variables().get("approval"));
+            assertTrue(String.valueOf(store.workflow.variables().get("result")).contains(StubGiteaCommitServer.COMMIT_SHA));
         }
     }
 
@@ -146,7 +146,7 @@ class DbtModelingWorkflowTest {
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
         assertEquals("请先在输入框选择数据源后再继续", store.answer.getText());
-        assertTrue(String.valueOf(store.workflow.businessData().get("result")).contains("本会话未选择上游数据源"));
+        assertTrue(String.valueOf(store.workflow.variables().get("result")).contains("本会话未选择上游数据源"));
         assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
         ToolCallingChatOptions finalOptions = (ToolCallingChatOptions) prompts.get(prompts.size() - 1).getOptions();
         assertTrue(finalOptions.getToolCallbacks().isEmpty());

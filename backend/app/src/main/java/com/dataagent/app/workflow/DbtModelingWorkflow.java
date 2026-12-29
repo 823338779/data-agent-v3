@@ -67,7 +67,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         上次计划：{plan}
                         上次草稿：{draftSummary}
                         用户变更：{feedback}
-                        """, "spec", context -> context.businessData().remove("feedback"));
+                        """, "spec", context -> context.variables().remove("feedback"));
         graph.addAgentNode("plan", planner, KNOWLEDGE_RULE + """
                         制定 dbt 开发计划。结合当前会话分支、现有修改集和仓库上游核实字段及口径，标明物理、语义或两者都改。仅语义变更不修改物理 SQL；缺少必需字段时，不擅自扩大范围。
                         仓库无法消除业务歧义时，用 ask_user 举具体例子提问。
@@ -90,8 +90,8 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                         已有草稿：{draftSummary}
                         修改意见：{feedback}
                         """, "draftSummary", context -> {
-            context.businessData().remove("feedback");
-            context.businessData().remove("reviewAction");
+            context.variables().remove("feedback");
+            context.variables().remove("reviewAction");
         });
         graph.addHumanNode("review", this::buildReviewQuestion, this::handleReviewAnswer);
         graph.addActionNode("commit", this::commit);
@@ -104,17 +104,17 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         graph.addConditionEdge("spec", context -> nextAfterOds(context, "plan"));
         graph.addConditionEdge("plan", context -> nextAfterOds(context, "draft"));
         graph.addConditionEdge("draft", context -> nextAfterOds(context, "review"));
-        graph.addConditionEdge("review", nodeContext -> switch ((String) nodeContext.businessData().get("reviewAction")) {
+        graph.addConditionEdge("review", nodeContext -> switch ((String) nodeContext.variables().get("reviewAction")) {
             case "commit" -> "commit";
             case "revise" -> "draft";
             case "changeSpec" -> "spec";
             case "keepDraft" -> WorkflowGraph.END;
             default -> throw new IllegalArgumentException("未知的审阅动作");
         });
-        graph.addConditionEdge("commit", context -> "UNKNOWN".equals(context.businessData().get("commitStatus"))
+        graph.addConditionEdge("commit", context -> "UNKNOWN".equals(context.variables().get("commitStatus"))
                 ? "confirmCommit" : WorkflowGraph.END);
         graph.addEdge("confirmCommit", "lookupCommit");
-        graph.addConditionEdge("lookupCommit", context -> "UNKNOWN".equals(context.businessData().get("commitStatus"))
+        graph.addConditionEdge("lookupCommit", context -> "UNKNOWN".equals(context.variables().get("commitStatus"))
                 ? "confirmCommit" : WorkflowGraph.END);
     }
 
@@ -129,7 +129,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         String draft = files.isEmpty() ? "没有待提交的文件。"
                 : "已保留 " + diff.get("branch") + " 的草稿文件 "
                         + files.stream().map(file -> ((Map<?, ?>) file).get("path")).toList() + "。";
-        context.businessData().put("result", reason + "，已停止建模。上游字段、粒度及关联尚未核实，未执行 dbt 验证或提交。"
+        context.variables().put("result", reason + "，已停止建模。上游字段、粒度及关联尚未核实，未执行 dbt 验证或提交。"
                 + draft + action);
         return WorkflowGraph.END;
     }
@@ -137,14 +137,14 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     private PendingQuestion buildReviewQuestion(WorkflowNodeContext nodeContext) {
         Map<String, Object> capturedDiff = reviewDiff(nodeContext.toolContext());
         boolean hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
-        return question(reviewText(nodeContext.businessData(), capturedDiff), "review", hasChanges
+        return question(reviewText(nodeContext.variables(), capturedDiff), "review", hasChanges
                 ? List.of("commit", "keepDraft", "revise", "changeSpec")
                 : List.of("keepDraft", "revise", "changeSpec"));
     }
 
     private void handleReviewAnswer(WorkflowNodeContext nodeContext, UserAnswer reply) {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
-        Map<String, Object> data = nodeContext.businessData();
+        Map<String, Object> data = nodeContext.variables();
         PendingQuestion question = nodeContext.pendingQuestion();
         String action = reply.questionReply().selectedAction();
         data.put("reviewAction", action);
@@ -165,7 +165,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     @SuppressWarnings("unchecked")
     private void commit(WorkflowNodeContext nodeContext) {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
-        Map<String, Object> data = nodeContext.businessData();
+        Map<String, Object> data = nodeContext.variables();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String approvedChangeSetId = (String) approved.get("changeSetId");
         Map<String, Object> result = approvedChangeSetId.isEmpty()
@@ -177,7 +177,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     @SuppressWarnings("unchecked")
     private void lookupCommit(WorkflowNodeContext nodeContext) {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
-        Map<String, Object> data = nodeContext.businessData();
+        Map<String, Object> data = nodeContext.variables();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String approvedChangeSetId = (String) approved.get("changeSetId");
         Map<String, Object> result = lookupCommitStatus(toolContextValues, approvedChangeSetId);
