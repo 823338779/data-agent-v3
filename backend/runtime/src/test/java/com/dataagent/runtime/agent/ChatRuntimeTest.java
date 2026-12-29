@@ -286,7 +286,8 @@ class ChatRuntimeTest {
         resume("新消息", null, null);
 
         assertEquals("原始需求\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
-        assertEquals("review", store.checkpoint.pendingQuestion().toolCallId());
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals("review", store.workflow.pendingQuestion().toolCallId());
         assertEquals("新消息", store.checkpoint.messages().get(2).getText());
     }
 
@@ -302,8 +303,11 @@ class ChatRuntimeTest {
         chat("开始");
 
         assertTrue(store.checkpoint.getPendingToolBatch().isWorkflowPause());
-        assertEquals("review", store.checkpoint.pendingQuestion().toolCallId());
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals(store.workflow.instanceId(), store.checkpoint.getPendingToolBatch().fromWorkflowInstanceId());
+        assertEquals("继续吗？", store.answer.getText());
         AgentEvent pausedCompleted = events.get(events.size() - 1);
+        assertEquals(store.workflow.pendingQuestion(), pausedCompleted.getPendingQuestion());
         assertEquals(AgentEventType.COMPLETED, pausedCompleted.getEventType());
         assertEquals("start", pausedCompleted.getPendingToolCallId());
 
@@ -696,7 +700,7 @@ class ChatRuntimeTest {
         graph.addHumanNode("review", context -> {
             int round = (int) context.variables().getOrDefault("round", 1);
             return new PendingQuestion("review-" + round, "第" + round + "次审阅", List.of(),
-                    "review", List.of("revise", "commit"), true);
+                    "review", List.of("revise", "commit"));
         }, (context, reply) -> {
             int round = (int) context.variables().getOrDefault("round", 1);
             context.variables().put("action", reply.questionReply().selectedAction());
@@ -711,14 +715,16 @@ class ChatRuntimeTest {
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
         model.reply(batch(start()));
         chat("修改模型");
-        assertEquals("review-1", store.checkpoint.pendingQuestion().toolCallId());
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals("review-1", events.get(events.size() - 1).getPendingQuestion().toolCallId());
         assertEquals("r1", store.checkpoint.getPendingToolBatch().origin().runId());
 
         UserAnswer revise = new UserAnswer(new QuestionReply("review-1", "revise"), "改一下", "2026-12-01T00:00:00Z");
         AcceptedRun secondRun = new AcceptedRun(new RunContext(identity, "s", "r2", Map.of()),
                 store.restoreChat(), store.workflow.withPendingAnswer(revise).withVersion(store.workflow.instanceVersion() + 1));
         runtime.run(secondRun, "改一下", revise.questionReply(), events::add);
-        assertEquals("review-2", store.checkpoint.pendingQuestion().toolCallId());
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals("review-2", events.get(events.size() - 1).getPendingQuestion().toolCallId());
         assertEquals("r1", store.checkpoint.getPendingToolBatch().origin().runId());
         assertEquals(1, store.checkpoint.getPendingToolBatch().origin().assistantMessageSequence());
 
@@ -859,6 +865,8 @@ class ChatRuntimeTest {
 
         assertNotNull(store.workflow);
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
+        assertNull(store.checkpoint.pendingQuestion());
+        assertEquals(store.workflow.pendingQuestion(), events.get(events.size() - 1).getPendingQuestion());
         assertEquals(1, store.workflow.pausedAgent().agentState().getLoopIteration());
         assertEquals(1L, store.workflow.instanceVersion());
         assertNotSame(states.get(1), store.workflow.pausedAgent().agentState());

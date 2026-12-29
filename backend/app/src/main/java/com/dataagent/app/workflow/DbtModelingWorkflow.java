@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.stereotype.Component;
@@ -118,10 +119,23 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
             context.variables().remove("reviewAction");
         });
         graph.addHumanNode("review", this::buildReviewQuestion, this::handleReviewAnswer);
+        graph.addAgentNode("discuss", agent.forNodeWithTools("review-discussion", Set.of()), """
+                根据当前草稿和审阅上下文回应用户。回答追问，或解释用户意见的影响。不要声称已修改、提交或查询。
+                用户希望修改草稿或变更需求时，询问必要细节并提示可输入意见后点击相应按钮。
+                原始需求：{request}
+                当前草稿：{draftSummary}
+                审阅内容：{reviewText}
+                上次回复：{discussionContext}
+                用户回复：{discussionInput}
+                """, "discussionReply", context -> {
+            context.variables().remove("discussionContext");
+            context.variables().remove("discussionInput");
+        });
         graph.addActionNode("commit", this::commit);
         graph.addHumanNode("confirmCommit",
-                context -> question("提交结果待核实。可查询原修改集的提交结果。", "lookup", List.of("lookupCommit")),
-                (context, reply) -> {});
+                context -> question(Objects.toString(context.variables().remove("discussionReply"),
+                        "提交结果待核实。可查询原修改集的提交结果。"), "lookup", List.of("lookupCommit")),
+                this::handleReviewAnswer);
         graph.addActionNode("lookupCommit", this::lookupCommit);
 
         graph.showNodeOutput("spec", "spec");
@@ -139,11 +153,15 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
             case "revise" -> "draft";
             case "changeSpec" -> "spec";
             case "keepDraft" -> WorkflowGraph.END;
+            case "discuss" -> "discuss";
             default -> throw new IllegalArgumentException("未知的审阅动作");
         });
         graph.addConditionEdge("commit", context -> "UNKNOWN".equals(context.variables().get("commitStatus"))
                 ? "confirmCommit" : WorkflowGraph.END);
-        graph.addEdge("confirmCommit", "lookupCommit");
+        graph.addConditionEdge("confirmCommit", context -> context.variables().containsKey("discussionInput")
+                ? "discuss" : "lookupCommit");
+        graph.addConditionEdge("discuss", context -> "UNKNOWN".equals(context.variables().get("commitStatus"))
+                ? "confirmCommit" : "review");
         graph.addConditionEdge("lookupCommit", context -> "UNKNOWN".equals(context.variables().get("commitStatus"))
                 ? "confirmCommit" : WorkflowGraph.END);
     }
@@ -165,9 +183,17 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     }
 
     private PendingQuestion buildReviewQuestion(WorkflowNodeContext nodeContext) {
-        Map<String, Object> capturedDiff = reviewDiff(nodeContext);
-        boolean hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
-        return question(reviewText(nodeContext.variables(), capturedDiff), "review", hasChanges
+        Map<String, Object> data = nodeContext.variables();
+        String text = (String) data.remove("discussionReply");
+        boolean hasChanges;
+        if (text == null) {
+            Map<String, Object> capturedDiff = reviewDiff(nodeContext);
+            hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
+            text = reviewText(data, capturedDiff);
+        } else {
+            hasChanges = Boolean.TRUE.equals(data.remove("canCommit"));
+        }
+        return question(text, "review", hasChanges
                 ? List.of("commit", "keepDraft", "revise", "changeSpec")
                 : List.of("keepDraft", "revise", "changeSpec"));
     }
@@ -176,20 +202,44 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
         Map<String, Object> data = nodeContext.variables();
         PendingQuestion question = nodeContext.pendingQuestion();
-        String action = reply.questionReply().selectedAction();
-        data.put("reviewAction", action);
+        String action = reviewAction(question, reply.answerText().strip());
+        boolean review = "review".equals(question.questionKind());
+        if (review) data.put("reviewAction", action);
+        if ("discuss".equals(action)) {
+            if (review) data.put("canCommit", question.allowedActions().contains("commit"));
+            if (data.containsKey("reviewText")) data.put("discussionContext", question.questionText());
+            else data.put("reviewText", question.questionText());
+            data.put("discussionInput", reply.answerText());
+            return;
+        }
+        String originalReview = Objects.toString(data.remove("reviewText"), question.questionText());
         switch (action) {
             case "commit" -> data.put("approval", Map.of("changeSetId", currentDraft(toolContextValues).map(GitChangeSet::getChangeSetId).orElse("")));
             case "revise", "changeSpec" -> data.put("feedback", reply.answerText());
+            case "lookupCommit" -> {}
             case "keepDraft" -> {
                 String note;
                 if (!question.allowedActions().contains("commit")) note = "已结束审阅，本次改动为空。";
                 else if (currentDraft(toolContextValues).isPresent()) note = "已保留草稿。";
                 else note = "本次未提交，当前会话没有待提交的草稿。";
-                data.put("result", note + "\n\n" + question.questionText());
+                data.put("result", note + "\n\n" + originalReview);
             }
             default -> throw new IllegalArgumentException("未知的审阅动作");
         }
+    }
+
+    private static String reviewAction(PendingQuestion question, String text) {
+        String action = switch (text) {
+            case "提交当前草稿" -> "commit";
+            case "保留草稿" -> "keepDraft";
+            case "查询提交结果" -> "lookupCommit";
+            default -> {
+                if (text.startsWith("修改草稿：")) yield "revise";
+                if (text.startsWith("变更需求：")) yield "changeSpec";
+                yield "discuss";
+            }
+        };
+        return question.allowedActions().contains(action) ? action : "discuss";
     }
 
     @SuppressWarnings("unchecked")

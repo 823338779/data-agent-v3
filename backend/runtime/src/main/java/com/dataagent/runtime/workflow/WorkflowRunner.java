@@ -66,7 +66,7 @@ public final class WorkflowRunner {
             WorkflowSnapshot next = graph.step(current, runExecution);
             if (next.pendingQuestion() != null) {
                 workflowTrack.recordPause(new WorkflowPauseCommit(current, next));
-                return WorkflowExecutionResult.paused(next.instanceId(), next.pendingQuestion());
+                return WorkflowExecutionResult.paused(next.instanceId());
             }
             WorkflowNodeProgress completed = graph.completedNode(current, next, runExecution.progress().batchStopSignal() != null);
             if (WorkflowGraph.END.equals(next.nodeId())) {

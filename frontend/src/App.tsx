@@ -46,7 +46,6 @@ const actionLabels: Record<WorkflowAction, string> = {
   commit: '提交当前草稿', keepDraft: '保留草稿', revise: '修改草稿',
   changeSpec: '变更需求', lookupCommit: '查询提交结果',
 };
-const requiresComment = (action?: WorkflowAction) => action === 'revise' || action === 'changeSpec';
 
 function newConversation(id: string = crypto.randomUUID()): Conversation {
   return { id, title: '新对话', messages: [] };
@@ -282,9 +281,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const pendingQuestion = selected.unloaded ? undefined : selected.pendingQuestion;
   const canReply = ready && !selected.unloaded && !running;
   const hasActions = Boolean(pendingQuestion?.actions?.length);
-  const freeTextBlocked = pendingQuestion?.allowFreeText === false;
   const hasComment = draft.trim().length > 0 && draft.length <= 16000;
-  const canSend = canReply && !loadingDefaultOds && hasComment && !hasActions && !freeTextBlocked;
+  const canSend = canReply && !loadingDefaultOds && hasComment;
   const questionMessage = pendingQuestion?.options.length || hasActions
     ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
@@ -500,15 +498,12 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     setWorkspace(current => ({ ...current, conversations: updateResponse(current.conversations, sessionId, messageId, update, questionUpdate) }));
   }
 
-  async function send(event?: FormEvent, option?: string, action?: WorkflowAction) {
+  async function send(event?: FormEvent, option?: string, usesDraft = option === undefined) {
     event?.preventDefault();
-    if ((hasActions && !action) || (freeTextBlocked && option === undefined && !action) || (requiresComment(action) && !hasComment)) return;
-    if (!(option === undefined && !action ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
+    if (!(option === undefined ? canSend : canReply) || activeRequestsBySession.current.has(selected.id)) return;
     const sessionId = selected.id;
-    const message = action && !requiresComment(action) ? actionLabels[action] : option ?? draft.trim();
-    const feedback = pendingQuestion
-      ? { toolCallId: pendingQuestion.toolCallId, action }
-      : undefined;
+    const message = option ?? draft.trim();
+    const feedback = pendingQuestion ? { toolCallId: pendingQuestion.toolCallId } : undefined;
     const choice = feedback ? undefined : pendingSource;
     const odsSelection = choice ? { dataSourceId: choice.id, scopeVersion: choice.scopeVersion } : undefined;
     setOdsNotices(current => ({ ...current, [sessionId]: '' }));
@@ -558,7 +553,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         }
         updateMessage(sessionId, answer.id, current => applyAgentEvent(current, agentEvent),
           completed ? { pendingQuestion: agentEvent.pendingQuestion } : undefined);
-        if (completed && feedback && option === undefined) {
+        if (completed && feedback && usesDraft) {
           setDrafts(current => current[sessionId] === draft ? { ...current, [sessionId]: '' } : current);
         }
       }, run.controller.signal);
@@ -624,7 +619,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const statusText = connection.state === 'ready' ? connection.config.model || '模型已配置' : connection.state === 'checking' ? '正在检查连接' : connection.state === 'unconfigured' ? '模型未配置' : '服务未连接';
 
   const hint = draft.length > 14000 ? `${draft.length} / 16000` : running ? 'Agent 正在回复'
-    : freeTextBlocked ? '请直接点击上方选项按钮回答' : hasActions ? '输入意见后选择审阅动作，或直接选择操作'
+    : hasActions ? '可直接回答、追问，或点击上方按钮'
     : 'Enter 发送 · Shift + Enter 换行';
 
   function closeDialog() {
@@ -717,13 +712,18 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                       {message === questionMessage && pendingQuestion && (
                         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={pendingQuestion.question}>
                           {message.state !== 'completed' && <p className="basis-full wrap-anywhere">{pendingQuestion.question}</p>}
-                          {pendingQuestion.actions?.map(action => (
-                            <Button key={action} variant={action === 'commit' ? 'primary' : 'secondary'}
-                              disabled={!canReply || (requiresComment(action) && !hasComment)}
-                              onClick={() => void send(undefined, undefined, action)}>
-                              {actionLabels[action]}<ArrowRight className="size-3.5" />
-                            </Button>
-                          ))}
+                          {pendingQuestion.actions?.map(action => {
+                            const withComment = hasComment && (action === 'revise' || action === 'changeSpec');
+                            const label = actionLabels[action];
+                            const reply = withComment ? `${label}：${draft.trim()}` : label;
+                            return (
+                              <Button key={action} variant={action === 'commit' ? 'primary' : 'secondary'}
+                                disabled={!canReply || reply.length > 16000}
+                                onClick={() => void send(undefined, reply, withComment)}>
+                                {label}<ArrowRight className="size-3.5" />
+                              </Button>
+                            );
+                          })}
                           {[...new Set(pendingQuestion.options)].map(option => (
                             <Button variant="secondary" className="h-auto min-h-9 max-w-full py-2 text-left whitespace-normal"
                               key={option} disabled={!canReply} onClick={() => void send(undefined, option)}>
@@ -767,11 +767,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         <form className="rounded-2xl border border-zinc-200 bg-white p-3 shadow-xs transition-shadow focus-within:border-zinc-400 focus-within:ring-2 focus-within:ring-zinc-900/5"
           onSubmit={event => void send(event)}>
           <label className="sr-only" htmlFor="message-input">发送给 Agent 的消息</label>
-          <textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000} disabled={freeTextBlocked}
+          <textarea id="message-input" ref={textarea} rows={1} value={draft} maxLength={16000}
             className="block max-h-[25dvh] min-h-8 w-full resize-none px-1 pt-1 text-sm leading-relaxed outline-none placeholder:text-zinc-500 focus-visible:ring-0"
             onChange={event => setDrafts(current => ({ ...current, [selected.id]: event.target.value }))}
             onKeyDown={inputKeyDown} onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-            placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'}
+            placeholder={ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'}
             aria-describedby="composer-help" />
           <div className="mt-3 flex items-center gap-2 sm:gap-3">
             <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource} autoSelectFirst={loadingDefaultOds}

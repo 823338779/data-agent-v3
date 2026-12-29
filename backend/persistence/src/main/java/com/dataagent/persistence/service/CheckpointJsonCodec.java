@@ -41,24 +41,28 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        JSONObject encoded = JSONObject.of("question", batch.pendingQuestion() == null ? null : encodeQuestion(batch.pendingQuestion()),
-                "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
+        JSONObject encoded = JSONObject.of("completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.origin().runId(),
                 "originAssistantSequence", batch.origin().assistantMessageSequence());
         encoded.put("fromWorkflowInstanceId", batch.fromWorkflowInstanceId());
+        if (!batch.isWorkflowPause()) {
+            encoded.put("question", batch.pendingQuestion() == null ? null : encodeQuestion(batch.pendingQuestion()));
+        }
         return encoded;
     }
 
     static void restorePendingBatch(AgentLoopState state, JSONObject stored) {
-        JSONObject question = stored.getJSONObject("question");
+        String workflowId = stored.getString("fromWorkflowInstanceId", stored.getString("workflowInstanceId"));
+        // 旧快照也保存过工作流问题，恢复时只认工作流实例中的当前问题。
+        JSONObject question = workflowId == null ? stored.getJSONObject("question") : null;
         List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                 .map(part -> (ToolResultPart) decodePart(part)).toList();
         JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
         List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
         ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
         PendingToolBatch batch = new PendingToolBatch(question == null ? null : decodeQuestion(question), completedReceipts,
-                allowed, origin, stored.getString("fromWorkflowInstanceId", stored.getString("workflowInstanceId")));
+                allowed, origin, workflowId);
         state.setPendingToolBatch(batch);
     }
 
@@ -70,10 +74,9 @@ final class CheckpointJsonCodec {
 
     static PendingQuestion decodeQuestion(JSONObject question) {
         JSONArray actions = question.getJSONArray("actions");
-        boolean allowFreeText = question.get("allowFreeText") == null || question.getBooleanValue("allowFreeText");
         return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
                 question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
-                actions == null ? null : actions.toJavaList(String.class), allowFreeText);
+                actions == null ? null : actions.toJavaList(String.class));
     }
 
     static JSONObject encodeReply(QuestionReply reply) {

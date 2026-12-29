@@ -11,6 +11,7 @@ import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowNodeStatus;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.time.Instant;
@@ -48,19 +49,22 @@ public final class ChatRuntime {
                 chatState = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             }
             UserAnswer answer = null;
-            if (chatState.pendingQuestion() == null) {
+            PendingToolBatch pending = chatState.getPendingToolBatch();
+            if (pending == null || pending.isRetryAfterAnswer()) {
                 chatState.appendMessage(new UserMessage(userInput));
             } else {
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());
             }
             agent.run(runExecution, chatState, answer, workflows);
-            AssistantMessage visible = visibleReply(chatState);
-            runExecution.persistence().finishCompleted(chatState, visible, workflowTrack.pendingPauseCommit());
-            if (workflowTrack.pendingPauseCommit() != null) {
+            WorkflowPauseCommit pause = workflowTrack.pendingPauseCommit();
+            PendingQuestion question = pause == null ? chatState.pendingQuestion() : pause.next().pendingQuestion();
+            AssistantMessage visible = visibleReply(chatState, question);
+            runExecution.persistence().finishCompleted(chatState, visible, pause);
+            if (pause != null) {
                 runExecution.events().endActiveNode(WorkflowNodeStatus.WAITING, null);
             }
             runExecution.events().modelCompleted(visible.getText());
-            runExecution.events().complete(visible.getText(), chatState.pendingQuestion(), pendingToolCallId(chatState));
+            runExecution.events().complete(visible.getText(), question, pendingToolCallId(chatState));
         } catch (ReactIterationLimitException limit) {
             runExecution.persistence().finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
             runExecution.events().endActiveNode(WorkflowNodeStatus.ITERATION_LIMIT, limit.getMessage());
@@ -95,9 +99,8 @@ public final class ChatRuntime {
     }
 
     /** 提问只展示正文，断点内仍保留原始调用批次。 */
-    private AssistantMessage visibleReply(AgentLoopState state) {
+    private AssistantMessage visibleReply(AgentLoopState state, PendingQuestion question) {
         AssistantMessage reply = state.lastAssistant();
-        PendingQuestion question = state.pendingQuestion();
         if (question == null) {
             return reply;
         }

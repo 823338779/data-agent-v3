@@ -18,14 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PendingToolBatchTest {
 
     @Test
-    void verifyAgainstAllowsStartWorkflowWithInnerQuestionId() {
-        PendingQuestion innerQuestion = new PendingQuestion("inner-q-1", "请审阅草稿", List.of(), "review", List.of("commit"), true);
-        PendingToolBatch batch = new PendingToolBatch(innerQuestion, List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("run-1", 2), "wf-1");
+    void verifyAgainstAllowsStartWorkflowWithoutCopyingTheQuestion() {
+        PendingToolBatch batch = new PendingToolBatch(null, List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("run-1", 2), "wf-1");
         AssistantMessage assistant = AssistantMessage.builder()
                 .toolCalls(List.of(new ToolCall("call-wf-1", "function", "startWorkFlow", "{\"workflow\":\"dbt\",\"request\":\"改模型\"}")))
                 .build();
 
         assertTrue(batch.isWorkflowPause());
+        assertFalse(batch.isRetryAfterAnswer());
         assertEquals("run-1", batch.origin().runId());
         assertEquals(2, batch.origin().assistantMessageSequence());
         assertDoesNotThrow(() -> batch.verifyAgainst(assistant));
@@ -33,8 +33,7 @@ class PendingToolBatchTest {
 
     @Test
     void verifyAgainstRejectsAskUserWhenWorkflowPauseIsSet() {
-        PendingQuestion innerQuestion = new PendingQuestion("call-ask-1", "请确认", List.of());
-        PendingToolBatch batch = new PendingToolBatch(innerQuestion, List.of(), List.of("ask_user"), new ToolBatchOrigin("run-1", 2), "wf-1");
+        PendingToolBatch batch = new PendingToolBatch(null, List.of(), List.of("ask_user"), new ToolBatchOrigin("run-1", 2), "wf-1");
         AssistantMessage assistant = AssistantMessage.builder()
                 .toolCalls(List.of(new ToolCall("call-ask-1", "function", "ask_user", "{\"question\":\"请确认\"}")))
                 .build();
@@ -55,19 +54,11 @@ class PendingToolBatchTest {
     }
 
     @Test
-    void withWorkflowQuestionPreservesBatchOriginAndWorkflowId() {
-        ToolResultPart completed = new ToolResultPart("call-0", "search", List.of(TextPart.of("ok")), false, null, Map.of());
-        PendingQuestion first = new PendingQuestion("q-1", "第一个问题", List.of());
-        PendingQuestion second = new PendingQuestion("q-2", "第二个问题", List.of(), "review", List.of("commit"), true);
-        PendingToolBatch original = new PendingToolBatch(first, List.of(completed), List.of("search", "startWorkFlow"), new ToolBatchOrigin("run-origin", 5), "wf-42");
-
-        PendingToolBatch updated = original.withWorkflowQuestion(second);
-
-        assertEquals(second, updated.pendingQuestion());
-        assertEquals(List.of(completed), updated.completedReceipts());
-        assertEquals(List.of("search", "startWorkFlow"), updated.allowedToolNames());
-        assertEquals(new ToolBatchOrigin("run-origin", 5), updated.origin());
-        assertEquals("wf-42", updated.fromWorkflowInstanceId());
+    void retryAfterAnswerHasNeitherQuestionNorWorkflow() {
+        ToolResultPart completed = new ToolResultPart("call-0", "ask_user", List.of(TextPart.of("ok")), false, null, Map.of());
+        PendingToolBatch batch = new PendingToolBatch(null, List.of(completed), List.of("ask_user", "search"), new ToolBatchOrigin("run-origin", 5));
+        assertFalse(batch.isWorkflowPause());
+        assertTrue(batch.isRetryAfterAnswer());
     }
 
     @Test

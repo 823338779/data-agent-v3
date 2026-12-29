@@ -45,19 +45,18 @@ class PostgresConversationStoreContractTest {
     }
 
     @Test
-    void matchesWaitingWorkflowRequiresMatchingQuestionIdAsWellAsInstanceId() {
-        WorkflowSnapshot snapshot = WorkflowSnapshot.start("dbt-modeling", 1, "review", Map.of())
-                .withHumanQuestion(new PendingQuestion("review-2", "第二次审阅", List.of()), Map.of());
-        PendingToolBatch staleBatch = new PendingToolBatch(
-                new PendingQuestion("review-1", "第一次审阅", List.of()),
-                List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("r1", 1), snapshot.instanceId());
-        PendingToolBatch matchingBatch = new PendingToolBatch(
-                new PendingQuestion("review-2", "第二次审阅", List.of()),
-                List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("r1", 1), snapshot.instanceId());
+    void workflowPauseRequiresMatchingInstanceAndAnOpenQuestion() {
+        WorkflowSnapshot initial = WorkflowSnapshot.start("dbt-modeling", 1, "review", Map.of());
+        WorkflowSnapshot snapshot = initial.withHumanQuestion(new PendingQuestion("review-2", "第二次审阅", List.of()), Map.of());
+        PendingToolBatch batch = new PendingToolBatch(null, List.of(), List.of("startWorkFlow"),
+                new ToolBatchOrigin("r1", 1), snapshot.instanceId());
+        WorkflowSnapshot other = WorkflowSnapshot.start("dbt-modeling", 1, "review", Map.of())
+                .withHumanQuestion(snapshot.pendingQuestion(), Map.of());
 
-        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(staleBatch, snapshot));
-        assertTrue(PostgresConversationStore.matchesWaitingWorkflow(matchingBatch, snapshot));
-        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(matchingBatch, null));
+        assertTrue(PostgresConversationStore.matchesWaitingWorkflow(batch, snapshot));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, initial));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, other));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, null));
     }
 
     @Test

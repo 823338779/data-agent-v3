@@ -9,7 +9,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 /**
  * 工具暂停时的批次断点。
  *
- * @param pendingQuestion    待答问题；为 null 时回答已在回执中，恢复时直接执行剩余调用
+ * @param pendingQuestion    本批次直接发起的 ask_user 问题，工作流问题由 WorkflowSnapshot 保存
  * @param completedReceipts  暂停前已经执行并落库的回执，恢复时不重跑
  * @param allowedToolNames   暂停时模型实际可用的工具名；旧快照缺少该信息时为 null
  * @param origin             原批次助手消息的定位信息（所在 Run 及序号）
@@ -32,6 +32,10 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         return fromWorkflowInstanceId != null;
     }
 
+    public boolean isRetryAfterAnswer() {
+        return !isWorkflowPause() && pendingQuestion == null;
+    }
+
     /** 回执必须依次对应批次前缀。仍在等待回答时，下一次调用必须是提问或工作流暂停点。 */
     public void verifyAgainst(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
@@ -44,7 +48,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         if (pausedIndex >= calls.size()) {
             throw new IllegalStateException("待答断点与原调用不匹配");
         }
-        if (pendingQuestion == null) {
+        if (isRetryAfterAnswer()) {
             return;
         }
         AssistantMessage.ToolCall pausedCall = calls.get(pausedIndex);
@@ -60,10 +64,5 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
     public PendingToolBatch withOriginSequence(int assistantMessageSequence) {
         return new PendingToolBatch(pendingQuestion, completedReceipts, allowedToolNames,
                 new ToolBatchOrigin(origin.runId(), assistantMessageSequence), fromWorkflowInstanceId);
-    }
-
-    public PendingToolBatch withWorkflowQuestion(PendingQuestion updatedQuestion) {
-        return new PendingToolBatch(updatedQuestion, completedReceipts, allowedToolNames,
-                origin, fromWorkflowInstanceId);
     }
 }

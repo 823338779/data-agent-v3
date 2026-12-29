@@ -228,7 +228,7 @@ class PersistenceNamingIntegrationTest {
             AssistantMessage call = workflow ? toolCall("w", "startWorkFlow", "{\"workflow\":\"demo\",\"request\":\"核对\"}")
                     : toolCall("q", "ask_user", "{}");
             state = new AgentLoopState(List.of(call));
-            state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), new ToolBatchOrigin(id, 1), instanceId));
+            state.setPendingToolBatch(new PendingToolBatch(workflow ? null : question, List.of(), List.of(call.getToolCalls().get(0).name()), new ToolBatchOrigin(id, 1), instanceId));
         }
         store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()), pauseCommit);
     }
@@ -450,7 +450,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("call-wf", "function", "startWorkFlow", "{\"workflow\":\"test-workflow\",\"request\":\"start\"}"),
                 new AssistantMessage.ToolCall("tail", "function", "search", "{}"))).build();
         AgentLoopState firstChat = new AgentLoopState(List.of(new UserMessage("start"), parentBatch));
-        firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow", "search"),
+        firstChat.setPendingToolBatch(new PendingToolBatch(null, List.of(), List.of("startWorkFlow", "search"),
                 new ToolBatchOrigin(firstRun.context().runId(), 1), binding.instanceId()));
         conversationStore.finishCompleted(identity, firstRun.context().runId(), 2, 1, firstChat,
                 new AssistantMessage("First?"), new WorkflowPauseCommit(binding, firstWaiting));
@@ -460,6 +460,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals("call-wf", snap.getPendingToolCallId());
         assertEquals(firstRun.context().runId(), snap.getPendingToolOriginRunId());
 
+        assertThrows(StaleQuestionReplyException.class, () -> begin(identity, sessionId, "one", null));
         AcceptedRun secondRun = begin(identity, sessionId, "one", new QuestionReply("first", null));
         WorkflowSnapshot second = secondRun.claimedWorkflow();
         assertEquals(binding.instanceId(), second.instanceId());
@@ -467,10 +468,12 @@ class PersistenceNamingIntegrationTest {
         PendingQuestion secondQuestion = new PendingQuestion("second", "Second?", List.of());
         WorkflowSnapshot secondWaiting = second.withHumanQuestion(secondQuestion, second.variables());
         AgentLoopState secondChat = secondRun.restoredChatState();
-        secondChat.setPendingToolBatch(secondChat.getPendingToolBatch().withWorkflowQuestion(secondQuestion));
         conversationStore.finishCompleted(identity, secondRun.context().runId(), 2, 1, secondChat,
                 new AssistantMessage("Second?"), new WorkflowPauseCommit(second, secondWaiting));
 
+        assertNull(latestState(identity, sessionId).pendingQuestion());
+        assertEquals(secondQuestion, conversationStore.getConversationHistoryView(identity, sessionId).orElseThrow().getPendingQuestion());
+        assertThrows(StaleQuestionReplyException.class, () -> begin(identity, sessionId, "one", new QuestionReply("first", null)));
         AcceptedRun thirdRun = begin(identity, sessionId, "two", new QuestionReply("second", null));
         assertEquals(parentBatch.getToolCalls(), thirdRun.restoredChatState().lastAssistant().getToolCalls());
         WorkflowSnapshot third = thirdRun.claimedWorkflow();
@@ -483,6 +486,7 @@ class PersistenceNamingIntegrationTest {
         WorkflowInstanceEntity completedRow = bean(WorkflowInstancePersistenceService.class).findById(userId, binding.instanceId());
         assertEquals("COMPLETED", completedRow.getWorkflowStatus());
 
+        assertThrows(StaleQuestionReplyException.class, () -> begin(identity, sessionId, "two", new QuestionReply("second", null)));
         AgentLoopState restored = begin(identity, sessionId, "新问题", null).restoredChatState();
         assertNull(restored.getPendingToolBatch());
         assertEquals(List.of(parentBatch.getToolCalls().get(0)), restored.lastAssistant().getToolCalls());
@@ -838,6 +842,8 @@ class PersistenceNamingIntegrationTest {
         assertEquals("draft", waiting.nodeId());
         assertEquals("developer", waiting.pausedAgent().agentName());
         assertEquals("metric", waiting.pendingQuestion().toolCallId());
+        assertNull(latestState(owner, session).pendingQuestion());
+        assertEquals(waiting.pendingQuestion(), conversationStore.getConversationHistoryView(owner, session).orElseThrow().getPendingQuestion());
         assertEquals(0, edits.get());
         assertEquals(5, instructions.size());
         assertTrue(instructions.get(3).contains("财务指标规范"));
@@ -853,11 +859,11 @@ class PersistenceNamingIntegrationTest {
         WorkflowSnapshot review = workflows.waiting(owner.userId(), session).orElseThrow();
         assertEquals("review", review.nodeId());
         assertEquals(decision, review.variables().get("draftSummary"));
-        runDbt(runtime, owner, session, "补注释", new QuestionReply(review.pendingQuestion().toolCallId(), "revise"), edits);
+        runDbt(runtime, owner, session, "修改草稿：补注释", new QuestionReply(review.pendingQuestion().toolCallId(), null), edits);
         assertTrue(instructions.get(6).contains(decision));
         WorkflowSnapshot revised = workflows.waiting(owner.userId(), session).orElseThrow();
-        runDbt(runtime, owner, session, "改为包含退款",
-                new QuestionReply(revised.pendingQuestion().toolCallId(), "changeSpec"), edits);
+        runDbt(runtime, owner, session, "变更需求：改为包含退款",
+                new QuestionReply(revised.pendingQuestion().toolCallId(), null), edits);
         assertTrue(instructions.get(7).contains(decision));
         assertTrue(instructions.get(7).contains("改为包含退款"));
         assertTrue(instructions.get(8).contains("改为包含退款"));
@@ -1458,6 +1464,27 @@ class PersistenceNamingIntegrationTest {
                 .filter(tool -> visit.equals(tool.path("visitId"))).map(tool -> tool.path("id").asString()).toList());
     }
 
+    @Test void workflowReviewAcceptsFollowUpAndKeepsOriginalDraftAcrossTurns() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ChatService chat = bean(ChatService.class);
+        ChatRuntime runtime = scriptedDbtRuntime(new ArrayDeque<>(List.of(
+                toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
+                new AssistantMessage("订单需求"), new AssistantMessage("订单计划"), new AssistantMessage("订单草稿"),
+                new AssistantMessage("目前没有改动。"), new AssistantMessage("已结束审阅"))));
+        runtime.run(begin(owner, session, "订单", null), "订单", null, event -> {});
+        PendingQuestion review = chat.history(owner, session).orElseThrow().pendingQuestion();
+        QuestionReply followUp = new QuestionReply(review.toolCallId(), null);
+        runtime.run(begin(owner, session, "改了什么？", followUp), "改了什么？", followUp, event -> {});
+        PendingQuestion continued = chat.history(owner, session).orElseThrow().pendingQuestion();
+        assertEquals("目前没有改动。", continued.questionText());
+        assertEquals(review.allowedActions(), continued.allowedActions());
+        assertNotEquals(review.toolCallId(), continued.toolCallId());
+        QuestionReply keep = new QuestionReply(continued.toolCallId(), null);
+        runtime.run(begin(owner, session, "保留草稿", keep), "保留草稿", keep, event -> {});
+        assertNull(chat.history(owner, session).orElseThrow().pendingQuestion());
+    }
+
     @Test void workflowHistoryKeepsNodeResultsAndToolVisitsAcrossReviewAndRework() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
@@ -1481,10 +1508,10 @@ class PersistenceNamingIntegrationTest {
         assertEquals(nodes.get(1).path("visitId").asString(), diff.path("visitId").asString());
         assertTrue(chat.history(new AccountIdentity(createUser()), session).isEmpty());
 
-        QuestionReply revise = new QuestionReply(first.at("/pendingQuestion/toolCallId").asString(), "revise");
-        runtime.run(begin(owner, session, "加维度", revise), "加维度", revise, events::add);
+        QuestionReply revise = new QuestionReply(first.at("/pendingQuestion/toolCallId").asString(), null);
+        runtime.run(begin(owner, session, "修改草稿：加维度", revise), "修改草稿：加维度", revise, events::add);
         PendingQuestion review = chat.history(owner, session).orElseThrow().pendingQuestion();
-        QuestionReply keep = new QuestionReply(review.toolCallId(), "keepDraft");
+        QuestionReply keep = new QuestionReply(review.toolCallId(), null);
         runtime.run(begin(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
         JsonNode restored = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
         List<JsonNode> history = restored.findValues("node");
@@ -1730,13 +1757,13 @@ class PersistenceNamingIntegrationTest {
                 "edits", List.of(Map.of("startLine", 7, "endLine", 7, "newText", "        description: 订单唯一标识"))))));
         script.add(toolCall("diff2", "git_diff", "{}"));
         script.add(new AssistantMessage("已补列说明。核对 ods_shop 全表，待执行 dbt build。"));
-        odsTurn(runtime, owner, session, "补列说明", null, new QuestionReply(review.toolCallId(), "revise"));
+        odsTurn(runtime, owner, session, "修改草稿：补列说明", null, new QuestionReply(review.toolCallId(), null));
         PendingQuestion revised = workflows.findWaiting(owner.userId(), session).orElseThrow().pendingQuestion();
         assertTrue(revised.questionText().contains("订单唯一标识"));
         assertEquals(0, git.commitCount());
         script.add(new AssistantMessage(exists ? "已保留草稿" : "已提交到测试仓库"));
         odsTurn(runtime, owner, session, exists ? "保留草稿" : "提交当前草稿", null,
-                new QuestionReply(revised.toolCallId(), exists ? "keepDraft" : "commit"));
+                new QuestionReply(revised.toolCallId(), null));
         assertTrue(workflows.findWaiting(owner.userId(), session).isEmpty());
         assertEquals(exists ? 0 : 1, git.commitCount());
         Map<String, String> files = new java.util.HashMap<>(git.committedFiles());

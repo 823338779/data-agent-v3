@@ -129,6 +129,8 @@ class DbtModelingWorkflowTest {
                     new AssistantMessage("需求：订单模型"),
                     new AssistantMessage("计划：改 orders.sql"),
                     new AssistantMessage("草稿已完成"),
+                    new AssistantMessage("当前草稿会改动 orders.sql。"),
+                    new AssistantMessage("还没有收到确定的提交结果。"),
                     new AssistantMessage("主助手总结：已提交")));
             ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of());
 
@@ -138,33 +140,49 @@ class DbtModelingWorkflowTest {
             PendingQuestion reviewQ = store.workflow.pendingQuestion();
             assertTrue(reviewQ.allowedActions().contains("commit"));
 
-            UserAnswer approve = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"), "提交", "2026-12-28T00:00:00Z");
-            runTurn(runtime, "r2", "提交", approve.questionReply(),
-                    store.workflow.withPendingAnswer(approve).withVersion(store.workflow.instanceVersion() + 1));
+            UserAnswer followUp = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"),
+                    "提交当前草稿会修改哪些文件？", "2026-12-28T00:00:00Z");
+            runTurn(runtime, "review-question", followUp.answerText(), followUp.questionReply(),
+                    store.workflow.withPendingAnswer(followUp).withVersion(store.workflow.instanceVersion() + 1));
+            assertEquals("review", store.workflow.nodeId());
+            assertEquals("WAITING", store.workflowStatus);
+            assertTrue(store.answer.getText().contains("当前草稿会改动 orders.sql。"));
+            assertTrue(availableTools.get(availableTools.size() - 1).isEmpty());
+            assertNull(store.workflow.variables().get("approval"));
+            assertEquals(reviewQ.allowedActions(), store.workflow.pendingQuestion().allowedActions());
+            assertNotEquals(reviewQ.toolCallId(), store.workflow.pendingQuestion().toolCallId());
+
+            replyWithText(runtime, "r2", "提交当前草稿");
             assertEquals("WAITING", store.workflowStatus);
             assertEquals("confirmCommit", store.workflow.nodeId());
             String firstConfirmVisitId = store.workflow.nodeVisitId();
             PendingQuestion firstLookupQ = store.workflow.pendingQuestion();
             assertEquals(List.of("lookupCommit"), firstLookupQ.allowedActions());
 
-            UserAnswer lookup1 = new UserAnswer(new QuestionReply(firstLookupQ.toolCallId(), "lookupCommit"), "查询", "2026-12-28T00:01:00Z");
-            runTurn(runtime, "r3", "查询", lookup1.questionReply(),
-                    store.workflow.withPendingAnswer(lookup1).withVersion(store.workflow.instanceVersion() + 1));
+            replyWithText(runtime, "lookup-question", "为什么还不能确认？");
+            assertEquals("confirmCommit", store.workflow.nodeId());
+            assertTrue(store.answer.getText().contains("还没有收到确定的提交结果。"));
+            assertEquals(firstLookupQ.allowedActions(), store.workflow.pendingQuestion().allowedActions());
+            replyWithText(runtime, "r3", "查询提交结果");
             assertEquals("WAITING", store.workflowStatus);
             assertEquals("confirmCommit", store.workflow.nodeId());
             assertNotEquals(firstConfirmVisitId, store.workflow.nodeVisitId());
             PendingQuestion secondLookupQ = store.workflow.pendingQuestion();
             assertNotEquals(firstLookupQ.toolCallId(), secondLookupQ.toolCallId());
 
-            UserAnswer lookup2 = new UserAnswer(new QuestionReply(secondLookupQ.toolCallId(), "lookupCommit"), "再查一次", "2026-12-28T00:02:00Z");
-            runTurn(runtime, "r4", "再查一次", lookup2.questionReply(),
-                    store.workflow.withPendingAnswer(lookup2).withVersion(store.workflow.instanceVersion() + 1));
+            replyWithText(runtime, "r4", "查询提交结果");
             assertEquals("COMPLETED", store.workflowStatus);
             assertEquals(ConversationRunStatus.COMPLETED, store.status);
             assertEquals("主助手总结：已提交", store.answer.getText());
             assertNull(store.workflow.variables().get("approval"));
             assertTrue(String.valueOf(store.workflow.variables().get("result")).contains(StubGiteaCommitServer.COMMIT_SHA));
         }
+    }
+
+    private void replyWithText(ChatRuntime runtime, String runId, String text) {
+        QuestionReply reply = new QuestionReply(store.workflow.pendingQuestion().toolCallId(), null);
+        UserAnswer answer = new UserAnswer(reply, text, "2026-12-28T00:00:00Z");
+        runTurn(runtime, runId, text, reply, store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1));
     }
 
     @Test

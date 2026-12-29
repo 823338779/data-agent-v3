@@ -84,7 +84,7 @@ class ConversationViewMapperTest {
                 "{\"workflow\":\"dbt-modeling\",\"request\":\"改模型\"}");
         AssistantMessage toolMessage = HistoryMessages.restoreAssistant(1, 1, "", List.of(wfCall), false);
         AssistantMessage questionText = HistoryMessages.restoreAssistant(2, 1, "请审阅草稿", List.of(), false);
-        PendingQuestion innerQuestion = new PendingQuestion("inner-review-1", "请审阅草稿", List.of(), "review", List.of("commit"), true);
+        PendingQuestion innerQuestion = new PendingQuestion("inner-review-1", "请审阅草稿", List.of(), "review", List.of("commit"));
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
                 List.of(run("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),

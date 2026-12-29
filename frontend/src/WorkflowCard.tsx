@@ -13,7 +13,7 @@ export type WorkflowTrace = { lastMessageId: string; visits: Map<string, Visit> 
 
 const dbtNodes: Record<string, string> = {
   spec: '需求分析', plan: '开发规划', draft: '草稿生成', review: '人工审阅',
-  commit: '提交草稿', confirmCommit: '确认提交结果', lookupCommit: '查询提交结果',
+  discuss: '回复追问', commit: '提交草稿', confirmCommit: '确认提交结果', lookupCommit: '查询提交结果',
 };
 const recentToolCount = 4;
 

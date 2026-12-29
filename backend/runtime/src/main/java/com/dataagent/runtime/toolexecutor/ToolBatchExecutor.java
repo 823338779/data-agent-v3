@@ -2,6 +2,7 @@ package com.dataagent.runtime.toolexecutor;
 
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
+import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.StaleQuestionReplyException;
@@ -77,8 +78,11 @@ public final class ToolBatchExecutor {
     public void resume(ToolCallingChatOptions options, UserAnswer answer) {
         RunProgress progress = runExecution.progress();
         PendingToolBatch pending = state.getPendingToolBatch();
-        boolean retryAfterAnswer = pending.pendingQuestion() == null;
-        if (!retryAfterAnswer && !pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
+        PendingQuestion question = pending.isWorkflowPause()
+                ? runExecution.workflow().requireClaimedForResume(pending.fromWorkflowInstanceId()).pendingQuestion()
+                : pending.pendingQuestion();
+        boolean retryAfterAnswer = pending.isRetryAfterAnswer();
+        if (!retryAfterAnswer && !question.accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
         }
         AssistantMessage request = state.lastAssistant();
@@ -112,7 +116,6 @@ public final class ToolBatchExecutor {
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.fromWorkflowInstanceId());
             if (workflowResult.isPaused()) {
-                state.setPendingToolBatch(pending.withWorkflowQuestion(workflowResult.pendingQuestion()));
                 return;
             }
             ToolResultPart receipt = ConversationTranscript.toolResult(pausedCall, workflowResult.result());
@@ -171,7 +174,7 @@ public final class ToolBatchExecutor {
             if (result instanceof StartWorkflowResult start) {
                 WorkflowExecutionResult workflowResult = workflows.start(runExecution, start, latestUserInput());
                 if (workflowResult.isPaused()) {
-                    state.setPendingToolBatch(new PendingToolBatch(workflowResult.pendingQuestion(), receipts, allowed,
+                    state.setPendingToolBatch(new PendingToolBatch(null, receipts, allowed,
                             origin, workflowResult.workflowInstanceId()));
                     return;
                 }

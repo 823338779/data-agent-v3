@@ -7,14 +7,14 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 
 /** 公开给聊天界面的待答问题。 */
 public record PendingQuestion(String toolCallId, @JsonProperty("question") String questionText, @JsonProperty("options") List<String> answerOptions,
-        @JsonProperty("kind") String questionKind, @JsonProperty("actions") List<String> allowedActions, boolean allowFreeText) {
+        @JsonProperty("kind") String questionKind, @JsonProperty("actions") List<String> allowedActions) {
     public PendingQuestion(String toolCallId, String questionText, List<String> answerOptions) {
-        this(toolCallId, questionText, answerOptions, null, List.of(), true);
+        this(toolCallId, questionText, answerOptions, null, List.of());
     }
 
-    public PendingQuestion(String toolCallId, String questionText, List<String> answerOptions,
-            String questionKind, List<String> allowedActions) {
-        this(toolCallId, questionText, answerOptions, questionKind, allowedActions, true);
+    @JsonProperty("allowFreeText")
+    public boolean allowFreeText() {
+        return true;
     }
 
     public PendingQuestion {
@@ -28,17 +28,8 @@ public record PendingQuestion(String toolCallId, @JsonProperty("question") Strin
         }
     }
 
-    /** 业务动作必须来自本次展示的按钮；禁止自由输入时回答必须命中候选选项。 */
+    /** 选项仅供快捷回复，用户也可以直接提问。 */
     public boolean accepts(QuestionReply reply, String answer) {
-        if (reply == null || !toolCallId.equals(reply.toolCallId()) || answer == null || answer.isBlank()) {
-            return false;
-        }
-        if (!allowedActions.isEmpty()) {
-            return allowedActions.contains(reply.selectedAction() == null ? "" : reply.selectedAction());
-        }
-        if (reply.selectedAction() != null) {
-            return false;
-        }
-        return allowFreeText || answerOptions.contains(answer);
+        return reply != null && toolCallId.equals(reply.toolCallId()) && answer != null && !answer.isBlank();
     }
 }

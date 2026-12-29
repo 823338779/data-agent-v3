@@ -27,7 +27,7 @@ public final class AskUserTool extends AbstractTool<AskUserArguments, AwaitUserI
     public AskUserTool() {
         toolDefinition = ToolDefinition.builder()
             .name(NAME)
-            .description("向用户提出问题，等待回答后继续聊天。")
+            .description("向用户提问。用户可以自由回答或追问。收到追问时先解答，需要确认时再提问。")
             .inputSchema(JsonSchemaGenerator.generateForType(AskUserArguments.class))
             .build();
     }

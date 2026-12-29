@@ -62,12 +62,58 @@ it('sends memory confirmation as an ordinary ask_user reply and refreshes on 409
   expect(body.feedback).toEqual({ toolCallId: 'm1' });
 });
 
-it('keeps the workflow feedback format', async () => {
+it('allows a follow-up even when an older question disabled free text', async () => {
+  await open(history({ ...pending, allowFreeText: false }, 'pending', null, 'ask_user'));
+  await screen.findByRole('button', { name: '确认修改' });
+  const input = screen.getByRole('textbox', { name: '发送给 Agent 的消息' });
+  expect(input.hasAttribute('disabled')).toBe(false);
+  apiFetch.mockResolvedValueOnce(stream('s'));
+  fireEvent.change(input, { target: { value: '会修改哪些内容？' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toMatchObject({
+    message: '会修改哪些内容？', feedback: { toolCallId: 'm1' },
+  });
+});
+
+it.each(['click', 'type'])('sends the same review answer by %s', async mode => {
   await open(history({ question: '审阅', kind: 'review', options: [], actions: ['commit'], toolCallId: 'w1' }));
   apiFetch.mockResolvedValueOnce(stream('s'));
-  fireEvent.click(await screen.findByRole('button', { name: '提交当前草稿' }));
+  const shortcut = await screen.findByRole('button', { name: '提交当前草稿' });
+  if (mode === 'click') {
+    fireEvent.click(shortcut);
+  } else {
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '提交当前草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  }
   await waitFor(() => expect(apiJson.mock.calls.filter(([path]) => path === '/api/conversations/s')).toHaveLength(2));
-  expect(JSON.parse(apiFetch.mock.calls[0][1].body).feedback).toEqual({ toolCallId: 'w1', action: 'commit' });
+  const body = JSON.parse(apiFetch.mock.calls[0][1].body);
+  expect(body.message).toBe('提交当前草稿');
+  expect(body.feedback).toEqual({ toolCallId: 'w1' });
+});
+
+it('includes the draft comment in the text of a revision shortcut', async () => {
+  await open(history({ question: '审阅', kind: 'review', options: [], actions: ['revise'], toolCallId: 'w1' }));
+  const shortcut = await screen.findByRole('button', { name: '修改草稿' });
+  apiFetch.mockResolvedValueOnce(stream('s'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '补注释' } });
+  fireEvent.click(shortcut);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+  const body = JSON.parse(apiFetch.mock.calls[0][1].body);
+  expect(body.message).toBe('修改草稿：补注释');
+  expect(body.feedback).toEqual({ toolCallId: 'w1' });
+});
+
+it('allows follow-up questions while a workflow is waiting for a decision', async () => {
+  await open(history({ question: '查询？', kind: 'lookup', options: [], actions: ['lookupCommit'], toolCallId: 'w2' }));
+  await screen.findByRole('button', { name: '查询提交结果' });
+  apiFetch.mockResolvedValueOnce(stream('s'));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '为什么结果不确定？' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+  expect(JSON.parse(apiFetch.mock.calls[0][1].body)).toMatchObject({
+    message: '为什么结果不确定？', feedback: { toolCallId: 'w2' },
+  });
 });
 
 it('shows a direct memory write conflict even when the tool returned a normal receipt', async () => {

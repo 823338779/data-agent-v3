@@ -86,16 +86,18 @@ class WorkflowNodeContextTest {
     }
 
     @Test
-    void humanNodeStrictOptionsRejectFreeTextAndAcceptListedChoice() {
-        PendingQuestion strict = new PendingQuestion("confirm-1", "是否继续？", List.of("是", "否"), null, List.of(), false);
+    void humanNodeAcceptsFollowUpQuestionsAndQuickReplies() {
+        PendingQuestion question = new PendingQuestion("confirm-1", "是否继续？", List.of("是", "否"));
         WorkflowGraph graph = new WorkflowGraph("test", 1);
-        graph.addHumanNode("confirm", context -> strict, (context, answer) -> context.variables().put("ans", answer.answerText()));
+        graph.addHumanNode("confirm", context -> question, (context, answer) -> context.variables().put("ans", answer.answerText()));
         graph.addEdge(WorkflowGraph.START, "confirm");
         graph.addEdge("confirm", WorkflowGraph.END);
 
         WorkflowSnapshot paused = graph.step(graph.start(Map.of()), null);
-        UserAnswer freeText = new UserAnswer(new QuestionReply("confirm-1", null), "随便输入", "2026-12-11T00:00:00Z");
-        assertThrows(IllegalStateException.class, () -> graph.step(paused.withPendingAnswer(freeText), null));
+        UserAnswer freeText = new UserAnswer(new QuestionReply("confirm-1", null), "继续会改哪些文件？", "2026-12-11T00:00:00Z");
+        assertEquals(freeText.answerText(), graph.step(paused.withPendingAnswer(freeText), null).variables().get("ans"));
+        UserAnswer stale = new UserAnswer(new QuestionReply("old", null), "是", "2026-12-11T00:00:00Z");
+        assertThrows(IllegalStateException.class, () -> graph.step(paused.withPendingAnswer(stale), null));
 
         UserAnswer validChoice = new UserAnswer(new QuestionReply("confirm-1", null), "是", "2026-12-11T00:00:01Z");
         WorkflowSnapshot finished = graph.step(paused.withPendingAnswer(validChoice), null);
