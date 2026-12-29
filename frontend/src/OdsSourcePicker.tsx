@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { listOdsSources } from './odsApi';
 import type { OdsSourceView } from './odsApi';
 import type { OdsBinding } from './types';
@@ -13,32 +13,45 @@ export type OdsChoice = Pick<OdsSourceView, 'id' | 'name' | 'schema' | 'scopeVer
 type Props = {
   binding?: OdsBinding;
   pending?: OdsChoice;
+  autoSelectFirst: boolean;
   disabled: boolean;
   revision: number;
-  onSelect: (source?: OdsChoice) => void;
+  onSelect: (source: OdsChoice | null | undefined) => void;
   onOpenSettings: () => void;
   onNewSession: (source: OdsChoice) => void;
 };
 
-export default function OdsSourcePicker({ binding, pending, disabled, revision, onSelect, onOpenSettings, onNewSession }: Props) {
+export default function OdsSourcePicker({ binding, pending, autoSelectFirst, disabled, revision, onSelect, onOpenSettings, onNewSession }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [choices, setChoices] = useState<OdsChoice[]>();
   const [switchTo, setSwitchTo] = useState<OdsChoice>();
   const [error, setError] = useState('');
   const current = binding && !binding.invalid ? binding : pending;
-  const label = binding?.invalid ? '上游数据源已变更或删除'
+  const label = autoSelectFirst ? '正在加载上游数据源…' : binding?.invalid ? '上游数据源已变更或删除'
     : current ? `${current.name} / ${current.schema}` : '未选择上游数据源';
 
+  const loadSources = open || autoSelectFirst;
+  const selectDefault = useEffectEvent((source?: OdsChoice) => {
+    if (autoSelectFirst) onSelect(source);
+  });
+
   useEffect(() => {
-    if (!open || disabled) return;
+    if (!loadSources || disabled) return;
     const controller = new AbortController();
     setChoices(undefined); setError(''); setSwitchTo(undefined);
     void listOdsSources(controller.signal).then(items => {
-      if (!controller.signal.aborted) setChoices(items.map(({ id, name, schema, scopeVersion }) => ({ id, name, schema, scopeVersion })));
-    }).catch(() => { if (!controller.signal.aborted) setError('暂时无法加载上游数据源。可继续普通对话。'); });
+      if (controller.signal.aborted) return;
+      const sources = items.map(({ id, name, schema, scopeVersion }) => ({ id, name, schema, scopeVersion }));
+      setChoices(sources);
+      selectDefault(sources[0]);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setError('暂时无法加载上游数据源。可继续普通对话。');
+      selectDefault();
+    });
     return () => controller.abort();
-  }, [open, disabled, revision]);
+  }, [loadSources, disabled, revision]);
 
   return <Popover open={open && !disabled} onOpenChange={setOpen}>
     <PopoverTrigger asChild>
@@ -79,7 +92,7 @@ export default function OdsSourcePicker({ binding, pending, disabled, revision, 
           </Button>;
         })}
       </div>
-      {pending && !binding && <Button size="sm" variant="ghost" onClick={() => { onSelect(); setOpen(false); }}>取消选择</Button>}
+      {pending && !binding && <Button size="sm" variant="ghost" onClick={() => { onSelect(null); setOpen(false); }}>取消选择</Button>}
       {switchTo && <AlertBanner>
         改用 {switchTo.name} / {switchTo.schema} 需要新建会话。原会话与草稿会保留。
         <div className="mt-2">

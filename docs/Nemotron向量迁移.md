@@ -6,7 +6,7 @@
 
 ## 迁移到独立新索引
 
-1. 在仓库根目录打开 PowerShell。确认根目录 `.env` 或运行环境中的 `RAG_ES_URL`、`RAG_EMBEDDING_BASE_URL`、`RAG_EMBEDDING_DIMENSIONS` 和密钥指向预期的环境。模型固定为 `nvidia/nemotron-3.5-embed-1b`，维度为 1024。密钥使用 `RAG_EMBEDDING_API_KEY` 或 `OPENROUTER_API_KEY`。执行会把所有分块的文档名、标题路径及正文发给配置的向量服务，按当前配置为 OpenRouter，可能产生费用。
+1. 在仓库根目录打开 PowerShell。确认 `backend/app/src/main/resources/application.properties` 中的 `app.rag.elasticsearch.url` 和 `app.rag.embedding.base-url` 指向预期的环境，模型为 `nvidia/nemotron-3.5-embed-1b`，维度为 1024。在根目录 `.env` 或运行环境中配置 `OPENROUTER_API_KEY`。执行会把所有分块的文档名、标题路径及正文发给配置的向量服务，按当前配置为 OpenRouter，可能产生费用。
 2. 暂停知识库写入和飞书同步，等待已发起的写入可检索。保持暂停直到完成切换和验证，避免快照之后的变化遗漏。
 3. 以下命令显式运行 [NemotronIndexMigrationIT](../backend/app/src/test/java/com/dataagent/app/knowledge/NemotronIndexMigrationIT.java)。源索引只读，目标必须是未使用的新名称。普通 `mvn.cmd test` 不会触发迁移。
 
@@ -24,7 +24,7 @@ $es = 'http://127.0.0.1:9200'
 (Invoke-RestMethod "$es/agent_knowledge_chunks_nemotron_v1/_count?q=embedding_prefixed:true").count
 ```
 
-6. 验证通过后，部署新版时将运行环境中的 `RAG_ES_INDEX` 设为 `agent_knowledge_chunks_nemotron_v1`，重启应用。用知识库检索预览检查原先可命中的问题、同义改写和权限范围。确认有向量候选后再恢复写入。若切换验证失败，在恢复写入前将旧版应用和旧索引一起切回。恢复写入后若要回退，先处理两个索引的增量差异。
+6. 验证通过后，将 `application.properties` 中的 `app.rag.elasticsearch.index-name` 设为 `agent_knowledge_chunks_nemotron_v1`，重新打包并部署应用。用知识库检索预览检查原先可命中的问题、同义改写和权限范围。确认有向量候选后再恢复写入。若切换验证失败，在恢复写入前将旧版应用和旧索引一起切回。恢复写入后若要回退，先处理两个索引的增量差异。
 
 ## 默认参数的依据
 

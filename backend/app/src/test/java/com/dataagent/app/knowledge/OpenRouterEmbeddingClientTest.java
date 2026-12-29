@@ -149,7 +149,7 @@ class OpenRouterEmbeddingClientTest {
         OpenRouterEmbeddingClient client = client("");
         assertTrue(client.embed(List.of()).isEmpty());
         IllegalStateException failure = assertThrows(IllegalStateException.class, () -> client.embed(List.of("hello")));
-        assertTrue(failure.getMessage().contains("RAG_EMBEDDING_API_KEY"));
+        assertTrue(failure.getMessage().contains("OPENROUTER_API_KEY"));
     }
 
     private OpenRouterEmbeddingClient client(String apiKey) {

@@ -78,7 +78,7 @@ public class OpenRouterEmbeddingClient implements EmbeddingClient {
             return List.of();
         }
         if (embeddingModel == null) {
-            throw new IllegalStateException("未配置 Embedding API Key（OPENROUTER_API_KEY 或 RAG_EMBEDDING_API_KEY）");
+            throw new IllegalStateException("未配置 Embedding API Key（OPENROUTER_API_KEY）");
         }
         List<float[]> allVectors = new ArrayList<>(inputs.size());
         for (int start = 0; start < inputs.size(); start += batchSize) {

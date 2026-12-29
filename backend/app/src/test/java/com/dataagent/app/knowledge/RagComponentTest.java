@@ -13,6 +13,7 @@ import com.dataagent.persistence.service.KnowledgeDocumentPersistenceService;
 import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.skills.FileSystemSkillRegistry;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +22,7 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.io.support.ResourcePropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -28,6 +30,14 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RagComponentTest {
+
+    @Test
+    void embeddingUsesFixedModelAndSharesOpenRouterKeyWithChat() throws IOException {
+        ResourcePropertySource properties = new ResourcePropertySource("classpath:application.properties");
+        assertEquals("nvidia/nemotron-3.5-embed-1b", properties.getProperty("app.rag.embedding.model"));
+        assertEquals("${OPENROUTER_API_KEY:}", properties.getProperty("app.chat.providers.openrouter.api-key"));
+        assertEquals("${OPENROUTER_API_KEY:}", properties.getProperty("app.rag.embedding.api-key"));
+    }
 
     @Test
     void scansKnowledgeComponentsByDefaultAndBindsRetrievalAndChunkSettings() {

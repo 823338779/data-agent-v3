@@ -47,6 +47,6 @@ kubectl --kubeconfig $env:SANDBOX_TEST_KUBECONFIG get jobs,pods,configmaps -n ag
 
 测试显式使用本地开发配置，要求 API 地址为 127.0.0.1，Pod 可通过 host.docker.internal:9000 访问 MinIO。测试不需要模型或数据库。确认测试未跳过，平方表逐行一致、跨用户下载失败、第二次执行目录全新，并检查超时后按执行 ID 清理的资源。Pod 删除有终止宽限期。
 
-普通聊天从仓库根目录的 .env 读取配置。沿用 .env.example 的 app.sandbox.k8s 和 app.sandbox.storage，分别设置 Pod 端 storage-endpoint 和后端 endpoint，配置 bucket、region、path-style-access 和私有凭据。移除旧的 app.export 配置，更新旧镜像名称。只在受控验证环境显式设置 `app.sandbox.enabled=true`。上线切换前让旧任务完成，保留 V27、旧表和历史对象。旧 Excel 下载路由下线后原链接失效。回退使用上一版应用、镜像和配置。
+在 `backend/app/src/main/resources/application.properties` 中配置 `app.sandbox.k8s` 和 `app.sandbox.storage`，分别设置 Pod 端 storage-endpoint 和后端 endpoint，配置 bucket、region、path-style-access 和私有凭据。移除旧的 app.export 配置，更新旧镜像名称。只在受控验证环境显式设置 `app.sandbox.enabled=true`。上线切换前让旧任务完成，保留 V27、旧表和历史对象。旧 Excel 下载路由下线后原链接失效。回退使用上一版应用、镜像和配置。
 
 验证示例为“用 Python 把 1 到 100 及其平方写入 result.txt”。脚本不超过 64 KiB，stdout 和 stderr 各保留 8 KiB。仅上传 /work/output 顶层普通文件，最多 10 个，单个 10 MiB，合计 20 MiB。确认只调用一次工具，下载内容和对话刷新后的下载内容一致。

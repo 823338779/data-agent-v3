@@ -16,17 +16,14 @@ const bound = { dataSourceId: 'store', scopeVersion: 2, name: source.name, schem
 const original = '核对订单粒度';
 const branchUrl = '/api/account/repository/branches';
 const repo = 'org/repo';
-let sources = [source];
+let sources: typeof source[] | Promise<typeof source[]>;
 let snapshot: Record<string, unknown>;
 function open() { render(<App account={{ userId: 'u', username: '用户' }} onLogout={vi.fn()} />); }
 function input() { return screen.getByRole('textbox') as HTMLTextAreaElement; }
 function type() { fireEvent.change(input(), { target: { value: original } }); }
 function send() { fireEvent.click(screen.getByRole('button', { name: '发送消息' })); }
 function body() { return JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]!.body)); }
-async function choose() {
-  fireEvent.click(await screen.findByText('未选择上游数据源'));
-  fireEvent.click(await screen.findByText('电商生产 / ods_shop'));
-}
+function defaultSourceButton() { return screen.findByRole('button', { name: '电商生产 / ods_shop' }); }
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
@@ -61,7 +58,7 @@ afterEach(() => {
 });
 
 it('defaults to main, allows switching before first message, and locks after sending', async () => {
-  open(); await choose();
+  open(); await defaultSourceButton();
   const picker = screen.getByRole('button', { name: 'main' }) as HTMLButtonElement;
   expect(picker.disabled).toBe(false);
   fireEvent.click(picker);
@@ -121,12 +118,14 @@ it('creates from the selected base, keeps a duplicate error editable, and stays 
   expect((screen.getByRole('button', { name: 'feat/orders' }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-it('neverAutoSelectsOnlySource', async () => {
+it('keeps the default source cleared when the picker reopens', async () => {
   open();
-  await screen.findByText('原会话');
-  fireEvent.click(screen.getByText('未选择上游数据源'));
-  await screen.findByText('电商生产 / ods_shop');
+  fireEvent.click(await defaultSourceButton());
+  await screen.findByRole('button', { name: '电商生产 / ods_shop', pressed: true });
   expect(screen.getByText(/原始业务表/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  fireEvent.click(screen.getByText('未选择上游数据源'));
+  await screen.findByRole('button', { name: '电商生产 / ods_shop', pressed: false });
   fireEvent.keyDown(screen.getByText('未选择上游数据源'), { key: 'Escape' });
   expect(screen.queryByText('电商生产 / ods_shop')).toBeNull();
   type(); send();
@@ -134,8 +133,9 @@ it('neverAutoSelectsOnlySource', async () => {
   expect(body().odsSelection).toBeUndefined();
 });
 
-it('sendsOnlyManualChoice', async () => {
-  open(); await choose();
+it('selects the first source without opening the picker and sends it only once', async () => {
+  sources = [source, other];
+  open(); await defaultSourceButton();
   expect(document.body.textContent).not.toContain('secret-host');
   expect(document.body.textContent).toContain('当前模型');
   type(); send();
@@ -147,8 +147,39 @@ it('sendsOnlyManualChoice', async () => {
   expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[1][1]?.body)).odsSelection).toBeUndefined();
 });
 
+it('defaults to the first source again in a new conversation after clearing it', async () => {
+  open();
+  fireEvent.click(await defaultSourceButton());
+  fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  fireEvent.click(screen.getByRole('button', { name: '新建对话' }));
+  await defaultSourceButton();
+});
+
+it('lets a manual selection override the first source', async () => {
+  sources = [other, source];
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: '第二来源 / ods_second' }));
+  fireEvent.click(await screen.findByRole('button', { name: '电商生产 / ods_shop', pressed: false }));
+  type(); send();
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
+  expect(body().odsSelection).toEqual({ dataSourceId: source.id, scopeVersion: 2 });
+});
+
+it('waits for the default before sending and allows ordinary chat with no sources', async () => {
+  let resolveSources!: (items: typeof source[]) => void;
+  sources = new Promise(resolve => { resolveSources = resolve; });
+  open(); await screen.findByText('原会话');
+  type();
+  const submit = screen.getByRole('button', { name: '发送消息' });
+  expect(submit).toHaveProperty('disabled', true);
+  resolveSources([]);
+  await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+  send();
+  expect(body().odsSelection).toBeUndefined();
+});
+
 it('keepsDraftOnBindingConflict', async () => {
-  open(); await choose(); type();
+  open(); await defaultSourceButton(); type();
   snapshot.odsBinding = { ...bound, name: '另一页面', dataSourceId: 'changed' };
   vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, 'ODS_BINDING_CONFLICT', '来源已变化'));
   send();
@@ -159,7 +190,7 @@ it('keepsDraftOnBindingConflict', async () => {
 });
 
 it('recoversAnUnacceptedFirstRequest', async () => {
-  open(); await choose(); type();
+  open(); await defaultSourceButton(); type();
   snapshot.notFound = true;
   vi.mocked(apiFetch).mockRejectedValueOnce(new ApiError(409, 'ODS_BINDING_CONFLICT', '来源已变化'));
   send();
@@ -187,6 +218,7 @@ it('switchDoesNotMoveDraft', async () => {
   fireEvent.click(await screen.findByText('第二来源 / ods_second'));
   fireEvent.click(screen.getByText('用此数据源新建会话'));
   expect(window.location.pathname).not.toBe('/chat/old');
+  expect(screen.getByRole('button', { name: '第二来源 / ods_second' })).toBeTruthy();
   expect(input().value).toBe('');
   fireEvent.click(screen.getByRole('button', { name: '原会话' }));
   expect(input().value).toBe(original);
@@ -227,7 +259,7 @@ it('observesServerBindingOnARequestWithNoManualChoice', async () => {
 
 it('opens source settings from the picker and returns focus on Escape', async () => {
   open();
-  const picker = await screen.findByRole('button', { name: '未选择上游数据源' });
+  const picker = await defaultSourceButton();
   fireEvent.click(picker);
   fireEvent.click(await screen.findByRole('button', { name: '去账号设置' }));
   const dialog = await screen.findByRole('dialog', { name: '账号设置' });
@@ -257,9 +289,13 @@ it('keeps unsaved settings while navigating tabs by keyboard', async () => {
   expect(screen.getByRole('textbox', { name: '名称' })).toHaveProperty('value', '测试库');
 });
 
-it('retainsPendingSelectionWhenEditingAnotherSource', async () => {
+it.each([false, true])('preserves the source choice after editing another source (cleared: %s)', async cleared => {
   sources = [source, other];
-  open(); await choose(); type();
+  open(); await defaultSourceButton(); type();
+  if (cleared) {
+    fireEvent.click(screen.getByRole('button', { name: '电商生产 / ods_shop' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消选择' }));
+  }
   fireEvent.click(screen.getByRole('button', { name: '账号设置' }));
   expect(screen.getByRole('tab', { name: 'Git 仓库', selected: true })).toBeTruthy();
   fireEvent.click(screen.getByRole('tab', { name: '上游数据源' }));
@@ -270,5 +306,5 @@ it('retainsPendingSelectionWhenEditingAnotherSource', async () => {
   await screen.findByText('数据源已保存。');
   fireEvent.click(screen.getByRole('button', { name: '关闭账号设置' }));
   expect(input().value).toBe(original);
-  expect(screen.getByRole('button', { name: /电商生产 \/ ods_shop/ })).toBeTruthy();
+  expect(screen.getByRole('button', { name: cleared ? '未选择上游数据源' : '电商生产 / ods_shop' })).toBeTruthy();
 });

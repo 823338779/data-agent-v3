@@ -237,7 +237,8 @@ function ConnectionNotice({ connection, retry }: { connection: Connection; retry
 export default function App({ account, onLogout }: { account: Account; onLogout: () => void }) {
   const [settingsTab, setSettingsTab] = useState<'repository' | 'ods' | null>(null);
   const [odsRevision, setOdsRevision] = useState(0);
-  const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | undefined>>({});
+  // 尚未加载的会话没有记录。undefined 表示没有可选项，null 表示已取消选择。
+  const [pendingOds, setPendingOds] = useState<Record<string, OdsChoice | null | undefined>>({});
   const [pendingGitBranch, setPendingGitBranch] = useState<Record<string, BranchChoice | undefined>>({});
   const [odsNotices, setOdsNotices] = useState<Record<string, string>>({});
   const loadedHistoryId = useRef<string | undefined>(undefined);
@@ -269,7 +270,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
   const workflows = useMemo(() => collectWorkflows(selected.messages), [selected.messages]);
-  const pendingSource = selected.odsBinding ? undefined : pendingOds[selected.id];
+  const isNewConversation = !selected.unloaded && selected.messages.length === 0;
+  const loadingDefaultOds = isNewConversation && !selected.odsBinding && !Object.hasOwn(pendingOds, selected.id);
+  const pendingSource = selected.odsBinding ? undefined : pendingOds[selected.id] ?? undefined;
   const pendingBranch = selected.gitBranch ? undefined : pendingGitBranch[selected.id];
   const gitBranch = selected.gitBranch ?? pendingBranch;
   const draft = Object.hasOwn(drafts, selected.id) ? drafts[selected.id] : '';
@@ -281,12 +284,11 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const hasActions = Boolean(pendingQuestion?.actions?.length);
   const freeTextBlocked = pendingQuestion?.allowFreeText === false;
   const hasComment = draft.trim().length > 0 && draft.length <= 16000;
-  const canSend = canReply && hasComment && !hasActions && !freeTextBlocked;
+  const canSend = canReply && !loadingDefaultOds && hasComment && !hasActions && !freeTextBlocked;
   const questionMessage = pendingQuestion?.options.length || hasActions
     ? [...selected.messages].reverse().find(message => message.role === 'assistant' && message.state !== 'streaming')
     : undefined;
   const history = workspace.conversations.filter(item => item.unloaded || item.messages.length > 0);
-  const isNewConversation = !selected.unloaded && selected.messages.length === 0;
 
   useLayoutEffect(() => {
     const previousId = sessionIdFromPath();
@@ -457,7 +459,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
     return () => window.removeEventListener('popstate', restoreConversation);
   }, [selectConversation]);
 
-  function chooseOds(id: string, source?: OdsChoice) {
+  function chooseOds(id: string, source?: OdsChoice | null) {
     setPendingOds(current => ({ ...current, [id]: source }));
     setOdsNotices(current => ({ ...current, [id]: '' }));
   }
@@ -465,14 +467,14 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   function refreshOds(sources: OdsChoice[]) {
     setOdsRevision(value => value + 1);
     setPendingOds(current => {
-      const pending: Record<string, OdsChoice> = {};
+      const pending: Record<string, OdsChoice | null> = {};
       for (const [sessionId, choice] of Object.entries(current)) {
-        if (!choice) continue;
-        const source = sources.find(item => item.id === choice.id && item.scopeVersion === choice.scopeVersion);
+        if (choice === undefined) continue;
+        const source = choice && sources.find(item => item.id === choice.id && item.scopeVersion === choice.scopeVersion);
         if (source) {
           const { id, name, schema, scopeVersion } = source;
           pending[sessionId] = { id, name, schema, scopeVersion };
-        }
+        } else pending[sessionId] = null;
       }
       return pending;
     });
@@ -483,7 +485,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
 
   function startConversation() {
     const empty = workspace.conversations.find(item => !item.unloaded && item.messages.length === 0
-      && !drafts[item.id] && !pendingOds[item.id] && !pendingGitBranch[item.id]);
+      && !drafts[item.id] && pendingOds[item.id] === undefined && !pendingGitBranch[item.id]);
     selectConversation(empty ?? newConversation());
     textarea.current?.focus();
   }
@@ -772,7 +774,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
             placeholder={freeTextBlocked ? '请从上方选项中选择回答…' : ready ? '输入消息，让 Agent 帮你解决问题…' : '先写下你的问题，连接模型后即可发送…'}
             aria-describedby="composer-help" />
           <div className="mt-3 flex items-center gap-2 sm:gap-3">
-            <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource}
+            <OdsSourcePicker key={selected.id} binding={selected.odsBinding} pending={pendingSource} autoSelectFirst={loadingDefaultOds}
               disabled={Boolean(running || selected.unloaded || pendingQuestion)} revision={odsRevision}
               onSelect={source => chooseOds(selected.id, source)} onOpenSettings={() => setSettingsTab('ods')}
               onNewSession={source => {
