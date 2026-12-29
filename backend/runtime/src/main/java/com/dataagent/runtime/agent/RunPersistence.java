@@ -30,15 +30,15 @@ public final class RunPersistence {
     /** 提交一条公开工具回执；调用方负责在写入成功后推进消息序号。 */
     public void appendTool(RunContext context, RunState state, ToolBatchOrigin origin, ToolResultPart receipt, long durationMs) {
         runUninterruptibly(() -> store.appendToolResult(context.identity(), context.runId(), state.nextSequence(),
-                state.modelIteration(), origin.originAssistantMessageSequence(),
+                state.modelIteration(), origin.assistantMessageSequence(),
                 located(context.runId(), receipt, origin), durationMs));
     }
 
     /** 为跨 Run 的公开回执补写原 Run 标识，不修改模型历史中的原回执。 */
     public ToolResultPart located(String runId, ToolResultPart receipt, ToolBatchOrigin origin) {
-        if (runId.equals(origin.originRunId())) return receipt;
+        if (runId.equals(origin.runId())) return receipt;
         Map<String, String> attributes = new LinkedHashMap<>(receipt.attributes());
-        attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, origin.originRunId());
+        attributes.put(ConversationTranscript.TOOL_ORIGIN_RUN, origin.runId());
         return receipt.withAttributes(attributes);
     }
 

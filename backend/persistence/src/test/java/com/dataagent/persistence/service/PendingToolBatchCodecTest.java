@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,7 +28,7 @@ class PendingToolBatchCodecTest {
 
     @Test
     void fixedWireKeysSurviveRenaming() {
-        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, "run-1", 3, "wf-1");
+        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, new ToolBatchOrigin("run-1", 3), "wf-1");
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
         assertEquals(Set.of("question", "completedPrefix", "allowedToolNames", "originRunId",
                 "originAssistantSequence", "workflowInstanceId"), stored.keySet());
@@ -59,7 +60,7 @@ class PendingToolBatchCodecTest {
     void roundTripKeepsEveryBreakpointFieldIncludingWorkflowInstanceId() {
         PendingToolBatch batch = new PendingToolBatch(question(),
                 List.of(new ToolResultPart("call-1", "git_search", List.of(TextPart.of("失败")), true, null, Map.of())),
-                List.of("git_search", "startWorkFlow", "git_read"), "run-1", 3, "wf-42");
+                List.of("git_search", "startWorkFlow", "git_read"), new ToolBatchOrigin("run-1", 3), "wf-42");
 
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
         AgentState restored = new AgentState(List.of(batchMessage(Map.of())));
@@ -72,15 +73,14 @@ class PendingToolBatchCodecTest {
         assertTrue(decoded.completedReceipts().get(0).isError());
         assertEquals("失败", decoded.completedReceipts().get(0).toToolResponse().responseData());
         assertEquals(List.of("git_search", "startWorkFlow", "git_read"), decoded.allowedToolNames());
-        assertEquals("run-1", decoded.originRunId());
-        assertEquals(3, decoded.originAssistantMessageSequence());
+        assertEquals(new ToolBatchOrigin("run-1", 3), decoded.origin());
         assertEquals("wf-42", decoded.workflowInstanceId());
         assertTrue(decoded.isWorkflowPause());
     }
 
     @Test
     void workflowFrameRoundTripKeepsPendingBatch() {
-        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("ask_user"), "run-1", 1);
+        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), List.of("ask_user"), new ToolBatchOrigin("run-1", 1));
         AgentState node = new AgentState(List.of(batchMessage(Map.of())));
         node.setAgentIteration(2);
         node.setPendingToolBatch(batch);
@@ -89,7 +89,7 @@ class PendingToolBatchCodecTest {
         WorkflowSnapshot decoded = WorkflowInstancePersistenceService.decodeSnapshot("instance", 3, "dbt-modeling", 1, WorkflowInstancePersistenceService.encodeSnapshot(snapshot));
 
         assertEquals(batch.allowedToolNames(), decoded.nodeState().getPendingToolBatch().allowedToolNames());
-        assertEquals("run-1", decoded.nodeState().getPendingToolBatch().originRunId());
+        assertEquals(new ToolBatchOrigin("run-1", 1), decoded.nodeState().getPendingToolBatch().origin());
         assertEquals(question(), decoded.pendingQuestion());
     }
 
@@ -97,7 +97,7 @@ class PendingToolBatchCodecTest {
     void workflowFrameEncodesWithoutDuplicatedPending() {
         AgentState state = new AgentState(List.of(batchMessage(Map.of())));
         state.setAgentIteration(100);
-        state.setPendingToolBatch(new PendingToolBatch(question(), List.of(), List.of(), "run-1", 1));
+        state.setPendingToolBatch(new PendingToolBatch(question(), List.of(), List.of(), new ToolBatchOrigin("run-1", 1)));
         WorkflowSnapshot snapshot = new WorkflowSnapshot("instance", 3, "demo", 2, "plan", "visit", state, "planner", null, null);
 
         String stored = WorkflowInstancePersistenceService.encodeSnapshot(snapshot);

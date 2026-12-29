@@ -81,8 +81,7 @@ class MemoryBatchTest {
 
     @Test
     void pendingQuestionAndReplyCarryNoMemoryConfirmationSnapshot() {
-        assertEquals(List.of("pendingQuestion", "completedReceipts", "allowedToolNames", "originRunId",
-                        "originAssistantMessageSequence", "workflowInstanceId"),
+        assertEquals(List.of("pendingQuestion", "completedReceipts", "allowedToolNames", "origin", "workflowInstanceId"),
                 java.util.Arrays.stream(PendingToolBatch.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
         assertEquals(List.of("toolCallId", "selectedAction"),

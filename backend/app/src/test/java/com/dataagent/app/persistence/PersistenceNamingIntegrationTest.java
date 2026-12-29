@@ -32,6 +32,7 @@ import com.dataagent.app.api.ChatService;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentState;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.config.ChatProperties;
 import com.dataagent.persistence.entity.OdsDataSourceEntity;
@@ -216,7 +217,7 @@ class PersistenceNamingIntegrationTest {
             AssistantMessage call = workflow ? toolCall("w", "startWorkFlow", "{\"workflow\":\"demo\",\"request\":\"核对\"}")
                     : toolCall("q", "ask_user", "{}");
             state = new AgentState(List.of(call));
-            state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), id, 1, instanceId));
+            state.setPendingToolBatch(new PendingToolBatch(question, List.of(), List.of(call.getToolCalls().get(0).name()), new ToolBatchOrigin(id, 1), instanceId));
         }
         store.finishCompleted(owner, id, 2, 1, state, new AssistantMessage(question.questionText()), pauseCommit);
     }
@@ -279,7 +280,7 @@ class PersistenceNamingIntegrationTest {
         PendingQuestion question = new PendingQuestion("call-2", "选哪个分支？", List.of("main", "dev"));
         AssistantMessage message = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("call-2", "function", "ask_user", "{}"))).build();
-        PendingToolBatch pending = new PendingToolBatch(question, List.of(), null, "run-origin", 3);
+        PendingToolBatch pending = new PendingToolBatch(question, List.of(), null, new ToolBatchOrigin("run-origin", 3));
         AgentState state = new AgentState(List.of(message), Map.of("node", "plan"));
         state.setPendingToolBatch(pending);
         bean(ChatCheckpointPersistenceService.class).put(userId, sessionId, runId, state);
@@ -296,7 +297,7 @@ class PersistenceNamingIntegrationTest {
 
         assertTrue(bean(ChatRunPersistenceService.class).finish(userId, runId, ConversationRunStatus.COMPLETED, null));
         AgentState restored = latestState(new AccountIdentity(userId), sessionId);
-        assertEquals(3, restored.getPendingToolBatch().originAssistantMessageSequence());
+        assertEquals(3, restored.getPendingToolBatch().origin().assistantMessageSequence());
         assertEquals("plan", restored.getBusinessData().get("node"));
         assertTrue(jdbc.queryForObject("SELECT pending_question::text FROM chat_checkpoint WHERE run_id=?", String.class, runId)
                 .contains("originAssistantSequence"));
@@ -357,7 +358,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("tail", "function", "search", "{}"))).build();
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
-        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), firstRunExecution.context().runId(), 1);
+        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), new ToolBatchOrigin(firstRunExecution.context().runId(), 1));
         AgentState state = new AgentState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
         conversationStore.finishCompleted(identity, firstRunExecution.context().runId(), 1, 1, state, batch, null);
@@ -408,7 +409,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage.ToolCall("call-wf", "function", "startWorkFlow", "{\"workflow\":\"test-workflow\",\"request\":\"start\"}"))).build();
         AgentState firstChat = new AgentState(List.of(new UserMessage("start"), parentBatch));
         firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow"),
-                firstRunExecution.context().runId(), 1, binding.instanceId()));
+                new ToolBatchOrigin(firstRunExecution.context().runId(), 1), binding.instanceId()));
         conversationStore.finishCompleted(identity, firstRunExecution.context().runId(), 2, 1, firstChat,
                 new AssistantMessage("First?"), new WorkflowPauseCommit(binding, firstWaiting));
 

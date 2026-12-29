@@ -3,6 +3,7 @@ package com.dataagent.runtime.helper;
 import com.dataagent.model.agent.AgentState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -71,7 +72,7 @@ class ConversationTranscriptStateTest {
         MediaPart originalMedia = new MediaPart(media, null, Map.of());
         ToolResultPart error = new ToolResultPart("read", "read", List.of(originalMedia), true, null, Map.of());
         source.setPendingToolBatch(new PendingToolBatch(new PendingQuestion("ask", "继续？", List.of()),
-                List.of(error), List.of("read", "ask_user"), "original", 3));
+                List.of(error), List.of("read", "ask_user"), new ToolBatchOrigin("original", 3)));
 
         AgentState copy = ConversationTranscript.copyState(source);
         assertEquals(7, copy.getAgentIteration());

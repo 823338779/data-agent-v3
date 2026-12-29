@@ -18,6 +18,7 @@ import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -44,8 +45,8 @@ final class CheckpointJsonCodec {
         JSONObject encoded = JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
                 "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
-                "originRunId", batch.originRunId(),
-                "originAssistantSequence", batch.originAssistantMessageSequence());
+                "originRunId", batch.origin().runId(),
+                "originAssistantSequence", batch.origin().assistantMessageSequence());
         encoded.put("workflowInstanceId", batch.workflowInstanceId());
         return encoded;
     }
@@ -56,9 +57,9 @@ final class CheckpointJsonCodec {
                 .map(part -> (ToolResultPart) decodePart(part)).toList();
         JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
         List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
+        ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
         PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
-                allowed, stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"),
-                stored.getString("workflowInstanceId"));
+                allowed, origin, stored.getString("workflowInstanceId"));
         state.setPendingToolBatch(batch);
     }
 

@@ -101,7 +101,7 @@ public final class ToolBatchExecutor {
             allowed = tools.keySet().stream().filter(originalAllowed::contains).toList();
         }
 
-        ToolBatchOrigin origin = new ToolBatchOrigin(pending.originRunId(), pending.originAssistantMessageSequence());
+        ToolBatchOrigin origin = pending.origin();
         if (pending.isWorkflowPause()) {
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.workflowInstanceId());
@@ -136,7 +136,7 @@ public final class ToolBatchExecutor {
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
         values.put(AgentTool.RUN_ID, context.runId());
         values.put(AgentTool.MODEL_ITERATION, runState.modelIteration());
-        values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.originAssistantMessageSequence());
+        values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.assistantMessageSequence());
         if (workflowTrack.inWorkflow()) {
             values.put(AgentTool.WORKFLOW_NAME, workflowTrack.active().workflowName());
         }
@@ -158,15 +158,14 @@ public final class ToolBatchExecutor {
             runExecution.events().toolStarted(callIteration, call);
             ToolExecutionResult result = invoke(call, allowed, invocation);
             if (result instanceof AwaitUserInputResult waiting) {
-                state.setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed,
-                        origin.originRunId(), origin.originAssistantMessageSequence()));
+                state.setPendingToolBatch(new PendingToolBatch(waiting.pendingQuestion(), receipts, allowed, origin));
                 return;
             }
             if (result instanceof StartWorkflowResult start) {
                 WorkflowExecutionResult workflowResult = workflows.start(runExecution, start, latestUserInput());
                 if (workflowResult.isPaused()) {
                     state.setPendingToolBatch(new PendingToolBatch(workflowResult.pendingQuestion(), receipts, allowed,
-                            origin.originRunId(), origin.originAssistantMessageSequence(), workflowResult.workflowInstanceId()));
+                            origin, workflowResult.workflowInstanceId()));
                     return;
                 }
                 ToolResultPart receipt = ConversationTranscript.toolResult(call, workflowResult.result());

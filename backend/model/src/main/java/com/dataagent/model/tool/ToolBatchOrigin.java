@@ -1,3 +1,3 @@
 package com.dataagent.model.tool;
 
-public record ToolBatchOrigin(String originRunId, int originAssistantMessageSequence) {}
+public record ToolBatchOrigin(String runId, int assistantMessageSequence) {}

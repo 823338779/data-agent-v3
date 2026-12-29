@@ -3,6 +3,7 @@ package com.dataagent.app;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -47,10 +48,10 @@ class PostgresConversationStoreContractTest {
                 .withDirectQuestion(new PendingQuestion("review-2", "第二次审阅", List.of()));
         PendingToolBatch staleBatch = new PendingToolBatch(
                 new PendingQuestion("review-1", "第一次审阅", List.of()),
-                List.of(), List.of("startWorkFlow"), "r1", 1, snapshot.instanceId());
+                List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("r1", 1), snapshot.instanceId());
         PendingToolBatch matchingBatch = new PendingToolBatch(
                 new PendingQuestion("review-2", "第二次审阅", List.of()),
-                List.of(), List.of("startWorkFlow"), "r1", 1, snapshot.instanceId());
+                List.of(), List.of("startWorkFlow"), new ToolBatchOrigin("r1", 1), snapshot.instanceId());
 
         assertFalse(PostgresConversationStore.matchesWaitingWorkflow(staleBatch, snapshot));
         assertTrue(PostgresConversationStore.matchesWaitingWorkflow(matchingBatch, snapshot));

@@ -683,15 +683,15 @@ class ChatRuntimeTest {
         model.reply(batch(start()));
         chat("修改模型");
         assertEquals("review-1", store.checkpoint.pendingQuestion().toolCallId());
-        assertEquals("r1", store.checkpoint.getPendingToolBatch().originRunId());
+        assertEquals("r1", store.checkpoint.getPendingToolBatch().origin().runId());
 
         UserAnswer revise = new UserAnswer(new QuestionReply("review-1", "revise"), "改一下", "2026-12-01T00:00:00Z");
         RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", Map.of(), events::add, store,
                 store.restoreChat(), store.workflow.withAnswer(revise).withVersion(store.workflow.instanceVersion() + 1));
         runtime.run(secondRunExecution, "改一下", revise.questionReply());
         assertEquals("review-2", store.checkpoint.pendingQuestion().toolCallId());
-        assertEquals("r1", store.checkpoint.getPendingToolBatch().originRunId());
-        assertEquals(1, store.checkpoint.getPendingToolBatch().originAssistantMessageSequence());
+        assertEquals("r1", store.checkpoint.getPendingToolBatch().origin().runId());
+        assertEquals(1, store.checkpoint.getPendingToolBatch().origin().assistantMessageSequence());
 
         UserAnswer commit = new UserAnswer(new QuestionReply("review-2", "commit"), "提交", "2026-12-01T00:01:00Z");
         model.reply(new AssistantMessage("已按你的修改完成提交"));

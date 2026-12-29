@@ -297,7 +297,7 @@ public class PostgresConversationStore implements ConversationStore {
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
                     String pendingToolCallId = pendingBatch == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
-                    String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.originRunId();
+                    String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.origin().runId();
                     return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
                             pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session), session.gitSelection());
                 });
