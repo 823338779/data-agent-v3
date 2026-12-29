@@ -33,6 +33,7 @@ final class OdsSelectRenderer {
     private final int limit;
     private final Map<String, String> tables = new LinkedHashMap<>();
     private final List<Object> parameters = new ArrayList<>();
+    private final Set<String> diagnosticNames = new HashSet<>();
     private Set<String> ctes = new HashSet<>();
     private int depth;
 
@@ -48,7 +49,7 @@ final class OdsSelectRenderer {
         renderer.tables.replaceAll((name, ignored) -> resolveTable.apply(name));
         renderer.parameters.clear();
         String sql = renderer.select(query, true);
-        return new OdsPreparedSql(sql, List.copyOf(renderer.parameters));
+        return new OdsPreparedSql(sql, List.copyOf(renderer.parameters), Set.copyOf(renderer.diagnosticNames));
     }
 
     private String select(Select query, boolean outer) {
@@ -145,7 +146,9 @@ final class OdsSelectRenderer {
     private String alias(Alias alias) {
         if (alias == null) return "";
         if (alias.getAliasColumns() != null) throw unsupported();
-        return " AS " + quote(identifier(alias.getName()));
+        String name = identifier(alias.getName());
+        diagnosticNames.add(name);
+        return " AS " + quote(name);
     }
 
     private String join(Join join) {
@@ -213,7 +216,9 @@ final class OdsSelectRenderer {
         if (item instanceof Column column) {
             if (column.getArrayConstructor() != null) throw unsupported();
             String prefix = column.getTable() == null ? "" : quote(tableName(column.getTable())) + ".";
-            return prefix + quote(identifier(column.getColumnName()));
+            String name = identifier(column.getColumnName());
+            diagnosticNames.add(name);
+            return prefix + quote(name);
         }
         if (item instanceof AllColumns all) {
             if (all.getExceptColumns() != null || all.getReplaceExpressions() != null) throw unsupported();
@@ -272,6 +277,7 @@ final class OdsSelectRenderer {
                 || function.getLimit() != null || function.getHavingClause() != null || function.getExtraKeyword() != null
                 || function.getNullHandling() != null || function.isUnique() || function.isEscaped()
                 || function.getParameters() == null) throw unsupported();
+        diagnosticNames.add(name);
         return name + "(" + (function.isDistinct() ? "DISTINCT " : "") + expressions(function.getParameters()) + ")";
     }
 

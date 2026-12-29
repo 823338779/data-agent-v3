@@ -25,7 +25,7 @@ public class OdsQueryRunner {
                 return readRows(statement, result, limit);
             }
         } catch (SQLException error) {
-            throw OdsException.database(error);
+            throw OdsException.database(error, query);
         }
     }
 

@@ -1,7 +1,9 @@
 package com.dataagent.tool.git;
 
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.git.GitCreateBranchRequest;
 import com.dataagent.model.git.GitDiffArguments;
+import com.dataagent.model.git.GitRepositoryException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
@@ -47,6 +49,31 @@ class GitChangeSetToolTest {
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void anonymousReadOmitsAuthorizationAndCannotWriteToGitea() {
+        server.createContext("/api/v1/repos/org/repo/branches", exchange -> {
+            if (!"GET".equals(exchange.getRequestMethod())) posts.incrementAndGet();
+            int status = exchange.getRequestHeaders().containsKey("Authorization") ? 401 : 200;
+            respond(exchange, status, "[{\"name\":\"main\"}]");
+        });
+        server.createContext("/api/v1/repos/org/repo/contents", exchange -> {
+            posts.incrementAndGet();
+            respond(exchange, 403, "{}");
+        });
+        AccountToolContext anonymous = new AccountToolContext(account.userId(), "org/repo", null, 1, null);
+        ToolContext turn = new ToolContext(GitToolContext.forTurn(anonymous, "session"));
+        GitRepository repo = GitToolContext.from(turn).repository(repositories);
+        assertEquals("main", repo.branches(1).data().branches().get(0));
+        assertEquals(BASE, json.readTree(new GitListTool(repositories).call("{}", turn)).path("commitSha").asString());
+        assertEquals("BRANCH_FORBIDDEN", assertThrows(GitRepositoryException.class, () ->
+                repo.createBranch(new GitCreateBranchRequest("org/repo", "main", "new"))).code());
+        createDraft();
+        assertEquals("COMMIT_REJECTED", assertThrows(GitRepositoryException.class, () ->
+                service.commit("session", repo, "test")).code());
+        assertEquals("DRAFT", json.readTree(new GitDiffTool(service).call("{}", turn)).path("status").asString());
+        assertEquals(0, posts.get());
     }
 
     @Test

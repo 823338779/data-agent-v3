@@ -54,7 +54,9 @@ public final class OdsQueryTool extends AbstractTool<OdsQueryArguments, Object> 
         this.runner = runner;
         this.definition = ToolDefinition.builder()
                 .name(NAME)
-                .description("在本会话所选的上游数据源中查询原始业务表。仅限指定 StarRocks schema 的单条只读查询。用 SHOW TABLES [LIKE '模式'] 列出原生表，用 DESC 表名 查看结构与键，用 SELECT 核实字段、粒度或关联（优先聚合）。")
+                .description("在本会话所选的上游数据源中查询原始业务表。仅限指定 StarRocks schema 的单条只读查询。"
+                        + "用 SHOW TABLES [LIKE '模式'] 列出原生表，用 DESC 表名 查看结构与键，用 SELECT 核实字段、粒度或关联（优先聚合）。"
+                        + "收到 SQL 修正提示时，按提示修改后重新调用本工具，不要原样重试。认证、权限或数据源失效时停止重试。")
                 .inputSchema(ToolSchemaGenerator.generateForType(OdsQueryArguments.class))
                 .build();
     }

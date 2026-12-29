@@ -100,6 +100,7 @@ public final class GiteaClient {
     }
 
     GitRepositoryBranch createBranch(String repositoryName, String baseBranch, String branchName) {
+        if (token.isEmpty()) throw new GitRepositoryException("BRANCH_FORBIDDEN", "匿名访问只允许读取。创建分支需要配置有写权限的 Gitea 令牌。");
         try {
             HttpResponse<byte[]> response = post(repositoryName, "/branches",
                     Map.of("old_ref_name", baseBranch, "new_branch_name", branchName));
@@ -164,13 +165,14 @@ public final class GiteaClient {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(api + "/repos/" + repositoryName + path))
                 .timeout(TIMEOUT).header("Accept", JSON_MEDIA_TYPE).header("Content-Type", JSON_MEDIA_TYPE)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(jsonMapper.writeValueAsBytes(payload)));
-        if (!token.isEmpty()) request.header("Authorization", "token " + token);
+        request.header("Authorization", "token " + token);
         return HTTP_CLIENT.send(request.build(), info ->
                 new GiteaSizeLimitedBodySubscriber<>(HttpResponse.BodySubscribers.ofByteArray(), MAX_TREE_RESPONSE_BYTES));
     }
 
     /** 单次请求提交所有文件；发生通信异常时不重试写入。 */
     GitCommitResult commit(GitChangeSet changeSet) {
+        if (token.isEmpty()) throw new GitRepositoryException("COMMIT_REJECTED", "匿名访问只允许读取。草稿已保留，提交需要配置有写权限的 Gitea 令牌。");
         List<Map<String, Object>> files = new ArrayList<>();
         changeSet.getFileChangesByPath().forEach((path, change) -> {
             Map<String, Object> file = new LinkedHashMap<>();

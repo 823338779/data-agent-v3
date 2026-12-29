@@ -1202,7 +1202,7 @@ class PersistenceNamingIntegrationTest {
 
     private AcceptedRun selectOds(AccountIdentity owner, String session, OdsSelection selection, QuestionReply reply) {
         return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage("选择"), reply,
-                selection, Map.of());
+                selection, memoryContext(owner.userId()));
     }
 
     @Test void concurrentFirstSelection() throws Exception {
@@ -1411,7 +1411,6 @@ class PersistenceNamingIntegrationTest {
             sources.delete(owner.userId(), source.id(), 1);
         };
         ChatRuntime runtime = odsRuntime(git, script, receipts, reader, revoke ? withdraw : () -> {});
-        String branch = "{\"branch\":\"dbt-dev\"}";
         String check = """
                 SELECT o.order_id, count(i.order_id) AS item_count, sum(i.amount) AS total
                 FROM ods_order o LEFT JOIN order_items i ON i.order_id=o.order_id
@@ -1434,15 +1433,17 @@ class PersistenceNamingIntegrationTest {
 
         script.add(toolCall("start", StartWorkflowTool.NAME,
                 "{\"workflow\":\"dbt-modeling\",\"request\":\"dbt-dev 每订单一行，保留无明细订单\"}"));
-        script.add(toolCall("tree", "git_list", branch));
-        script.add(toolCall("project", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"dbt_project.yml\"}"));
-        if (exists) script.add(toolCall("existing", "git_read", "{\"branch\":\"dbt-dev\",\"path\":\"sources.yml\"}"));
+        script.add(toolCall("tree", "git_list", "{}"));
+        script.add(toolCall("project", "git_read", "{\"path\":\"dbt_project.yml\"}"));
+        if (exists) script.add(toolCall("existing", "git_read", "{\"path\":\"sources.yml\"}"));
         script.add(new AssistantMessage("每订单一行，无明细返回 NULL"));
         script.add(toolCall("header", "ods_query", "{\"sql\":\"DESC ods_order\"}"));
         script.add(toolCall("lines", "ods_query", "{\"sql\":\"DESC order_items\"}"));
+        script.add(toolCall("ambiguous", "ods_query", ODS_JSON.writeValueAsString(
+                Map.of("sql", check.replace("SELECT o.order_id", "SELECT order_id")))));
         script.add(toolCall("verify", "ods_query", ODS_JSON.writeValueAsString(Map.of("sql", check))));
         script.add(new AssistantMessage("dbt-dev 先聚合明细再左关联。ods_shop 全表核对，一笔订单可有多条明细。"));
-        script.add(toolCall("begin", "git_begin_edit", branch));
+        script.add(toolCall("begin", "git_begin_edit", "{}"));
         script.add(createFile("sql", "models/orders.sql", ORDER_MODEL));
         if (revoke) {
             script.add(AssistantMessage.builder().toolCalls(List.of(
@@ -1505,8 +1506,9 @@ class PersistenceNamingIntegrationTest {
 
     private void odsTurn(ChatRuntime runtime, AccountToolContext account, String session, String text,
             OdsSelection selection, QuestionReply reply) {
+        GitRepositoryBranch branch = selection == null ? null : new GitRepositoryBranch(account.repositoryName(), "dbt-dev");
         AcceptedRun run = bean(PostgresConversationStore.class).begin(new AccountIdentity(account.userId()), session,
-                new UserMessage(text), reply, selection, GitToolContext.forTurn(account, session));
+                new UserMessage(text), reply, selection, GitToolContext.forTurn(account, session, branch));
         runtime.run(run, text, reply, event -> {});
     }
 
@@ -1535,7 +1537,7 @@ class PersistenceNamingIntegrationTest {
             if (last instanceof ToolResponseMessage response) {
                 for (ToolResultPart part : response.getResults()) {
                     String body = part.toToolResponse().responseData();
-                    assertFalse(part.isError(), part.name() + " " + body);
+                    assertEquals("ambiguous".equals(part.id()), part.isError(), part.name() + " " + body);
                     receipts.add(body);
                     switch (part.id()) {
                         case "list" -> assertTrue(body.contains("ods_order") && body.contains("order_items"));
@@ -1544,6 +1546,8 @@ class PersistenceNamingIntegrationTest {
                         case "existing" -> assertTrue(body.contains("identifier: ods_order"));
                         case "lines" -> assertTrue(body.contains("amount"));
                         case "header" -> assertTrue(body.contains("order_id"));
+                        case "ambiguous" -> assertTrue(body.contains("ODS_QUERY_FAILED")
+                                && body.contains("Column 'order_id' is ambiguous") && body.contains("表别名"), body);
                         case "verify" -> assertTrue(body.contains("item_count") && body.contains("174252"));
                         case "sql" -> afterFirstEdit.run();
                         case "diff", "diff2" -> assertTrue(body.contains("models/orders.sql"));

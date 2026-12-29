@@ -147,7 +147,8 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         assertEquals("101", data.rows().get(0).get(0).toString());
         assertFalse(data.rows().toString().contains("999"));
         OdsException error = assertThrows(OdsException.class, () -> query("SELECT unknown_field FROM orders", 1));
-        assertFalse(error.getMessage().contains("unknown_field"));
+        assertTrue(error.getMessage().contains("unknown_field"), error.getMessage());
+        assertTrue(error.getMessage().contains("DESC"));
     }
 
     @Test void keepsPrecisionAndNull() throws SQLException {
@@ -190,12 +191,41 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         return current;
     }
 
-    @Test void revokedWhileReading() {
-        OdsQueryTool tool = new OdsQueryTool(this, connections, new OdsReceiptWriter(),
-                new StarRocksCatalog(), new OdsSqlPolicy(), new OdsQueryRunner());
+    private final OdsQueryTool tool = new OdsQueryTool(this, connections, new OdsReceiptWriter(),
+            new StarRocksCatalog(), new OdsSqlPolicy(), new OdsQueryRunner());
+
+    private ToolContext context() {
         OdsBinding binding = new OdsBinding(selection.dataSourceId(), 1L, "店铺", "ods_shop", false);
-        ToolContext context = new ToolContext(Map.of(OdsBinding.CONTEXT_KEY, binding,
+        return new ToolContext(Map.of(OdsBinding.CONTEXT_KEY, binding,
                 AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(owner, null, null, 1, null)));
+    }
+
+    @Test void modelCanQualifyAmbiguousColumnAndRetryInSameSession() {
+        ToolContext context = context();
+        ToolCall ambiguous = new ToolCall("bad", "function", OdsQueryTool.NAME, """
+                {"sql":"SELECT COUNT(DISTINCT order_id) FROM orders i JOIN orders o ON i.order_id=o.order_id WHERE i.amount > 7.89"}
+                """);
+        ToolReceiptResult failed = (ToolReceiptResult) tool.invoke(ambiguous, context);
+        String body = failed.receipt().toToolResponse().responseData();
+        assertTrue(failed.receipt().isError(), body);
+        assertEquals("ODS_QUERY_FAILED", failed.receipt().attributes().get("odsError"));
+        assertTrue(body.contains("Column 'order_id' is ambiguous"), body);
+        assertTrue(body.contains("表别名"));
+        OdsConnection reader = fixture.reader(true);
+        for (String secret : List.of(reader.password(), reader.username(), reader.host(), reader.schema(),
+                "7.89", "SELECT", "orders")) assertFalse(body.contains(secret), body);
+
+        ToolCall corrected = new ToolCall("fixed", "function", OdsQueryTool.NAME, """
+                {"sql":"SELECT COUNT(DISTINCT i.order_id) FROM orders i JOIN orders o ON i.order_id=o.order_id WHERE i.amount > 7.89"}
+                """);
+        ToolReceiptResult good = (ToolReceiptResult) tool.invoke(corrected, context);
+        String result = good.receipt().toToolResponse().responseData();
+        assertFalse(good.receipt().isError(), result);
+        assertEquals(1, JsonMapper.builder().build().readTree(result).at("/data/rows/0/0").asInt());
+    }
+
+    @Test void revokedWhileReading() {
+        ToolContext context = context();
         ToolReceiptResult tables = (ToolReceiptResult) tool.invoke(
                 new ToolCall("c0", "function", OdsQueryTool.NAME, "{\"sql\":\"SHOW TABLES LIKE '%order%'\"}"), context);
         assertFalse(tables.receipt().isError());

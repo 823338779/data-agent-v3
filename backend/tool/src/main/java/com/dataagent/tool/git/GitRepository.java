@@ -36,13 +36,10 @@ public final class GitRepository {
 
     GiteaClient client() {
         if (account.repositoryName() == null || account.repositoryName().isBlank()) {
-            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 metric_store 仓库和 Gitea token。");
+            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea 仓库。");
         }
         if (account.credentialErrorMessage() != null) throw new GitRepositoryException("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialErrorMessage());
-        if (account.giteaToken() == null || account.giteaToken().isBlank()) {
-            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea token。");
-        }
-        if (!GiteaClient.validToken(account.giteaToken())) {
+        if (account.giteaToken() != null && !GiteaClient.validToken(account.giteaToken())) {
             throw new GitRepositoryException("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
         }
         return giteaClient;

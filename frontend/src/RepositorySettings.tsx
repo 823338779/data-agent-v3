@@ -107,7 +107,7 @@ export default function RepositorySettings({ initialTab, isMobile, onClose, onOp
     finally { if (!signal.aborted) setBusy(false); }
   }
 
-  const tokenRequired = !config?.tokenConfigured || repository.trim() !== config.repository;
+  const keepToken = config?.tokenConfigured && repository.trim() === config.repository;
   const showFeedback = tab !== 'ods' && (!config || tab === feedbackTab);
 
   return <Dialog onClose={onClose} className="settings-dialog h-[min(640px,85dvh)] max-w-[780px] md:flex-row">
@@ -167,13 +167,13 @@ export default function RepositorySettings({ initialTab, isMobile, onClose, onOp
             <label htmlFor="repository">仓库</label>
             <Input id="repository" name="repository" required value={repository} disabled={busy} placeholder="owner/repo"
               onChange={event => { setRepository(event.target.value); setMessage(''); }} aria-describedby="repository-help" />
-            <p id="repository-help" className="field-help">填写 owner/repo 或当前 Gitea 实例的仓库地址。更换仓库时需重新填写令牌。</p>
+            <p id="repository-help" className="field-help">填写 owner/repo 或当前 Gitea 实例的仓库地址。更换仓库后不会沿用原令牌。</p>
             <label className="mt-4" htmlFor="repository-token">Gitea 访问令牌
-              <span className="font-normal text-zinc-500">{tokenRequired ? '（必填）' : '（留空保留原令牌）'}</span>
+              <span className="font-normal text-zinc-500">{keepToken ? '（留空保留原令牌）' : '（公开仓库只读时可留空）'}</span>
             </label>
-            <Input id="repository-token" name="repository-token" type="password" autoComplete="off" required={tokenRequired}
+            <Input id="repository-token" name="repository-token" type="password" autoComplete="off"
               value={token} onChange={event => setToken(event.target.value)} disabled={busy} aria-describedby="token-help" />
-            <p id="token-help" className="field-help">令牌需包含 write:repository 权限，所属 Gitea 账号也需拥有仓库写权限。保存时不会验证远端权限，令牌不会回显。</p>
+            <p id="token-help" className="field-help">公开仓库支持匿名读取。读取私有仓库需要令牌，创建分支和提交还需 write:repository 权限及仓库写权限。</p>
             <div className="action-bar">
               <Button type="submit" disabled={busy}>{busy ? '正在处理…' : '保存仓库设置'}</Button>
             </div>

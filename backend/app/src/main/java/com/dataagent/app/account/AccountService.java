@@ -152,10 +152,9 @@ public class AccountService {
         if (changingRepository && !blockers.isEmpty()) {
             throw new RepositoryConfigurationBlockedException("PENDING_GIT_CHANGES", "更换仓库前请先处理草稿或确认提交结果。", blockers);
         }
-        if (giteaToken == null && (changingRepository || current.getGiteaTokenCiphertext() == null)) {
-            throw invalid("首次配置或更换仓库时必须提供 token。");
-        }
-        String giteaTokenCiphertext = giteaToken == null ? current.getGiteaTokenCiphertext() : cipher.encrypt(userId, giteaToken);
+        // 公开仓库可匿名读取。只在仓库不变时沿用已保存的令牌。
+        String giteaTokenCiphertext = changingRepository ? null : current.getGiteaTokenCiphertext();
+        if (giteaToken != null) giteaTokenCiphertext = cipher.encrypt(userId, giteaToken);
         repositoryConfigPersistenceService.updateConfiguration(userId, normalizedRepositoryName, giteaTokenCiphertext, expectedConfigVersion);
         return configuration(userId);
     }
