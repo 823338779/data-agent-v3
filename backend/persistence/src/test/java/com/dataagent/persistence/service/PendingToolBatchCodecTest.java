@@ -67,7 +67,7 @@ class PendingToolBatchCodecTest {
         assertNull(stored.get("question"));
         AgentLoopState restored = new AgentLoopState(List.of());
         CheckpointJsonCodec.restorePendingBatch(restored, stored);
-        assertTrue(restored.getPendingToolBatch().isRetryAfterAnswer());
+        assertTrue(restored.getPendingToolBatch().hasRemainingToolsAfterAnswer());
         assertEquals(List.of(answer), restored.getPendingToolBatch().completedReceipts());
     }
 

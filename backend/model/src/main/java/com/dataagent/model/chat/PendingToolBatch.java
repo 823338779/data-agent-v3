@@ -32,33 +32,45 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         return fromWorkflowInstanceId != null;
     }
 
-    public boolean isRetryAfterAnswer() {
+    public boolean hasRemainingToolsAfterAnswer() {
         return !isWorkflowPause() && pendingQuestion == null;
     }
 
-    /** 回执必须依次对应批次前缀。仍在等待回答时，下一次调用必须是提问或工作流暂停点。 */
-    public void verifyAgainst(AssistantMessage batch) {
+    /** 领取普通聊天回答时，只能为当前待答的 ask_user 写入回执。 */
+    public AssistantMessage.ToolCall verifyForAnswerClaim(AssistantMessage batch) {
+        if (isWorkflowPause() || pendingQuestion == null) {
+            throw new IllegalStateException("当前批次没有待回答的 ask_user");
+        }
+        AssistantMessage.ToolCall askUser = nextCallAfterReceipts(batch);
+        if (!"ask_user".equals(askUser.name()) || !pendingQuestion.toolCallId().equals(askUser.id())) {
+            throw new IllegalStateException("待答断点与原调用不匹配");
+        }
+        return askUser;
+    }
+
+    /** 恢复时校验暂停点。若回答已写入回执，直接从下一项工具调用继续。 */
+    public AssistantMessage.ToolCall verifyForResume(AssistantMessage batch) {
+        if (!isWorkflowPause() && pendingQuestion != null) {
+            return verifyForAnswerClaim(batch);
+        }
+        AssistantMessage.ToolCall next = nextCallAfterReceipts(batch);
+        if (isWorkflowPause() && !"startWorkFlow".equals(next.name())) {
+            throw new IllegalStateException("工作流断点与原调用不匹配");
+        }
+        return next;
+    }
+
+    private AssistantMessage.ToolCall nextCallAfterReceipts(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        if (completedReceipts.size() >= calls.size()) {
+            throw new IllegalStateException("原批次没有剩余工具调用");
+        }
         for (int index = 0; index < completedReceipts.size(); index++) {
-            if (index >= calls.size() || !completedReceipts.get(index).id().equals(calls.get(index).id())) {
+            if (!completedReceipts.get(index).id().equals(calls.get(index).id())) {
                 throw new IllegalStateException("已完成回执与原批次不匹配");
             }
         }
-        int pausedIndex = completedReceipts.size();
-        if (pausedIndex >= calls.size()) {
-            throw new IllegalStateException("待答断点与原调用不匹配");
-        }
-        if (isRetryAfterAnswer()) {
-            return;
-        }
-        AssistantMessage.ToolCall pausedCall = calls.get(pausedIndex);
-        if (isWorkflowPause()) {
-            if (!"startWorkFlow".equals(pausedCall.name())) {
-                throw new IllegalStateException("工作流断点与原调用不匹配");
-            }
-        } else if (!pausedCall.id().equals(pendingQuestion.toolCallId()) || !"ask_user".equals(pausedCall.name())) {
-            throw new IllegalStateException("待答断点与原调用不匹配");
-        }
+        return calls.get(completedReceipts.size());
     }
 
     public PendingToolBatch withOriginSequence(int assistantMessageSequence) {

@@ -81,15 +81,15 @@ public final class ToolBatchExecutor {
         PendingQuestion question = pending.isWorkflowPause()
                 ? runExecution.workflow().requireClaimedForResume(pending.fromWorkflowInstanceId()).pendingQuestion()
                 : pending.pendingQuestion();
-        boolean retryAfterAnswer = pending.isRetryAfterAnswer();
-        if (!retryAfterAnswer && !question.accepts(answer.questionReply(), answer.answerText())) {
+        boolean hasRemainingToolsAfterAnswer = pending.hasRemainingToolsAfterAnswer();
+        if (!hasRemainingToolsAfterAnswer && !question.accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
         }
         AssistantMessage request = state.lastAssistant();
-        pending.verifyAgainst(request);
+        ToolCall pausedCall = pending.verifyForResume(request);
         List<ToolCall> calls = request.getToolCalls();
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        int firstRemaining = retryAfterAnswer ? receipts.size() : receipts.size() + 1;
+        int firstRemaining = hasRemainingToolsAfterAnswer ? receipts.size() : receipts.size() + 1;
         List<ToolCall> remaining = calls.subList(firstRemaining, calls.size());
         List<String> originalAllowed = pending.allowedToolNames();
         List<String> allowed = originalAllowed;
@@ -106,12 +106,11 @@ public final class ToolBatchExecutor {
         }
 
         ToolBatchOrigin origin = pending.origin();
-        if (retryAfterAnswer) {
+        if (hasRemainingToolsAfterAnswer) {
             state.setPendingToolBatch(null);
             executeRemaining(origin, options, allowed, receipts, null);
             return;
         }
-        ToolCall pausedCall = calls.get(receipts.size());
         if (pending.isWorkflowPause()) {
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.fromWorkflowInstanceId());

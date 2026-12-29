@@ -143,12 +143,10 @@ public class PostgresConversationStore implements ConversationStore {
         AgentLoopState checkpoint = ConversationTranscript.copyState(state);
         AssistantMessage batch = checkpoint.lastAssistant();
         PendingToolBatch pending = checkpoint.getPendingToolBatch();
-        pending.verifyAgainst(batch);
+        AssistantMessage.ToolCall askUser = pending.verifyForAnswerClaim(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        AssistantMessage.ToolCall askUser = calls.get(receipts.size());
         receipts.add(ConversationTranscript.toolResult(askUser, answer));
-        if (receipts.size() < calls.size()) {
+        if (receipts.size() < batch.getToolCalls().size()) {
             checkpoint.setPendingToolBatch(new PendingToolBatch(null, receipts, pending.allowedToolNames(), pending.origin()));
         } else {
             checkpoint.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
@@ -161,9 +159,8 @@ public class PostgresConversationStore implements ConversationStore {
         AgentLoopState closed = ConversationTranscript.copyState(state);
         AssistantMessage batch = closed.lastAssistant();
         PendingToolBatch pending = closed.getPendingToolBatch();
-        pending.verifyAgainst(batch);
+        AssistantMessage.ToolCall workflowCall = pending.verifyForResume(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        AssistantMessage.ToolCall workflowCall = batch.getToolCalls().get(receipts.size());
         closed.removeToolCallsAfter(workflowCall.id());
         receipts.add(ConversationTranscript.toolResult(workflowCall, "工作流暂停点已失效，无法恢复"));
         closed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());

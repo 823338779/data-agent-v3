@@ -50,7 +50,7 @@ public final class ChatRuntime {
             }
             UserAnswer answer = null;
             PendingToolBatch pending = chatState.getPendingToolBatch();
-            if (pending == null || pending.isRetryAfterAnswer()) {
+            if (pending == null || pending.hasRemainingToolsAfterAnswer()) {
                 chatState.appendMessage(new UserMessage(userInput));
             } else {
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());
