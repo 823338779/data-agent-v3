@@ -77,15 +77,16 @@ public final class ToolBatchExecutor {
     public void resume(ToolCallingChatOptions options, UserAnswer answer) {
         RunProgress progress = runExecution.progress();
         PendingToolBatch pending = state.getPendingToolBatch();
-        if (!pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
+        boolean retryAfterAnswer = pending.pendingQuestion() == null;
+        if (!retryAfterAnswer && !pending.pendingQuestion().accepts(answer.questionReply(), answer.answerText())) {
             throw new StaleQuestionReplyException();
         }
         AssistantMessage request = state.lastAssistant();
         pending.verifyAgainst(request);
         List<ToolCall> calls = request.getToolCalls();
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        ToolCall pausedCall = calls.get(receipts.size());
-        List<ToolCall> remaining = calls.subList(receipts.size() + 1, calls.size());
+        int firstRemaining = retryAfterAnswer ? receipts.size() : receipts.size() + 1;
+        List<ToolCall> remaining = calls.subList(firstRemaining, calls.size());
         List<String> originalAllowed = pending.allowedToolNames();
         List<String> allowed = originalAllowed;
         if (!remaining.isEmpty()) {
@@ -101,6 +102,12 @@ public final class ToolBatchExecutor {
         }
 
         ToolBatchOrigin origin = pending.origin();
+        if (retryAfterAnswer) {
+            state.setPendingToolBatch(null);
+            executeRemaining(origin, options, allowed, receipts, null);
+            return;
+        }
+        ToolCall pausedCall = calls.get(receipts.size());
         if (pending.isWorkflowPause()) {
             long started = System.nanoTime();
             WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.fromWorkflowInstanceId());
@@ -202,7 +209,9 @@ public final class ToolBatchExecutor {
     }
 
     private String latestUserInput() {
+        AssistantMessage batch = state.lastAssistant();
         return state.messages().stream()
+                .takeWhile(message -> message != batch)
                 .filter(UserMessage.class::isInstance)
                 .reduce((previous, latest) -> latest)
                 .map(Message::getText)

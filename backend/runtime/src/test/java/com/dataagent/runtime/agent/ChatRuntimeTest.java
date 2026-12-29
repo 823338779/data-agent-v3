@@ -9,6 +9,7 @@ import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.knowledge.KnowledgeBaseSummary;
@@ -18,9 +19,11 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.BatchStopSignal;
 import com.dataagent.model.tool.StopBatchResult;
+import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
+import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
@@ -267,6 +270,24 @@ class ChatRuntimeTest {
     private void resume(String input, QuestionReply reply, WorkflowSnapshot workflow) {
         AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r2", Map.of()), store.restoreChat(), workflow);
         runtime.run(accepted, input, reply, events::add);
+    }
+
+    @Test
+    void retriedWorkflowUsesOriginalRequestAndWaitsForItsOwnAnswer() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
+                (context, answer) -> fail("新消息不能替代工作流答复"));
+        graph.addEdge(WorkflowGraph.START, "review");
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
+        store.checkpoint = new AgentLoopState(List.of(new UserMessage("原始需求"), batch(ask(), start())));
+        store.checkpoint.setPendingToolBatch(new PendingToolBatch(null, List.of(ConversationTranscript.toolResult(ask(), "是")),
+                List.of(AskUserTool.NAME, StartWorkflowTool.NAME), new ToolBatchOrigin("r1", 1)));
+
+        resume("新消息", null, null);
+
+        assertEquals("原始需求\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
+        assertEquals("review", store.checkpoint.pendingQuestion().toolCallId());
+        assertEquals("新消息", store.checkpoint.messages().get(2).getText());
     }
 
     @Test

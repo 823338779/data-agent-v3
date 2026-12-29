@@ -109,9 +109,8 @@ public class PostgresConversationStore implements ConversationStore {
         }
         // 创建对话运行轮次
         RunContext runContext = runContexts.create(identity, session, request, pending != null);
-        // 如果这次是有问题要回答的，那么就先创建一个已经回复完askHumanTool的toolResult并且做一个快照
-        if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
-            // 普通 ask_user 领取后原位更新本会话唯一快照，防止本次 Run 失败后旧问题被重放。
+        if (pending != null && !pendingBatch.isWorkflowPause()) {
+            // 保存已回答的 ask_user 和后续调用，Run 失败时从回答之后重跑。
             checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question));
         }
         String runId = runContext.runId();
@@ -135,9 +134,15 @@ public class PostgresConversationStore implements ConversationStore {
         PendingToolBatch pending = claimed.getPendingToolBatch();
         pending.verifyAgainst(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        AssistantMessage.ToolCall pausedCall = batch.getToolCalls().get(receipts.size());
-        claimed.removeToolCallsAfter(pausedCall.id());
+        List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
+        AssistantMessage.ToolCall pausedCall = calls.get(receipts.size());
         receipts.add(ConversationTranscript.toolResult(pausedCall, toolResult));
+        if (pending.isWorkflowPause()) {
+            claimed.removeToolCallsAfter(pausedCall.id());
+        } else if (receipts.size() < calls.size()) {
+            claimed.setPendingToolBatch(new PendingToolBatch(null, receipts, pending.allowedToolNames(), pending.origin()));
+            return claimed;
+        }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
         claimed.setPendingToolBatch(null);
         return claimed;
@@ -283,9 +288,9 @@ public class PostgresConversationStore implements ConversationStore {
                                 odsBindings.view(session));
                     }
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
-                    String pendingToolCallId = pendingBatch == null ? null
+                    String pendingToolCallId = pendingQuestion == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
-                    String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.origin().runId();
+                    String pendingToolOriginRunId = pendingQuestion == null ? null : pendingBatch.origin().runId();
                     return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
                             pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session));
                 });

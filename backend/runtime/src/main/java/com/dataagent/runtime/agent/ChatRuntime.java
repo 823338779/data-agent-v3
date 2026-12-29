@@ -48,7 +48,7 @@ public final class ChatRuntime {
                 chatState = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             }
             UserAnswer answer = null;
-            if (chatState.getPendingToolBatch() == null) {
+            if (chatState.pendingQuestion() == null) {
                 chatState.appendMessage(new UserMessage(userInput));
             } else {
                 answer = new UserAnswer(reply, userInput, Instant.now().toString());

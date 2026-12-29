@@ -9,7 +9,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 /**
  * 工具暂停时的批次断点。
  *
- * @param pendingQuestion    展示给用户的问题
+ * @param pendingQuestion    待答问题；为 null 时回答已在回执中，恢复时直接执行剩余调用
  * @param completedReceipts  暂停前已经执行并落库的回执，恢复时不重跑
  * @param allowedToolNames   暂停时模型实际可用的工具名；旧快照缺少该信息时为 null
  * @param origin             原批次助手消息的定位信息（所在 Run 及序号）
@@ -32,7 +32,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         return fromWorkflowInstanceId != null;
     }
 
-    /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次暂停点（ask_user 或 startWorkFlow）。 */
+    /** 回执必须依次对应批次前缀。仍在等待回答时，下一次调用必须是提问或工作流暂停点。 */
     public void verifyAgainst(AssistantMessage batch) {
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
         for (int index = 0; index < completedReceipts.size(); index++) {
@@ -43,6 +43,9 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
         int pausedIndex = completedReceipts.size();
         if (pausedIndex >= calls.size()) {
             throw new IllegalStateException("待答断点与原调用不匹配");
+        }
+        if (pendingQuestion == null) {
+            return;
         }
         AssistantMessage.ToolCall pausedCall = calls.get(pausedIndex);
         if (isWorkflowPause()) {

@@ -41,7 +41,7 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        JSONObject encoded = JSONObject.of("question", encodeQuestion(batch.pendingQuestion()),
+        JSONObject encoded = JSONObject.of("question", batch.pendingQuestion() == null ? null : encodeQuestion(batch.pendingQuestion()),
                 "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.origin().runId(),
@@ -57,7 +57,7 @@ final class CheckpointJsonCodec {
         JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
         List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
         ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
-        PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
+        PendingToolBatch batch = new PendingToolBatch(question == null ? null : decodeQuestion(question), completedReceipts,
                 allowed, origin, stored.getString("fromWorkflowInstanceId", stored.getString("workflowInstanceId")));
         state.setPendingToolBatch(batch);
     }
