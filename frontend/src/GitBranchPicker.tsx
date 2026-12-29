@@ -39,7 +39,7 @@ export default function GitBranchPicker({ binding, pending, locked, disabled, on
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const current = binding ?? pending;
-  const label = current?.branchName ?? DEFAULT_BRANCH;
+  const label = current?.branchName ?? (locked ? '未绑定分支' : DEFAULT_BRANCH);
 
   useEffect(() => {
     if (!open || locked || disabled) return;
@@ -52,9 +52,9 @@ export default function GitBranchPicker({ binding, pending, locked, disabled, on
   }, [open, locked, disabled]);
 
   if (locked) return <Button variant="ghost" size="sm" disabled
-    title={(current ? current.repositoryName + ' / ' : '') + label + ' · 分支已锁定，切换分支请新建对话'}
+    title={current ? `${current.repositoryName} / ${label} · 分支已锁定，切换分支请新建对话` : '此对话未绑定分支，选择分支请新建对话'}
     className="min-w-0 shrink rounded-full border border-zinc-200 bg-zinc-100 text-zinc-800 disabled:opacity-100">
-    <GitBranch className="size-3.5" /><span className="truncate">{label}</span><LockKeyhole className="size-3" />
+    <GitBranch className="size-3.5" /><span className="truncate">{label}</span>{current && <LockKeyhole className="size-3" />}
   </Button>;
 
   function select(choice: BranchChoice) {

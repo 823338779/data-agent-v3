@@ -1,12 +1,14 @@
 package com.dataagent.model.persistence;
 
+import com.dataagent.model.git.GitRepositoryBranch;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
 
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-/** 最近会话列表中的一项，用于定位会话及展示标题和活动时间。 */
+/** 最近会话列表中的一项，包含会话锁定的仓库和分支。 */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -17,6 +19,12 @@ public class ConversationSummary {
     private String title;
     /** 会话最近一次更新的时间，用于最近会话排序。 */
     private Instant updatedAt;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private GitRepositoryBranch gitBranch;
+
+    public ConversationSummary(String sessionId, String title, Instant updatedAt) {
+        this(sessionId, title, updatedAt, null);
+    }
 
     /** 合并提问中的空白，按 Unicode 码点截取前 28 个字符作为标题。 */
     public static String titleFrom(String question) {

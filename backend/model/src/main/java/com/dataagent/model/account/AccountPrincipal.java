@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.experimental.Accessors;
 import org.springframework.security.core.userdetails.User;
 
+import java.io.Serial;
 import java.util.List;
 import java.util.UUID;
 
@@ -11,6 +12,9 @@ import java.util.UUID;
 @Getter
 @Accessors(fluent = true)
 public final class AccountPrincipal extends User {
+    @Serial
+    private static final long serialVersionUID = 1L;
+
     private final UUID userId;
 
     public AccountPrincipal(UUID userId, String username, String passwordHash) {

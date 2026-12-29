@@ -9,7 +9,7 @@ import { TraceGroup, groupMessageParts } from './TraceGroup';
 import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import {
   ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, CircleAlert, Copy,
-  Loader2, LogOut, Menu, MessageSquare, Plus, RefreshCw, Settings, Wrench, X,
+  Loader2, LogOut, Menu, Plus, RefreshCw, Settings, Wrench, X,
 } from 'lucide-react';
 import { AgentMark, Brand } from './Icons';
 import { AlertBanner } from './components/ui/AlertBanner';
@@ -26,6 +26,7 @@ import GitBranchPicker from './GitBranchPicker';
 import OdsSourcePicker from './OdsSourcePicker';
 import type { OdsChoice } from './OdsSourcePicker';
 import KnowledgeBaseManager from './KnowledgeBaseManager';
+import ConversationHistory from './ConversationHistory';
 import ConversationTitle from './ConversationTitle';
 import { SandboxFiles } from './SandboxFiles';
 
@@ -523,6 +524,9 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         setPendingGitBranch(current => ({ ...current, [sessionId]: undefined }));
         setWorkspace(current => ({ ...current, conversations: current.conversations.map(item =>
           item.id === sessionId ? { ...item, gitBranch: pendingBranch } : item) }));
+      } else if (!selected.messages.length) {
+        // 默认分支由服务端按账号仓库锁定，受理后即可从列表读取，无需等待回复结束。
+        setHistoryRevision(value => value + 1);
       }
       if (choice || selected.odsBinding) reloadHistory = true;
       await readAgentStream(response, sessionId, agentEvent => {
@@ -633,18 +637,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
         {listError && <AlertBanner tone="error">无法读取对话列表。
           <Button size="sm" variant="secondary" onClick={() => setHistoryRevision(v => v + 1)}>重试</Button>
         </AlertBanner>}
-        {history.length ? <ul className="space-y-0.5 overflow-y-auto p-0.5 pb-4">{history.map(item => {
-          const itemLast = item.messages.at(-1);
-          const itemRunning = itemLast?.role === 'assistant' && itemLast.state === 'streaming';
-          return <li key={item.id}>
-            <button type="button" className="nav-item" aria-current={item.id === selected.id ? 'page' : undefined}
-              onClick={() => selectConversation(item)} title={item.title}>
-              <MessageSquare className="size-3.5 text-zinc-500" />
-              <span className="truncate">{item.title}</span>
-              {itemRunning && <span className="ml-auto size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" aria-label="正在回复" />}
-            </button>
-          </li>;
-        })}</ul> : !listError && <p className="px-2.5 text-xs leading-5 text-zinc-500">发送第一条消息后，会话会显示在这里。</p>}
+        {history.length ? <ConversationHistory conversations={history} selectedId={selected.id} onSelect={selectConversation} />
+          : !listError && <p className="px-2.5 text-xs leading-5 text-zinc-500">发送第一条消息后，会话会显示在这里。</p>}
       </nav>
       <div className="space-y-1 border-t border-zinc-200 p-3">
         <div className="mb-3 flex items-center gap-2.5 px-2 pt-1.5">

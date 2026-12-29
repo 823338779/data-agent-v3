@@ -54,7 +54,7 @@ public class SecurityConfiguration {
                         .failureHandler((request, response, failure) ->
                                 error(response, 401, "INVALID_CREDENTIALS", "用户名或密码错误。")))
                 .logout(logout -> logout.logoutUrl("/api/auth/logout")
-                        .invalidateHttpSession(true).clearAuthentication(true).deleteCookies("JSESSIONID")
+                        .invalidateHttpSession(true).clearAuthentication(true)
                         .logoutSuccessHandler((request, response, authentication) -> response.setStatus(204)));
         return http.build();
     }

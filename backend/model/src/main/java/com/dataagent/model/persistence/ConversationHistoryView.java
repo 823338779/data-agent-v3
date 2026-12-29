@@ -4,7 +4,6 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.List;
 import com.dataagent.model.ods.OdsBinding;
-import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.chat.PendingQuestion;
 
 import lombok.AllArgsConstructor;
@@ -16,7 +15,7 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class ConversationHistoryView {
-    /** 当前会话的标识、标题和最近活动时间。 */
+    /** 当前会话的标识、标题、最近活动时间和锁定分支。 */
     @JsonProperty("sessionSummary")
     private ConversationSummary conversationSummary;
     /** 该会话的所有运行，包含读取时仍在进行的运行。 */
@@ -27,11 +26,10 @@ public class ConversationHistoryView {
     /** 发起当前暂停工具调用的 Run ID。 */
     private String pendingToolOriginRunId;
     private OdsBinding odsBinding;
-    private GitRepositoryBranch gitBranch;
 
     public ConversationHistoryView(ConversationSummary conversationSummary, List<ConversationRun> runs,
             PendingQuestion pendingQuestion, String pendingToolCallId, String pendingToolOriginRunId) {
-        this(conversationSummary, runs, pendingQuestion, pendingToolCallId, pendingToolOriginRunId, null, null);
+        this(conversationSummary, runs, pendingQuestion, pendingToolCallId, pendingToolOriginRunId, null);
     }
 
     public ConversationHistoryView(ConversationSummary conversationSummary, List<ConversationRun> runs,

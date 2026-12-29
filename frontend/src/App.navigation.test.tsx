@@ -1,23 +1,29 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { apiFetch, apiJson } from './api';
 import App from './App';
+import type { RecentConversation } from './history';
 
 vi.mock('./api', async importOriginal => ({
   ...await importOriginal<typeof import('./api')>(), apiJson: vi.fn(), apiFetch: vi.fn(),
 }));
+
+let recent: RecentConversation[];
 
 function openApp() {
   return render(<App account={{ userId: 'u', username: '用户' }} onLogout={vi.fn()} />);
 }
 
 beforeEach(() => {
+  recent = [{ sessionId: 'recent', title: '最近会话' }];
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.mocked(apiJson).mockImplementation(async path => {
     if (path === '/api/config') return { configured: true, model: 'test', missing: [] };
-    if (path === '/api/conversations') return [{ sessionId: 'recent', title: '最近会话' }];
+    if (path === '/api/conversations') return recent;
     const id = path.split('/').at(-1);
-    return { id, title: '会话 ' + id, messages: [{ id: 'm', role: 'user', content: '消息 ' + id }] };
+    const item = recent.find(row => row.sessionId === id);
+    return { id, title: item?.title ?? '会话 ' + id, gitBranch: item?.gitBranch,
+      messages: [{ id: 'm', role: 'user', content: '消息 ' + id }] };
   });
 });
 
@@ -26,6 +32,71 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+});
+
+it('groups recent conversations by locked repository and branch without opening their messages', async () => {
+  const main = { repositoryName: 'org/shop', branchName: 'main' };
+  recent = [
+    { sessionId: 'orders', title: '订单核对', gitBranch: main },
+    { sessionId: 'items', title: '商品明细', gitBranch: { ...main, branchName: 'feat/items' } },
+    { sessionId: 'sales', title: '销售统计', gitBranch: { ...main } },
+    { sessionId: 'legacy', title: '旧仓库', gitBranch: { repositoryName: 'org/legacy', branchName: 'main' } },
+    { sessionId: 'chat', title: '日常问答' },
+  ];
+  openApp();
+  const nav = within(screen.getByRole('navigation', { name: '历史会话' }));
+  await nav.findByText('日常问答');
+  const titles = (name: string) => within(nav.getByRole('list', { name })).getAllByRole('button').map(b => b.title);
+  expect(titles('org/shop / main')).toEqual(['订单核对', '销售统计']);
+  expect(titles('org/shop / feat/items')).toEqual(['商品明细']);
+  expect(titles('org/legacy / main')).toEqual(['旧仓库']);
+  expect(titles('未绑定分支')).toEqual(['日常问答']);
+  expect(vi.mocked(apiJson).mock.calls.some(([url]) => url.startsWith('/api/conversations/'))).toBe(false);
+
+  const group = nav.getByRole('button', { name: /org\/shop \/ main.*2/ });
+  fireEvent.click(group);
+  expect(group.getAttribute('aria-expanded')).toBe('false');
+  expect(nav.queryByRole('button', { name: '销售统计' })).toBeNull();
+  fireEvent.click(nav.getByRole('button', { name: '旧仓库' }));
+  await screen.findByText('消息 legacy');
+  expect(group.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(group);
+  fireEvent.click(nav.getByRole('button', { name: '销售统计' }));
+  await screen.findByText('消息 sales');
+  expect(nav.getByRole('button', { name: '销售统计', current: 'page' })).toBeTruthy();
+  expect(window.location.pathname).toBe('/chat/sales');
+});
+
+it('reveals the server-selected default branch while a new conversation is streaming', async () => {
+  const gitBranch = { repositoryName: 'org/shop', branchName: 'main' };
+  recent = [{ sessionId: 'existing', title: '之前的问题', gitBranch }];
+  openApp();
+  const nav = within(screen.getByRole('navigation', { name: '历史会话' }));
+  await nav.findByText('之前的问题');
+  fireEvent.click(nav.getByRole('button', { name: /main/ }));
+  vi.mocked(apiFetch).mockImplementationOnce(async (_, options) => {
+    const { sessionId, message } = JSON.parse(String(options!.body));
+    recent = [{ sessionId, title: message, gitBranch }, ...recent];
+    return new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '新问题' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送消息' }));
+  const group = within(await nav.findByRole('list', { name: 'org/shop / main' }));
+  expect(group.getByRole('button', { current: 'page' }).title).toBe('新问题');
+  expect(group.getByLabelText('正在回复')).toBeTruthy();
+  expect(nav.queryByText('未绑定分支')).toBeNull();
+  fireEvent.click(nav.getByRole('button', { name: /main/ }));
+  expect(nav.getByRole('button', { name: /main.*正在回复/, expanded: false })).toBeTruthy();
+});
+
+it('keeps an unbound conversation distinct from a conversation locked to main', async () => {
+  openApp();
+  const group = await screen.findByRole('list', { name: '未绑定分支' });
+  fireEvent.click(within(group).getByRole('button', { name: '最近会话' }));
+  await screen.findByText('消息 recent');
+  const chat = within(screen.getByRole('main'));
+  expect(chat.queryByRole('button', { name: 'main' })).toBeNull();
+  expect(chat.getByRole('button', { name: '未绑定分支' })).toHaveProperty('disabled', true);
 });
 
 it('uses the chat request session ID in the path and keeps unrelated URL parts', async () => {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ApiError, apiFetch, apiJson } from './api';
 import App from './App';
 
@@ -69,12 +69,15 @@ it('defaults to main, allows switching before first message, and locks after sen
   // 发送第一条消息前仍可切换分支
   const chosen = screen.getByRole('button', { name: 'dev/demo' }) as HTMLButtonElement;
   expect(chosen.disabled).toBe(false);
+  const nav = within(screen.getByRole('navigation', { name: '历史会话' }));
+  expect(nav.queryByText('dev/demo')).toBeNull();
   type(); send();
   await waitFor(() => expect(apiFetch).toHaveBeenCalledOnce());
   expect(body().gitBranch).toEqual({ repositoryName: repo, branchName: 'dev/demo' });
   expect(body().odsSelection).toEqual({ dataSourceId: source.id, scopeVersion: 2 });
   expect(body().message).toBe(original);
   expect((screen.getByRole('button', { name: 'dev/demo' }) as HTMLButtonElement).disabled).toBe(true);
+  expect(await nav.findByRole('list', { name: 'org/repo / dev/demo' })).toBeTruthy();
 });
 
 it('locks the previously chosen branch after reload and resets new conversations to main', async () => {

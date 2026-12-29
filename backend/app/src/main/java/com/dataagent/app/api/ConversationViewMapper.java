@@ -98,7 +98,7 @@ final class ConversationViewMapper {
                     responseState, hasPendingToolCall ? "tool" : "model", run.getStatusNote()));
         }
         return new ConversationHistoryResponse(session.getSessionId(), session.getTitle(), messages,
-                snapshot.getPendingQuestion(), snapshot.getOdsBinding(), snapshot.getGitBranch());
+                snapshot.getPendingQuestion(), snapshot.getOdsBinding(), session.getGitBranch());
     }
 
     private static Map<String, Map<Integer, Map<String, ToolResponseMessage>>> indexReceipts(ConversationHistoryView snapshot) {

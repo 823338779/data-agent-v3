@@ -287,14 +287,14 @@ public class PostgresConversationStore implements ConversationStore {
                     if (pendingBatch != null && pendingBatch.isWorkflowPause()
                             && !matchesWaitingWorkflow(pendingBatch, workflowStore.findWaiting(userId, sessionId).orElse(null))) {
                         return new ConversationHistoryView(summary(session), readRuns(userId, sessionId), null, null, null,
-                                odsBindings.view(session), session.gitSelection());
+                                odsBindings.view(session));
                     }
                     PendingQuestion pendingQuestion = pendingBatch == null ? null : pendingBatch.pendingQuestion();
                     String pendingToolCallId = pendingBatch == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
                     String pendingToolOriginRunId = pendingBatch == null ? null : pendingBatch.origin().runId();
                     return new ConversationHistoryView(summary(session), readRuns(userId, sessionId),
-                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session), session.gitSelection());
+                            pendingQuestion, pendingToolCallId, pendingToolOriginRunId, odsBindings.view(session));
                 });
     }
 
@@ -355,6 +355,6 @@ public class PostgresConversationStore implements ConversationStore {
     }
 
     private static ConversationSummary summary(ChatSessionEntity row) {
-        return new ConversationSummary(row.getSessionId(), row.getTitle(), row.getUpdatedAt());
+        return new ConversationSummary(row.getSessionId(), row.getTitle(), row.getUpdatedAt(), row.gitSelection());
     }
 }

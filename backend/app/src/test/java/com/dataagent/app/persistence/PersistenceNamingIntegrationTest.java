@@ -603,6 +603,24 @@ class PersistenceNamingIntegrationTest {
         assertTrue(script.isEmpty());
     }
 
+    @Test void recentConversationsExposeOnlyTheirLockedBranch() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ChatSessionPersistenceService sessions = bean(ChatSessionPersistenceService.class);
+        sessions.createIfAbsent(owner.userId(), session, "订单");
+        ChatService service = bean(ChatService.class);
+        JsonMapper json = JsonMapper.builder().build();
+        assertFalse(json.valueToTree(service.recent(owner)).get(0).has("gitBranch"));
+
+        GitRepositoryBranch locked = new GitRepositoryBranch("org/repo", "feat/orders");
+        sessions.bindGit(owner.userId(), session, locked);
+        JsonNode summary = json.valueToTree(service.recent(owner)).get(0);
+        assertEquals(session, summary.get("sessionId").asString());
+        assertEquals("org/repo", summary.get("gitBranch").get("repositoryName").asString());
+        assertEquals("feat/orders", summary.get("gitBranch").get("branchName").asString());
+        assertEquals(locked, service.history(owner, session).orElseThrow().gitBranch());
+    }
+
     @Test void pickerUsesBoundRepositoryAndPassesCreatedBranchToChat() {
         AccountService accounts = bean(AccountService.class);
         UUID user = accounts.register("test-" + UUID.randomUUID(), "local-test").userId();
