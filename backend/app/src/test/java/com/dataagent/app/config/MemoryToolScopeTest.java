@@ -42,6 +42,7 @@ import org.springframework.core.env.MapPropertySource;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import com.dataagent.model.agent.RunContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -75,7 +76,7 @@ class MemoryToolScopeTest {
                 });
         AccountToolContext account = new AccountToolContext(userId, null, null, 1L, null);
         RunExecution runExecution = new RunExecution(
-                new com.dataagent.model.agent.RunContext(new AccountIdentity(userId), "session", userId.toString(),
+                new RunContext(new AccountIdentity(userId), "session", userId.toString(),
                         Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account)),
                 null, event -> {}, store);
         agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);

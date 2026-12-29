@@ -269,7 +269,7 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void directQuestionResumesWorkflowAndReturnsResultToMainAgentForSummary() {
+    void humanQuestionResumesWorkflowAndReturnsResultToMainAgentForSummary() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
         graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
                 (context, answer) -> context.variables().put("result", "工作流结果：" + answer.answerText()));
@@ -298,7 +298,7 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void humanNodeFollowedByAgentNodePassesAnswerViaBusinessData() {
+    void humanNodeFollowedByAgentNodePassesAnswerViaVariables() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
         ReactAgent reviewer = agent.forNode("reviewer", AskUserTool.NAME);
         graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
@@ -562,7 +562,7 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void toolContextReceivesRunModelIterationInsteadOfAgentIteration() {
+    void toolContextReceivesRunModelCallCountInsteadOfLoopIteration() {
         List<Integer> observedIterations = new ArrayList<>();
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
@@ -786,6 +786,7 @@ class ChatRuntimeTest {
 
         assertEquals(requestsBeforeResume, model.requests.size());
         assertEquals(ConversationRunStatus.FAILED, store.status);
+        assertEquals("WAITING", store.workflowStatus);
         assertEquals(original, store.workflow.pendingQuestion());
         assertNull(store.workflow.pendingAnswer());
         assertTrue(store.writes.stream().noneMatch(w -> w.startsWith("ask/")));

@@ -35,6 +35,8 @@ import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
+import com.dataagent.model.agent.AcceptedRun;
+import com.dataagent.model.agent.RunContext;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -65,8 +67,8 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
-                new com.dataagent.model.agent.RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
+        AcceptedRun accepted = new AcceptedRun(
+                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
         runtime.run(accepted, reply == null ? "开始" : "确认", reply, event -> {});
     }
@@ -152,8 +154,8 @@ class MemoryBatchTest {
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        com.dataagent.model.agent.AcceptedRun firstRun = new com.dataagent.model.agent.AcceptedRun(
-                new com.dataagent.model.agent.RunContext(identity, "s", "r1", toolContext), null, null);
+        AcceptedRun firstRun = new AcceptedRun(
+                new RunContext(identity, "s", "r1", toolContext), null, null);
         runtime.run(firstRun, "开发", null, event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
@@ -162,8 +164,8 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
-        com.dataagent.model.agent.AcceptedRun secondRun = new com.dataagent.model.agent.AcceptedRun(
-                new com.dataagent.model.agent.RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
+        AcceptedRun secondRun = new AcceptedRun(
+                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
         runtime.run(secondRun, "继续", answer.questionReply(), event -> {});
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);

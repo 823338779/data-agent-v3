@@ -15,6 +15,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import com.dataagent.model.agent.AcceptedRun;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -65,8 +67,8 @@ class PostgresConversationStoreContractTest {
                 .toList();
         assertFalse(beginMethods.isEmpty());
         for (Method method : beginMethods) {
-            assertEquals(com.dataagent.model.agent.AcceptedRun.class, method.getReturnType());
-            assertTrue(Arrays.stream(method.getParameterTypes()).noneMatch(java.util.function.Consumer.class::equals));
+            assertEquals(AcceptedRun.class, method.getReturnType());
+            assertTrue(Arrays.stream(method.getParameterTypes()).noneMatch(Consumer.class::equals));
         }
     }
 }

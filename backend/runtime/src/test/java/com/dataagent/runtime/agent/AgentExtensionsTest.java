@@ -27,6 +27,8 @@ import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Flux;
+import com.dataagent.model.agent.AcceptedRun;
+import com.dataagent.model.agent.RunContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -150,8 +152,8 @@ class AgentExtensionsTest {
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
-            com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
-                    new com.dataagent.model.agent.RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null);
+            AcceptedRun accepted = new AcceptedRun(
+                    new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null);
             runtime.run(accepted, "开始", null, event -> {});
         }
     }

@@ -12,7 +12,7 @@ import lombok.With;
 public record WorkflowSnapshot(String instanceId, long instanceVersion,
         String workflowName, int definitionVersion, String nodeId, String nodeVisitId,
         Map<String, Object> variables, PausedAgentNode pausedAgent,
-        @With PendingQuestion humanQuestion, @With UserAnswer pendingAnswer) {
+        PendingQuestion humanQuestion, @With UserAnswer pendingAnswer) {
 
     public static WorkflowSnapshot start(String workflowName, int definitionVersion, String firstNodeId, Map<String, Object> variables) {
         return new WorkflowSnapshot(UUID.randomUUID().toString(), 0, workflowName, definitionVersion,

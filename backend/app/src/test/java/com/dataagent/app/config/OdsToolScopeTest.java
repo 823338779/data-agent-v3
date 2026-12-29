@@ -24,6 +24,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Flux;
+import com.dataagent.model.agent.RunContext;
 
 class OdsToolScopeTest implements OdsSourceResolver {
     private final List<String> prompts = new ArrayList<>();
@@ -112,7 +113,7 @@ class OdsToolScopeTest implements OdsSourceResolver {
         values.put("private", "sample-secret");
         if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "A", schema, false));
         RunExecution run = new RunExecution(
-                new com.dataagent.model.agent.RunContext(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(), values),
+                new RunContext(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(), values),
                 null, event -> {}, null);
         agent.run(run, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }

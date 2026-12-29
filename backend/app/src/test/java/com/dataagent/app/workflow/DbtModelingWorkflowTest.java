@@ -17,7 +17,6 @@ import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ChatRuntime;
 import com.dataagent.runtime.agent.ModelStreamCaller;
 import com.dataagent.runtime.agent.ReactAgent;
-import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
@@ -51,6 +50,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
+import com.dataagent.model.agent.AcceptedRun;
+import com.dataagent.model.agent.RunContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -175,8 +176,8 @@ class DbtModelingWorkflowTest {
 
     private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
-        com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
-                new com.dataagent.model.agent.RunContext(identity, sessionId, runId, GitToolContext.forTurn(account, sessionId)),
+        AcceptedRun accepted = new AcceptedRun(
+                new RunContext(identity, sessionId, runId, GitToolContext.forTurn(account, sessionId)),
                 store.restoreChat(), claimed);
         runtime.run(accepted, message, reply, events::add);
     }

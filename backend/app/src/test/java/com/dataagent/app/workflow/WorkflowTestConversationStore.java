@@ -3,6 +3,7 @@ package com.dataagent.app.workflow;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
@@ -69,8 +70,8 @@ final class WorkflowTestConversationStore implements ConversationStore {
     }
 
     private static WorkflowSnapshot copySnapshot(WorkflowSnapshot source) {
-        com.dataagent.model.workflow.PausedAgentNode paused = source.pausedAgent() == null ? null
-                : new com.dataagent.model.workflow.PausedAgentNode(source.pausedAgent().agentName(),
+        PausedAgentNode paused = source.pausedAgent() == null ? null
+                : new PausedAgentNode(source.pausedAgent().agentName(),
                         ConversationTranscript.copyState(source.pausedAgent().agentState()));
         return new WorkflowSnapshot(source.instanceId(), source.instanceVersion(), source.workflowName(),
                 source.definitionVersion(), source.nodeId(), source.nodeVisitId(),
