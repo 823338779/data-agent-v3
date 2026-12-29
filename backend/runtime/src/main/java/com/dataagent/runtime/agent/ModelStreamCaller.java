@@ -58,7 +58,6 @@ public final class ModelStreamCaller {
         return builder.toolCallbacks(List.copyOf(tools.values()))
                 .toolContext(context.toolContext())
                 .toolContext(AgentTool.AGENT_NAME, agentName)
-                .toolContext(AgentTool.SESSION_ID, context.sessionId())
                 .build();
     }
 

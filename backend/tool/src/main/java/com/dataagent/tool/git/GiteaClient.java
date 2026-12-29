@@ -1,5 +1,7 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.git.GitCreateBranchRequest;
 import com.dataagent.model.git.GitBranchesData;
 import com.dataagent.model.git.GitBranchesResponse;
 import com.dataagent.model.git.GitCommitResult;
@@ -11,9 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -63,8 +63,26 @@ public final class GiteaClient {
     }
 
     /** 凭据只属于本次账号客户端，连接池不保存认证信息。 */
-    public GiteaClient forToken(String accountToken) {
-        return new GiteaClient(api.toString(), accountToken);
+    GiteaClient forAccount(AccountToolContext account, String repository) {
+        if (account.repositoryName() == null || account.repositoryName().isBlank()) {
+            throw new GitRepositoryException("REPOSITORY_NOT_CONFIGURED", "请先在账号设置中配置 Gitea 仓库。");
+        }
+        if (account.credentialErrorMessage() != null) throw new GitRepositoryException("CREDENTIAL_STORAGE_UNAVAILABLE", account.credentialErrorMessage());
+        if (account.giteaToken() != null && !GiteaClient.validToken(account.giteaToken())) {
+            throw new GitRepositoryException("INVALID_TOKEN", "Gitea token 格式无效，请在账号设置中重新配置。");
+        }
+        if (!account.repositoryName().equals(repositoryName(repository))) {
+            throw new GitRepositoryException("REPOSITORY_MISMATCH", "仓库与当前账号绑定的仓库不一致，请核对账号设置。");
+        }
+        return new GiteaClient(api.toString(), account.giteaToken() == null ? "" : account.giteaToken());
+    }
+
+    public GitBranchesResponse branches(AccountToolContext account, int page) {
+        return forAccount(account, account.repositoryName()).branches(account.repositoryName(), page);
+    }
+
+    public GitRepositoryBranch createBranch(AccountToolContext account, GitCreateBranchRequest request) {
+        return forAccount(account, request.repositoryName()).createBranch(account.repositoryName(), request.baseBranch(), request.branchName());
     }
 
     /** Token 必须能安全作为认证头传输，错误信息不包含凭据原文。 */
@@ -82,7 +100,7 @@ public final class GiteaClient {
         return objectId(commit.path("id"));
     }
 
-    GitBranchesResponse branches(String repositoryName, int page) {
+    private GitBranchesResponse branches(String repositoryName, int page) {
         if (page < 1) throw new GitRepositoryException("INVALID_ARGUMENT", "page 必须是从 1 开始的页码。");
         HttpResponse<byte[]> response = request(repositoryName, "/branches?limit=30&page=" + page,
                 JSON_MEDIA_TYPE, MAX_METADATA_RESPONSE_BYTES, deadline());
@@ -99,7 +117,7 @@ public final class GiteaClient {
         return new GitBranchesResponse(repositoryName, new GitBranchesData(names, hasMore ? (long) page + 1 : null));
     }
 
-    GitRepositoryBranch createBranch(String repositoryName, String baseBranch, String branchName) {
+    private GitRepositoryBranch createBranch(String repositoryName, String baseBranch, String branchName) {
         if (token.isEmpty()) throw new GitRepositoryException("BRANCH_FORBIDDEN", "匿名访问只允许读取。创建分支需要配置有写权限的 Gitea 令牌。");
         try {
             HttpResponse<byte[]> response = post(repositoryName, "/branches",
@@ -142,7 +160,7 @@ public final class GiteaClient {
     private static void appendEntries(List<GitTreeEntry> entries, String prefix, JsonNode tree) {
         for (JsonNode item : tree) {
             String name = item.path("path").asText();
-            if (name.contains("/") || !GitRepository.validPath(prefix + name) || name.isEmpty()) {
+            if (name.contains("/") || !GitTreeEntry.validPath(prefix + name) || name.isEmpty()) {
                 throw unavailable("Gitea 目录响应包含无效路径。");
             }
             String type = switch (item.path("mode").asText()) {
@@ -154,10 +172,10 @@ public final class GiteaClient {
         }
     }
 
-    InputStream file(String repositoryName, String commitSha, String path, long deadlineNanos) {
-        String encodedBranchName = URLEncoder.encode(path, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
-        return new ByteArrayInputStream(request(repositoryName, "/raw/" + encodedBranchName + "?ref=" + commitSha,
-                "application/octet-stream", MAX_BLOB_RESPONSE_BYTES, deadlineNanos).body());
+    byte[] file(String repositoryName, String commitSha, String path, long deadlineNanos) {
+        String encodedPath = URLEncoder.encode(path, StandardCharsets.UTF_8).replace("+", "%20").replace("%2F", "/");
+        return request(repositoryName, "/raw/" + encodedPath + "?ref=" + commitSha,
+                "application/octet-stream", MAX_BLOB_RESPONSE_BYTES, deadlineNanos).body();
     }
 
     private HttpResponse<byte[]> post(String repositoryName, String path, Map<String, Object> payload)

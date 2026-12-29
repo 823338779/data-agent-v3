@@ -15,8 +15,6 @@ import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
-import com.dataagent.tool.ods.OdsSourceResolver;
-import java.sql.Connection;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -28,18 +26,10 @@ import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProces
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Flux;
 
-class OdsToolScopeTest implements OdsSourceResolver {
+class OdsToolScopeTest {
     private final List<String> prompts = new ArrayList<>();
     private final List<OdsBinding> bindings = new ArrayList<>();
     private final List<Set<String>> toolSets = new ArrayList<>();
-
-    @Override public Connection open(UUID user, OdsSelection selection) {
-        return fail("模型请求不应解密凭证");
-    }
-
-    @Override public boolean current(UUID user, OdsSelection selection) {
-        return fail();
-    }
 
     @Test void keepsDatabaseConfigurationInToolContextAcrossRunsAndWorkflowNodes() {
         try (AnnotationConfigApplicationContext spring = context()) {
@@ -92,7 +82,7 @@ class OdsToolScopeTest implements OdsSourceResolver {
 
     private AnnotationConfigApplicationContext context() {
         AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext();
-        spring.registerBean(OdsSourceResolver.class, () -> this);
+        spring.registerBean(OdsQueryService.class, () -> (user, source, sql) -> fail("模型请求不应解密凭证"));
         spring.registerBean(SearchKnowledgeTool.class, () -> new SearchKnowledgeTool((id, q, kb, n) -> fail(), 5));
         spring.scan("com.dataagent.tool.ods");
         spring.register(AskUserTool.class);

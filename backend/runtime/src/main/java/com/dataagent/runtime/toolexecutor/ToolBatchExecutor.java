@@ -131,12 +131,10 @@ public final class ToolBatchExecutor {
 
     private void executeRemaining(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed,
             List<ToolResultPart> receipts, String receivedAt) {
-        RunContext context = runExecution.context();
         RunProgress progress = runExecution.progress();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         Map<String, Object> values = new LinkedHashMap<>(options.getToolContext());
-        values.put(AgentTool.RUN_ID, context.runId());
         values.put(AgentTool.MODEL_ITERATION, progress.modelCallCount());
         values.put(AgentTool.ASSISTANT_MESSAGE_SEQUENCE, origin.assistantMessageSequence());
         if (workflowTrack.inWorkflow()) {

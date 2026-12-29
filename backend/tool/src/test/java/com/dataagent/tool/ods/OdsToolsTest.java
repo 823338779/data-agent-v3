@@ -5,26 +5,14 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.tool.ToolReceiptResult;
-import java.sql.Connection;
 import java.util.*;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ToolContext;
 
-class OdsToolsTest implements OdsSourceResolver {
-    private final AtomicInteger opens = new AtomicInteger();
-    private final OdsQueryTool tool = new OdsQueryTool(this, null);
-
-    @Override public Connection open(UUID user, OdsSelection selection) {
-        opens.incrementAndGet();
-        return fail("非法请求不得解析凭证");
-    }
-
-    @Override public boolean current(UUID user, OdsSelection selection) {
-        return fail();
-    }
+class OdsToolsTest {
+    private final OdsQueryTool tool = new OdsQueryTool((user, source, sql) -> fail("非法请求不得查询数据源"));
 
     @Test void toolsCannotChooseConnection() {
         Map<String, Object> context = new HashMap<>();
@@ -40,7 +28,6 @@ class OdsToolsTest implements OdsSourceResolver {
                 "{\"sql\":\"SHOW TABLES\",\"limit\":10}", "{\"sql\":\"SHOW TABLES\",\"offset\":0}")) {
             assertEquals("ODS_INVALID_ARGUMENT", error(context, input));
         }
-        assertEquals(0, opens.get());
     }
 
     private String error(Map<String, Object> values, String input) {

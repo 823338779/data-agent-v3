@@ -7,9 +7,11 @@ import java.util.UUID;
 
 final class InMemoryGitChangeSetRepository implements GitChangeSetRepository {
     private GitChangeSet current;
+    int reads;
 
     @Override
     public Optional<GitChangeSet> find(UUID userId, String sessionId) {
+        reads++;
         return Optional.ofNullable(current);
     }
 

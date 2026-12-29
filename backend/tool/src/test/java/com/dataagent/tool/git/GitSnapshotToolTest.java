@@ -27,10 +27,10 @@ class GitSnapshotToolTest {
     private static final String READ = "{\"path\":\"model.sql\"}";
     private final JsonMapper json = JsonMapper.builder().build();
     private final AccountToolContext account = new AccountToolContext(UUID.randomUUID(), "org/repo", "token", 1, null);
-    private final ToolContext context = new ToolContext(GitToolContext.forTurn(account, "session"));
+    private final ToolContext context = GitTestContext.forAccount(account);
     private final InMemoryGitChangeSetRepository store = new InMemoryGitChangeSetRepository();
     private HttpServer server;
-    private GitRepositoryFactory repositories;
+    private GitChangeSetService git;
 
     @BeforeEach
     void start() throws IOException {
@@ -44,7 +44,7 @@ class GitSnapshotToolTest {
         server.createContext(root + "git/trees/", ex -> respond(ex, "{\"tree\":" + entries + ",\"truncated\":false}"));
         server.createContext(root + "raw/model.sql", ex -> respond(ex, "前一行\nselect 1\n后一行\n" + "x\n".repeat(198)));
         server.start();
-        repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"), store);
+        git = new GitChangeSetService(store, new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"));
     }
 
     @AfterEach
@@ -54,11 +54,11 @@ class GitSnapshotToolTest {
 
     @Test
     void schemasDescribePaginationAndSearchConstraints() {
-        JsonNode read = json.readTree(new GitReadTool(repositories).getToolDefinition().inputSchema());
+        JsonNode read = json.readTree(new GitReadTool(git).getToolDefinition().inputSchema());
         assertEquals(1, read.at("/properties/startLine/minimum").asInt());
         assertTrue(read.at("/properties/startLine/description").asString().contains("nextLine"));
         assertTrue(read.at("/properties/endLine/description").asString().contains("startLine"));
-        JsonNode search = json.readTree(new GitSearchTool(repositories).getToolDefinition().inputSchema());
+        JsonNode search = json.readTree(new GitSearchTool(git).getToolDefinition().inputSchema());
         assertEquals(1, search.at("/properties/query/minLength").asInt());
         assertEquals(256, search.at("/properties/query/maxLength").asInt());
         assertEquals(json.readTree("[\"content\",\"path\"]"), search.at("/properties/target/enum"));
@@ -69,8 +69,8 @@ class GitSnapshotToolTest {
 
     @Test
     void gitFailuresKeepTheirOriginalCause() {
-        GitListTool list = new GitListTool(repositories);
-        GitReadTool read = new GitReadTool(repositories);
+        GitListTool list = new GitListTool(git);
+        GitReadTool read = new GitReadTool(git);
         ToolContext empty = new ToolContext(java.util.Map.of());
         assertEquals("MISSING_TOOL_CONTEXT", error(() -> read.call("{")).path("code").asString());
         assertEquals("MISSING_TOOL_CONTEXT", error(() -> list.call("{}", empty)).path("code").asString());
@@ -95,16 +95,16 @@ class GitSnapshotToolTest {
 
     @Test
     void typedSnapshotEntries() {
-        GitReadTool read = new GitReadTool(repositories);
+        GitReadTool read = new GitReadTool(git);
         assertEquals("model.sql", read.execute(new GitReadArguments("model.sql", null, null), context).data().path());
-        GitRepositorySnapshot snapshot = GitToolContext.from(context).repository(repositories).snapshot();
+        GitRepositorySnapshot snapshot = git.snapshot(GitToolContext.from(context));
         assertEquals(1, snapshot.read("model.sql", 1, null).data().lines().get(0).line());
         assertEquals("model.sql", snapshot.search("model.sql", "path", null, 0).data().matches().get(0).path());
     }
 
     @Test
     void preservesRemoteDraftAndPagination() {
-        GitListTool list = new GitListTool(repositories);
+        GitListTool list = new GitListTool(git);
         JsonNode firstList = json.readTree(list.call("{}", context));
         assertEquals(50, firstList.at("/data/nextOffset").asInt());
         assertEquals(HEAD, firstList.path("commitSha").asString());
@@ -114,7 +114,7 @@ class GitSnapshotToolTest {
         assertTrue(lastList.at("/data/nextOffset").isNull());
         assertEquals(json.readTree("{\"path\":\"model.sql\",\"type\":\"file\"}"), lastList.at("/data/entries/0"));
 
-        GitReadTool read = new GitReadTool(repositories);
+        GitReadTool read = new GitReadTool(git);
         JsonNode firstRead = json.readTree(read.call(READ, context));
         assertEquals(201, firstRead.at("/data/nextLine").asInt());
         assertEquals(201, firstRead.at("/data/totalLines").asInt());
@@ -132,7 +132,7 @@ class GitSnapshotToolTest {
 
     @Test
     void distinguishesPathAndContentMatches() {
-        GitSearchTool search = new GitSearchTool(repositories);
+        GitSearchTool search = new GitSearchTool(git);
         JsonNode byPath = json.readTree(search.call("{\"target\":\"path\",\"query\":\"model\"}", context));
         assertEquals(1, byPath.at("/data/matches/0").size());
         assertEquals("model.sql", byPath.at("/data/matches/0/path").asString());
@@ -147,10 +147,37 @@ class GitSnapshotToolTest {
     }
 
     @Test
+    void resumingEditsKeepsTheOriginalBlobAndRevertingRemovesTheChange() {
+        GitEditTool edit = new GitEditTool(git);
+        edit.call("""
+                {"path":"model.sql","edits":[{"startLine":2,"endLine":2,"newText":"select 2"}]}
+                """, context);
+        ToolContext resumed = GitTestContext.forAccount(account);
+        GitFileChange change = store.find(account.userId(), "session").orElseThrow().getFileChangesByPath().get("model.sql");
+        assertEquals(HEAD, change.originalBlobSha());
+        assertTrue(change.originalContent().contains("select 1"));
+        assertEquals("select 2", json.readTree(new GitReadTool(git).call(READ, resumed)).at("/data/lines/1/text").asString());
+        edit.call("""
+                {"path":"model.sql","edits":[{"startLine":2,"endLine":2,"newText":"select 1"}]}
+                """, resumed);
+        assertTrue(json.readTree(new GitDiffTool(git).call("{}", resumed)).path("diffs").isEmpty());
+    }
+
+    @Test
+    void binaryTailInvalidatesSearchMatchesFromEarlierLines() {
+        saveDraft("select 1\nsecond line\n" + "x".repeat(8192) + "\0");
+        JsonNode search = json.readTree(new GitSearchTool(git).call("""
+                {"path":"model.sql","query":"select"}
+                """, context));
+        assertTrue(search.at("/data/matches").isEmpty());
+        assertEquals("NOT_TEXT", error(() -> new GitReadTool(git).call(READ, context)).path("code").asString());
+    }
+
+    @Test
     void countsEscapedUtf8BytesInSearchPage() {
         saveDraft(("中\"".repeat(60) + "\n").repeat(20));
         String query = "{\"path\":\"model.sql\",\"query\":\"中\"}";
-        JsonNode page = json.readTree(new GitSearchTool(repositories).call(query, context));
+        JsonNode page = json.readTree(new GitSearchTool(git).call(query, context));
         assertEquals(16, page.at("/data/nextOffset").asInt());
         assertFalse(page.at("/data/matches/0").has("before"));
     }

@@ -23,6 +23,7 @@ public class ChatProperties {
     private String apiKey;
     /** 模型提供方识别的模型名称。 */
     private String model;
+    private String reasoningEffort;
     @NestedConfigurationProperty
     private final SummaryModelProperties summary = new SummaryModelProperties();
     private final Map<String, ModelEndpoint> providers = new HashMap<>(Map.of(

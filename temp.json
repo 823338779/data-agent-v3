@@ -1,0 +1,23 @@
+{
+  "metadata": {
+    "messageSequence": 19,
+    "modelIteration": 10,
+    "messageType": "ASSISTANT",
+    "partialContent": false
+  },
+  "parts": [
+    {
+      "type": "text",
+      "text": "",
+      "attributes": {}
+    },
+    {
+      "type": "tool_call",
+      "id": "call-a7304949-1ce1-4827-ba5c-acafe0c3dfb2",
+      "callType": "function",
+      "name": "calculate",
+      "arguments": "{\"operation\": \"SUBTRACT\", \"left\": 268, \"right\": 189}",
+      "attributes": {}
+    }
+  ]
+}

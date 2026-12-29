@@ -1,5 +1,9 @@
-package com.dataagent.tool.ods;
+package com.dataagent.app.ods;
 
+import com.dataagent.model.account.AccountException;
+import java.net.SocketTimeoutException;
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -24,7 +28,33 @@ final class StarRocksSqlError {
             + "|boolean|date|datetime|time|char|varchar|null)(?:\\(\\d{1,5}(?:, ?\\d{1,2})?\\))?";
     private static final Pattern ARGUMENT_TYPES = Pattern.compile("(?i)" + TYPE + "(?:, ?" + TYPE + "){0,7}");
 
-    static String describe(String message, String sql) {
+    static AccountException from(SQLException error, String sql) {
+        for (Throwable cause : error) {
+            if (cause instanceof SQLTimeoutException || cause instanceof SocketTimeoutException) {
+                return new AccountException(400, "ODS_TIMEOUT", "访问上游数据源超时，请缩小查询范围或稍后重试");
+            }
+        }
+        return switch (error.getErrorCode()) {
+            case 1045 -> new AccountException(400, "ODS_AUTH_FAILED", "上游数据源账号认证失败");
+            case 1044, 1142, 1143, 1227, 5203 -> new AccountException(400, "ODS_FORBIDDEN", "上游数据源账号无权执行该操作");
+            case 1049, 5501 -> new AccountException(400, "ODS_SCHEMA_NOT_FOUND", "在上游数据源中找不到指定的 schema");
+            case 3024 -> new AccountException(400, "ODS_TIMEOUT", "上游数据源查询超时，请缩小范围");
+            default -> sql == null
+                    ? new AccountException(400, "ODS_CONNECT_FAILED", "无法连接到上游数据源，请检查主机、端口和网络")
+                    : new AccountException(400, "ODS_QUERY_FAILED", queryMessage(error, sql));
+        };
+    }
+
+    private static String queryMessage(SQLException error, String sql) {
+        int number = error.getErrorCode();
+        if (number == 1064 || number == 1066) {
+            String detail = describe(error.getMessage(), sql);
+            if (detail != null) return "StarRocks " + number + " · " + detail + "。请核对后再调用 ods_query。";
+        }
+        return "StarRocks " + number + " · SQL 执行失败，请核对语句和数据库权限";
+    }
+
+    private static String describe(String message, String sql) {
         if (message == null) return null;
         Matcher syntax = SYNTAX.matcher(message);
         if (syntax.lookingAt()) {

@@ -1,26 +1,27 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.git.GitChangeSet;
+import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.git.GitChangeSetResponse;
+import com.dataagent.model.git.GitChangeSetStatus;
 import com.dataagent.model.git.GitChangedFile;
 import com.dataagent.model.git.GitCommitResult;
+import com.dataagent.model.git.GitCreateArguments;
+import com.dataagent.model.git.GitDeleteArguments;
 import com.dataagent.model.git.GitDiffEntry;
 import com.dataagent.model.git.GitDiffResponse;
 import com.dataagent.model.git.GitDiscardMessage;
 import com.dataagent.model.git.GitDiscardResponse;
-import com.dataagent.model.git.GitRepositoryBranch;
+import com.dataagent.model.git.GitEditArguments;
+import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.git.GitRepositoryException;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import com.dataagent.model.git.GitChangeSet;
-import com.dataagent.model.git.GitFileChange;
-import com.dataagent.model.git.GitChangeSetStatus;
-import com.dataagent.model.git.GitChangeSetRepository;
+import java.util.function.UnaryOperator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -29,66 +30,92 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class GitChangeSetService {
     private final GitChangeSetRepository changeSetRepository;
+    private final GiteaClient gitea;
 
-    /** 复用当前会话未完成的变更集，保留首次编辑时选定的基准版本。 */
-    GitChangeSetResponse begin(String sessionId, GitRepository repository) {
-        GitRepositorySnapshot snapshot = repository.snapshot();
-        GitChangeSet existing = changeSetRepository.find(repository.userId(), sessionId).orElse(null);
-        if (existing != null && existing.getStatus() != GitChangeSetStatus.COMMITTED) {
-            return describe(existing);
-        }
+    private GitChangeSet activeDraft(GitToolContext turn) {
+        return changeSetRepository.find(turn.userId(), turn.sessionId())
+                .filter(change -> change.getStatus() != GitChangeSetStatus.COMMITTED).orElse(null);
+    }
+
+    GitRepositorySnapshot snapshot(GitToolContext turn) {
+        GitChangeSet draft = activeDraft(turn);
+        if (draft == null) return turn.base(gitea, null);
+        return new GitRepositorySnapshot(turn.base(gitea, draft.getBaseCommitSha()), draft.getFileChangesByPath());
+    }
+
+    /** 首次编辑成功后，草稿和文件改动一起保存。 */
+    private static GitChangeSet newDraft(String sessionId, GitRepositorySnapshot snapshot) {
         GitChangeSet changeSet = new GitChangeSet();
         changeSet.setChangeSetId(UUID.randomUUID().toString());
         changeSet.setSessionId(sessionId);
         changeSet.setRepositoryName(snapshot.target.repositoryName());
         changeSet.setBranchName(snapshot.target.branchName());
         changeSet.setBaseCommitSha(snapshot.baseCommitSha);
-        changeSetRepository.save(repository.userId(), changeSet);
-        return describe(changeSet);
+        return changeSet;
     }
 
-    GitChangeSetResponse edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
-        requirePath(path);
-        if ("create".equals(operation) || "replace".equals(operation)) {
-            requireEditText(operation, oldText, newText);
+    GitChangeSetResponse create(GitToolContext turn, GitCreateArguments input) {
+        requirePath(input.path());
+        if (input.content() == null) {
+            throw new GitRepositoryException("INVALID_ARGUMENT", "请提供完整文件内容，空文件传空字符串。", List.of("content"));
         }
-        GitChangeSet changeSet = draft(sessionId, repository.userId());
-        GitRepositorySnapshot draftSnapshot = repository.snapshot();
-        String currentContent = draftSnapshot.content(path);
-        String updatedContent;
-        if ("create".equals(operation)) {
-            if (currentContent != null) throw failure("FILE_EXISTS", "文件已经存在，请使用 replace。");
-            draftSnapshot.requireParentDirectories(path);
-            // Gitea 批量写入按提交前的树校验父路径，不能在同一批中把文件转换为目录。
-            base(changeSet, repository).requireParentDirectories(path);
-            updatedContent = newText;
-        } else if ("replace".equals(operation)) {
-            if (currentContent == null) throw failure("NOT_FOUND", "文件不存在，请先读取或创建文件。");
-            int matchStartIndex = currentContent.indexOf(oldText);
-            if (matchStartIndex < 0 || currentContent.indexOf(oldText, matchStartIndex + 1) >= 0) {
-                throw failure("REPLACE_NOT_UNIQUE", "oldText 必须在当前文件中恰好出现一次，请重新读取并提供足够上下文。");
-            }
-            updatedContent = currentContent.substring(0, matchStartIndex) + newText + currentContent.substring(matchStartIndex + oldText.length());
-        } else if ("delete".equals(operation)) {
-            if (currentContent == null) throw failure("NOT_FOUND", "文件不存在。");
-            updatedContent = null;
+        GitText.validate(input.content().getBytes(StandardCharsets.UTF_8));
+        GitChangeSet draft = editableDraft(turn);
+        GitRepositorySnapshot base = turn.base(gitea, draft.getBaseCommitSha());
+        GitRepositorySnapshot snapshot = new GitRepositorySnapshot(base, draft.getFileChangesByPath());
+        if (snapshot.findFile(input.path()) != null) throw failure("FILE_EXISTS", "文件已经存在，请使用 git_edit。");
+        snapshot.requireParentDirectories(input.path());
+        // Gitea 批量写入按提交前的树校验父路径，不能在同一批中把文件转换为目录。
+        base.requireParentDirectories(input.path());
+        return saveFile(turn, draft, input.path(), new GitFileChange(null, null, input.content()));
+    }
+
+    GitChangeSetResponse edit(GitToolContext turn, GitEditArguments input) {
+        requirePath(input.path());
+        if (input.edits() == null || input.edits().isEmpty()) {
+            throw new GitRepositoryException("INVALID_ARGUMENT", "请提供至少一项行编辑。", List.of("edits"));
+        }
+        return changeExistingFile(turn, input.path(), content -> GitLineEditor.apply(content, input.edits()));
+    }
+
+    GitChangeSetResponse delete(GitToolContext turn, GitDeleteArguments input) {
+        requirePath(input.path());
+        return changeExistingFile(turn, input.path(), content -> null);
+    }
+
+    private GitChangeSet editableDraft(GitToolContext turn) {
+        GitChangeSet draft = activeDraft(turn);
+        if (draft == null) return newDraft(turn.sessionId(), turn.base(gitea, null));
+        requireEditable(draft);
+        return draft;
+    }
+
+    private GitChangeSetResponse changeExistingFile(GitToolContext turn, String path, UnaryOperator<String> change) {
+        GitChangeSet draft = editableDraft(turn);
+        GitRepositorySnapshot base = turn.base(gitea, draft.getBaseCommitSha());
+        GitRepositorySnapshot snapshot = new GitRepositorySnapshot(base, draft.getFileChangesByPath());
+        GitTreeEntry entry = snapshot.findFile(path);
+        if (entry == null) throw failure("NOT_FOUND", "文件不存在，请核对路径或使用 git_create 新建文件。");
+        String content = snapshot.content(entry);
+        return saveFile(turn, draft, path, new GitFileChange(entry.objectSha(), content, change.apply(content)));
+    }
+
+    private GitChangeSetResponse saveFile(GitToolContext turn, GitChangeSet draft, String path, GitFileChange change) {
+        GitFileChange previous = draft.getFileChangesByPath().get(path);
+        if (previous != null) {
+            change = new GitFileChange(previous.originalBlobSha(), previous.originalContent(), change.currentContent());
+        }
+        if (Objects.equals(change.originalContent(), change.currentContent())) {
+            draft.getFileChangesByPath().remove(path);
         } else {
-            throw failure("INVALID_ARGUMENT", "operation 只支持 create、replace、delete。");
+            draft.getFileChangesByPath().put(path, change);
         }
-        GitFileChange previous = changeSet.getFileChangesByPath().get(path);
-        if (previous == null) {
-            GitRepositorySnapshot baseSnapshot = base(changeSet, repository);
-            GitTreeEntry entry = baseSnapshot.findFile(path);
-            previous = new GitFileChange(entry == null ? null : entry.objectSha(), currentContent, currentContent);
-        }
-        if (Objects.equals(previous.originalContent(), updatedContent)) changeSet.getFileChangesByPath().remove(path);
-        else changeSet.getFileChangesByPath().put(path, new GitFileChange(previous.originalBlobSha(), previous.originalContent(), updatedContent));
-        changeSetRepository.save(repository.userId(), changeSet);
-        return describe(changeSet);
+        changeSetRepository.save(turn.userId(), draft);
+        return describe(draft);
     }
 
-    GitDiffResponse diff(String sessionId, UUID userId, String path) {
-        GitChangeSet changeSet = current(sessionId, userId);
+    GitDiffResponse diff(GitToolContext turn, String path) {
+        GitChangeSet changeSet = current(turn);
         if (path != null) requirePath(path);
         List<GitDiffEntry> diffs = new ArrayList<>();
         changeSet.getFileChangesByPath().forEach((name, change) -> {
@@ -102,16 +129,17 @@ public class GitChangeSetService {
         return new GitDiffResponse(describe(changeSet), diffs);
     }
 
-    GitDiscardResponse discard(GitToolContext gitToolContext, String path) {
-        GitChangeSet changeSet = draft(gitToolContext.sessionId(), gitToolContext.userId());
+    GitDiscardResponse discard(GitToolContext turn, String path) {
+        GitChangeSet changeSet = current(turn);
+        requireEditable(changeSet);
         if (path == null) {
-            changeSetRepository.delete(gitToolContext.userId(), gitToolContext.sessionId());
-            gitToolContext.refresh();
+            changeSetRepository.delete(turn.userId(), turn.sessionId());
+            turn.refresh();
             return new GitDiscardMessage("已放弃草稿，远端未改变。");
         }
         requirePath(path);
         changeSet.getFileChangesByPath().remove(path);
-        changeSetRepository.save(gitToolContext.userId(), changeSet);
+        changeSetRepository.save(turn.userId(), changeSet);
         return describe(changeSet);
     }
 
@@ -119,16 +147,16 @@ public class GitChangeSetService {
      * 将整个草稿提交到远端。重复调用时，已确认成功的提交直接返回原结果，
      * 结果未知的提交只按变更集 ID 查询远端，避免重复创建 Git 提交。
      */
-    GitChangeSetResponse commit(String sessionId, GitRepository repository, String commitMessage) {
-        GitChangeSet changeSet = current(sessionId, repository.userId());
+    GitChangeSetResponse commit(GitToolContext turn, String commitMessage) {
+        GitChangeSet changeSet = current(turn);
         if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
-            repository.useCommit(changeSet.getCommittedCommitSha());
+            turn.base(gitea, changeSet.getCommittedCommitSha());
             return describe(changeSet);
         }
-        repository.requireRepository(changeSet.getRepositoryName());
+        GiteaClient client = gitea.forAccount(turn.account, changeSet.getRepositoryName());
         GitCommitResult result;
         if (changeSet.getStatus() == GitChangeSetStatus.SUBMITTING) {
-            result = repository.client().findCommit(changeSet);
+            result = client.findCommit(changeSet);
             if (result == null) throw failure("COMMIT_UNKNOWN", "提交结果待确认，草稿已冻结；稍后再次调用 git_commit 查询，不会重复提交。");
         } else {
             if (changeSet.getFileChangesByPath().isEmpty()) throw failure("NO_CHANGES", "没有需要提交的修改。");
@@ -136,14 +164,14 @@ public class GitChangeSetService {
             changeSet.setCommitMessage(commitMessage.strip() + "\n\nAgent-Change-Set: " + changeSet.getChangeSetId());
             // 先持久化 SUBMITTING 冻结草稿，即使远端已提交但响应丢失，也能在下次调用时核对结果。
             changeSet.setStatus(GitChangeSetStatus.SUBMITTING);
-            changeSetRepository.save(repository.userId(), changeSet);
+            changeSetRepository.save(turn.userId(), changeSet);
             try {
-                result = repository.client().commit(changeSet);
+                result = client.commit(changeSet);
             } catch (GitRepositoryException failure) {
                 // 只有远端明确拒绝提交时，才允许继续编辑和重新提交。
                 if ("COMMIT_REJECTED".equals(failure.code())) {
                     changeSet.setStatus(GitChangeSetStatus.DRAFT);
-                    changeSetRepository.save(repository.userId(), changeSet);
+                    changeSetRepository.save(turn.userId(), changeSet);
                 }
                 throw failure;
             }
@@ -151,25 +179,22 @@ public class GitChangeSetService {
         changeSet.setCommittedCommitSha(result.commitSha());
         changeSet.setCommitUrl(result.commitUrl());
         changeSet.setStatus(GitChangeSetStatus.COMMITTED);
-        changeSetRepository.save(repository.userId(), changeSet);
-        repository.useCommit(result.commitSha());
+        changeSetRepository.save(turn.userId(), changeSet);
+        turn.base(gitea, result.commitSha());
         return describe(changeSet);
     }
 
-    private GitChangeSet current(String sessionId, UUID userId) {
-        return changeSetRepository.find(userId, sessionId).orElseThrow(() -> failure("NO_CHANGE_SET", "请先用 git_begin_edit 开始代码修改集。"));
+    private GitChangeSet current(GitToolContext turn) {
+        return changeSetRepository.find(turn.userId(), turn.sessionId())
+                .orElseThrow(() -> failure("NO_CHANGE_SET", "当前没有修改集，请先用 git_create、git_edit 或 git_delete 修改文件。"));
     }
 
-    private GitChangeSet draft(String sessionId, UUID userId) {
-        GitChangeSet changeSet = current(sessionId, userId);
+    private static void requireEditable(GitChangeSet changeSet) {
         if (changeSet.getStatus() != GitChangeSetStatus.DRAFT) {
-            throw failure("CHANGE_SET_FROZEN", "当前修改集为 " + changeSet.getStatus() + "；SUBMITTING 时请用 git_commit 确认结果，COMMITTED 后用 git_begin_edit 开始新修改。");
+            throw failure("CHANGE_SET_FROZEN", changeSet.getStatus() == GitChangeSetStatus.SUBMITTING
+                    ? "提交结果待确认，草稿已冻结，请用 git_commit 查询结果。"
+                    : "修改集已提交，无法撤销。再次修改文件可创建新草稿。");
         }
-        return changeSet;
-    }
-
-    private GitRepositorySnapshot base(GitChangeSet changeSet, GitRepository repository) {
-        return new GitRepositorySnapshot(repository.client(), new GitRepositoryBranch(changeSet.getRepositoryName(), changeSet.getBranchName()), changeSet.getBaseCommitSha());
     }
 
     private static GitChangeSetResponse describe(GitChangeSet changeSet) {
@@ -181,27 +206,10 @@ public class GitChangeSetService {
     }
 
     private static void requirePath(String path) {
-        if (path == null || !GitRepository.validPath(path)
+        if (path == null || !GitTreeEntry.validPath(path)
                 || Arrays.stream(path.split("/")).anyMatch(part -> ".git".equalsIgnoreCase(part))) {
             throw failure("INVALID_PATH", "请使用仓库相对文件路径，不可使用 .git 保留路径。");
         }
-    }
-
-    private static void requireEditText(String operation, String oldText, String newText) {
-        List<String> missing = new ArrayList<>();
-        if ("replace".equals(operation) && (oldText == null || oldText.isEmpty())) missing.add("oldText");
-        if (newText == null) missing.add("newText");
-        if (!missing.isEmpty()) {
-            String required = "create".equals(operation)
-                    ? "newText 必须是完整文件内容，只有创建空文件时才传空字符串"
-                    : "oldText 必须是唯一匹配的非空原文，newText 是替换后的片段，删除片段时传空字符串";
-            throw new GitRepositoryException("INVALID_ARGUMENT",
-                    "git_edit " + operation + " 缺少 " + String.join("、", missing) + "。" + required
-                            + "。请保留原 path，补齐后再调用，不要换文件试探。", missing);
-        }
-        try {
-            GitText.scan(new ByteArrayInputStream(newText.getBytes(StandardCharsets.UTF_8)), null, line -> {});
-        } catch (IOException failure) { throw new IllegalStateException(failure); }
     }
 
     private static GitRepositoryException failure(String code, String commitMessage) {

@@ -1,9 +1,7 @@
 package com.dataagent.app.api;
 
 import com.dataagent.app.PostgresConversationStore;
-import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
@@ -13,18 +11,14 @@ import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.runtime.agent.ChatRuntime;
-import com.dataagent.tool.git.GitToolContext;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Flux;
@@ -44,9 +38,7 @@ public class ChatService {
 
     /** 在多次提问间共享的持久化会话历史。 */
     private final PostgresConversationStore conversationStore;
-    private final AccountService accountService;
     private final ChatRuntime runtime;
-    private final TransactionTemplate transactionTemplate;
 
     @PostConstruct
     void interruptPreviousRuns() {
@@ -75,17 +67,10 @@ public class ChatService {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "尚未配置对话模型，请检查服务端配置中的 provider、模型名和密钥后重启。");
         }
-        String sessionId = request.getSessionId();
         String message = request.getMessage();
         // 第一步：在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
         Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
-        AcceptedRun acceptedRun = transactionTemplate.execute(status -> {
-            UUID userId = identity.userId();
-            accountService.lock(userId);
-            AccountToolContext account = accountService.toolContext(userId);
-            return conversationStore.begin(identity, sessionId, new UserMessage(message), request.getQuestionReply(),
-                    request.getOdsSelection(), GitToolContext.forTurn(account, sessionId, request.getGitBranch()));
-        });
+        AcceptedRun acceptedRun = conversationStore.begin(identity, request);
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {
             try {

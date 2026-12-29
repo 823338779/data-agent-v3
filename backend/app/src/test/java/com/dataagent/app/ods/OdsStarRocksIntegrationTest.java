@@ -6,7 +6,7 @@ import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.tool.ToolReceiptResult;
-import com.dataagent.tool.ods.*;
+import com.dataagent.tool.ods.OdsQueryTool;
 import java.sql.*;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +19,9 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
-class OdsStarRocksIntegrationTest implements OdsSourceResolver {
+class OdsStarRocksIntegrationTest {
     private static StarRocksFixture fixture;
-    private final StarRocksConnections connections = new StarRocksConnections();
+    private final StarRocksClient client = new StarRocksClient();
 
     @BeforeAll
     static void start() throws Exception {
@@ -37,14 +37,14 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
     @Test
     void connectsToSelectedDatabase() throws SQLException {
         OdsConnection reader = fixture.reader(false);
-        try (Connection db = connections.open(reader);
+        try (Connection db = client.open(reader);
                 Statement statement = db.createStatement();
                 ResultSet row = statement.executeQuery("SELECT DATABASE()")) {
             assertTrue(row.next());
             assertEquals("ods_shop", row.getString(1));
         }
         OdsConnection wrong = new OdsConnection(reader.host(), reader.port(), reader.schema(), reader.username(), "wrong");
-        OdsException failure = assertThrows(OdsException.class, () -> connections.open(wrong));
+        AccountException failure = assertThrows(AccountException.class, () -> client.open(wrong));
         assertEquals("ODS_AUTH_FAILED", failure.code());
         for (String secret : List.of(reader.host(), reader.username(), "wrong")) {
             assertFalse(failure.toString().contains(secret));
@@ -57,7 +57,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 + "GRANT SELECT ON VIEW ods_shop.order_view TO USER broad_reader");
         assertEquals("order_view", execute("SHOW TABLES LIKE 'order_view'").at("/rows/0/0").asString());
         assertEquals(999, execute("SELECT order_id FROM order_view").at("/rows/0/0").asInt());
-        OdsSourceService service = new OdsSourceService(null, null, null, connections);
+        OdsSourceService service = new OdsSourceService(null, null, null, client);
         OdsConnection reader = fixture.reader(true);
         OdsSourceInput input = new OdsSourceInput(null, null, null, reader.host(), reader.port(),
                 reader.schema(), reader.username(), reader.password(), false);
@@ -70,7 +70,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
 
     @Test
     void testsCurrentFormAndRejectsForbiddenSchema() {
-        OdsSourceService service = new OdsSourceService(null, null, null, connections);
+        OdsSourceService service = new OdsSourceService(null, null, null, client);
         OdsConnection reader = fixture.reader(false);
         UUID userId = UUID.randomUUID();
         OdsSourceInput form = JsonMapper.builder().build().convertValue(Map.of(
@@ -82,31 +82,27 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         assertEquals("ODS_FORBIDDEN", assertThrows(AccountException.class, () -> service.test(userId, forbidden)).code());
     }
 
-    private OdsQueryResult query(String sql) throws SQLException {
-        try (Connection db = connections.open(fixture.reader(true))) {
-            return assertInstanceOf(OdsQueryResult.class, new OdsQueryRunner().execute(db, sql));
-        }
+    private OdsQueryResult query(String sql) {
+        return assertInstanceOf(OdsQueryResult.class, client.query(fixture.reader(true), sql));
     }
 
-    @Test void usesDefaultDatabaseAndReportsUnknownColumns() throws SQLException {
+    @Test void usesDefaultDatabaseAndReportsUnknownColumns() {
         OdsQueryResult data = query("WITH orders AS (SELECT * FROM ods_shop.orders) "
                 + "SELECT a.order_id FROM orders a JOIN orders b ON a.order_id=b.order_id WHERE a.amount>0");
         assertEquals(1, data.returnedRows());
         assertEquals("101", data.rows().get(0).get(0).toString());
-        OdsException error = assertThrows(OdsException.class, () -> query("SELECT unknown_field FROM orders"));
+        AccountException error = assertThrows(AccountException.class, () -> query("SELECT unknown_field FROM orders"));
         assertTrue(error.getMessage().contains("unknown_field"), error.getMessage());
         assertTrue(error.getMessage().contains("DESC"));
     }
 
-    @Test void databaseDeterminesWriteAccess() throws SQLException {
-        try (Connection db = connections.open(fixture.reader(false))) {
-            OdsException error = assertThrows(OdsException.class,
-                    () -> new OdsQueryRunner().execute(db, "INSERT INTO orders VALUES (103, 0)"));
-            assertEquals("ODS_FORBIDDEN", error.code());
-        }
+    @Test void databaseDeterminesWriteAccess() {
+        AccountException error = assertThrows(AccountException.class,
+                () -> client.query(fixture.reader(false), "INSERT INTO orders VALUES (103, 0)"));
+        assertEquals("ODS_FORBIDDEN", error.code());
     }
 
-    @Test void keepsPrecisionAndNull() throws SQLException {
+    @Test void keepsPrecisionAndNull() {
         OdsQueryResult data = query("SELECT CAST('10000000000000000.01' AS DECIMAL(20,2)) AS v, NULL AS v, "
                 + "CAST('9007199254740993' AS BIGINT) AS b FROM orders");
         assertEquals(List.of("v", "v", "b"), data.columns().stream().map(OdsResultColumn::name).toList());
@@ -116,36 +112,21 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         assertEquals("9007199254740993", cells.get(2));
     }
 
-    @Test void interruptedReadIsCancelled() throws SQLException {
-        try (Connection db = connections.open(fixture.reader(false))) {
-            Thread.currentThread().interrupt();
-            try {
-                assertEquals("ODS_CANCELLED", assertThrows(OdsException.class,
-                        () -> new OdsQueryRunner().execute(db, "SELECT 1")).code());
-                assertTrue(Thread.currentThread().isInterrupted());
-            } finally {
-                Thread.interrupted();
-            }
+    @Test void interruptedReadIsCancelled() {
+        Thread.currentThread().interrupt();
+        try {
+            assertEquals("ODS_CANCELLED", assertThrows(AccountException.class,
+                    () -> client.query(fixture.reader(false), "SELECT 1")).code());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
         }
     }
 
-    private boolean current = true;
     private final UUID owner = UUID.randomUUID();
     private final OdsSelection selection = new OdsSelection(UUID.randomUUID(), 1);
-
-    @Override public Connection open(UUID user, OdsSelection request) {
-        assertEquals(owner, user);
-        assertEquals(selection, request);
-        return connections.open(fixture.reader(true));
-    }
-
-    @Override public boolean current(UUID user, OdsSelection request) {
-        assertEquals(owner, user);
-        assertEquals(selection, request);
-        return current;
-    }
-
-    private final OdsQueryTool tool = new OdsQueryTool(this, new OdsQueryRunner());
+    private final FixtureOdsSourceService sources = new FixtureOdsSourceService(client, owner, selection, fixture.reader(true));
+    private final OdsQueryTool tool = new OdsQueryTool(sources);
 
     private ToolContext context() {
         OdsBinding binding = new OdsBinding(selection.dataSourceId(), 1L, "店铺", "ods_shop", false);
@@ -244,7 +225,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
         assertTrue(result.contains("101"));
         OdsConnection reader = fixture.reader(true);
         for (String secret : List.of(reader.password(), reader.username(), reader.host())) assertFalse(result.contains(secret));
-        current = false;
+        sources.current = false;
         ToolReceiptResult revoked = (ToolReceiptResult) tool.invoke(call, context);
         assertEquals("ODS_SOURCE_INVALID", revoked.receipt().attributes().get("odsError"));
         assertFalse(revoked.receipt().toToolResponse().responseData().contains("101"));
@@ -252,7 +233,7 @@ class OdsStarRocksIntegrationTest implements OdsSourceResolver {
                 "{\"sql\":\"SELECT unknown_field FROM orders\"}");
         ToolReceiptResult failed = (ToolReceiptResult) tool.invoke(failing, context);
         assertEquals("ODS_SOURCE_INVALID", failed.receipt().attributes().get("odsError"));
-        current = true;
+        sources.current = true;
         ToolReceiptResult queryError = (ToolReceiptResult) tool.invoke(failing, context);
         assertEquals("ODS_QUERY_FAILED", queryError.receipt().attributes().get("odsError"));
     }

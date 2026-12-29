@@ -21,7 +21,6 @@ import com.dataagent.persistence.service.GitChangeSetPersistenceService;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.UserRepositoryConfigPersistenceService;
 import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.tool.git.GitRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -89,11 +88,11 @@ public class AccountService {
     }
 
     public GitBranchesResponse branches(UUID userId, int page) {
-        return new GitRepository(giteaClient, toolContext(userId), () -> null).branches(page);
+        return giteaClient.branches(toolContext(userId), page);
     }
 
     public GitRepositoryBranch createBranch(UUID userId, GitCreateBranchRequest request) {
-        return new GitRepository(giteaClient, toolContext(userId), () -> null).createBranch(request);
+        return giteaClient.createBranch(toolContext(userId), request);
     }
 
     /** 仅在执行指标查询时解密当前账号的平台令牌。 */

@@ -26,12 +26,12 @@ import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.git.GitBeginEditTool;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.git.GitCreateTool;
+import com.dataagent.tool.git.GitDeleteTool;
 import com.dataagent.tool.git.GitEditTool;
-import com.dataagent.tool.git.GitRepositoryFactory;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GiteaClient;
 import com.dataagent.tool.ods.OdsQueryTool;
@@ -59,6 +59,7 @@ import reactor.core.publisher.Flux;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -71,32 +72,36 @@ class DbtModelingWorkflowTest {
     private final InMemoryGitChangeSetRepository repository = new InMemoryGitChangeSetRepository();
     private final WorkflowTestConversationStore store = new WorkflowTestConversationStore();
     private final List<AgentEvent> events = new ArrayList<>();
+    private final List<List<String>> availableTools = new ArrayList<>();
     private final List<Prompt> prompts = new ArrayList<>();
 
     @Test
-    void failedEditReachesModelAndUiAsAnErrorThenCorrectedCreateWritesTheDraft() throws Exception {
+    void failedCreateReachesModelAndUiAsAnErrorThenCorrectedCreateWritesTheDraft() throws Exception {
         try (StubGiteaCommitServer server = new StubGiteaCommitServer()) {
-            GitChangeSetService changes = new GitChangeSetService(repository);
-            GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient(server.apiUrl()), repository);
+            GitChangeSetService changes = new GitChangeSetService(repository, new GiteaClient(server.apiUrl()));
             Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
                     toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"新建 dbt 项目\"}"),
                     new AssistantMessage("新建 dbt 项目"),
                     new AssistantMessage("创建 dbt_project.yml"),
-                    toolCall("begin", "git_begin_edit", "{}"),
-                    toolCall("missing", "git_edit", """
-                            {"operation":"create","path":"dbt_project.yml"}
+                    toolCall("missing", "git_create", """
+                            {"path":"dbt_project.yml"}
                             """),
-                    toolCall("fixed", "git_edit", """
-                            {"operation":"create","path":"dbt_project.yml","newText":"name: orders\\n"}
+                    toolCall("fixed", "git_create", """
+                            {"path":"dbt_project.yml","content":"name: orders\\n"}
                             """),
                     new AssistantMessage("已创建项目配置")));
-            ChatRuntime runtime = buildRuntime(script, changes, new GitCommitTool(changes, repositories), List.of(),
-                    new GitBeginEditTool(changes, repositories), new GitEditTool(changes, repositories));
+            ChatRuntime runtime = buildRuntime(script, changes, new GitCommitTool(changes), List.of(),
+                    new GitCreateTool(changes), new GitEditTool(changes), new GitDeleteTool(changes));
 
             runTurn(runtime, "r1", "新建 dbt 项目", null, null);
 
+            for (String name : List.of("git_create", "git_edit", "git_delete")) {
+                assertFalse(availableTools.get(1).contains(name), name);
+                assertFalse(availableTools.get(2).contains(name), name);
+                assertTrue(availableTools.get(3).contains(name), name);
+            }
             List<AgentToolCall> edits = events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
-                    .map(AgentEvent::getToolCall).filter(call -> "git_edit".equals(call.getToolName())).toList();
+                    .map(AgentEvent::getToolCall).filter(call -> "git_create".equals(call.getToolName())).toList();
             assertEquals(List.of(true, false), edits.stream().map(AgentToolCall::isToolExecutionFailed).toList());
             ToolResultPart failure = prompts.stream().flatMap(prompt -> prompt.getInstructions().stream())
                     .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
@@ -117,9 +122,8 @@ class DbtModelingWorkflowTest {
         GitChangeSet draft = createDraft();
         repository.save(userId, draft);
         try (StubGiteaCommitServer server = new StubGiteaCommitServer()) {
-            GitChangeSetService changeSetService = new GitChangeSetService(repository);
-            GitCommitTool commitTool = new GitCommitTool(changeSetService,
-                    new GitRepositoryFactory(new GiteaClient(server.apiUrl()), repository));
+            GitChangeSetService changeSetService = new GitChangeSetService(repository, new GiteaClient(server.apiUrl()));
+            GitCommitTool commitTool = new GitCommitTool(changeSetService);
             Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
                     toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"改订单模型\"}"),
                     new AssistantMessage("需求：订单模型"),
@@ -165,9 +169,8 @@ class DbtModelingWorkflowTest {
 
     @Test
     void odsSourceRequiredInPlanStopsBatchDisablesRootToolsAndRoutesToEnd() {
-        GitChangeSetService changeSetService = new GitChangeSetService(repository);
-        GitCommitTool commitTool = new GitCommitTool(changeSetService,
-                new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:1/api/v1"), repository));
+        GitChangeSetService changeSetService = new GitChangeSetService(repository, new GiteaClient("http://127.0.0.1:1/api/v1"));
+        GitCommitTool commitTool = new GitCommitTool(changeSetService);
         ToolInterceptor stubOds = (state, call, toolContext, next) -> {
             if (OdsQueryTool.NAME.equals(call.name())) {
                 return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
@@ -202,6 +205,7 @@ class DbtModelingWorkflowTest {
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, interceptors);
         ModelInterceptor scripted = (account, state, tools, attributes, prompt, next) -> {
+            availableTools.add(List.copyOf(tools.keySet()));
             prompts.add(prompt);
             return Flux.just(new ChatResponse(List.of(new Generation(script.remove()))));
         };
@@ -221,7 +225,8 @@ class DbtModelingWorkflowTest {
     private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
         AcceptedRun accepted = new AcceptedRun(
-                new RunContext(identity, sessionId, runId, GitToolContext.forTurn(account, sessionId)),
+                new RunContext(identity, sessionId, runId, Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account,
+                        GitToolContext.CONTEXT_KEY, new GitToolContext(account, sessionId, null))),
                 store.restoreChat(), claimed);
         runtime.run(accepted, message, reply, events::add);
     }

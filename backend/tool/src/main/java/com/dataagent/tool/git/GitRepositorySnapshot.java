@@ -8,11 +8,6 @@ import com.dataagent.model.git.GitSearchMatch;
 import com.dataagent.model.git.GitSnapshotResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
-import static com.dataagent.tool.git.GitRepository.scope;
-import static com.dataagent.tool.git.GitRepository.unavailable;
-import static com.dataagent.tool.git.GitRepository.invalid;
-
-import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import com.dataagent.model.git.GitFileChange;
@@ -23,20 +18,34 @@ final class GitRepositorySnapshot {
     private final GiteaClient giteaClient;
     private final GitTreeEntry root;
     private final Map<String, GitFileChange> fileChangesByPath;
-    // 仅在本轮复用目录元数据；文件正文按需读取。
-    private final Map<String, List<GitTreeEntry>> directoryEntriesByPath = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, List<GitTreeEntry>> directoryEntriesByPath;
 
-    GitRepositorySnapshot(GiteaClient giteaClient, GitRepositoryBranch target, String commitSha) {
-        this(giteaClient, target, commitSha, null);
-    }
-
-    GitRepositorySnapshot(GiteaClient giteaClient, GitRepositoryBranch target, String commitSha, Map<String, GitFileChange> fileChangesByPath) {
-        this.giteaClient = giteaClient;
-        this.fileChangesByPath = fileChangesByPath;
-        baseCommitSha = commitSha;
+    GitRepositorySnapshot(GiteaClient client, GitRepositoryBranch target, String commitSha) {
+        this.giteaClient = client;
         this.target = target;
-        root = new GitTreeEntry("", "directory", commitSha);
+        this.baseCommitSha = commitSha;
+        this.root = new GitTreeEntry("", "directory", commitSha);
+        this.fileChangesByPath = null;
+        this.directoryEntriesByPath = new java.util.concurrent.ConcurrentHashMap<>();
     }
+
+    /** 草稿只覆盖当前文件，目录缓存始终保存同一版本的远端原始条目。 */
+    GitRepositorySnapshot(GitRepositorySnapshot base, Map<String, GitFileChange> changes) {
+        this.giteaClient = base.giteaClient;
+        this.target = base.target;
+        this.baseCommitSha = base.baseCommitSha;
+        this.root = base.root;
+        this.fileChangesByPath = changes;
+        this.directoryEntriesByPath = base.directoryEntriesByPath;
+    }
+
+    private static String scope(String path) {
+        if (path == null || path.isEmpty() || ".".equals(path)) return "";
+        if (!GitTreeEntry.validPath(path)) throw new GitRepositoryException("INVALID_PATH", "请使用仓库相对路径");
+        return path;
+    }
+
+    static GitRepositoryException invalid(String message) { return new GitRepositoryException("INVALID_ARGUMENT", message); }
 
     private List<GitTreeEntry> children(GitTreeEntry directory, long deadlineNanos) {
         List<GitTreeEntry> original = directory.objectSha() == null ? List.of()
@@ -86,19 +95,19 @@ final class GitRepositorySnapshot {
 
     String content(String path) {
         GitTreeEntry entry = findFile(path);
-        if (entry == null) return null;
-        try (InputStream input = openFile(entry, GiteaClient.deadline())) {
-            byte[] bytes = input.readAllBytes();
-            // 复用读取工具的 UTF-8 文本规则，但保存完整原文及原始换行。
-            GitText.scan(new ByteArrayInputStream(bytes), null, line -> {});
-            return new String(bytes, StandardCharsets.UTF_8);
-        } catch (IOException failure) { throw unavailable(); }
+        return entry == null ? null : content(entry);
     }
 
-    private InputStream openFile(GitTreeEntry entry, long deadlineNanos) {
+    String content(GitTreeEntry entry) {
+        byte[] bytes = file(entry, GiteaClient.deadline());
+        GitText.validate(bytes);
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private byte[] file(GitTreeEntry entry, long deadlineNanos) {
         GitFileChange change = fileChangesByPath == null ? null : fileChangesByPath.get(entry.path());
         return change == null ? giteaClient.file(target.repositoryName(), baseCommitSha, entry.path(), deadlineNanos)
-                : new ByteArrayInputStream(change.currentContent().getBytes(StandardCharsets.UTF_8));
+                : change.currentContent().getBytes(StandardCharsets.UTF_8);
     }
 
     private GitTreeEntry resolve(String path, String required, long deadlineNanos) {
@@ -171,33 +180,24 @@ final class GitRepositorySnapshot {
     private void searchFile(GitTreeEntry entry, String query, GitResultPageAccumulator<GitSearchMatch> page, long deadlineNanos) {
         // 全文件通过 UTF-8 校验后才提交命中行及相邻上下文。
         GitResultPageAccumulator<GitSearchMatch> candidate = new GitResultPageAccumulator<>(page);
-        GitSearchMatchCollector context = new GitSearchMatchCollector(candidate, entry);
-        try (InputStream input = openFile(entry, deadlineNanos)) {
-            GitText.scan(input, query, context::accept);
-            context.accept(null);
+        try {
+            new GitText(file(entry, deadlineNanos)).search(entry.path(), query, candidate);
             page.copyFrom(candidate);
-        } catch (IOException failure) {
-            throw unavailable();
         } catch (GitRepositoryException failure) {
             if (!"NOT_TEXT".equals(failure.code())) throw failure;
         }
     }
 
     GitSnapshotResponse<GitReadData> read(String path, int startLine, Integer endLine) {
-        if (scope(path).isEmpty()) throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
-        if (startLine < 1 || endLine != null && endLine < startLine) throw invalid("行号从 1 开始，结束行须大于等于起始行");
-        long deadlineNanos = GiteaClient.deadline();
-        GitTreeEntry file = resolve(path, "file", deadlineNanos);
-        long last = Math.min((long) startLine + 199, endLine == null ? Integer.MAX_VALUE : endLine);
-        GitReadLinesCollector range = new GitReadLinesCollector(startLine, last);
-        try (InputStream input = openFile(file, deadlineNanos)) {
-            GitText.scan(input, null, range::accept);
-        } catch (IOException failure) {
-            throw unavailable();
+        if (scope(path).isEmpty()) {
+            throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
         }
-        if (startLine > range.totalLineCount && !(range.totalLineCount == 0 && startLine == 1)) throw invalid("起始行超出文件范围");
-        return result(new GitReadData(path, startLine, startLine + range.lines.size() - 1, range.totalLineCount,
-                range.lines, range.nextLineNumber));
+        if (startLine < 1 || endLine != null && endLine < startLine) {
+            throw invalid("行号从 1 开始，结束行须大于等于起始行");
+        }
+        long deadlineNanos = GiteaClient.deadline();
+        GitTreeEntry entry = resolve(path, "file", deadlineNanos);
+        return result(new GitText(file(entry, deadlineNanos)).read(path, startLine, endLine));
     }
 
     private <D> GitSnapshotResponse<D> result(D data) {

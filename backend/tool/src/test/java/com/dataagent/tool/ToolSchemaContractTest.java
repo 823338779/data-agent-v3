@@ -42,36 +42,35 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
     @Test void odsToolsHaveNoConnectionArguments() throws Exception {
-        check(new com.dataagent.tool.ods.OdsQueryTool(null, null), "ods_query",
+        check(new com.dataagent.tool.ods.OdsQueryTool(null), "ods_query",
                 Set.of("sql"), Set.of("sql"));
     }
 
     @TempDir Path skillsDirectory;
     private final GitChangeSetRepository changeSetRepository = new SchemaGitChangeSetRepository();
-    private final GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository);
-    private final GitRepositoryFactory repositories = new GitRepositoryFactory(
-            new GiteaClient("http://127.0.0.1:1/api/v1"), changeSetRepository);
+    private final GitChangeSetService changeSets = new GitChangeSetService(changeSetRepository,
+            new GiteaClient("http://127.0.0.1:1/api/v1"));
 
     @Test void toolDefinitionsKeepNamesPropertiesAndRequiredFields() throws Exception {
         AbstractTool<CurrentTimeArguments, CurrentTimeResponse> currentTime = new CurrentTimeTool();
         check(currentTime, "current_time", Set.of("zone"), Set.of("zone"));
         AbstractTool<ConvertTimeZoneArguments, ConvertTimeZoneResponse> convertTimeZone = new ConvertTimeZoneTool();
         check(convertTimeZone, "convert_time_zone", Set.of("dateTime", "targetZone"), Set.of("dateTime", "targetZone"));
-        AbstractTool<GitBeginEditArguments, GitChangeSetResponse> gitBeginEdit = new GitBeginEditTool(changeSets, repositories);
-        check(gitBeginEdit, "git_begin_edit", Set.of(), Set.of());
-        AbstractTool<GitCommitArguments, GitChangeSetResponse> gitCommit = new GitCommitTool(changeSets, repositories);
+        AbstractTool<GitCommitArguments, GitChangeSetResponse> gitCommit = new GitCommitTool(changeSets);
         check(gitCommit, "git_commit", Set.of("message"), Set.of("message"));
         AbstractTool<GitDiffArguments, GitDiffResponse> gitDiff = new GitDiffTool(changeSets);
         check(gitDiff, "git_diff", Set.of("path"), Set.of());
         AbstractTool<GitDiscardArguments, GitDiscardResponse> gitDiscard = new GitDiscardTool(changeSets);
         check(gitDiscard, "git_discard", Set.of("path"), Set.of());
-        AbstractTool<GitEditArguments, GitChangeSetResponse> gitEdit = new GitEditTool(changeSets, repositories);
-        check(gitEdit, "git_edit", Set.of("path", "operation", "oldText", "newText"), Set.of("path", "operation"));
-        AbstractTool<GitListArguments, GitSnapshotResponse<GitListData>> gitList = new GitListTool(repositories);
+        AbstractTool<GitEditArguments, GitChangeSetResponse> gitEdit = new GitEditTool(changeSets);
+        check(gitEdit, "git_edit", Set.of("path", "edits"), Set.of("path", "edits"));
+        check(new GitCreateTool(changeSets), "git_create", Set.of("path", "content"), Set.of("path", "content"));
+        check(new GitDeleteTool(changeSets), "git_delete", Set.of("path"), Set.of("path"));
+        AbstractTool<GitListArguments, GitSnapshotResponse<GitListData>> gitList = new GitListTool(changeSets);
         check(gitList, "git_list", Set.of("path", "offset"), Set.of());
-        AbstractTool<GitReadArguments, GitSnapshotResponse<GitReadData>> gitRead = new GitReadTool(repositories);
+        AbstractTool<GitReadArguments, GitSnapshotResponse<GitReadData>> gitRead = new GitReadTool(changeSets);
         check(gitRead, "git_read", Set.of("path", "startLine", "endLine"), Set.of("path"));
-        AbstractTool<GitSearchArguments, GitSnapshotResponse<GitSearchData>> gitSearch = new GitSearchTool(repositories);
+        AbstractTool<GitSearchArguments, GitSnapshotResponse<GitSearchData>> gitSearch = new GitSearchTool(changeSets);
         check(gitSearch, "git_search", Set.of("query", "target", "path", "offset"), Set.of("query"));
         AbstractTool<ReadSkillArguments, ReadSkillResponse> readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
         check(readSkill, "read_skill", Set.of("skill_name", "reference"), Set.of("skill_name"));
@@ -83,7 +82,7 @@ class ToolSchemaContractTest {
         ReadSkillTool readSkill = new ReadSkillTool(new FileSystemSkillRegistry(skillsDirectory));
         assertAll(
                 () -> checkNonBlank(readSkill, "skill_name", "dbt-asset-discovery"),
-                () -> checkNonBlank(new GitCommitTool(changeSets, repositories), "message", "更新模型说明"),
+                () -> checkNonBlank(new GitCommitTool(changeSets), "message", "更新模型说明"),
                 () -> checkNonBlank(new CurrentTimeTool(), "zone", "Asia/Shanghai"),
                 () -> checkNonBlank(new ConvertTimeZoneTool(), "targetZone", "Asia/Tokyo"),
                 () -> checkNonBlank(new AskUserTool(), "question", " 请确认\n是否继续？ "));

@@ -78,7 +78,7 @@ public class ChatConfiguration {
     @ConditionalOnMissingBean(ChatModel.class)
     ChatModel chatModel(ChatProperties properties) {
         ModelEndpoint endpoint = properties.chatEndpoint();
-        return endpoint.configured() ? createModel(properties.getProvider(), endpoint, null) : null;
+        return endpoint.configured() ? createModel(properties.getProvider(), endpoint, properties.getReasoningEffort(), null) : null;
     }
 
     @Bean
@@ -90,7 +90,7 @@ public class ChatConfiguration {
         ModelEndpoint endpoint = properties.summaryEndpoint();
         ChatModel summaryModel = chatModel.get();
         if (summary.explicitlyConfigured() || endpoint.configured()) {
-            summaryModel = createModel(summary.providerName(), endpoint, summary.getMaxTokens());
+            summaryModel = createModel(summary.providerName(), endpoint, summary.getReasoningEffort(), summary.getMaxTokens());
         }
         return new ConversationSummarizerHook(summaryModel, summaryTriggerTokenCount, recentMessagesToKeep);
     }
@@ -122,7 +122,8 @@ public class ChatConfiguration {
         return new WorkflowRunner(store, graphs);
     }
 
-    private static ChatModel createModel(String providerName, ModelEndpoint endpoint, Integer maxOutputTokens) {
+    private static ChatModel createModel(String providerName, ModelEndpoint endpoint, String reasoningEffort,
+                                         Integer maxOutputTokens) {
         Assert.hasText(endpoint.apiKey(), providerName + " 缺少 api-key");
         Assert.hasText(endpoint.model(), providerName + " 缺少模型名");
         Assert.hasText(endpoint.baseUrl(), providerName + " 缺少 base-url");
@@ -130,10 +131,12 @@ public class ChatConfiguration {
         return switch (endpoint.protocol()) {
             case RESPONSES -> OpenAiResponsesChatModel.builder().options(OpenAiResponsesChatOptions.builder()
                     .baseUrl(endpoint.baseUrl()).apiKey(endpoint.apiKey()).model(endpoint.model())
-                    .maxOutputTokens(maxOutputTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
+                    .reasoningEffort(reasoningEffort).maxOutputTokens(maxOutputTokens)
+                    .timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
             case CHAT_COMPLETIONS -> OpenAiChatModel.builder().options(OpenAiChatOptions.builder()
                     .baseUrl(endpoint.baseUrl()).apiKey(endpoint.apiKey()).model(endpoint.model())
-                    .maxTokens(maxOutputTokens).timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
+                    .reasoningEffort(reasoningEffort).maxTokens(maxOutputTokens)
+                    .timeout(Duration.ofSeconds(60)).maxRetries(0).build()).build();
         };
     }
 }

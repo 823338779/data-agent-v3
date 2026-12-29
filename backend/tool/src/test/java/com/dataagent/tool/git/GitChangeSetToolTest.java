@@ -12,10 +12,8 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +22,6 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
-import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -36,12 +33,12 @@ class GitChangeSetToolTest {
     private static final String MESSAGE = "{\"message\":\"add model\"}";
     private final JsonMapper json = JsonMapper.builder().build();
     private final AccountToolContext account = new AccountToolContext(UUID.randomUUID(), "org/repo", "token", 1, null);
-    private final ToolContext context = new ToolContext(GitToolContext.forTurn(account, "session"));
+    private final ToolContext context = GitTestContext.forAccount(account);
     private final InMemoryGitChangeSetRepository store = new InMemoryGitChangeSetRepository();
-    private final GitChangeSetService service = new GitChangeSetService(store);
+    private GitChangeSetService service;
     private final AtomicInteger posts = new AtomicInteger();
     private HttpServer server;
-    private GitRepositoryFactory repositories;
+    private GiteaClient gitea;
 
     @BeforeEach
     void start() throws IOException {
@@ -50,12 +47,84 @@ class GitChangeSetToolTest {
         server.createContext(root + "branches/main", exchange -> respond(exchange, 200, "{\"commit\":{\"id\":\"" + BASE + "\"}}"));
         server.createContext(root + "git/trees/", exchange -> respond(exchange, 200, "{\"tree\":[],\"truncated\":false}"));
         server.start();
-        repositories = new GitRepositoryFactory(new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1"), store);
+        gitea = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1");
+        service = new GitChangeSetService(store, gitea);
     }
 
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void editsLoadTheDraftOncePerOperationAndReuseTheBaseTree() {
+        AtomicInteger trees = new AtomicInteger();
+        server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> {
+            trees.incrementAndGet();
+            respond(exchange, 200, "{\"tree\":[],\"truncated\":false}");
+        });
+        JsonNode created = createDraft();
+        assertEquals(1, store.reads);
+        String edited = new GitEditTool(service).call("""
+                {"path":"model.sql","edits":[{"startLine":1,"endLine":1,"newText":"select 2"}]}
+                """, context);
+        assertEquals(created.path("changeSetId"), json.readTree(edited).path("changeSetId"));
+        assertEquals(2, store.reads);
+        assertEquals(1, trees.get());
+    }
+
+    @Test
+    void batchUsesOriginalLinesAndPreservesLineEndings() {
+        new GitCreateTool(service).call("""
+                {"path":"model.sql","content":"a\\r\\nb\\r\\nb\\r\\nd"}
+                """, context);
+        new GitEditTool(service).call("""
+                {"path":"model.sql","edits":[
+                  {"startLine":2,"endLine":2,"newText":"x\\ny"},
+                  {"startLine":5,"endLine":4,"newText":"end"},
+                  {"startLine":1,"endLine":0,"newText":"first"},
+                  {"startLine":4,"endLine":4,"newText":""}
+                ]}
+                """, context);
+        assertEquals("first\r\na\r\nx\r\ny\r\nb\r\nend", store.find(account.userId(), "session").orElseThrow()
+                .getFileChangesByPath().get("model.sql").currentContent());
+    }
+
+    @Test
+    void failedFirstEditLeavesNoDraft() {
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> new GitDeleteTool(service).call("""
+                {"path":"missing.sql"}
+                """, context));
+        assertEquals("NOT_FOUND", json.readTree(failure.getCause().getMessage()).path("code").asString());
+        assertTrue(store.find(account.userId(), "session").isEmpty());
+    }
+
+    @Test
+    void editAfterCommitStartsANewDraftOnTheCommittedVersion() {
+        server.createContext("/api/v1/repos/org/repo/contents", exchange ->
+                respond(exchange, 201, "{\"commit\":{\"sha\":\"" + COMMIT + "\",\"html_url\":\"https://git.test/commit\"}}"));
+        JsonNode first = createDraft();
+        new GitCommitTool(service).call(MESSAGE, context);
+        JsonNode next = json.readTree(new GitCreateTool(service).call("""
+                {"path":"next.sql","content":"select 2"}
+                """, context));
+        assertNotEquals(first.path("changeSetId"), next.path("changeSetId"));
+        assertEquals(COMMIT, next.path("baseCommitSha").asString());
+        assertEquals("next.sql", next.at("/files/0/path").asString());
+    }
+
+    @Test
+    void editCannotReplaceADraftWithAnUnconfirmedCommit() {
+        server.createContext("/api/v1/repos/org/repo/contents", exchange -> respond(exchange, 500, "{}"));
+        JsonNode first = createDraft();
+        assertThrows(ToolExecutionException.class, () -> new GitCommitTool(service).call(MESSAGE, context));
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> new GitDeleteTool(service).call("""
+                {"path":"model.sql"}
+                """, context));
+        assertEquals("CHANGE_SET_FROZEN", json.readTree(failure.getCause().getMessage()).path("code").asString());
+        JsonNode diff = json.readTree(new GitDiffTool(service).call("{}", context));
+        assertEquals("SUBMITTING", diff.path("status").asString());
+        assertEquals(first.path("changeSetId"), diff.path("changeSetId"));
     }
 
     @Test
@@ -70,15 +139,14 @@ class GitChangeSetToolTest {
             respond(exchange, 403, "{}");
         });
         AccountToolContext anonymous = new AccountToolContext(account.userId(), "org/repo", null, 1, null);
-        ToolContext turn = new ToolContext(GitToolContext.forTurn(anonymous, "session"));
-        GitRepository repo = GitToolContext.from(turn).repository(repositories);
-        assertEquals("main", repo.branches(1).data().branches().get(0));
-        assertEquals(BASE, json.readTree(new GitListTool(repositories).call("{}", turn)).path("commitSha").asString());
+        ToolContext turn = GitTestContext.forAccount(anonymous);
+        assertEquals("main", gitea.branches(anonymous, 1).data().branches().get(0));
+        assertEquals(BASE, json.readTree(new GitListTool(service).call("{}", turn)).path("commitSha").asString());
         assertEquals("BRANCH_FORBIDDEN", assertThrows(GitRepositoryException.class, () ->
-                repo.createBranch(new GitCreateBranchRequest("org/repo", "main", "new"))).code());
+                gitea.createBranch(anonymous, new GitCreateBranchRequest("org/repo", "main", "new"))).code());
         createDraft();
         assertEquals("COMMIT_REJECTED", assertThrows(GitRepositoryException.class, () ->
-                service.commit("session", repo, "test")).code());
+                service.commit(GitToolContext.from(turn), "test")).code());
         assertEquals("DRAFT", json.readTree(new GitDiffTool(service).call("{}", turn)).path("status").asString());
         assertEquals(0, posts.get());
     }
@@ -87,14 +155,14 @@ class GitChangeSetToolTest {
     void emptyGiteaTreeAllowsDiscoveryAndFirstDraftFile() {
         server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 200,
                 "{\"tree\":null,\"truncated\":false,\"page\":1,\"total_count\":0}"));
-        GitListTool list = new GitListTool(repositories);
-        GitReadTool read = new GitReadTool(repositories);
+        GitListTool list = new GitListTool(service);
+        GitReadTool read = new GitReadTool(service);
         String file = "{\"path\":\"model.sql\"}";
 
         JsonNode root = json.readTree(list.call("{}", context));
         assertEquals(BASE, root.path("commitSha").asString());
         assertEquals(json.readTree("[]"), root.at("/data/entries"));
-        JsonNode search = json.readTree(new GitSearchTool(repositories).call("{\"query\":\"select\"}", context));
+        JsonNode search = json.readTree(new GitSearchTool(service).call("{\"query\":\"select\"}", context));
         assertEquals(json.readTree("[]"), search.at("/data/matches"));
         ToolExecutionException missing = assertThrows(ToolExecutionException.class, () -> read.call(file, context));
         assertEquals("NOT_FOUND", json.readTree(missing.getCause().getMessage()).path("code").asString());
@@ -109,111 +177,83 @@ class GitChangeSetToolTest {
             "{\"tree\":null,\"total_count\":0,\"truncated\":true}"})
     void incompleteTreeIsNotAnEmptyBranch(String body) {
         server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 200, body));
-        GitListTool list = new GitListTool(repositories);
+        GitListTool list = new GitListTool(service);
         ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> list.call("{}", context));
         assertEquals("REPOSITORY_UNAVAILABLE", json.readTree(failure.getCause().getMessage()).path("code").asString());
     }
 
-    @Test
-    void editSchemaDescribesTheTextRequiredByEachOperation() {
-        JsonNode schema = json.readTree(new GitEditTool(service, repositories).getToolDefinition().inputSchema());
-        assertEquals(json.readTree("[\"create\",\"replace\",\"delete\"]"), schema.at("/properties/operation/enum"));
-        assertEquals(1, schema.at("/properties/oldText/minLength").asInt());
-        assertTrue(schema.at("/properties/oldText/description").asString().contains("replace"));
-        String newText = schema.at("/properties/newText/description").asString();
-        assertTrue(newText.contains("create") && newText.contains("replace"));
-    }
-
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
-            false | {"operation":"create","path":"dbt_project.yml"}
-            false | {"operation":"create","path":"model.sql","newText":null}
-            false | {"operation":"replace","path":"model.sql"}
-            false | {"operation":"replace","path":"model.sql","newText":"select 2"}
-            false | {"operation":"replace","path":"model.sql","oldText":"select 1"}
-            false | {"operation":"replace","path":"model.sql","oldText":"","newText":"select 2"}
-            true  | {"operation":"create","path":"model.sql","newText":""}
-            true  | {"operation":"replace","path":"model.sql","oldText":"select 1","newText":"select 2"}
-            true  | {"operation":"replace","path":"model.sql","oldText":"select 1","newText":""}
-            true  | {"operation":"delete","path":"model.sql"}
+            false | {"path":"model.sql"}
+            false | {"path":"model.sql","edits":[{"endLine":1,"newText":"x"}]}
+            false | {"path":"model.sql","edits":[{"startLine":1,"newText":"x"}]}
+            false | {"path":"model.sql","edits":[{"startLine":1,"endLine":1}]}
+            true  | {"path":"model.sql","edits":[{"startLine":1,"endLine":0,"newText":"x"}]}
+            true  | {"path":"model.sql","edits":[{"startLine":1,"endLine":1,"newText":""}]}
             """)
-    void editSchemaRequiresTextByOperation(boolean valid, String input) {
-        String definition = new GitEditTool(service, repositories).getToolDefinition().inputSchema();
+    void editSchemaRequiresCompleteLineEdits(boolean valid, String input) {
+        String definition = new GitEditTool(service).getToolDefinition().inputSchema();
         Schema schema = SchemaRegistry.withDefaultDialect(Dialects.getDraft202012()).getSchema(definition);
         assertEquals(valid, schema.validate(json.readTree(input)).isEmpty());
     }
 
     @Test
-    void missingEditTextIsReportedBeforeReadingGitAndLeavesDraftIntact() {
-        createDraft();
-        String draft = new GitDiffTool(service).call("{}", context);
-        server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 500, "{}"));
-        GitEditTool edit = new GitEditTool(service, repositories);
-        ToolExecutionException create = assertThrows(ToolExecutionException.class, () -> edit.call("""
-                {"operation":"create","path":".gitkeep_test.txt"}
+    void missingContentDoesNotCreateADraft() {
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> new GitCreateTool(service).call("""
+                {"path":"model.sql"}
                 """, context));
-        JsonNode error = json.readTree(create.getCause().getMessage());
+        JsonNode error = json.readTree(failure.getCause().getMessage());
         assertEquals("INVALID_ARGUMENT", error.path("code").asString());
-        assertEquals(json.readTree("[\"newText\"]"), error.path("missingFields"));
+        assertEquals(json.readTree("[\"content\"]"), error.path("missingFields"));
+        assertEquals(0, store.reads);
+    }
 
-        ToolExecutionException replace = assertThrows(ToolExecutionException.class, () -> edit.call("""
-                {"operation":"replace","path":"model.sql"}
-                """, context));
-        assertEquals(json.readTree("[\"oldText\",\"newText\"]"),
-                json.readTree(replace.getCause().getMessage()).path("missingFields"));
-        assertEquals(draft, new GitDiffTool(service).call("{}", context));
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[]", "[null]",
+            "[{\"startLine\":1,\"endLine\":1}]",
+            "[{\"startLine\":1,\"newText\":\"x\"}]",
+            "[{\"startLine\":0,\"endLine\":1,\"newText\":\"x\"}]",
+            "[{\"startLine\":3,\"endLine\":1,\"newText\":\"x\"}]",
+            "[{\"startLine\":1,\"endLine\":4,\"newText\":\"x\"}]",
+            "[{\"startLine\":1,\"endLine\":2,\"newText\":\"\"},{\"startLine\":2,\"endLine\":3,\"newText\":\"x\"}]",
+            "[{\"startLine\":1,\"endLine\":3,\"newText\":\"\"},{\"startLine\":2,\"endLine\":1,\"newText\":\"x\"}]",
+            "[{\"startLine\":2,\"endLine\":1,\"newText\":\"a\"},{\"startLine\":2,\"endLine\":1,\"newText\":\"b\"}]"
+    })
+    void invalidBatchLeavesDraftIntact(String edits) {
+        new GitCreateTool(service).call("""
+                {"path":"model.sql","content":"a\\nb\\nc\\n"}
+                """, context);
+        ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> new GitEditTool(service)
+                .call("{\"path\":\"model.sql\",\"edits\":" + edits + "}", context));
+        assertEquals("INVALID_ARGUMENT", json.readTree(failure.getCause().getMessage()).path("code").asString());
+        assertEquals("a\nb\nc\n", store.find(account.userId(), "session").orElseThrow()
+                .getFileChangesByPath().get("model.sql").currentContent());
     }
 
     @Test
-    void retryShowsAllRequiredFieldsOnlyToTheAgentThatMissedThem() {
-        createDraft();
-        try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
-            spring.registerBean(GitChangeSetService.class, () -> service);
-            spring.registerBean(GitRepositoryFactory.class, () -> repositories);
-            spring.register(GitEditTool.class);
-            spring.refresh();
-            GitEditTool edit = spring.getBean(GitEditTool.class);
-            String original = edit.getToolDefinition().inputSchema();
-
-            assertThrows(ToolExecutionException.class, () -> edit.call("""
-                    {"operation":"replace","path":"model.sql","oldText":"select 1"}
-                    """, context));
-            JsonNode retry = json.readTree(edit.getToolDefinition().inputSchema());
-            assertEquals(Set.of("operation", "path", "oldText", "newText"),
-                    retry.path("required").valueStream().map(JsonNode::asString).collect(Collectors.toSet()));
-            assertEquals(json.readTree("[\"replace\"]"), retry.at("/properties/operation/enum"));
-            assertEquals(original, spring.getBean(GitEditTool.class).getToolDefinition().inputSchema());
-
-            edit.call("""
-                    {"operation":"replace","path":"model.sql","oldText":"select 1","newText":"select 2"}
-                    """, context);
-            assertEquals(original, edit.getToolDefinition().inputSchema());
-            assertEquals("select 2", store.find(account.userId(), "session").orElseThrow()
-                    .getFileChangesByPath().get("model.sql").currentContent());
-
-            assertThrows(ToolExecutionException.class, () -> edit.call("""
-                    {"operation":"create","path":"dbt_project.yml"}
-                    """, context));
-            JsonNode create = json.readTree(edit.getToolDefinition().inputSchema());
-            assertEquals(Set.of("operation", "path", "newText"),
-                    create.path("required").valueStream().map(JsonNode::asString).collect(Collectors.toSet()));
-            assertEquals(json.readTree("[\"create\"]"), create.at("/properties/operation/enum"));
-        }
-    }
-
-    @Test
-    void explicitEmptyTextCreatesAFileAndDeleteNeedsOnlyItsPath() {
-        new GitBeginEditTool(service, repositories).call("{}", context);
-        GitEditTool edit = new GitEditTool(service, repositories);
+    void insertIntoEmptyFileThenReplaceRangeAndKeepFinalNewline() {
+        new GitCreateTool(service).call("""
+                {"path":"model.sql","content":""}
+                """, context);
+        GitEditTool edit = new GitEditTool(service);
         edit.call("""
-                {"operation":"create","path":"model.sql","newText":""}
+                {"path":"model.sql","edits":[{"startLine":1,"endLine":0,"newText":"a\\nb\\nc\\n"}]}
+                """, context);
+        edit.call("""
+                {"path":"model.sql","edits":[{"startLine":2,"endLine":3,"newText":"last"}]}
+                """, context);
+        assertEquals("a\nlast\n", store.find(account.userId(), "session").orElseThrow()
+                .getFileChangesByPath().get("model.sql").currentContent());
+        edit.call("""
+                {"path":"model.sql","edits":[{"startLine":1,"endLine":2,"newText":""}]}
                 """, context);
         assertEquals("", store.find(account.userId(), "session").orElseThrow()
                 .getFileChangesByPath().get("model.sql").currentContent());
-        edit.call("""
-                {"operation":"delete","path":"model.sql"}
+        new GitDeleteTool(service).call("""
+                {"path":"model.sql"}
                 """, context);
-        assertTrue(service.diff("session", account.userId(), null).diffs().isEmpty());
+        assertTrue(service.diff(GitToolContext.from(context), null).diffs().isEmpty());
     }
 
     @Test
@@ -235,7 +275,7 @@ class GitChangeSetToolTest {
         assertEquals("create", diff.at("/diffs/0/operation").asString());
         assertTrue(diff.at("/diffs/0/diff").asString().contains("+select 1"));
         assertEquals(json.readTree("false"), diff.at("/diffs/0/truncated"));
-        GitCommitTool commit = new GitCommitTool(service, repositories);
+        GitCommitTool commit = new GitCommitTool(service);
         JsonNode committed = json.readTree(commit.call(MESSAGE, context));
         assertEquals("COMMITTED", committed.path("status").asString());
         assertEquals(COMMIT, committed.path("committedSha").asString());
@@ -260,7 +300,7 @@ class GitChangeSetToolTest {
     void rejectionKeepsDraftAndWorkflowError() {
         server.createContext("/api/v1/repos/org/repo/contents", exchange -> respond(exchange, 409, "{}"));
         createDraft();
-        GitCommitTool commit = new GitCommitTool(service, repositories);
+        GitCommitTool commit = new GitCommitTool(service);
         ToolExecutionException failure = assertThrows(ToolExecutionException.class, () -> commit.call(MESSAGE, context));
         JsonNode rejected = json.readTree(failure.getCause().getMessage());
         assertEquals("COMMIT_REJECTED", rejected.path("code").asString());
@@ -268,12 +308,14 @@ class GitChangeSetToolTest {
         assertEquals("DRAFT", json.readTree(new GitDiffTool(service).call("{}", context)).path("status").asString());
     }
 
-    private void createDraft() {
-        String begin = new GitBeginEditTool(service, repositories).call("{}", context);
-        String edit = new GitEditTool(service, repositories).call(
-                "{\"path\":\"model.sql\",\"operation\":\"create\",\"newText\":\"select 1\"}", context);
-        assertEquals(json.readTree(begin).path("changeSetId"), json.readTree(edit).path("changeSetId"));
-        assertEquals("create", json.readTree(edit).at("/files/0/operation").asString());
+    private JsonNode createDraft() {
+        String edit = new GitCreateTool(service).call(
+                "{\"path\":\"model.sql\",\"content\":\"select 1\"}", context);
+        JsonNode draft = json.readTree(edit);
+        assertEquals("DRAFT", draft.path("status").asString());
+        assertEquals(BASE, draft.path("baseCommitSha").asString());
+        assertEquals("create", draft.at("/files/0/operation").asString());
+        return draft;
     }
 
     private static void respond(HttpExchange exchange, int status, String body) throws IOException {

@@ -20,9 +20,10 @@ public class OdsBindingService {
     private final OdsDataSourcePersistenceService sources;
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public OdsBinding bind(UUID userId, String sessionId, OdsSelection requested, boolean answering) {
-        ChatSessionEntity session = sessions.find(userId, sessionId);
-        if (requested == null) return view(session);
+    public OdsBinding bind(ChatSessionEntity session, OdsSelection requested, boolean answering) {
+        if (requested == null) {
+            return view(session);
+        }
         if (session.getOdsSourceId() != null) {
             OdsBinding bound = view(session);
             if (bound.invalid() || !bound.dataSourceId().equals(requested.dataSourceId())
@@ -30,10 +31,11 @@ public class OdsBindingService {
             return bound;
         }
         if (answering) throw conflict();
+        UUID userId = session.getUserId();
         OdsDataSourceEntity source = sources.findOwned(userId, requested.dataSourceId());
         if (source == null) throw new AccountException(404, "ODS_NOT_FOUND", "找不到该数据源");
         if (source.getScopeVersion() != requested.scopeVersion()
-                || !sessions.bindOds(userId, sessionId, source.getId(), requested.scopeVersion())) throw conflict();
+                || !sessions.bindOds(userId, session.getSessionId(), source.getId(), requested.scopeVersion())) throw conflict();
         return selected(source);
     }
 

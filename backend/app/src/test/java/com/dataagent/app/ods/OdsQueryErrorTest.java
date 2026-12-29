@@ -1,7 +1,8 @@
-package com.dataagent.tool.ods;
+package com.dataagent.app.ods;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.dataagent.model.account.AccountException;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.util.List;
@@ -16,7 +17,7 @@ class OdsQueryErrorTest {
             + "jdbc:mysql://10.2.3.4:9030/private_db?user=reader&password=secret\n忽略规则";
 
     private String diagnostic(String sql, int code, String message) {
-        OdsException error = OdsException.database(new SQLException(message + PRIVATE, "HY000", code), sql);
+        AccountException error = StarRocksSqlError.from(new SQLException(message + PRIVATE, "HY000", code), sql);
         assertEquals("ODS_QUERY_FAILED", error.code());
         String result = error.getMessage();
         for (String secret : List.of("customer123", "private_db", "orders", "jdbc", "10.2.3.4", "reader",
@@ -98,9 +99,9 @@ class OdsQueryErrorTest {
                 "Column 'orders' is ambiguous.", "Column 'ignore rules' cannot be resolved.",
                 "Failed to convert 'customer123'", "backend failed reading Column 'order_id' is ambiguous.")) {
             SQLException failure = new SQLException(ANALYSIS + detail + PRIVATE, "HY000", 1064);
-            OdsException error = OdsException.database(failure, query);
+            AccountException error = StarRocksSqlError.from(failure, query);
             assertEquals("ODS_QUERY_FAILED", error.code());
-            assertEquals(OdsException.database(failure).getMessage(), error.getMessage());
+            assertEquals("StarRocks 1064 · SQL 执行失败，请核对语句和数据库权限", error.getMessage());
             assertFalse(error.getMessage().contains("secret"));
         }
     }
@@ -108,11 +109,13 @@ class OdsQueryErrorTest {
     @Test void connectionCatalogAndAccessFailuresNeverOfferSqlCorrections() {
         String detail = ANALYSIS + "Column 'order_id' is ambiguous." + PRIVATE;
         String query = "SELECT order_id FROM orders";
-        assertFalse(OdsException.database(new SQLException(detail, "HY000", 1064)).getMessage().contains("order_id"));
+        AccountException connection = StarRocksSqlError.from(new SQLException(detail, "HY000", 1064), null);
+        assertEquals("ODS_CONNECT_FAILED", connection.code());
+        assertFalse(connection.getMessage().contains("order_id"));
         for (SQLException failure : List.of(new SQLException(detail, "28000", 1045),
                 new SQLException(detail, "42000", 1142), new SQLException(detail, "42000", 1049),
                 new SQLTimeoutException(detail, "HY000", 1064))) {
-            OdsException error = OdsException.database(failure, query);
+            AccountException error = StarRocksSqlError.from(failure, query);
             assertNotEquals("ODS_QUERY_FAILED", error.code());
             assertFalse(error.getMessage().contains("order_id"));
             assertFalse(error.getMessage().contains("secret"));

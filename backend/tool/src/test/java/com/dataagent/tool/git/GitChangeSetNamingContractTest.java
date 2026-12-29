@@ -1,5 +1,6 @@
 package com.dataagent.tool.git;
 
+import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.git.GitDiffResponse;
 import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.git.GitRepositoryException;
@@ -23,7 +24,9 @@ class GitChangeSetNamingContractTest {
         draft.setBranchName("main");
         draft.getFileChangesByPath().put("model.sql", new GitFileChange(null, "", "中".repeat(20000)));
         GitChangeSetRepository repository = new DiffGitChangeSetRepository(draft);
-        GitDiffResponse result = new GitChangeSetService(repository).diff("session-1", UUID.randomUUID(), null);
+        AccountToolContext account = new AccountToolContext(UUID.randomUUID(), "owner/repo", null, 1, null);
+        GitToolContext turn = new GitToolContext(account, "session-1", null);
+        GitDiffResponse result = new GitChangeSetService(repository, new GiteaClient("http://127.0.0.1:1/api/v1")).diff(turn, null);
         assertTrue(result.diffs().get(0).truncated());
         assertEquals(16384, result.diffs().get(0).diff().length());
         assertEquals("owner/repo", result.changeSet().repository());
@@ -40,8 +43,8 @@ class GitChangeSetNamingContractTest {
         server.start();
         try {
             GiteaClient client = new GiteaClient("http://127.0.0.1:" + server.getAddress().getPort() + "/api/v1");
-            GitRepositorySnapshot snapshot = new GitRepositorySnapshot(client,
-                    new GitRepositoryBranch("owner/repo", "main"), "commit-1",
+            GitRepositorySnapshot base = new GitRepositorySnapshot(client, new GitRepositoryBranch("owner/repo", "main"), "commit-1");
+            GitRepositorySnapshot snapshot = new GitRepositorySnapshot(base,
                     Map.of("model.sql", new GitFileChange(null, null, "中".repeat(6000))));
             GitRepositoryException failure = assertThrows(GitRepositoryException.class,
                     () -> snapshot.read("model.sql", 1, null));

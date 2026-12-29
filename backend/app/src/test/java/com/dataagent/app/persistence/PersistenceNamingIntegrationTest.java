@@ -9,6 +9,8 @@ import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GitDiscardTool;
+import com.dataagent.tool.git.GitCreateTool;
+import com.dataagent.tool.git.GitDeleteTool;
 import com.dataagent.tool.git.GitEditTool;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
@@ -32,6 +34,7 @@ import com.dataagent.app.api.ChatService;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.config.ChatProperties;
@@ -45,8 +48,6 @@ import com.dataagent.app.ods.StarRocksFixture;
 import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.tool.ods.OdsQueryTool;
 import com.dataagent.tool.git.GitChangeSetService;
-import com.dataagent.tool.git.GitRepositoryFactory;
-import com.dataagent.tool.git.GitBeginEditTool;
 import com.dataagent.tool.git.GitListTool;
 import com.dataagent.tool.git.GitReadTool;
 import com.dataagent.tool.git.GitDiffTool;
@@ -110,7 +111,6 @@ import com.dataagent.persistence.service.*;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.sql.Connection;
 import java.sql.DriverManager;
-import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -145,23 +145,18 @@ class PersistenceNamingIntegrationTest {
                 Flux.just(new ChatResponse(List.of(new Generation(responses.remove()))));
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
                 hooks, bean(ToolExecutor.class), () -> Stream.of(
-                        bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
+                        bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class),
+                        bean(GitCreateTool.class), bean(GitEditTool.class), bean(GitDeleteTool.class),
                         bean(OdsQueryTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(store,
                 List.of(bean(DbtModelingWorkflow.class).build(root))), store);
     }
 
-    private AcceptedRun dbtTurn(AccountIdentity owner, String session, String message, QuestionReply reply) {
-        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
-        return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage(message), reply,
-                GitToolContext.forTurn(account, session));
-    }
-
     @Test void rebindsOnlyAfterCompletion() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
-        String runId = begin(owner, session, new UserMessage("开始"), null).context().runId();
+        String runId = begin(owner, session, "开始", null).context().runId();
         WorkflowInstancePersistenceService workflows = bean(WorkflowInstancePersistenceService.class);
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowSnapshot first = store.startWorkflow(owner, session, runId, WorkflowSnapshot.start("first", 1, "a", Map.of()));
@@ -178,7 +173,7 @@ class PersistenceNamingIntegrationTest {
     @Test void protectsRunningAndWaitingBindings() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
-        String id = begin(owner, session, new UserMessage("开始"), null).context().runId();
+        String id = begin(owner, session, "开始", null).context().runId();
         ChatRunPersistenceService runs = bean(ChatRunPersistenceService.class);
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowSnapshot first = store.startWorkflow(owner, session, id, WorkflowSnapshot.start("demo", 1, "a", Map.of()));
@@ -195,8 +190,8 @@ class PersistenceNamingIntegrationTest {
         String valid = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowInstancePersistenceService workflows = bean(WorkflowInstancePersistenceService.class);
-        waitForQuestion(owner, begin(owner, valid, new UserMessage("保留"), null), true);
-        AcceptedRun activeRun = begin(owner, runningSession, new UserMessage("运行中"), null);
+        waitForQuestion(owner, begin(owner, valid, "保留", null), true);
+        AcceptedRun activeRun = begin(owner, runningSession, "运行中", null);
         WorkflowSnapshot running = store.startWorkflow(owner, runningSession, activeRun.context().runId(),
                 WorkflowSnapshot.start("demo", 1, "spec", Map.of()));
         ChatService chat = bean(ChatService.class);
@@ -209,7 +204,7 @@ class PersistenceNamingIntegrationTest {
                 .messages().get(1).parts().get(0).node().status());
         assertEquals("INTERRUPTED", workflows.findById(owner.userId(), running.instanceId()).getWorkflowStatus());
         assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
-        assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).claimedWorkflow());
+        assertNotNull(begin(owner, valid, "答复", new QuestionReply("q", null)).claimedWorkflow());
     }
 
     private void waitForQuestion(AccountIdentity owner, AcceptedRun accepted, boolean workflow) {
@@ -351,7 +346,7 @@ class PersistenceNamingIntegrationTest {
         bean(UserAccountPersistenceService.class).deleteById(deletedUser);
         assertNull(bean(UserAccountPersistenceService.class).findById(deletedUser));
         assertDeleted("user_account", "user_id", deletedUser);
-        UUID configuredUser = createUser();
+        UUID configuredUser = createUserWithoutConfig();
         UserRepositoryConfigEntity configuration = new UserRepositoryConfigEntity();
         configuration.setUserId(configuredUser);
         configuration.setMetricStoreRepository("owner/repo");
@@ -366,7 +361,7 @@ class PersistenceNamingIntegrationTest {
         AccountIdentity identity = new AccountIdentity(userId);
         String sessionId = UUID.randomUUID().toString();
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
-        AcceptedRun firstRun = begin(identity, sessionId, new UserMessage("start"), null);
+        AcceptedRun firstRun = begin(identity, sessionId, "start", null);
         AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("search", "function", "search", "{}"),
                 new AssistantMessage.ToolCall("ask", "function", "ask_user", "{}"),
@@ -378,7 +373,7 @@ class PersistenceNamingIntegrationTest {
         state.setPendingToolBatch(pending);
         conversationStore.finishCompleted(identity, firstRun.context().runId(), 1, 1, state, batch, null);
 
-        AcceptedRun claimedRun = begin(identity, sessionId, new UserMessage("yes"), new QuestionReply("ask", null));
+        AcceptedRun claimedRun = begin(identity, sessionId, "yes", new QuestionReply("ask", null));
         assertEquals("search", claimedRun.restoredChatState().getPendingToolBatch().completedReceipts().get(0).id());
         AgentLoopState closed = latestState(new AccountIdentity(userId), sessionId);
         assertNull(closed.getPendingToolBatch());
@@ -395,7 +390,7 @@ class PersistenceNamingIntegrationTest {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        String runId = begin(owner, session, new UserMessage("开始"), null).context().runId();
+        String runId = begin(owner, session, "开始", null).context().runId();
         WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
         WorkflowSnapshot current = store.startWorkflow(owner, session, runId, initial);
 
@@ -417,7 +412,7 @@ class PersistenceNamingIntegrationTest {
         AccountIdentity identity = new AccountIdentity(userId);
         String sessionId = UUID.randomUUID().toString();
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
-        AcceptedRun firstRun = begin(identity, sessionId, new UserMessage("start"), null);
+        AcceptedRun firstRun = begin(identity, sessionId, "start", null);
         WorkflowSnapshot initial = WorkflowSnapshot.start("test-workflow", 1, "plan", Map.of());
         WorkflowSnapshot binding = conversationStore.startWorkflow(identity, sessionId, firstRun.context().runId(), initial);
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
@@ -435,7 +430,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals("call-wf", snap.getPendingToolCallId());
         assertEquals(firstRun.context().runId(), snap.getPendingToolOriginRunId());
 
-        AcceptedRun secondRun = begin(identity, sessionId, new UserMessage("one"), new QuestionReply("first", null));
+        AcceptedRun secondRun = begin(identity, sessionId, "one", new QuestionReply("first", null));
         WorkflowSnapshot second = secondRun.claimedWorkflow();
         assertEquals(binding.instanceId(), second.instanceId());
         assertEquals(2L, second.instanceVersion());
@@ -446,7 +441,7 @@ class PersistenceNamingIntegrationTest {
         conversationStore.finishCompleted(identity, secondRun.context().runId(), 2, 1, secondChat,
                 new AssistantMessage("Second?"), new WorkflowPauseCommit(second, secondWaiting));
 
-        AcceptedRun thirdRun = begin(identity, sessionId, new UserMessage("two"), new QuestionReply("second", null));
+        AcceptedRun thirdRun = begin(identity, sessionId, "two", new QuestionReply("second", null));
         WorkflowSnapshot third = thirdRun.claimedWorkflow();
         assertEquals(binding.instanceId(), third.instanceId());
         assertEquals(4L, third.instanceVersion());
@@ -592,7 +587,7 @@ class PersistenceNamingIntegrationTest {
         PendingToolBatch second = latestState(owner, session).getPendingToolBatch();
         assertEquals("ask2", second.pendingQuestion().toolCallId());
         assertTrue(memory.listTags(owner.userId()).isEmpty());
-        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, new UserMessage("确认新增"), firstReply));
+        assertThrows(StaleQuestionReplyException.class, () -> begin(owner, session, "确认新增", firstReply));
         runMemoryChat(runtime, owner, session, "确认新增", new QuestionReply("ask2", null));
         AgentLoopState saved = latestState(owner, session);
         assertNull(saved.pendingQuestion());
@@ -656,7 +651,7 @@ class PersistenceNamingIntegrationTest {
             selections.add(options.getToolContext().get(GitToolContext.SELECTION));
             return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
         });
-        ChatService service = new ChatService(bean(ChatProperties.class), store, accounts, runtime, bean(TransactionTemplate.class));
+        ChatService service = new ChatService(bean(ChatProperties.class), store, runtime);
         ChatRequest request = new ChatRequest(UUID.randomUUID().toString(), "开始");
         request.setGitBranch(created);
         service.stream(new AccountIdentity(user), request).collectList().block(Duration.ofSeconds(10));
@@ -681,6 +676,35 @@ class PersistenceNamingIntegrationTest {
                 service.stream(new AccountIdentity(user), switchRequest)).code());
     }
 
+    @Test void runContextUsesSessionBindingsAndCurrentAccountCredentials() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        AccountService accounts = bean(AccountService.class);
+        accounts.saveConfiguration(owner.userId(), "org/repo", "first-token", accounts.configuration(owner.userId()).configVersion());
+        PostgresConversationStore store = bean(PostgresConversationStore.class);
+        String session = UUID.randomUUID().toString();
+        OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "订单").getId(), 1);
+        GitRepositoryBranch branch = new GitRepositoryBranch("org/repo", "dbt-dev");
+
+        AcceptedRun first = store.begin(owner, new ChatRequest(session, "开始", null, selection, branch));
+        Map<String, Object> tools = first.context().toolContext();
+        assertEquals(session, tools.get(AgentTool.SESSION_ID));
+        assertEquals(first.context().runId(), tools.get(AgentTool.RUN_ID));
+        assertEquals(accounts.toolContext(owner.userId()), tools.get(AccountToolContext.TOOL_CONTEXT_KEY));
+        assertEquals(branch, tools.get(GitToolContext.SELECTION));
+        assertEquals(selection.dataSourceId(), ((OdsBinding) tools.get(OdsBinding.CONTEXT_KEY)).dataSourceId());
+        assertThrows(UnsupportedOperationException.class, tools::clear);
+        store.finishIncomplete(owner, first.context().runId(), ConversationRunStatus.FAILED, "测试", 1, 1, null);
+
+        accounts.saveConfiguration(owner.userId(), "org/repo", "next-token", accounts.configuration(owner.userId()).configVersion());
+        AcceptedRun next = store.begin(owner, new ChatRequest(session, "继续"));
+        Map<String, Object> resumed = next.context().toolContext();
+        assertEquals(branch, resumed.get(GitToolContext.SELECTION));
+        assertEquals(tools.get(OdsBinding.CONTEXT_KEY), resumed.get(OdsBinding.CONTEXT_KEY));
+        assertEquals("next-token", ((AccountToolContext) resumed.get(AccountToolContext.TOOL_CONTEXT_KEY)).giteaToken());
+        assertNotSame(tools.get(GitToolContext.CONTEXT_KEY), resumed.get(GitToolContext.CONTEXT_KEY));
+        store.finishIncomplete(owner, next.context().runId(), ConversationRunStatus.FAILED, "测试", 1, 1, null);
+    }
+
     @Test void streamRunsOnlyAfterSuccessfulAdmission() {
         AccountService accounts = bean(AccountService.class);
         AccountIdentity owner = new AccountIdentity(accounts.register("test-" + UUID.randomUUID(), "local-test").userId());
@@ -694,7 +718,7 @@ class PersistenceNamingIntegrationTest {
             calls.incrementAndGet();
             return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
         });
-        ChatService service = new ChatService(bean(ChatProperties.class), store, accounts, runtime, bean(TransactionTemplate.class));
+        ChatService service = new ChatService(bean(ChatProperties.class), store, runtime);
 
         List<AgentEvent> events = service.stream(owner, new ChatRequest(session, "开始"))
                 .collectList().block(Duration.ofSeconds(10));
@@ -714,13 +738,11 @@ class PersistenceNamingIntegrationTest {
     private WorkflowSnapshot runDbt(ChatRuntime runtime, AccountIdentity owner, String session, String input,
             QuestionReply reply, AtomicInteger edits) {
         PostgresConversationStore store = bean(PostgresConversationStore.class);
-        AccountToolContext account = new AccountToolContext(owner.userId(), "org/repo", "token", 1L, null);
-        AcceptedRun accepted = store.begin(owner, session, new UserMessage(input), reply,
-                GitToolContext.forTurn(account, session));
+        AcceptedRun accepted = store.begin(owner, new ChatRequest(session, input, reply));
         WorkflowSnapshot claimed = accepted.claimedWorkflow();
         runtime.run(accepted, input, reply, event -> {
             if (event.getEventType() == AgentEventType.TOOL_STARTED
-                    && "git_edit".equals(event.getToolCall().getToolName())) {
+                    && Set.of("git_create", "git_edit", "git_delete").contains(event.getToolCall().getToolName())) {
                 edits.incrementAndGet();
             }
         });
@@ -766,7 +788,8 @@ class PersistenceNamingIntegrationTest {
                 new ModelStreamCaller(prompt -> fail("不能请求外部服务"), List.of(capture)),
                 bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
                         new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")), search, bean(AskUserTool.class),
-                        bean(GitEditTool.class), bean(GitCommitTool.class), bean(GitDiscardTool.class),
+                        bean(GitCreateTool.class), bean(GitEditTool.class), bean(GitDeleteTool.class),
+                        bean(GitCommitTool.class), bean(GitDiscardTool.class),
                         bean(MemoryUpsertTool.class), bean(MemoryDeleteTool.class)));
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(conversationStore,
@@ -781,7 +804,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals(5, instructions.size());
         assertTrue(instructions.get(3).contains("财务指标规范"));
         assertTrue(receipts.stream().anyMatch(result -> result.contains("运营指标规范")));
-        assertTrue(toolNames.get(3).containsAll(Set.of("ask_user", "search_knowledge", "git_edit")));
+        assertTrue(toolNames.get(3).containsAll(Set.of("ask_user", "search_knowledge", "git_create", "git_edit", "git_delete")));
         for (String tool : List.of("git_commit", "git_discard", "memory_upsert", "memory_delete")) {
             assertFalse(toolNames.get(3).contains(tool), tool);
         }
@@ -819,13 +842,12 @@ class PersistenceNamingIntegrationTest {
     }
 
     private void runMemoryChat(ChatRuntime runtime, AccountIdentity owner, String session, String text, QuestionReply reply) {
-        AcceptedRun accepted = begin(owner, session, new UserMessage(text), reply);
+        AcceptedRun accepted = begin(owner, session, text, reply);
         runtime.run(accepted, text, reply, event -> {});
     }
 
-    private AcceptedRun begin(AccountIdentity owner, String session, UserMessage question, QuestionReply reply) {
-        PostgresConversationStore store = bean(PostgresConversationStore.class);
-        return store.begin(owner, session, question, reply, memoryContext(owner.userId()));
+    private AcceptedRun begin(AccountIdentity owner, String session, String question, QuestionReply reply) {
+        return bean(PostgresConversationStore.class).begin(owner, new ChatRequest(session, question, reply));
     }
 
     private AgentLoopState latestState(AccountIdentity owner, String session) {
@@ -1138,7 +1160,7 @@ class PersistenceNamingIntegrationTest {
 
     @Test
     @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
-    void emptyPasswordWorksForTestsAndSavedQueries() throws Exception {
+    void emptyPasswordWorksForTestsAndSavedQueries() {
         UUID owner = createUser();
         OdsSourceService service = bean(OdsSourceService.class);
         OdsConnection warehouse = odsWarehouse.reader(false);
@@ -1150,11 +1172,8 @@ class PersistenceNamingIntegrationTest {
         assertFalse(source.passwordConfigured());
         OdsSelection selection = new OdsSelection(source.id(), source.scopeVersion());
         assertEquals("", service.resolve(owner, selection).password());
-        try (Connection db = service.open(owner, selection);
-                Statement statement = db.createStatement();
-                ResultSet tables = statement.executeQuery("SHOW TABLES")) {
-            assertTrue(tables.next());
-        }
+        OdsQueryResult tables = assertInstanceOf(OdsQueryResult.class, service.query(owner, selection, "SHOW TABLES"));
+        assertTrue(tables.returnedRows() > 0);
         OdsSourceView old = service.create(owner, shop("原数据源", null, "secret"));
         OdsSourceInput redirected = new OdsSourceInput(old.id(), old.configVersion(), old.name(), warehouse.host(),
                 warehouse.port(), warehouse.schema(), "root", null, false);
@@ -1220,7 +1239,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals(409, assertThrows(AccountException.class, () -> service.delete(owner, id, 1)).httpStatus());
         service.update(owner, id, new OdsSourceInput(null, 3L, "新名称", "warehouse", 9030, "new_ods", "reader", "", false));
         assertFalse(service.current(owner, selection));
-        assertEquals("ODS_SOURCE_INVALID", assertThrows(com.dataagent.tool.ods.OdsException.class,
+        assertEquals("ODS_SOURCE_INVALID", assertThrows(AccountException.class,
                 () -> service.resolve(owner, selection)).code());
         service.delete(owner, id, 4);
         assertTrue(service.list(owner).isEmpty());
@@ -1238,8 +1257,7 @@ class PersistenceNamingIntegrationTest {
 
 
     private AcceptedRun selectOds(AccountIdentity owner, String session, OdsSelection selection, QuestionReply reply) {
-        return bean(PostgresConversationStore.class).begin(owner, session, new UserMessage("选择"), reply,
-                selection, memoryContext(owner.userId()));
+        return bean(PostgresConversationStore.class).begin(owner, new ChatRequest(session, "选择", reply, selection, null));
     }
 
     @Test
@@ -1295,7 +1313,7 @@ class PersistenceNamingIntegrationTest {
     @Test void rejectsBindingDuringReply() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
-        waitForQuestion(owner, begin(owner, session, new UserMessage("开始"), null), false);
+        waitForQuestion(owner, begin(owner, session, "开始", null), false);
         PendingQuestion original = latestState(owner, session).pendingQuestion();
         OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "A").getId(), 1);
         QuestionReply reply = new QuestionReply("q", null);
@@ -1346,10 +1364,10 @@ class PersistenceNamingIntegrationTest {
         Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
                 new AssistantMessage("已经核实交易粒度和订单字段。".repeat(10)), new AssistantMessage("最终回答")));
         ChatRuntime runtime = scriptedDbtRuntime(script, new AgentHooks(List.of(summary)));
-        runtime.run(dbtTurn(owner, session, "原始问题", null), "原始问题", null, events::add);
+        runtime.run(begin(owner, session, "原始问题", null), "原始问题", null, events::add);
         assertTrue(ODS_JSON.valueToTree(events).findValues("compression").isEmpty());
         events.clear();
-        runtime.run(dbtTurn(owner, session, "继续", null), "继续", null, events::add);
+        runtime.run(begin(owner, session, "继续", null), "继续", null, events::add);
 
         JsonNode live = ODS_JSON.valueToTree(events);
         List<JsonNode> updates = live.findValues("compression");
@@ -1386,7 +1404,7 @@ class PersistenceNamingIntegrationTest {
             return new ChatResponse(List.of(new Generation(new AssistantMessage("内部摘要"))));
         }, 1, 1);
         ChatRuntime runtime = scriptedDbtRuntime(script, new AgentHooks(List.of(summary)));
-        runtime.run(dbtTurn(owner, session, "订单", null), "订单", null, events::add);
+        runtime.run(begin(owner, session, "订单", null), "订单", null, events::add);
         JsonNode live = ODS_JSON.valueToTree(events);
         List<JsonNode> updates = live.findValues("compression");
         assertEquals(List.of("RUNNING", "FAILED", "RUNNING", "COMPLETED"),
@@ -1413,7 +1431,7 @@ class PersistenceNamingIntegrationTest {
         ChatRuntime runtime = scriptedDbtRuntime(script);
         ChatService chat = bean(ChatService.class);
         List<AgentEvent> events = new ArrayList<>();
-        runtime.run(dbtTurn(owner, session, "订单", null), "订单", null, events::add);
+        runtime.run(begin(owner, session, "订单", null), "订单", null, events::add);
         JsonNode first = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
         List<JsonNode> nodes = first.findValues("node");
         assertEquals(List.of("spec", "plan", "draft", "review"),
@@ -1426,10 +1444,10 @@ class PersistenceNamingIntegrationTest {
         assertTrue(chat.history(new AccountIdentity(createUser()), session).isEmpty());
 
         QuestionReply revise = new QuestionReply(first.at("/pendingQuestion/toolCallId").asString(), "revise");
-        runtime.run(dbtTurn(owner, session, "加维度", revise), "加维度", revise, events::add);
+        runtime.run(begin(owner, session, "加维度", revise), "加维度", revise, events::add);
         PendingQuestion review = chat.history(owner, session).orElseThrow().pendingQuestion();
         QuestionReply keep = new QuestionReply(review.toolCallId(), "keepDraft");
-        runtime.run(dbtTurn(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
+        runtime.run(begin(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
         JsonNode restored = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
         List<JsonNode> history = restored.findValues("node");
         assertEquals(List.of("spec", "plan", "draft", "review", "review", "draft", "review", "review"),
@@ -1472,9 +1490,7 @@ class PersistenceNamingIntegrationTest {
         assertEquals(before, drafts.find(owner.userId(), session).orElseThrow());
         assertTrue(bean(WorkflowInstancePersistenceService.class).findWaiting(owner.userId(), session).isEmpty());
         OdsSelection selection = new OdsSelection(odsRow(owner.userId(), "订单").getId(), 1);
-        AccountToolContext account = new AccountToolContext(owner.userId(), "repo", "token", 1L, null);
-        AcceptedRun next = bean(PostgresConversationStore.class).begin(owner, session, new UserMessage("继续"), null,
-                selection, GitToolContext.forTurn(account, session));
+        AcceptedRun next = bean(PostgresConversationStore.class).begin(owner, new ChatRequest(session, "继续", null, selection, null));
         Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
                 toolCall("again", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"沿用需求核实分支\"}"),
                 new AssistantMessage("订单需求"), toolCall("diff", "git_diff", "{}"),
@@ -1500,10 +1516,10 @@ class PersistenceNamingIntegrationTest {
                 toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
                 new AssistantMessage("原需求"), toolCall("diff", "git_diff", "{}"),
                 new AssistantMessage("原计划"), new AssistantMessage("原草稿"), new AssistantMessage("已结束"))));
-        runtime.run(dbtTurn(owner, session, "建模", null), "建模", null, events::add);
+        runtime.run(begin(owner, session, "建模", null), "建模", null, events::add);
         ChatService chat = bean(ChatService.class);
         QuestionReply keep = new QuestionReply(chat.history(owner, session).orElseThrow().pendingQuestion().toolCallId(), "keepDraft");
-        runtime.run(dbtTurn(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
+        runtime.run(begin(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
         jdbc.update("DELETE FROM chat_message WHERE session_id=? AND event_type='WORKFLOW_NODE'", session);
         JsonNode restored = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
         assertEquals(List.of("原需求", "原计划", "原草稿", "保留草稿"),
@@ -1513,7 +1529,7 @@ class PersistenceNamingIntegrationTest {
     }
 
     private GitChangeSet stopAtOdsPlan(AccountIdentity owner, String session, boolean draft, List<AgentEvent> events) {
-        AcceptedRun first = dbtTurn(owner, session, "订单模型", null);
+        AcceptedRun first = begin(owner, session, "订单模型", null);
         GitChangeSet before = null;
         if (draft) {
             GitChangeSet changes = new GitChangeSet();
@@ -1601,7 +1617,8 @@ class PersistenceNamingIntegrationTest {
         assertTrue(sources.list(owner.userId()).isEmpty());
         OdsSourceView source = sources.create(owner.userId(), input);
         OdsSelection selected = new OdsSelection(source.id(), source.scopeVersion());
-        AccountToolContext account = new AccountToolContext(owner.userId(), "org/repo", "fixture-token", 1L, null);
+        AccountService accounts = bean(AccountService.class);
+        accounts.saveConfiguration(owner.userId(), "org/repo", "fixture-token", accounts.configuration(owner.userId()).configVersion());
         GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
         WorkflowInstancePersistenceService workflows = bean(WorkflowInstancePersistenceService.class);
         Queue<AssistantMessage> script = new ArrayDeque<>();
@@ -1619,11 +1636,11 @@ class PersistenceNamingIntegrationTest {
                 """;
         script.add(toolCall("list", "ods_query", "{\"sql\":\"SHOW TABLES LIKE '%order%'\"}"));
         script.add(new AssistantMessage("已列出订单表"));
-        odsTurn(runtime, account, session, "列出订单相关表", selected, null);
+        odsTurn(runtime, owner, session, "列出订单相关表", selected, null);
         assertTrue(receipts.stream().anyMatch(body -> body.contains("ods_order") && body.contains("order_items")));
         script.add(toolCall("grain", "ods_query", ODS_JSON.writeValueAsString(Map.of("sql", check))));
         script.add(new AssistantMessage("一笔订单可以有多行明细"));
-        odsTurn(runtime, account, session, "检查一笔订单能否对应多行明细", null, null);
+        odsTurn(runtime, owner, session, "检查一笔订单能否对应多行明细", null, null);
         String evidence = receipts.stream().filter(body -> body.contains("item_count")).findFirst().orElseThrow();
         tools.jackson.databind.JsonNode rows = ODS_JSON.readTree(evidence).at("/data/rows");
         assertEquals(2, rows.size());
@@ -1644,7 +1661,6 @@ class PersistenceNamingIntegrationTest {
                 Map.of("sql", check.replace("SELECT o.order_id", "SELECT order_id")))));
         script.add(toolCall("verify", "ods_query", ODS_JSON.writeValueAsString(Map.of("sql", check))));
         script.add(new AssistantMessage("dbt-dev 先聚合明细再左关联。ods_shop 全表核对，一笔订单可有多条明细。"));
-        script.add(toolCall("begin", "git_begin_edit", "{}"));
         script.add(createFile("sql", "models/orders.sql", ORDER_MODEL));
         if (revoke) {
             script.add(AssistantMessage.builder().toolCalls(List.of(
@@ -1657,7 +1673,7 @@ class PersistenceNamingIntegrationTest {
             script.add(toolCall("diff", "git_diff", "{}"));
             script.add(new AssistantMessage("ods_shop.ods_order 和 order_items 全表关联。待执行 dbt build。"));
         }
-        odsTurn(runtime, account, session, "在 dbt-dev 做每订单一行的模型", null, null);
+        odsTurn(runtime, owner, session, "在 dbt-dev 做每订单一行的模型", null, null);
         assertTrue(script.isEmpty());
         assertEquals(0, git.commitCount());
         GitChangeSet draft = drafts.find(owner.userId(), session).orElseThrow();
@@ -1673,15 +1689,15 @@ class PersistenceNamingIntegrationTest {
         assertTrue(review.questionText().contains("待执行 dbt build"));
         assertEquals(!exists, draft.getFileChangesByPath().containsKey("sources.yml"));
         script.add(toolCall("replace", "git_edit", ODS_JSON.writeValueAsString(Map.of("path", "models/orders.yml",
-                "operation", "replace", "oldText", "订单标识", "newText", "订单唯一标识"))));
+                "edits", List.of(Map.of("startLine", 7, "endLine", 7, "newText", "        description: 订单唯一标识"))))));
         script.add(toolCall("diff2", "git_diff", "{}"));
         script.add(new AssistantMessage("已补列说明。核对 ods_shop 全表，待执行 dbt build。"));
-        odsTurn(runtime, account, session, "补列说明", null, new QuestionReply(review.toolCallId(), "revise"));
+        odsTurn(runtime, owner, session, "补列说明", null, new QuestionReply(review.toolCallId(), "revise"));
         PendingQuestion revised = workflows.findWaiting(owner.userId(), session).orElseThrow().pendingQuestion();
         assertTrue(revised.questionText().contains("订单唯一标识"));
         assertEquals(0, git.commitCount());
         script.add(new AssistantMessage(exists ? "已保留草稿" : "已提交到测试仓库"));
-        odsTurn(runtime, account, session, exists ? "保留草稿" : "提交当前草稿", null,
+        odsTurn(runtime, owner, session, exists ? "保留草稿" : "提交当前草稿", null,
                 new QuestionReply(revised.toolCallId(), exists ? "keepDraft" : "commit"));
         assertTrue(workflows.findWaiting(owner.userId(), session).isEmpty());
         assertEquals(exists ? 0 : 1, git.commitCount());
@@ -1701,25 +1717,22 @@ class PersistenceNamingIntegrationTest {
     }
 
     private AssistantMessage createFile(String id, String path, String content) {
-        return toolCall(id, "git_edit", ODS_JSON.writeValueAsString(Map.of(
-                "operation", "create", "path", path, "newText", content)));
+        return toolCall(id, "git_create", ODS_JSON.writeValueAsString(Map.of("path", path, "content", content)));
     }
 
-    private void odsTurn(ChatRuntime runtime, AccountToolContext account, String session, String text,
+    private void odsTurn(ChatRuntime runtime, AccountIdentity owner, String session, String text,
             OdsSelection selection, QuestionReply reply) {
-        GitRepositoryBranch branch = selection == null ? null : new GitRepositoryBranch(account.repositoryName(), "dbt-dev");
-        AcceptedRun run = bean(PostgresConversationStore.class).begin(new AccountIdentity(account.userId()), session,
-                new UserMessage(text), reply, selection, GitToolContext.forTurn(account, session, branch));
+        GitRepositoryBranch branch = selection == null ? null : new GitRepositoryBranch("org/repo", "dbt-dev");
+        AcceptedRun run = bean(PostgresConversationStore.class).begin(owner, new ChatRequest(session, text, reply, selection, branch));
         runtime.run(run, text, reply, event -> {});
     }
 
     private ChatRuntime odsRuntime(OdsGiteaFixture git, Queue<AssistantMessage> script, List<String> receipts,
             OdsConnection reader, Runnable afterFirstEdit) {
         GitChangeSetRepository drafts = bean(GitChangeSetRepository.class);
-        GitChangeSetService changes = new GitChangeSetService(drafts);
-        GitRepositoryFactory repos = new GitRepositoryFactory(new GiteaClient(git.apiUrl()), drafts);
+        GitChangeSetService changes = new GitChangeSetService(drafts, new GiteaClient(git.apiUrl()));
         GitDiffTool diff = new GitDiffTool(changes);
-        GitCommitTool commit = new GitCommitTool(changes, repos);
+        GitCommitTool commit = new GitCommitTool(changes);
         ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) -> {
             String instructions = prompt.getInstructions().get(0).getText();
             Message last = prompt.getInstructions().get(prompt.getInstructions().size() - 1);
@@ -1765,8 +1778,9 @@ class PersistenceNamingIntegrationTest {
                 List.of(new OdsContextInterceptor(), scripted)), bean(AgentHooks.class), bean(ToolExecutor.class),
                 () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
                         bean(OdsQueryTool.class),
-                        new GitListTool(repos), new GitReadTool(repos), new GitBeginEditTool(changes, repos),
-                        new GitEditTool(changes, repos), diff, commit, bean(AskUserTool.class)));
+                        new GitListTool(changes), new GitReadTool(changes),
+                        new GitCreateTool(changes), new GitEditTool(changes), new GitDeleteTool(changes),
+                        diff, commit, bean(AskUserTool.class)));
         DbtModelingWorkflow workflow = new DbtModelingWorkflow(drafts, diff, commit);
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         return new ChatRuntime(Optional.of(agent), new WorkflowRunner(store,
@@ -1775,6 +1789,11 @@ class PersistenceNamingIntegrationTest {
 
     private static <T> T bean(Class<T> type) { return context.getBean(type); }
     private static UUID createUser() {
+        UUID userId = createUserWithoutConfig();
+        bean(UserRepositoryConfigPersistenceService.class).create(userId);
+        return userId;
+    }
+    private static UUID createUserWithoutConfig() {
         UUID userId = UUID.randomUUID();
         bean(UserAccountPersistenceService.class).create(userId, "test-" + userId, "test-hash");
         return userId;

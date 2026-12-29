@@ -11,6 +11,7 @@ public class SummaryModelProperties {
     private String provider;
     private String baseUrl;
     private String model;
+    private String reasoningEffort;
     @ToString.Exclude
     private String apiKey;
     private int maxTokens;

@@ -104,7 +104,7 @@
 
 [DbtModelingWorkflow](../../../backend/app/src/main/java/com/dataagent/app/workflow/DbtModelingWorkflow.java) 继续拥有 `spec → plan → draft → review`、返工、保留草稿和批准提交。节点数据中的 `plan` 是 dbt 开发计划文本，与主对话的 `executionPlan` 隔离。前端无需将内部节点复制为主 Todo。实际修改 dbt 物理模型或 MetricFlow 语义定义仍走 `dbt-modeling`，主 Agent 不得用直接提交代替审阅。
 
-主 Agent 沿用现有 Git 工具范围和授权规则。`git_begin_edit`、`git_edit` 受原业务分工约束，`git_discard` 仅用于用户要求撤销的草稿。用户明确要求“先提交已有草稿，再核对指标”时，允许按 [GitCommitTool](../../../backend/tool/src/main/java/com/dataagent/tool/git/GitCommitTool.java) 的原有规则直接处理当前草稿或查询既有提交结果。模型生成的 Todo、子 Agent 建议和被保留的草稿均不能代替用户授权。本方案不新增依据自然语言判定授权的拦截器。
+主 Agent 沿用现有 Git 工具范围和授权规则。`git_edit` 受原业务分工约束，`git_discard` 仅用于用户要求撤销的草稿。用户明确要求“先提交已有草稿，再核对指标”时，允许按 [GitCommitTool](../../../backend/tool/src/main/java/com/dataagent/tool/git/GitCommitTool.java) 的原有规则直接处理当前草稿或查询既有提交结果。模型生成的 Todo、子 Agent 建议和被保留的草稿均不能代替用户授权。本方案不新增依据自然语言判定授权的拦截器。
 
 `WorkflowExecutionResult` 当前返回结果文本。主 Agent 根据实际结果更新 Todo，`TOOL_COMPLETED` 只表示已收到回执。`UNKNOWN` 继续走原流程查询原修改集，`REJECTED` 不得标为提交成功，`COMMITTED` 才能报告已提交。首版不承诺通过状态机验证模型对任意自然语言结果的理解。
 
