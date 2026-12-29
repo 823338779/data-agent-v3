@@ -357,7 +357,7 @@ class PersistenceNamingIntegrationTest {
         assertDeleted("user_repository_config", "user_id", configuredUser);
     }
 
-    @Test void chatReplyTrimsCallsAfterAskOnlyInCheckpoint() {
+    @Test void failedReplyRetriesOnlyCallsAfterAskWithTheSavedAnswer() {
         UUID userId = createUser();
         AccountIdentity identity = new AccountIdentity(userId);
         String sessionId = UUID.randomUUID().toString();
@@ -367,31 +367,52 @@ class PersistenceNamingIntegrationTest {
         ToolCallPart ask = ToolCallPart.of(new AssistantMessage.ToolCall("ask", "function", "ask_user", "{}"));
         AssistantMessage batch = AssistantMessage.builder().parts(List.of(
                 search, TextPart.of("请确认"), ask,
-                ToolCallPart.of(new AssistantMessage.ToolCall("tail", "function", "search", "{}")),
+                ToolCallPart.of(new AssistantMessage.ToolCall("tail", "function", "memory_search", "{\"tags\":[\"金额\"]}")),
                 TextPart.of("后续说明"),
-                ToolCallPart.of(new AssistantMessage.ToolCall("tail2", "function", "search", "{}"))))
+                ToolCallPart.of(new AssistantMessage.ToolCall("tail2", "function", "memory_search", "{\"tags\":[\"单位\"]}"))))
                 .properties(Map.of("source", "test")).build();
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
-        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), new ToolBatchOrigin(firstRun.context().runId(), 1));
+        PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user", "memory_search"),
+                new ToolBatchOrigin(firstRun.context().runId(), 1));
         AgentLoopState state = new AgentLoopState(List.of(batch, new SystemMessage("hook note")));
         state.setPendingToolBatch(pending);
         conversationStore.finishCompleted(identity, firstRun.context().runId(), 1, 1, state, batch, null);
 
-        AcceptedRun claimedRun = begin(identity, sessionId, "yes", new QuestionReply("ask", null));
-        assertEquals(batch.getParts(), claimedRun.restoredChatState().lastAssistant().getParts());
-        assertEquals("search", claimedRun.restoredChatState().getPendingToolBatch().completedReceipts().get(0).id());
-        conversationStore.finishIncomplete(identity, claimedRun.context().runId(), ConversationRunStatus.FAILED, "模拟失败", 1, 1, null);
-        AgentLoopState closed = latestState(new AccountIdentity(userId), sessionId);
-        assertNull(closed.getPendingToolBatch());
-        assertEquals(List.of(search, TextPart.of("请确认"), ask, TextPart.of("后续说明")), closed.lastAssistant().getParts());
-        assertEquals("test", closed.lastAssistant().getMetadata().get("source"));
-        assertEquals("hook note", closed.messages().get(2).getText());
-        ToolResponseMessage receipts = (ToolResponseMessage) closed.messages().get(1);
-        assertEquals(List.of("search", "ask"), receipts.getResults().stream().map(ToolResultPart::id).toList());
+        AtomicInteger attempts = new AtomicInteger();
+        ChatRuntime runtime = memoryRuntime(conversationStore, (owner, current, tools, attributes, prompt, next) -> {
+            if (attempts.incrementAndGet() == 1) throw new IllegalStateException("工具执行后模型调用失败");
+            return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
+        });
+        List<AgentEvent> events = new ArrayList<>();
+        QuestionReply reply = new QuestionReply("ask", null);
+        runtime.run(begin(identity, sessionId, "yes", reply), "yes", reply, events::add);
+        assertEquals(AgentEventType.ERROR, events.get(events.size() - 1).getEventType());
+        AgentLoopState saved = latestState(identity, sessionId);
+        assertNull(saved.pendingQuestion());
+        assertEquals(batch.getParts(), saved.lastAssistant().getParts());
+        assertEquals("test", saved.lastAssistant().getMetadata().get("source"));
+        ConversationHistoryView view = conversationStore.getConversationHistoryView(identity, sessionId).orElseThrow();
+        assertNull(view.getPendingQuestion());
+        assertNull(view.getPendingToolCallId());
+        assertThrows(StaleQuestionReplyException.class, () -> begin(identity, sessionId, "no", reply));
+
+        runtime.run(begin(identity, sessionId, "新消息", null), "新消息", null, events::add);
+        assertEquals(AgentEventType.COMPLETED, events.get(events.size() - 1).getEventType());
+        assertEquals(List.of("tail", "tail2", "tail", "tail2"), events.stream()
+                .filter(event -> event.getEventType() == AgentEventType.TOOL_STARTED)
+                .map(event -> event.getToolCall().getToolCallId()).toList());
+        AgentLoopState completed = latestState(identity, sessionId);
+        assertNull(completed.getPendingToolBatch());
+        assertEquals("hook note", completed.messages().get(2).getText());
+        assertEquals("新消息", completed.messages().get(3).getText());
+        ToolResponseMessage receipts = (ToolResponseMessage) completed.messages().get(1);
+        assertEquals(List.of("search", "ask", "tail", "tail2"), receipts.getResults().stream().map(ToolResultPart::id).toList());
         assertTrue(receipts.getResults().get(0).isError());
         assertEquals("original error", receipts.getResults().get(0).toToolResponse().responseData());
         assertEquals("yes", receipts.getResults().get(1).toToolResponse().responseData());
+        assertFalse(receipts.getResults().get(2).isError());
+        assertFalse(receipts.getResults().get(3).isError());
     }
 
     @Test void staleWorkflowCannotOverwriteAdvancedNode() {
@@ -426,9 +447,10 @@ class PersistenceNamingIntegrationTest {
         PendingQuestion firstQuestion = new PendingQuestion("first", "First?", List.of());
         WorkflowSnapshot firstWaiting = binding.withHumanQuestion(firstQuestion, binding.variables());
         AssistantMessage parentBatch = AssistantMessage.builder().toolCalls(List.of(
-                new AssistantMessage.ToolCall("call-wf", "function", "startWorkFlow", "{\"workflow\":\"test-workflow\",\"request\":\"start\"}"))).build();
+                new AssistantMessage.ToolCall("call-wf", "function", "startWorkFlow", "{\"workflow\":\"test-workflow\",\"request\":\"start\"}"),
+                new AssistantMessage.ToolCall("tail", "function", "search", "{}"))).build();
         AgentLoopState firstChat = new AgentLoopState(List.of(new UserMessage("start"), parentBatch));
-        firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow"),
+        firstChat.setPendingToolBatch(new PendingToolBatch(firstQuestion, List.of(), List.of("startWorkFlow", "search"),
                 new ToolBatchOrigin(firstRun.context().runId(), 1), binding.instanceId()));
         conversationStore.finishCompleted(identity, firstRun.context().runId(), 2, 1, firstChat,
                 new AssistantMessage("First?"), new WorkflowPauseCommit(binding, firstWaiting));
@@ -450,6 +472,7 @@ class PersistenceNamingIntegrationTest {
                 new AssistantMessage("Second?"), new WorkflowPauseCommit(second, secondWaiting));
 
         AcceptedRun thirdRun = begin(identity, sessionId, "two", new QuestionReply("second", null));
+        assertEquals(parentBatch.getToolCalls(), thirdRun.restoredChatState().lastAssistant().getToolCalls());
         WorkflowSnapshot third = thirdRun.claimedWorkflow();
         assertEquals(binding.instanceId(), third.instanceId());
         assertEquals(4L, third.instanceVersion());
@@ -459,6 +482,13 @@ class PersistenceNamingIntegrationTest {
 
         WorkflowInstanceEntity completedRow = bean(WorkflowInstancePersistenceService.class).findById(userId, binding.instanceId());
         assertEquals("COMPLETED", completedRow.getWorkflowStatus());
+
+        AgentLoopState restored = begin(identity, sessionId, "新问题", null).restoredChatState();
+        assertNull(restored.getPendingToolBatch());
+        assertEquals(List.of(parentBatch.getToolCalls().get(0)), restored.lastAssistant().getToolCalls());
+        ToolResponseMessage response = (ToolResponseMessage) restored.messages().get(2);
+        assertEquals(List.of("call-wf"), response.getResults().stream().map(ToolResultPart::id).toList());
+        assertEquals("工作流暂停点已失效，无法恢复", response.getResults().get(0).toToolResponse().responseData());
     }
 
     @Test void renamedServicesWireWithoutDuplicateBeans() {

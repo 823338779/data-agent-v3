@@ -103,7 +103,7 @@ public final class ToolBatchExecutor {
         ToolBatchOrigin origin = pending.origin();
         if (pending.isWorkflowPause()) {
             long started = System.nanoTime();
-            WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.workflowInstanceId());
+            WorkflowExecutionResult workflowResult = workflows.resume(runExecution, pending.fromWorkflowInstanceId());
             if (workflowResult.isPaused()) {
                 state.setPendingToolBatch(pending.withWorkflowQuestion(workflowResult.pendingQuestion()));
                 return;

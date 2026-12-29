@@ -67,7 +67,7 @@ class PendingToolBatchTest {
         assertEquals(List.of(completed), updated.completedReceipts());
         assertEquals(List.of("search", "startWorkFlow"), updated.allowedToolNames());
         assertEquals(new ToolBatchOrigin("run-origin", 5), updated.origin());
-        assertEquals("wf-42", updated.workflowInstanceId());
+        assertEquals("wf-42", updated.fromWorkflowInstanceId());
     }
 
     @Test

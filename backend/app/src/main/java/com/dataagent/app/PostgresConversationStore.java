@@ -97,10 +97,10 @@ public class PostgresConversationStore implements ConversationStore {
         // 获取当前会话的未执行完的workflow
         WorkflowSnapshot workflowSnapshot = workflowStore.waiting(userId, sessionId).orElse(null);
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
-        //
+        // 废除当前的workflow：当前暂停的是否来自workflow中？需要检查主agentState中是否也标注了正在暂停它，否则这个workflow就是要废弃的
         if (pendingBatch != null && pendingBatch.isWorkflowPause()
                 && !matchesWaitingWorkflow(pendingBatch, workflowSnapshot)) {
-            state = closeClaimedQuestion(state, null);
+            state = closeClaimedQuestion(state, "工作流暂停点已失效，无法恢复");
             pendingBatch = null;
         }
         PendingQuestion pending = pendingBatch == null ? null : pendingBatch.pendingQuestion();
@@ -109,6 +109,7 @@ public class PostgresConversationStore implements ConversationStore {
         }
         // 创建对话运行轮次
         RunContext runContext = runContexts.create(identity, session, request, pending != null);
+        // 如果这次是有问题要回答的，那么就先创建一个已经回复完askHumanTool的toolResult并且做一个快照
         if (pendingBatch != null && !pendingBatch.isWorkflowPause()) {
             // 普通 ask_user 领取后原位更新本会话唯一快照，防止本次 Run 失败后旧问题被重放。
             checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), closeClaimedQuestion(state, question));
@@ -128,22 +129,15 @@ public class PostgresConversationStore implements ConversationStore {
         return new AcceptedRun(runContext, state, claimedWorkFlow);
     }
 
-    private static AgentLoopState closeClaimedQuestion(AgentLoopState state, String answer) {
+    private static AgentLoopState closeClaimedQuestion(AgentLoopState state, String toolResult) {
         AgentLoopState claimed = ConversationTranscript.copyState(state);
         AssistantMessage batch = claimed.lastAssistant();
         PendingToolBatch pending = claimed.getPendingToolBatch();
         pending.verifyAgainst(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        if (pending.isWorkflowPause()) {
-            for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
-                receipts.add(ConversationTranscript.toolResult(call, "执行结果未确认，不自动重试"));
-            }
-        } else {
-            AssistantMessage.ToolCall askUser = calls.get(receipts.size());
-            claimed.removeToolCallsAfter(askUser.id());
-            receipts.add(ConversationTranscript.toolResult(askUser, answer));
-        }
+        AssistantMessage.ToolCall pausedCall = batch.getToolCalls().get(receipts.size());
+        claimed.removeToolCallsAfter(pausedCall.id());
+        receipts.add(ConversationTranscript.toolResult(pausedCall, toolResult));
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
         claimed.setPendingToolBatch(null);
         return claimed;
@@ -270,7 +264,7 @@ public class PostgresConversationStore implements ConversationStore {
     /** 校验主对话断点记录的工作流实例与问题 ID 是否与库中 WAITING 实例严格一致。 */
     static boolean matchesWaitingWorkflow(PendingToolBatch pendingBatch, WorkflowSnapshot waitingWorkFlowSnapshot) {
         return waitingWorkFlowSnapshot != null
-                && pendingBatch.workflowInstanceId().equals(waitingWorkFlowSnapshot.instanceId())
+                && pendingBatch.fromWorkflowInstanceId().equals(waitingWorkFlowSnapshot.instanceId())
                 && waitingWorkFlowSnapshot.pendingQuestion() != null
                 && waitingWorkFlowSnapshot.pendingQuestion().toolCallId().equals(pendingBatch.pendingQuestion().toolCallId());
     }

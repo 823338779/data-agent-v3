@@ -13,10 +13,10 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
  * @param completedReceipts  暂停前已经执行并落库的回执，恢复时不重跑
  * @param allowedToolNames   暂停时模型实际可用的工具名；旧快照缺少该信息时为 null
  * @param origin             原批次助手消息的定位信息（所在 Run 及序号）
- * @param workflowInstanceId 暂停在工作流工具时关联的工作流实例 ID；普通 ask_user 暂停时为 null
+ * @param fromWorkflowInstanceId 暂停在工作流工具时关联的工作流实例 ID；普通 ask_user 暂停时为 null
  */
 public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultPart> completedReceipts,
-        List<String> allowedToolNames, ToolBatchOrigin origin, String workflowInstanceId) {
+        List<String> allowedToolNames, ToolBatchOrigin origin, String fromWorkflowInstanceId) {
 
     public PendingToolBatch {
         completedReceipts = List.copyOf(completedReceipts);
@@ -29,7 +29,7 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
     }
 
     public boolean isWorkflowPause() {
-        return workflowInstanceId != null;
+        return fromWorkflowInstanceId != null;
     }
 
     /** 已完成回执必须依次对应批次前缀，紧随其后的调用就是本次暂停点（ask_user 或 startWorkFlow）。 */
@@ -56,11 +56,11 @@ public record PendingToolBatch(PendingQuestion pendingQuestion, List<ToolResultP
 
     public PendingToolBatch withOriginSequence(int assistantMessageSequence) {
         return new PendingToolBatch(pendingQuestion, completedReceipts, allowedToolNames,
-                new ToolBatchOrigin(origin.runId(), assistantMessageSequence), workflowInstanceId);
+                new ToolBatchOrigin(origin.runId(), assistantMessageSequence), fromWorkflowInstanceId);
     }
 
     public PendingToolBatch withWorkflowQuestion(PendingQuestion updatedQuestion) {
         return new PendingToolBatch(updatedQuestion, completedReceipts, allowedToolNames,
-                origin, workflowInstanceId);
+                origin, fromWorkflowInstanceId);
     }
 }

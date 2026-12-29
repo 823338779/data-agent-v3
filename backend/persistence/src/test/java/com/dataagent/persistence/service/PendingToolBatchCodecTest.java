@@ -38,14 +38,24 @@ class PendingToolBatchCodecTest {
         PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, new ToolBatchOrigin("run-1", 3), "wf-1");
         JSONObject stored = CheckpointJsonCodec.readObject(CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(batch)));
         assertEquals(Set.of("question", "completedPrefix", "allowedToolNames", "originRunId",
-                "originAssistantSequence", "workflowInstanceId"), stored.keySet());
+                "originAssistantSequence", "fromWorkflowInstanceId"), stored.keySet());
         assertEquals(Set.of("toolCallId", "question", "options", "kind", "actions", "allowFreeText"),
                 stored.getJSONObject("question").keySet());
         assertTrue(stored.getJSONObject("question").getBooleanValue("allowFreeText"));
         assertEquals("run-1", stored.getString("originRunId"));
         assertEquals(3, stored.getIntValue("originAssistantSequence"));
-        assertEquals("wf-1", stored.getString("workflowInstanceId"));
+        assertEquals("wf-1", stored.getString("fromWorkflowInstanceId"));
         assertNull(stored.get("allowedToolNames"));
+    }
+
+    @Test
+    void restoresWorkflowPauseFromLegacyInstanceId() {
+        PendingToolBatch batch = new PendingToolBatch(question(), List.of(), null, new ToolBatchOrigin("run-1", 3), "wf-1");
+        JSONObject stored = CheckpointJsonCodec.encodePendingBatch(batch);
+        stored.put("workflowInstanceId", stored.remove("fromWorkflowInstanceId"));
+        AgentLoopState restored = new AgentLoopState(List.of());
+        CheckpointJsonCodec.restorePendingBatch(restored, stored);
+        assertEquals("wf-1", restored.getPendingToolBatch().fromWorkflowInstanceId());
     }
 
     @Test
@@ -82,7 +92,7 @@ class PendingToolBatchCodecTest {
         assertEquals("失败", decoded.completedReceipts().get(0).toToolResponse().responseData());
         assertEquals(List.of("git_search", "startWorkFlow", "git_read"), decoded.allowedToolNames());
         assertEquals(new ToolBatchOrigin("run-1", 3), decoded.origin());
-        assertEquals("wf-42", decoded.workflowInstanceId());
+        assertEquals("wf-42", decoded.fromWorkflowInstanceId());
         assertTrue(decoded.isWorkflowPause());
     }
 

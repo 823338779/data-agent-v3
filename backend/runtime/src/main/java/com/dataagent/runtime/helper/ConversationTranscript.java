@@ -36,7 +36,7 @@ public final class ConversationTranscript {
             List<ToolResultPart> receipts = pending.completedReceipts().stream()
                     .map(ConversationTranscript::copyReceipt).toList();
             copy.setPendingToolBatch(new PendingToolBatch(pending.pendingQuestion(), receipts, pending.allowedToolNames(),
-                    pending.origin(), pending.workflowInstanceId()));
+                    pending.origin(), pending.fromWorkflowInstanceId()));
         }
         return copy;
     }

@@ -2,7 +2,6 @@ package com.dataagent.persistence.service;
 
 import com.dataagent.model.agent.AgentLoopState;
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +46,7 @@ final class CheckpointJsonCodec {
                 "allowedToolNames", batch.allowedToolNames(),
                 "originRunId", batch.origin().runId(),
                 "originAssistantSequence", batch.origin().assistantMessageSequence());
-        encoded.put("workflowInstanceId", batch.workflowInstanceId());
+        encoded.put("fromWorkflowInstanceId", batch.fromWorkflowInstanceId());
         return encoded;
     }
 
@@ -59,7 +58,7 @@ final class CheckpointJsonCodec {
         List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
         ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
         PendingToolBatch batch = new PendingToolBatch(decodeQuestion(question), completedReceipts,
-                allowed, origin, stored.getString("workflowInstanceId"));
+                allowed, origin, stored.getString("fromWorkflowInstanceId", stored.getString("workflowInstanceId")));
         state.setPendingToolBatch(batch);
     }
 

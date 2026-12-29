@@ -153,7 +153,7 @@ public record PendingToolBatch(
         String workflowInstanceId)
 ```
 
-- 构造器提供不含 `workflowInstanceId` 的 4 参重载（普通 `ask_user` 暂停时 `workflowInstanceId = null`）。
+- 构造器提供不含 `fromWorkflowInstanceId` 的 4 参重载（普通 `ask_user` 暂停时 `workflowInstanceId = null`）。
 - `ToolBatchOrigin` 保留两个直观字段：`runId`、`assistantMessageSequence`（或保留原名 `originRunId`/`originAssistantMessageSequence` 由实现阶段保持全链路一致，优先改为简洁无重复前缀的 `runId` 与 `assistantMessageSequence`）。
 - `withOriginSequence(int assistantMessageSequence)` 内部更新 `origin`。
 
