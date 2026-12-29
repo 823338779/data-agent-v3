@@ -101,6 +101,7 @@ import reactor.core.publisher.Flux;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
@@ -356,16 +357,20 @@ class PersistenceNamingIntegrationTest {
         assertDeleted("user_repository_config", "user_id", configuredUser);
     }
 
-    @Test void chatReplyPreservesCompletedReceiptsWhenClosingClaimedQuestion() {
+    @Test void chatReplyTrimsCallsAfterAskOnlyInCheckpoint() {
         UUID userId = createUser();
         AccountIdentity identity = new AccountIdentity(userId);
         String sessionId = UUID.randomUUID().toString();
         PostgresConversationStore conversationStore = bean(PostgresConversationStore.class);
         AcceptedRun firstRun = begin(identity, sessionId, "start", null);
-        AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(
-                new AssistantMessage.ToolCall("search", "function", "search", "{}"),
-                new AssistantMessage.ToolCall("ask", "function", "ask_user", "{}"),
-                new AssistantMessage.ToolCall("tail", "function", "search", "{}"))).build();
+        ToolCallPart search = ToolCallPart.of(new AssistantMessage.ToolCall("search", "function", "search", "{}"));
+        ToolCallPart ask = ToolCallPart.of(new AssistantMessage.ToolCall("ask", "function", "ask_user", "{}"));
+        AssistantMessage batch = AssistantMessage.builder().parts(List.of(
+                search, TextPart.of("请确认"), ask,
+                ToolCallPart.of(new AssistantMessage.ToolCall("tail", "function", "search", "{}")),
+                TextPart.of("后续说明"),
+                ToolCallPart.of(new AssistantMessage.ToolCall("tail2", "function", "search", "{}"))))
+                .properties(Map.of("source", "test")).build();
         ToolResultPart completedError = new ToolResultPart("search", "search", List.of(TextPart.of("original error")), true, null, Map.of());
         PendingQuestion question = new PendingQuestion("ask", "Continue?", List.of());
         PendingToolBatch pending = new PendingToolBatch(question, List.of(completedError), List.of("search", "ask_user"), new ToolBatchOrigin(firstRun.context().runId(), 1));
@@ -374,16 +379,19 @@ class PersistenceNamingIntegrationTest {
         conversationStore.finishCompleted(identity, firstRun.context().runId(), 1, 1, state, batch, null);
 
         AcceptedRun claimedRun = begin(identity, sessionId, "yes", new QuestionReply("ask", null));
+        assertEquals(batch.getParts(), claimedRun.restoredChatState().lastAssistant().getParts());
         assertEquals("search", claimedRun.restoredChatState().getPendingToolBatch().completedReceipts().get(0).id());
+        conversationStore.finishIncomplete(identity, claimedRun.context().runId(), ConversationRunStatus.FAILED, "模拟失败", 1, 1, null);
         AgentLoopState closed = latestState(new AccountIdentity(userId), sessionId);
         assertNull(closed.getPendingToolBatch());
+        assertEquals(List.of(search, TextPart.of("请确认"), ask, TextPart.of("后续说明")), closed.lastAssistant().getParts());
+        assertEquals("test", closed.lastAssistant().getMetadata().get("source"));
         assertEquals("hook note", closed.messages().get(2).getText());
         ToolResponseMessage receipts = (ToolResponseMessage) closed.messages().get(1);
-        assertEquals(List.of("search", "ask", "tail"), receipts.getResults().stream().map(ToolResultPart::id).toList());
+        assertEquals(List.of("search", "ask"), receipts.getResults().stream().map(ToolResultPart::id).toList());
         assertTrue(receipts.getResults().get(0).isError());
         assertEquals("original error", receipts.getResults().get(0).toToolResponse().responseData());
         assertEquals("yes", receipts.getResults().get(1).toToolResponse().responseData());
-        assertEquals("执行结果未确认，不自动重试", receipts.getResults().get(2).toToolResponse().responseData());
     }
 
     @Test void staleWorkflowCannotOverwriteAdvancedNode() {

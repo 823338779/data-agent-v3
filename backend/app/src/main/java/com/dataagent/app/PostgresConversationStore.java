@@ -94,9 +94,12 @@ public class PostgresConversationStore implements ConversationStore {
         // 获取Checkpoint
         Optional<ChatCheckpointEntity> checkpoint = checkpoints.getLatestCompleted(userId, sessionId);
         AgentLoopState state = checkpoint.map(checkpoints::decode).orElse(null);
+        // 获取当前会话的未执行完的workflow
         WorkflowSnapshot workflowSnapshot = workflowStore.waiting(userId, sessionId).orElse(null);
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
-        if (pendingBatch != null && pendingBatch.isWorkflowPause() && !matchesWaitingWorkflow(pendingBatch, workflowSnapshot)) {
+        //
+        if (pendingBatch != null && pendingBatch.isWorkflowPause()
+                && !matchesWaitingWorkflow(pendingBatch, workflowSnapshot)) {
             state = closeClaimedQuestion(state, null);
             pendingBatch = null;
         }
@@ -132,11 +135,14 @@ public class PostgresConversationStore implements ConversationStore {
         pending.verifyAgainst(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
         List<AssistantMessage.ToolCall> calls = batch.getToolCalls();
-        for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
-            boolean answered = answer != null && !pending.isWorkflowPause()
-                    && call.id().equals(pending.pendingQuestion().toolCallId());
-            receipts.add(ConversationTranscript.toolResult(call, answered
-                    ? answer : "执行结果未确认，不自动重试"));
+        if (pending.isWorkflowPause()) {
+            for (AssistantMessage.ToolCall call : calls.subList(receipts.size(), calls.size())) {
+                receipts.add(ConversationTranscript.toolResult(call, "执行结果未确认，不自动重试"));
+            }
+        } else {
+            AssistantMessage.ToolCall askUser = calls.get(receipts.size());
+            claimed.removeToolCallsAfter(askUser.id());
+            receipts.add(ConversationTranscript.toolResult(askUser, answer));
         }
         claimed.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
         claimed.setPendingToolBatch(null);
@@ -262,11 +268,11 @@ public class PostgresConversationStore implements ConversationStore {
     }
 
     /** 校验主对话断点记录的工作流实例与问题 ID 是否与库中 WAITING 实例严格一致。 */
-    static boolean matchesWaitingWorkflow(PendingToolBatch pendingBatch, WorkflowSnapshot waiting) {
-        return waiting != null
-                && pendingBatch.workflowInstanceId().equals(waiting.instanceId())
-                && waiting.pendingQuestion() != null
-                && waiting.pendingQuestion().toolCallId().equals(pendingBatch.pendingQuestion().toolCallId());
+    static boolean matchesWaitingWorkflow(PendingToolBatch pendingBatch, WorkflowSnapshot waitingWorkFlowSnapshot) {
+        return waitingWorkFlowSnapshot != null
+                && pendingBatch.workflowInstanceId().equals(waitingWorkFlowSnapshot.instanceId())
+                && waitingWorkFlowSnapshot.pendingQuestion() != null
+                && waitingWorkFlowSnapshot.pendingQuestion().toolCallId().equals(pendingBatch.pendingQuestion().toolCallId());
     }
 
     // PostgreSQL 只读 REPEATABLE_READ 以单次 MVCC 快照保证多表读取一致，同时避免 SERIALIZABLE 谓词锁与 40001 冲突。

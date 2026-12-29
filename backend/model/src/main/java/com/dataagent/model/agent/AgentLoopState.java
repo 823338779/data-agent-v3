@@ -9,6 +9,8 @@ import lombok.Setter;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.MessagePart;
+import org.springframework.ai.chat.messages.part.ToolCallPart;
 
 /** 单个 ReAct Agent（主聊天或工作流 Agent 节点）的推理循环与断点状态。节点轮次跨待答恢复，聊天新 Run 重置。 */
 public final class AgentLoopState {
@@ -35,6 +37,21 @@ public final class AgentLoopState {
 
     public AssistantMessage lastAssistant() {
         return (AssistantMessage) messages.get(lastAssistantIndex());
+    }
+
+    public void removeToolCallsAfter(String toolCallId) {
+        int index = lastAssistantIndex();
+        AssistantMessage batch = (AssistantMessage) messages.get(index);
+        List<MessagePart> retained = new ArrayList<>();
+        boolean afterQuestion = false;
+        for (MessagePart part : batch.getParts()) {
+            if (part instanceof ToolCallPart call) {
+                if (afterQuestion) continue;
+                afterQuestion = call.toolCall().id().equals(toolCallId);
+            }
+            retained.add(part);
+        }
+        messages.set(index, AssistantMessage.builder().parts(retained).properties(batch.getMetadata()).build());
     }
 
     /** Hook 可能在模型回复之后追加消息，工具回执仍须紧跟原请求。 */
