@@ -170,14 +170,15 @@ class DbtModelingWorkflowTest {
                 hooks, executor,
                 () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
                         new AskUserTool(), odsStub));
-        return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))));
+        return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))), store);
     }
 
     private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
-        RunExecution execution = new RunExecution(identity, sessionId, runId,
-                GitToolContext.forTurn(account, sessionId), events::add, store, store.restoreChat(), claimed);
-        runtime.run(execution, message, reply);
+        com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
+                new com.dataagent.model.agent.RunContext(identity, sessionId, runId, GitToolContext.forTurn(account, sessionId)),
+                store.restoreChat(), claimed);
+        runtime.run(accepted, message, reply, events::add);
     }
 
     private GitChangeSet createDraft() {

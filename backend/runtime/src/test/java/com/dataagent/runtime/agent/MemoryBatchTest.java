@@ -65,9 +65,10 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        RunExecution runExecution = new RunExecution(identity, "s", runId, toolContext, event -> {}, store, store.restoreChat(), null);
-        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
-        runtime.run(runExecution, reply == null ? "开始" : "确认", reply);
+        com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
+                new com.dataagent.model.agent.RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
+        runtime.run(accepted, reply == null ? "开始" : "确认", reply, event -> {});
     }
 
     private PendingQuestion pending() {
@@ -145,14 +146,15 @@ class MemoryBatchTest {
         graph.addEdge(WorkflowGraph.START, "plan");
         graph.addEdge("plan", "develop");
         graph.addEdge("develop", WorkflowGraph.END);
-        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)));
+        ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
         ToolCall handoff = new ToolCall("start", "function", StartWorkflowTool.NAME,
                 "{\"workflow\":\"demo\",\"request\":\"开发\"}");
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
-        RunExecution firstRunExecution = new RunExecution(identity, "s", "r1", toolContext, event -> {}, store, null, null);
-        runtime.run(firstRunExecution, "开发", null);
+        com.dataagent.model.agent.AcceptedRun firstRun = new com.dataagent.model.agent.AcceptedRun(
+                new com.dataagent.model.agent.RunContext(identity, "s", "r1", toolContext), null, null);
+        runtime.run(firstRun, "开发", null, event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
         WorkflowSnapshot claimed = store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
@@ -160,8 +162,9 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
-        RunExecution secondRunExecution = new RunExecution(identity, "s", "r2", toolContext, event -> {}, store, store.restoreChat(), claimed);
-        runtime.run(secondRunExecution, "继续", answer.questionReply());
+        com.dataagent.model.agent.AcceptedRun secondRun = new com.dataagent.model.agent.AcceptedRun(
+                new com.dataagent.model.agent.RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
+        runtime.run(secondRun, "继续", answer.questionReply(), event -> {});
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         for (int index = 1; index <= 4; index++) {

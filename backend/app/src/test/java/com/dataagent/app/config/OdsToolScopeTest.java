@@ -111,8 +111,9 @@ class OdsToolScopeTest implements OdsSourceResolver {
         Map<String, Object> values = new HashMap<>();
         values.put("private", "sample-secret");
         if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "A", schema, false));
-        RunExecution run = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(),
-                values, event -> {}, null, null, null);
+        RunExecution run = new RunExecution(
+                new com.dataagent.model.agent.RunContext(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(), values),
+                null, event -> {}, null);
         agent.run(run, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }
 }

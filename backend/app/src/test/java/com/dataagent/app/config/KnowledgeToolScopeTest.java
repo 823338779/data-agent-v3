@@ -106,7 +106,9 @@ class KnowledgeToolScopeTest {
     }
 
     private void run(ReactAgent agent, UUID userId) {
-        RunExecution runExecution = new RunExecution(new AccountIdentity(userId), "session", userId.toString(), Map.of(), event -> {}, null, null, null);
+        RunExecution runExecution = new RunExecution(
+                new com.dataagent.model.agent.RunContext(new AccountIdentity(userId), "session", userId.toString(), Map.of()),
+                null, event -> {}, null);
         agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
     }
 }

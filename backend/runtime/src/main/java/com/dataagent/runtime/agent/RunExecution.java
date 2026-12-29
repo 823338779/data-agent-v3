@@ -1,12 +1,9 @@
 package com.dataagent.runtime.agent;
 
-import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
-import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.persistence.ConversationStore;
-import java.util.Map;
 import java.util.function.Consumer;
 import lombok.Getter;
 import lombok.experimental.Accessors;
@@ -20,16 +17,14 @@ public final class RunExecution {
     private final RunWorkflowTrack workflow;
     private final RunEventPublisher events;
     private final RunPersistence persistence;
-    private final AgentLoopState initialChatState;
 
-    /** 由受理事务传入恢复状态与依赖；这里只装配协作者，不启动执行。 */
-    public RunExecution(AccountIdentity identity, String sessionId, String runId, Map<String, Object> toolContext,
-            Consumer<AgentEvent> events, ConversationStore store, AgentLoopState initialChatState, WorkflowSnapshot claimedWorkflow) {
-        this.context = new RunContext(identity, sessionId, runId, toolContext);
+    /** 装配单次 Run 的运行期协作者，不持有可恢复对话状态，也不启动执行。 */
+    public RunExecution(RunContext context, WorkflowSnapshot claimedWorkflow,
+            Consumer<AgentEvent> events, ConversationStore store) {
+        this.context = context;
         this.progress = new RunProgress();
         this.workflow = new RunWorkflowTrack(claimedWorkflow);
-        this.events = new RunEventPublisher(sessionId, this.progress, events);
+        this.events = new RunEventPublisher(context.sessionId(), this.progress, events);
         this.persistence = new RunPersistence(store, this.context, this.progress);
-        this.initialChatState = initialChatState;
     }
 }

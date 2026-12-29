@@ -1,5 +1,7 @@
 package com.dataagent.runtime.agent;
 
+import com.dataagent.model.agent.AcceptedRun;
+import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -8,10 +10,12 @@ import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -26,17 +30,19 @@ import org.springframework.stereotype.Component;
 public final class ChatRuntime {
     private final Optional<ReactAgent> chatAgent;
     private final WorkflowRunner workflows;
+    private final ConversationStore store;
 
     public boolean configured() {
         return chatAgent.isPresent();
     }
 
-    public void run(RunExecution runExecution, String userInput, QuestionReply reply) {
+    public void run(AcceptedRun acceptedRun, String userInput, QuestionReply reply, Consumer<AgentEvent> events) {
+        RunExecution runExecution = new RunExecution(acceptedRun.context(), acceptedRun.claimedWorkflow(), events, store);
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         runExecution.events().started();
         try {
             ReactAgent agent = chatAgent.orElseThrow();
-            AgentLoopState chatState = runExecution.initialChatState();
+            AgentLoopState chatState = acceptedRun.restoredChatState();
             if (chatState == null) {
                 chatState = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             }

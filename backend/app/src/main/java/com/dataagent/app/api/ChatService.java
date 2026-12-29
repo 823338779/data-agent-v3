@@ -4,6 +4,7 @@ import com.dataagent.app.PostgresConversationStore;
 import com.dataagent.app.account.AccountService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.api.ChatConfigResponse;
 import com.dataagent.model.api.ChatRequest;
@@ -12,7 +13,6 @@ import com.dataagent.model.config.ChatProperties;
 import com.dataagent.model.config.ModelEndpoint;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.runtime.agent.ChatRuntime;
-import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.tool.git.GitToolContext;
 import jakarta.annotation.PostConstruct;
 import java.util.ArrayList;
@@ -79,17 +79,17 @@ public class ChatService {
         String message = request.getMessage();
         // 第一步：在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
         Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
-        RunExecution runExecution = transactionTemplate.execute(status -> {
+        AcceptedRun acceptedRun = transactionTemplate.execute(status -> {
             UUID userId = identity.userId();
             accountService.lock(userId);
             AccountToolContext account = accountService.toolContext(userId);
             return conversationStore.begin(identity, sessionId, new UserMessage(message), request.getQuestionReply(),
-                    request.getOdsSelection(), GitToolContext.forTurn(account, sessionId, request.getGitBranch()), eventSink::tryEmitNext);
+                    request.getOdsSelection(), GitToolContext.forTurn(account, sessionId, request.getGitBranch()));
         });
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {
             try {
-                runtime.run(runExecution, message, request.getQuestionReply());
+                runtime.run(acceptedRun, message, request.getQuestionReply(), eventSink::tryEmitNext);
             } finally {
                 eventSink.tryEmitComplete();
             }

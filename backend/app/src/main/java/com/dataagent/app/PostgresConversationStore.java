@@ -4,8 +4,9 @@ import com.dataagent.app.ods.OdsBindingService;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -31,7 +32,6 @@ import com.dataagent.persistence.service.HistoryMessagePersistenceService;
 import com.dataagent.persistence.service.HistoryMessages;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
-import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
@@ -43,7 +43,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Consumer;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -53,7 +52,6 @@ import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -75,18 +73,15 @@ public class PostgresConversationStore implements ConversationStore {
     private final UserAccountPersistenceService userAccountPersistenceService;
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
 
-    // 返回的 Run 在异步线程中仍通过 Spring 代理写入，各次写入独立开启事务。
-    private final ObjectProvider<ConversationStore> transactionalStore;
-
     @Transactional
-    public RunExecution begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
-            Map<String, Object> toolContext, Consumer<AgentEvent> events) {
-        return begin(identity, sessionId, question, questionReply, null, toolContext, events);
+    public AcceptedRun begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
+            Map<String, Object> toolContext) {
+        return begin(identity, sessionId, question, questionReply, null, toolContext);
     }
 
     @Transactional
-    public RunExecution begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
-            OdsSelection requested, Map<String, Object> toolContext, Consumer<AgentEvent> events) {
+    public AcceptedRun begin(AccountIdentity identity, String sessionId, UserMessage question, QuestionReply questionReply,
+            OdsSelection requested, Map<String, Object> toolContext) {
         UUID userId = identity.userId();
         lockAccount(userId);
         // 标题只在会话创建时用作初值；恢复用账号和会话 ID，不用标题。
@@ -126,7 +121,7 @@ public class PostgresConversationStore implements ConversationStore {
                 : null;
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
         chatSessionPersistenceService.touch(userId, sessionId);
-        return new RunExecution(identity, sessionId, runId, Map.copyOf(turn), events, transactionalStore.getObject(), state, claimed);
+        return new AcceptedRun(new RunContext(identity, sessionId, runId, Map.copyOf(turn)), state, claimed);
     }
 
     private void bindGit(ChatSessionEntity session, Map<String, Object> turn) {

@@ -57,4 +57,16 @@ class PostgresConversationStoreContractTest {
         assertTrue(PostgresConversationStore.matchesWaitingWorkflow(matchingBatch, snapshot));
         assertFalse(PostgresConversationStore.matchesWaitingWorkflow(matchingBatch, null));
     }
+
+    @Test
+    void beginReturnsAcceptedRunWithoutRequiringEventConsumer() {
+        List<Method> beginMethods = Arrays.stream(PostgresConversationStore.class.getMethods())
+                .filter(method -> method.getName().equals("begin"))
+                .toList();
+        assertFalse(beginMethods.isEmpty());
+        for (Method method : beginMethods) {
+            assertEquals(com.dataagent.model.agent.AcceptedRun.class, method.getReturnType());
+            assertTrue(Arrays.stream(method.getParameterTypes()).noneMatch(java.util.function.Consumer.class::equals));
+        }
+    }
 }

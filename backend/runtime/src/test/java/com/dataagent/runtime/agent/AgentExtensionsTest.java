@@ -149,9 +149,10 @@ class AgentExtensionsTest {
             spring.refresh();
             ReactAgent agent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, models),
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
-            ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()));
-            RunExecution runExecution = new RunExecution(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of(), event -> {}, store, null, null);
-            runtime.run(runExecution, "开始", null);
+            ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
+            com.dataagent.model.agent.AcceptedRun accepted = new com.dataagent.model.agent.AcceptedRun(
+                    new com.dataagent.model.agent.RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null);
+            runtime.run(accepted, "开始", null, event -> {});
         }
     }
 }
