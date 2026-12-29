@@ -1,7 +1,9 @@
 package com.dataagent.runtime.hookImpl;
 
-import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompression;
+import com.dataagent.model.agent.ContextCompressionStatus;
+import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.Hook;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
@@ -9,6 +11,7 @@ import com.knuddels.jtokkit.api.EncodingType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
@@ -61,13 +64,12 @@ public final class ConversationSummarizerHook implements Hook {
     }
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
         Prompt prompt = new Prompt(state.messages(), options);
         List<Message> messages = prompt.getInstructions();
-        if (messages.size() <= recentMessagesToKeep
-                || estimateTokens(prompt) < summaryTriggerTokenCount) {
-            return;
-        }
+        if (messages.size() <= recentMessagesToKeep) return;
+        int tokensBefore = estimateTokens(prompt);
+        if (tokensBefore < summaryTriggerTokenCount) return;
 
         int summaryRangeEndIndex = messages.size() - recentMessagesToKeep;
         // 回执可能按调用拆成多条。保留其中任意一条时，向前保留整批调用和回执。
@@ -99,9 +101,14 @@ public final class ConversationSummarizerHook implements Hook {
             return;
         }
 
-        // 调用摘要模型合并已有摘要与新增历史，生成新的纯文本摘要系统消息；若调用失败或未产出有效文本，则放弃本次压缩。
+        String visitId = run.workflow().inWorkflow() ? run.workflow().runningSnapshot().nodeVisitId() : null;
+        int count = messagesToSummarize.size();
+        run.reportCompression(new ContextCompression(ContextCompressionStatus.RUNNING, visitId, count, tokensBefore, null, null));
+        long started = System.nanoTime();
         SystemMessage summaryMessage = callModelForSummarize(messagesToSummarize);
+        long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
         if (summaryMessage == null) {
+            run.reportCompression(new ContextCompression(ContextCompressionStatus.FAILED, visitId, count, tokensBefore, null, durationMs));
             return;
         }
 
@@ -109,6 +116,8 @@ public final class ConversationSummarizerHook implements Hook {
         retainedMessages.add(summaryIndex, summaryMessage);
         retainedMessages.addAll(messages.subList(summaryRangeEndIndex, messages.size()));
         state.replaceMessages(retainedMessages);
+        int tokensAfter = estimateTokens(new Prompt(retainedMessages, options));
+        run.reportCompression(new ContextCompression(ContextCompressionStatus.COMPLETED, visitId, count, tokensBefore, tokensAfter, durationMs));
     }
 
     /** 判断给定消息是否是由运行时生成的历史摘要系统消息。 */

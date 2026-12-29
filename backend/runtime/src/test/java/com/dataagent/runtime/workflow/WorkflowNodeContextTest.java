@@ -23,7 +23,7 @@ class WorkflowNodeContextTest {
     @Test
     void stoppedContextRecordsStopCodeAndIsolatesVariablesWithoutRunExecution() {
         WorkflowSnapshot started = WorkflowSnapshot.start("dbt-modeling", 1, "plan", Map.of("k", "original"));
-        WorkflowNodeContext context = new WorkflowNodeContext(started, Map.of("env", "prod"));
+        WorkflowNodeContext context = new WorkflowNodeContext(started, Map.of("env", "prod"), null);
         context.markStopped("ODS_SOURCE_REQUIRED");
         context.variables().put("k", "mutated");
 

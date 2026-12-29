@@ -2,9 +2,11 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -13,7 +15,7 @@ import java.util.List;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-final class RecordingConversationStore implements ConversationStore {
+public final class RecordingConversationStore implements ConversationStore {
     final List<String> writes = new ArrayList<>();
     final List<AssistantMessage> persistedAssistants = new ArrayList<>();
     AgentLoopState checkpoint;
@@ -39,13 +41,15 @@ final class RecordingConversationStore implements ConversationStore {
     }
 
     @Override
-    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed) {
         workflow = next.withVersion(current.instanceVersion() + 1);
         return workflow;
     }
 
     @Override
-    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed) {
         writes.add("wf-complete/" + next.instanceId());
         workflow = copySnapshot(next).withVersion(current.instanceVersion() + 1);
         workflowStatus = "COMPLETED";
@@ -56,6 +60,11 @@ final class RecordingConversationStore implements ConversationStore {
         workflow = current.withPendingAnswer(null).withVersion(current.instanceVersion() + 1);
         workflowStatus = "WAITING";
         status = ConversationRunStatus.FAILED;
+    }
+
+    @Override
+    public void appendCompression(AccountIdentity identity, String runId, int iteration, ContextCompression compression) {
+        writes.add("compression/" + iteration + "/" + compression.status());
     }
 
     @Override

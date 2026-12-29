@@ -19,6 +19,10 @@ public record WorkflowSnapshot(String instanceId, long instanceVersion,
                 firstNodeId, UUID.randomUUID().toString(), new LinkedHashMap<>(variables), null, null, null);
     }
 
+    public WorkflowNodeProgress progress(WorkflowNodeStatus status, String output) {
+        return new WorkflowNodeProgress(instanceId, workflowName, nodeId, nodeVisitId, status, output);
+    }
+
     public WorkflowSnapshot nextNode(String nextId, Map<String, Object> updatedVariables) {
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
                 nextId, UUID.randomUUID().toString(), new LinkedHashMap<>(updatedVariables), null, null, null);

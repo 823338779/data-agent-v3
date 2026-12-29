@@ -122,6 +122,9 @@ public final class ToolBatchExecutor {
             state.setPendingToolBatch(null);
             runExecution.persistence().appendTool(origin, reply, 0);
             progress.advanceMessageSequence();
+            if (runExecution.workflow().inWorkflow()) {
+                runExecution.events().toolCommitted(progress.modelCallCount(), pausedCall, reply, 0L);
+            }
             executeRemaining(origin, options, allowed, receipts, answer.receivedAt());
         }
     }

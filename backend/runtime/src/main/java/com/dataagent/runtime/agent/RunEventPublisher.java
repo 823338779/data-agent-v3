@@ -4,7 +4,10 @@ import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentTerminalStatus;
 import com.dataagent.model.agent.AgentToolCall;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +20,7 @@ public final class RunEventPublisher {
     private final String sessionId;
     private final RunProgress progress;
     private final Consumer<AgentEvent> events;
+    private WorkflowNodeProgress activeNode;
 
     /** 将本 Run 的事件发送到受理时提供的消费者。 */
     public RunEventPublisher(String sessionId, RunProgress progress, Consumer<AgentEvent> events) {
@@ -50,6 +54,22 @@ public final class RunEventPublisher {
         events.accept(AgentEvent.modelCompleted(sessionId, progress.modelCallCount(), text));
     }
 
+    void contextCompression(int iteration, ContextCompression compression) {
+        publishProgress(AgentEvent.contextCompression(sessionId, iteration, compression));
+    }
+
+    /** 节点状态与对应快照一起提交，工具从最近一次开始事件取得所属访问。 */
+    public void workflowNode(WorkflowNodeProgress node) {
+        activeNode = node.status() == WorkflowNodeStatus.RUNNING ? node : null;
+        publishProgress(AgentEvent.workflowNode(sessionId, progress.modelCallCount(), node));
+    }
+
+    void endActiveNode(WorkflowNodeStatus status, String note) {
+        if (activeNode != null) {
+            workflowNode(activeNode.withStatus(status, note));
+        }
+    }
+
     /** 向前端告知工具已开始，或展示工作流已挂起的提问；只发事件，不写入回执。 */
     public void toolStarted(int callModelIteration, ToolCall call) {
         publishTool(callModelIteration, AgentEventType.TOOL_STARTED, new AgentToolCall(call.id(), call.name(), call.arguments(), null, false, null));
@@ -65,8 +85,13 @@ public final class RunEventPublisher {
 
     /** 使用当前会话和发起调用的模型轮次推送工具进度；发送异常只记录告警，不改变工具结果或持久化状态。 */
     private void publishTool(int callModelIteration, AgentEventType type, AgentToolCall call) {
+        if (activeNode != null) call.setVisitId(activeNode.visitId());
+        publishProgress(AgentEvent.tool(type, sessionId, callModelIteration, call));
+    }
+
+    private void publishProgress(AgentEvent event) {
         try {
-            events.accept(AgentEvent.tool(type, sessionId, callModelIteration, call));
+            events.accept(event);
         } catch (RuntimeException failure) {
             log.warn("执行进度推送失败：{}", failure.getClass().getSimpleName());
         }

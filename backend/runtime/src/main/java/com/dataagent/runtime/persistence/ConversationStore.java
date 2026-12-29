@@ -2,8 +2,10 @@ package com.dataagent.runtime.persistence;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
@@ -14,13 +16,18 @@ public interface ConversationStore {
     WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
 
     /** 在同一 Run 内推进工作流到下一个节点快照并返回更新后的绑定版本。 */
-    WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
+    WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed);
 
     /** 将工作流提交为 COMPLETED 态（仅更新工作流实例，不结束 Run）。 */
-    void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next);
+    void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed);
 
     /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
     void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note);
+
+    /** 记录本轮模型调用前的上下文压缩进度，不改变消息序号。 */
+    void appendCompression(AccountIdentity identity, String runId, int iteration, ContextCompression compression);
 
     /** 按运行内序号保存模型发出工具请求时的完整助手消息。 */
     void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message);

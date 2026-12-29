@@ -1,13 +1,14 @@
 package com.dataagent.tool.ods;
 
 import java.util.Locale;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 只重建已知的诊断，并用查询自身的标识符核对名称。JDBC 消息可能包含绑定值和连接信息。 */
+/** 只在执行失败后核对诊断中的名称，避免把 JDBC 消息中的数据和连接信息送给模型。 */
 final class StarRocksSqlError {
     private static final String NAME = "[\\p{L}_][\\p{L}\\p{N}_]{0,63}";
+    private static final Pattern SQL_NAME = Pattern.compile(
+            "(?is)'[^']*'|\"[^\"]*\"|/\\*.*?\\*/|(?:--|#)[^\\r\\n]*|\\b(?:FROM|JOIN)\\s+\\S+|\\b(" + NAME + ")\\b");
     private static final String COLUMN = "'(?:`[^`']{1,64}`\\.){0,3}`?(" + NAME + ")`?'";
     private static final Pattern COLUMN_ERROR = Pattern.compile("Column " + COLUMN + " (is ambiguous|cannot be resolved)");
     private static final Pattern DUPLICATE_ALIAS = Pattern.compile("Not unique table/alias: '(" + NAME + ")'");
@@ -23,7 +24,7 @@ final class StarRocksSqlError {
             + "|boolean|date|datetime|time|char|varchar|null)(?:\\(\\d{1,5}(?:, ?\\d{1,2})?\\))?";
     private static final Pattern ARGUMENT_TYPES = Pattern.compile("(?i)" + TYPE + "(?:, ?" + TYPE + "){0,7}");
 
-    static String describe(String message, Set<String> names) {
+    static String describe(String message, String sql) {
         if (message == null) return null;
         Matcher syntax = SYNTAX.matcher(message);
         if (syntax.lookingAt()) {
@@ -32,27 +33,30 @@ final class StarRocksSqlError {
         }
 
         String detail = analysisDetail(message);
+        if (detail.startsWith("Cannot convert ColumnRefOperator to Expr")) {
+            return "生成执行计划失败，请尝试拆分聚合或去掉不必要的排序";
+        }
         Matcher column = COLUMN_ERROR.matcher(detail);
-        if (column.matches() && names.contains(column.group(1))) {
+        if (column.matches() && mentions(sql, column.group(1))) {
             String field = "Column '" + column.group(1) + "' ";
             return column.group(2).equals("is ambiguous")
                     ? field + "is ambiguous. 请用表别名限定同名字段"
                     : field + "cannot be resolved. 请用 DESC 核对字段名，并检查表别名和子查询输出列";
         }
         Matcher alias = DUPLICATE_ALIAS.matcher(detail);
-        if (alias.matches() && names.contains(alias.group(1))) {
+        if (alias.matches() && mentions(sql, alias.group(1))) {
             return "表别名 '" + alias.group(1) + "' 重复，请为各表指定不同别名";
         }
         if (detail.endsWith(GROUP_BY)) {
             Matcher ungrouped = UNGROUPED_COLUMN.matcher(detail);
-            String subject = ungrouped.matches() && names.contains(ungrouped.group(1))
+            String subject = ungrouped.matches() && mentions(sql, ungrouped.group(1))
                     ? "字段 '" + ungrouped.group(1) + "'" : "非聚合表达式";
             return subject + " 必须参与聚合或出现在 GROUP BY 中，请按目标粒度调整";
         }
         Matcher function = FUNCTION.matcher(detail);
         if (function.matches()) {
             String name = function.group(1).toUpperCase(Locale.ROOT);
-            if (!names.contains(name)) return null;
+            if (!mentions(sql, name)) return null;
             String types = function.group(2);
             String signature = ARGUMENT_TYPES.matcher(types).matches() ? name + "(" + types + ")" : name;
             return signature + " 没有匹配的函数签名，请核对参数个数、顺序和类型";
@@ -72,6 +76,14 @@ final class StarRocksSqlError {
                     "DATE_TRUNC 时间单位无效，DATETIME 可用 year、quarter、month、week、day、hour、minute、second";
             default -> null;
         };
+    }
+
+    private static boolean mentions(String sql, String name) {
+        Matcher token = SQL_NAME.matcher(sql);
+        while (token.find()) {
+            if (name.equalsIgnoreCase(token.group(1))) return true;
+        }
+        return false;
     }
 
     private static String analysisDetail(String message) {

@@ -3,6 +3,8 @@ package com.dataagent.runtime.workflow;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.RunExecution;
@@ -53,6 +55,7 @@ public final class WorkflowRunner {
         RunContext context = runExecution.context();
         RunWorkflowTrack workflowTrack = runExecution.workflow();
         WorkflowSnapshot snapshot = workflowTrack.runningSnapshot();
+        runExecution.events().workflowNode(snapshot.progress(WorkflowNodeStatus.RUNNING, null));
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(snapshot.workflowName())
                         && candidate.definitionVersion() == snapshot.definitionVersion())
@@ -65,12 +68,16 @@ public final class WorkflowRunner {
                 workflowTrack.recordPause(new WorkflowPauseCommit(current, next));
                 return WorkflowExecutionResult.paused(next.instanceId(), next.pendingQuestion());
             }
+            WorkflowNodeProgress completed = graph.completedNode(current, next, runExecution.progress().batchStopSignal() != null);
             if (WorkflowGraph.END.equals(next.nodeId())) {
-                store.completeWorkflow(context.identity(), context.runId(), current, next);
+                store.completeWorkflow(context.identity(), context.runId(), current, next, completed);
+                runExecution.events().workflowNode(completed);
                 workflowTrack.clearClaimedForResume();
                 return WorkflowExecutionResult.completed((String) next.variables().get("result"));
             }
-            WorkflowSnapshot saved = store.advanceWorkflow(context.identity(), context.runId(), current, next);
+            WorkflowSnapshot saved = store.advanceWorkflow(context.identity(), context.runId(), current, next, completed);
+            runExecution.events().workflowNode(completed);
+            runExecution.events().workflowNode(saved.progress(WorkflowNodeStatus.RUNNING, null));
             workflowTrack.clearClaimedForResume();
             workflowTrack.advance(saved);
         }

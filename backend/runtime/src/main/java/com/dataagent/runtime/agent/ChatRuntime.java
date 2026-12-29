@@ -10,6 +10,7 @@ import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.exception.ToolScopeChangedException;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.time.Instant;
@@ -55,23 +56,30 @@ public final class ChatRuntime {
             agent.run(runExecution, chatState, answer, workflows);
             AssistantMessage visible = visibleReply(chatState);
             runExecution.persistence().finishCompleted(chatState, visible, workflowTrack.pendingPauseCommit());
+            if (workflowTrack.pendingPauseCommit() != null) {
+                runExecution.events().endActiveNode(WorkflowNodeStatus.WAITING, null);
+            }
             runExecution.events().modelCompleted(visible.getText());
             runExecution.events().complete(visible.getText(), chatState.pendingQuestion(), pendingToolCallId(chatState));
         } catch (ReactIterationLimitException limit) {
             runExecution.persistence().finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            runExecution.events().endActiveNode(WorkflowNodeStatus.ITERATION_LIMIT, limit.getMessage());
             runExecution.events().iterationLimit();
         } catch (ToolScopeChangedException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
             String note = failure.getMessage();
+            WorkflowNodeStatus nodeStatus = WorkflowNodeStatus.FAILED;
             try {
                 if (workflowTrack.claimedForResume() != null) {
                     runExecution.persistence().rejectWorkflowResume(workflowTrack.claimedForResume(), note);
+                    nodeStatus = WorkflowNodeStatus.WAITING;
                 } else {
                     runExecution.persistence().finishIncomplete(ConversationRunStatus.FAILED, note);
                 }
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
+            runExecution.events().endActiveNode(nodeStatus, nodeStatus == WorkflowNodeStatus.WAITING ? null : note);
             runExecution.events().error(note);
         } catch (RuntimeException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
@@ -81,6 +89,7 @@ public final class ChatRuntime {
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
+            runExecution.events().endActiveNode(WorkflowNodeStatus.FAILED, note);
             runExecution.events().error(note);
         }
     }

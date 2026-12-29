@@ -5,7 +5,6 @@ import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.model.tool.ToolReceiptResult;
-import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ToolInterceptor;
 import java.util.List;
@@ -72,15 +71,18 @@ public final class ToolExecutor {
         try {
             return tool.invoke(call, context);
         } catch (ToolExecutionException failure) {
-            return new ToolReceiptResult(ConversationTranscript.toolResult(call, exceptionProcessor.process(failure)));
+            return error(call, exceptionProcessor.process(failure));
         } catch (RuntimeException failure) {
             return error(call, failure);
         }
     }
 
-    private ToolReceiptResult error(ToolCall call, RuntimeException failure) {
-        String message = Objects.toString(failure.getMessage(), failure.getClass().getSimpleName());
+    private static ToolReceiptResult error(ToolCall call, RuntimeException failure) {
+        return error(call, "Error: " + Objects.toString(failure.getMessage(), failure.getClass().getSimpleName()));
+    }
+
+    private static ToolReceiptResult error(ToolCall call, String message) {
         return new ToolReceiptResult(new ToolResultPart(call.id(), call.name(),
-                List.of(TextPart.of("Error: " + message)), true, null, Map.of()));
+                List.of(TextPart.of(message)), true, null, Map.of()));
     }
 }

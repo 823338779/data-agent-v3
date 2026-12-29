@@ -59,8 +59,8 @@ export default function OdsSourceSettings({ onChanged }: { onChanged: (sources: 
     try {
       if (action === 'test') {
         const result = await testOdsSource(form!, signal);
-        setMessage(result.visibleTableCount ? `连接成功，可读取 ${result.visibleTableCount} 张原生表。尚未保存。`
-          : '连接成功，未发现可读原生表。请核对 schema 和表权限。');
+        setMessage(result.visibleTableCount ? `连接成功，默认库中可见的表和视图共 ${result.visibleTableCount} 个。尚未保存。`
+          : '连接成功，默认库中没有可见的表或视图。请核对库名和账号权限。');
         return;
       }
       if (action === 'delete') await deleteOdsSource(deleting!.id, deleting!.configVersion, signal);

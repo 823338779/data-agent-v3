@@ -14,6 +14,10 @@ public enum AgentEventType {
     TEXT_DELTA,
     /** 本次模型调用已完成，携带聚合后的正文。 */
     MODEL_COMPLETED,
+    /** 工作流节点开始、待答或结束。 */
+    WORKFLOW_NODE,
+    /** 发起模型请求前的上下文压缩进度。 */
+    CONTEXT_COMPRESSION,
     /** 即将处理模型请求的一次工具调用。 */
     TOOL_STARTED,
     /** 已保存该工具调用的回执，可能包含执行错误。 */

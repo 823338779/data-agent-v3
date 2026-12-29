@@ -19,6 +19,7 @@ import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.BatchStopSignal;
 import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolReceiptResult;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
@@ -336,6 +337,7 @@ class ChatRuntimeTest {
 
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals("FAILED", store.workflowStatus);
+        assertEquals(List.of(WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.FAILED), nodeStatuses());
     }
 
     @Test
@@ -748,6 +750,41 @@ class ChatRuntimeTest {
     }
 
     @Test
+    void nodeProgressSurvivesPauseAndScopesOnlyTheChildTools() {
+        pausePlanner();
+        String visit = store.workflow.nodeVisitId();
+        model.reply(new AssistantMessage("最终计划"));
+        model.reply(new AssistantMessage("主助手汇总"));
+        resumePlanner(store.workflow);
+
+        assertEquals(List.of(WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING, WorkflowNodeStatus.RUNNING,
+                WorkflowNodeStatus.COMPLETED), nodeStatuses());
+        assertEquals(List.of("ask", "tail"), events.stream()
+                .filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
+                .filter(event -> visit.equals(event.getToolCall().getVisitId()))
+                .map(event -> event.getToolCall().getToolCallId()).toList());
+        for (AgentEvent event : events) {
+            if (event.getEventType() == AgentEventType.WORKFLOW_NODE) {
+                assertEquals(visit, event.getNode().visitId());
+                assertEquals("plan", event.getNode().nodeId());
+                assertEquals(store.workflow.instanceId(), event.getNode().instanceId());
+                assertNull(event.getNode().output());
+            }
+            if (event.getToolCall() != null) {
+                String id = event.getToolCall().getToolCallId();
+                String expectedVisit = List.of("ask", "tail").contains(id) ? visit : null;
+                assertEquals(expectedVisit, event.getToolCall().getVisitId());
+            }
+        }
+        assertTrue(events.stream().noneMatch(event -> "内部计划".equals(event.getText())));
+    }
+
+    private List<WorkflowNodeStatus> nodeStatuses() {
+        return events.stream().filter(event -> event.getEventType() == AgentEventType.WORKFLOW_NODE)
+                .map(event -> event.getNode().status()).toList();
+    }
+
+    @Test
     void pausedAtLimitOnlyFinishesReceipts() {
         pausePlanner();
         store.workflow.pausedAgent().agentState().setLoopIteration(100);
@@ -757,6 +794,7 @@ class ChatRuntimeTest {
 
         assertEquals(requestsBeforeResume, model.requests.size());
         assertEquals(ConversationRunStatus.ITERATION_LIMIT, store.status);
+        assertTrue(nodeStatuses().contains(WorkflowNodeStatus.ITERATION_LIMIT));
         assertEquals(1, store.writes.stream().filter(w -> w.startsWith("ask/")).count());
         assertEquals(1, store.writes.stream().filter(w -> w.startsWith("tail/")).count());
     }
@@ -787,6 +825,8 @@ class ChatRuntimeTest {
         assertEquals(requestsBeforeResume, model.requests.size());
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals("WAITING", store.workflowStatus);
+        assertEquals(List.of(WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING,
+                WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING), nodeStatuses());
         assertEquals(original, store.workflow.pendingQuestion());
         assertNull(store.workflow.pendingAnswer());
         assertTrue(store.writes.stream().noneMatch(w -> w.startsWith("ask/")));

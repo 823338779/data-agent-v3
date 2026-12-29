@@ -3,6 +3,7 @@ package com.dataagent.model.agent;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.dataagent.model.chat.PendingQuestion;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -32,6 +33,23 @@ public class AgentEvent {
     private PendingQuestion pendingQuestion;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String pendingToolCallId;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private WorkflowNodeProgress node;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private ContextCompression compression;
+
+    public AgentEvent(AgentEventType eventType, String sessionId, int modelIteration, String text,
+            AgentToolCall toolCall, AgentTerminalStatus terminalStatus, PendingQuestion pendingQuestion, String pendingToolCallId) {
+        this(eventType, sessionId, modelIteration, text, toolCall, terminalStatus, pendingQuestion, pendingToolCallId, null, null);
+    }
+
+    public static AgentEvent workflowNode(String sessionId, int iteration, WorkflowNodeProgress node) {
+        return new AgentEvent(AgentEventType.WORKFLOW_NODE, sessionId, iteration, null, null, null, null, null, node, null);
+    }
+
+    public static AgentEvent contextCompression(String sessionId, int iteration, ContextCompression compression) {
+        return new AgentEvent(AgentEventType.CONTEXT_COMPRESSION, sessionId, iteration, null, null, null, null, null, null, compression);
+    }
 
     public static AgentEvent started(String sessionId) {
         return new AgentEvent(AgentEventType.STARTED, sessionId, 0, null, null, null, null, null);

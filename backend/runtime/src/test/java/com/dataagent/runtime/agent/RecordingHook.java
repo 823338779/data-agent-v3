@@ -30,7 +30,7 @@ final class RecordingHook implements Hook, Ordered {
     }
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
         trace.add(order + "+model");
     }
 

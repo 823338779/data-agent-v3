@@ -1,11 +1,13 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { parseAgentConfig } from './config';
 import { normalizeIframeBlocks, ReplyCodeBlock, ReplyMarkdownContext } from './ReplyCodeBlock';
 import { ReasoningBlock } from './ReasoningBlock';
+import { CompressionNotice } from './CompressionNotice';
 import { TraceGroup, groupMessageParts } from './TraceGroup';
+import { collectWorkflows, WorkflowCard, type WorkflowTrace } from './WorkflowCard';
 import { applyAgentEvent, finishResponse, updateResponse } from './conversation';
 import {
   ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, BookOpen, Check, ChevronRight, CircleAlert, Copy,
@@ -140,7 +142,9 @@ const markdownComponents = {
   ),
 };
 
-export const AssistantReply = memo(function AssistantReply({ message, children }: { message: AssistantMessage; children?: ReactNode }) {
+export const AssistantReply = memo(function AssistantReply({ message, workflows = collectWorkflows([message]), children }: {
+  message: AssistantMessage; workflows?: Map<string, WorkflowTrace>; children?: ReactNode;
+}) {
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const text = message.parts.flatMap(part => part.kind === 'text' ? [part.text] : []).join('\n\n');
@@ -157,6 +161,9 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
     : message.phase === 'reasoning' ? '正在思考'
     : message.phase === 'model' ? '正在生成回答'
     : '正在连接模型';
+  const showingProgress = message.parts.some(part =>
+    (part.kind === 'workflow' && part.node.status === 'RUNNING')
+    || (part.kind === 'compression' && part.compression.status === 'RUNNING'));
   return <article aria-label="Agent 回复">
     <div className="mb-2.5 flex items-center gap-2 font-semibold">
       <span className="grid size-7 place-items-center rounded-lg bg-zinc-900 text-white"><AgentMark className="size-5" /></span>
@@ -164,6 +171,13 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
     </div>
     <div className="space-y-3">
       {groupMessageParts(message.parts).map(block => {
+        if (block.kind === 'compression') {
+          return <CompressionNotice key={block.key} compression={block.part.compression} />;
+        }
+        if (block.kind === 'workflow') {
+          return <WorkflowCard key={block.key} messageId={message.id} trace={workflows.get(block.instanceId)!}
+            renderTool={part => <><ToolCall part={part} /><ToolCallAttachments part={part} /></>} />;
+        }
         if (block.kind === 'text') {
           const markdown = normalizeIframeBlocks(block.part.text);
           return <div className="markdown" key={block.key}>
@@ -187,7 +201,7 @@ export const AssistantReply = memo(function AssistantReply({ message, children }
             ? <ToolCallAttachments key={`attach-${item.iteration}-${item.tool.id}`} part={item} /> : null)}
         </div>;
       })}
-      {message.state === 'streaming' && <div className="flex items-center gap-2 text-[13px] text-zinc-500" role="status">
+      {message.state === 'streaming' && !showingProgress && <div className="flex items-center gap-2 text-[13px] text-zinc-500" role="status">
         <Loader2 className="size-3.5 animate-spin" />{waitingLabel}
       </div>}
       {message.note && <AlertBanner tone={message.state === 'failed' ? 'error' : 'warning'}>{message.note}</AlertBanner>}
@@ -254,6 +268,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
   const composing = useRef(false);
 
   const selected = workspace.conversations.find(item => item.id === workspace.selectedId)!;
+  const workflows = useMemo(() => collectWorkflows(selected.messages), [selected.messages]);
   const pendingSource = selected.odsBinding ? undefined : pendingOds[selected.id];
   const pendingBranch = selected.gitBranch ? undefined : pendingGitBranch[selected.id];
   const gitBranch = selected.gitBranch ?? pendingBranch;
@@ -695,7 +710,8 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                   ? <article className="flex justify-end" aria-label="你的消息" key={message.id}>
                       <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-zinc-100 px-4 py-2.5 leading-relaxed wrap-anywhere whitespace-pre-wrap">{message.content}</div>
                     </article>
-                  : <AssistantReply key={message.id} message={message}>
+                  : <AssistantReply key={message.id} message={message}
+                      workflows={message.parts.some(part => part.kind === 'workflow') ? workflows : undefined}>
                       {message === questionMessage && pendingQuestion && (
                         <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={pendingQuestion.question}>
                           {message.state !== 'completed' && <p className="basis-full wrap-anywhere">{pendingQuestion.question}</p>}

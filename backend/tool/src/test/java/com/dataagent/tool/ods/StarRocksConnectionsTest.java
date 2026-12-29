@@ -13,6 +13,7 @@ class StarRocksConnectionsTest {
     void acceptsAccountEndpointsWithoutServerConfiguration() {
         connections.validate("shop.example", 19030, "ods_shop");
         connections.validate("10.0.0.8", 9030, "ods");
+        connections.validate("warehouse", 9030, "information_schema");
     }
 
     @Test
@@ -25,8 +26,7 @@ class StarRocksConnectionsTest {
             assertEquals("ODS_INVALID_ENDPOINT", assertThrows(OdsException.class,
                     () -> connections.open(input("warehouse", port, "ods"))).code());
         }
-        for (String schema : List.of("INFORMATION_SCHEMA", "mysql", "sys", "statistics", "_statistics_",
-                "other.ods", "ods?sslMode=DISABLED", "ods/other", "ods#")) {
+        for (String schema : List.of("other.ods", "ods?sslMode=DISABLED", "ods/other", "ods#")) {
             assertEquals("ODS_INVALID_SCHEMA", assertThrows(OdsException.class,
                     () -> connections.open(input("warehouse", 9030, schema))).code());
         }

@@ -5,9 +5,8 @@ import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
-import org.springframework.ai.chat.messages.Message;
 
-/** 一次用户提问的持久化记录，包含这次运行的状态及按序写入的消息。 */
+/** 一次用户提问的持久化记录，包含这次运行的状态及按序写入的事件。 */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
@@ -21,6 +20,6 @@ public class ConversationRun {
     private ConversationRunStatus runStatus;
     /** 可向用户展示的终止原因，正常完成时可为空。 */
     private String statusNote;
-    /** 按运行内序号排列的 Spring AI 消息，每个已确认的工具调用对应一条工具回执。 */
-    private List<Message> messages;
+    /** 按历史事件写入顺序排列，保留工作流节点与工具调用的先后关系。 */
+    private List<ConversationHistoryEvent> events;
 }

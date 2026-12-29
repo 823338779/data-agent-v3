@@ -8,7 +8,9 @@ import com.dataagent.persistence.entity.OdsDataSourceEntity;
 import com.dataagent.persistence.service.OdsDataSourcePersistenceService;
 import com.dataagent.tool.ods.*;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -24,7 +26,6 @@ public class OdsSourceService implements OdsSourceResolver {
     private final AccountService accounts;
     private final TokenCipher cipher;
     private final StarRocksConnections connections;
-    private final StarRocksCatalog catalog;
 
     public List<OdsSourceView> list(UUID userId) {
         return sources.listOwned(userId).stream().map(this::view).toList();
@@ -62,8 +63,12 @@ public class OdsSourceService implements OdsSourceResolver {
         String password = passwordToSet(saved, input);
         if (password == null) password = savedPassword(saved);
         OdsConnection settings = new OdsConnection(input.host(), input.port(), input.schema(), input.username(), password);
-        try (Connection db = connections.open(settings)) {
-            return new OdsTestResult(catalog.count(db, settings.schema()));
+        try (Connection db = connections.open(settings);
+                Statement statement = db.createStatement();
+                ResultSet tables = statement.executeQuery("SHOW TABLES")) {
+            long count = 0;
+            while (tables.next()) count++;
+            return new OdsTestResult(count);
         } catch (OdsException error) {
             throw new AccountException(400, error.code(), error.getMessage());
         } catch (SQLException error) {
@@ -72,6 +77,10 @@ public class OdsSourceService implements OdsSourceResolver {
     }
 
     @Override
+    public Connection open(UUID userId, OdsSelection selection) {
+        return connections.open(resolve(userId, selection));
+    }
+
     public OdsConnection resolve(UUID userId, OdsSelection selection) {
         OdsDataSourceEntity row = sources.findOwned(userId, selection.dataSourceId());
         if (row == null || row.getScopeVersion() != selection.scopeVersion()) {

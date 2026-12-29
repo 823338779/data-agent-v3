@@ -1,6 +1,7 @@
 package com.dataagent.model.agent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -27,4 +28,11 @@ public class AgentToolCall {
     private boolean toolExecutionFailed;
     /** 从开始处理工具请求到取得结果的耗时，单位为毫秒。 */
     private Long durationMs;
+    /** 仅工作流节点内的调用携带所属访问 ID。 */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String visitId;
+
+    public AgentToolCall(String id, String name, String arguments, String result, boolean error, Long durationMs) {
+        this(id, name, arguments, result, error, durationMs, null);
+    }
 }

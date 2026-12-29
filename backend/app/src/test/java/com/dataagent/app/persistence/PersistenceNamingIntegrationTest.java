@@ -44,8 +44,6 @@ import com.dataagent.app.ods.OdsSourceService;
 import com.dataagent.app.ods.StarRocksFixture;
 import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.tool.ods.OdsQueryTool;
-import com.dataagent.tool.ods.StarRocksCatalog;
-import com.dataagent.tool.ods.StarRocksConnections;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitRepositoryFactory;
 import com.dataagent.tool.git.GitBeginEditTool;
@@ -90,6 +88,7 @@ import com.dataagent.runtime.agent.ChatRuntime;
 import com.dataagent.runtime.agent.ModelStreamCaller;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.hook.AgentHooks;
+import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowRunner;
@@ -105,11 +104,13 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.*;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -136,10 +137,14 @@ import static org.junit.jupiter.api.Assertions.*;
 class PersistenceNamingIntegrationTest {
 
     private ChatRuntime scriptedDbtRuntime(Queue<AssistantMessage> responses) {
+        return scriptedDbtRuntime(responses, bean(AgentHooks.class));
+    }
+
+    private ChatRuntime scriptedDbtRuntime(Queue<AssistantMessage> responses, AgentHooks hooks) {
         ModelInterceptor scripted = (identity, state, tools, attrs, prompt, next) ->
                 Flux.just(new ChatResponse(List.of(new Generation(responses.remove()))));
         ReactAgent root = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部调用"), List.of(scripted)),
-                bean(AgentHooks.class), bean(ToolExecutor.class), () -> Stream.of(
+                hooks, bean(ToolExecutor.class), () -> Stream.of(
                         bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class), bean(GitEditTool.class),
                         bean(OdsQueryTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
         PostgresConversationStore store = bean(PostgresConversationStore.class);
@@ -160,11 +165,13 @@ class PersistenceNamingIntegrationTest {
         WorkflowInstancePersistenceService workflows = bean(WorkflowInstancePersistenceService.class);
         PostgresConversationStore store = bean(PostgresConversationStore.class);
         WorkflowSnapshot first = store.startWorkflow(owner, session, runId, WorkflowSnapshot.start("first", 1, "a", Map.of()));
-        store.completeWorkflow(owner, runId, first, first.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()));
+        store.completeWorkflow(owner, runId, first, first.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()),
+                first.progress(WorkflowNodeStatus.COMPLETED, null));
         WorkflowSnapshot second = store.startWorkflow(owner, session, runId, WorkflowSnapshot.start("second", 1, "b", Map.of()));
         assertEquals(second.instanceId(), bean(ChatRunPersistenceService.class).findById(owner.userId(), runId).getWorkflowInstanceId());
         assertEquals("COMPLETED", workflows.findById(owner.userId(), first.instanceId()).getWorkflowStatus());
-        store.completeWorkflow(owner, runId, second, second.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()));
+        store.completeWorkflow(owner, runId, second, second.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of()),
+                second.progress(WorkflowNodeStatus.COMPLETED, null));
         bean(ChatRunPersistenceService.class).finish(owner.userId(), runId, ConversationRunStatus.COMPLETED, null);
     }
 
@@ -192,7 +199,14 @@ class PersistenceNamingIntegrationTest {
         AcceptedRun activeRun = begin(owner, runningSession, new UserMessage("运行中"), null);
         WorkflowSnapshot running = store.startWorkflow(owner, runningSession, activeRun.context().runId(),
                 WorkflowSnapshot.start("demo", 1, "spec", Map.of()));
+        ChatService chat = bean(ChatService.class);
+        assertEquals(WorkflowNodeStatus.RUNNING, chat.history(owner, runningSession).orElseThrow()
+                .messages().get(1).parts().get(0).node().status());
         store.interruptActive();
+        assertEquals(WorkflowNodeStatus.INTERRUPTED, chat.history(owner, runningSession).orElseThrow()
+                .messages().get(1).parts().get(0).node().status());
+        assertEquals(WorkflowNodeStatus.WAITING, chat.history(owner, valid).orElseThrow()
+                .messages().get(1).parts().get(0).node().status());
         assertEquals("INTERRUPTED", workflows.findById(owner.userId(), running.instanceId()).getWorkflowStatus());
         assertTrue(workflows.findWaiting(owner.userId(), valid).isPresent());
         assertNotNull(begin(owner, valid, new UserMessage("答复"), new QuestionReply("q", null)).claimedWorkflow());
@@ -294,7 +308,7 @@ class PersistenceNamingIntegrationTest {
         assertTrue(workflow.getWorkflowSnapshotJson().contains("plan"));
 
         bean(HistoryMessagePersistenceService.class).append(userId, sessionId, runId, new UserMessage("hello"));
-        assertEquals("hello", bean(HistoryMessagePersistenceService.class).messagesByRun(userId, sessionId).get(runId).get(0).getText());
+        assertEquals("hello", bean(HistoryMessagePersistenceService.class).eventsByRun(userId, sessionId).get(runId).get(0).message().getText());
 
         assertTrue(bean(ChatRunPersistenceService.class).finish(userId, runId, ConversationRunStatus.COMPLETED, null));
         AgentLoopState restored = latestState(new AccountIdentity(userId), sessionId);
@@ -386,10 +400,12 @@ class PersistenceNamingIntegrationTest {
         WorkflowSnapshot current = store.startWorkflow(owner, session, runId, initial);
 
         assertEquals(0L, current.instanceVersion());
-        WorkflowSnapshot saved = store.advanceWorkflow(owner, runId, current, current.nextNode("review", Map.of()));
+        WorkflowSnapshot saved = store.advanceWorkflow(owner, runId, current, current.nextNode("review", Map.of()),
+                current.progress(WorkflowNodeStatus.COMPLETED, null));
         assertEquals(1L, saved.instanceVersion());
         assertThrows(IllegalStateException.class,
-                () -> store.advanceWorkflow(owner, runId, current, current.nextNode("draft", Map.of())));
+                () -> store.advanceWorkflow(owner, runId, current, current.nextNode("draft", Map.of()),
+                        current.progress(WorkflowNodeStatus.COMPLETED, null)));
 
         WorkflowInstanceEntity row = bean(WorkflowInstancePersistenceService.class).findById(owner.userId(), current.instanceId());
         assertEquals(1L, row.getInstanceVersion().longValue());
@@ -434,7 +450,8 @@ class PersistenceNamingIntegrationTest {
         WorkflowSnapshot third = thirdRun.claimedWorkflow();
         assertEquals(binding.instanceId(), third.instanceId());
         assertEquals(4L, third.instanceVersion());
-        conversationStore.completeWorkflow(identity, thirdRun.context().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")));
+        conversationStore.completeWorkflow(identity, thirdRun.context().runId(), third, third.nextNode(com.dataagent.runtime.workflow.WorkflowGraph.END, Map.of("result", "ok")),
+                third.progress(WorkflowNodeStatus.COMPLETED, null));
         conversationStore.finishIncomplete(identity, thirdRun.context().runId(), ConversationRunStatus.FAILED, "summary failed", 2, 1, null);
 
         WorkflowInstanceEntity completedRow = bean(WorkflowInstancePersistenceService.class).findById(userId, binding.instanceId());
@@ -1131,10 +1148,12 @@ class PersistenceNamingIntegrationTest {
         assertTrue(service.list(owner).isEmpty());
         OdsSourceView source = service.create(owner, input);
         assertFalse(source.passwordConfigured());
-        OdsConnection saved = service.resolve(owner, new OdsSelection(source.id(), source.scopeVersion()));
-        assertEquals("", saved.password());
-        try (Connection db = bean(StarRocksConnections.class).open(saved)) {
-            assertTrue(bean(StarRocksCatalog.class).count(db, saved.schema()) > 0);
+        OdsSelection selection = new OdsSelection(source.id(), source.scopeVersion());
+        assertEquals("", service.resolve(owner, selection).password());
+        try (Connection db = service.open(owner, selection);
+                Statement statement = db.createStatement();
+                ResultSet tables = statement.executeQuery("SHOW TABLES")) {
+            assertTrue(tables.next());
         }
         OdsSourceView old = service.create(owner, shop("原数据源", null, "secret"));
         OdsSourceInput redirected = new OdsSourceInput(old.id(), old.configVersion(), old.name(), warehouse.host(),
@@ -1223,6 +1242,26 @@ class PersistenceNamingIntegrationTest {
                 selection, memoryContext(owner.userId()));
     }
 
+    @Test
+    @EnabledIfSystemProperty(named = "ods.starrocks.tests", matches = "true")
+    void sameSqlUsesTheDefaultDatabaseOfEachConversation() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        OdsConnection reader = odsWarehouse.reader(true);
+        OdsQueryTool tool = bean(OdsQueryTool.class);
+        for (Map.Entry<String, Integer> example : Map.of("ods_shop", 101, "other", 999).entrySet()) {
+            OdsSourceInput input = new OdsSourceInput(null, null, "数据源" + example.getValue(),
+                    reader.host(), reader.port(), example.getKey(), reader.username(), reader.password(), false);
+            OdsSourceView source = bean(OdsSourceService.class).create(owner.userId(), input);
+            AcceptedRun run = selectOds(owner, UUID.randomUUID().toString(),
+                    new OdsSelection(source.id(), source.scopeVersion()), null);
+            ToolContext context = new ToolContext(run.context().toolContext());
+            String result = tool.call("{\"sql\":\"SELECT order_id FROM orders\"}", context);
+            assertEquals(example.getValue(), ODS_JSON.readTree(result).at("/data/rows/0/0").asInt());
+            assertFalse(result.contains(source.name()));
+            assertFalse(result.contains(example.getKey()));
+        }
+    }
+
     @Test void concurrentFirstSelection() throws Exception {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
@@ -1294,11 +1333,130 @@ class PersistenceNamingIntegrationTest {
     }
 
 
+    @Test void contextCompressionIsVisibleDuringSummaryAndRestoredOnceBeforeTheAnswer() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        ChatService chat = bean(ChatService.class);
+        List<AgentEvent> events = new ArrayList<>();
+        List<JsonNode> during = new ArrayList<>();
+        ConversationSummarizerHook summary = new ConversationSummarizerHook(prompt -> {
+            during.add(ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow()));
+            return new ChatResponse(List.of(new Generation(new AssistantMessage("内部摘要正文"))));
+        }, 1, 1);
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                new AssistantMessage("已经核实交易粒度和订单字段。".repeat(10)), new AssistantMessage("最终回答")));
+        ChatRuntime runtime = scriptedDbtRuntime(script, new AgentHooks(List.of(summary)));
+        runtime.run(dbtTurn(owner, session, "原始问题", null), "原始问题", null, events::add);
+        assertTrue(ODS_JSON.valueToTree(events).findValues("compression").isEmpty());
+        events.clear();
+        runtime.run(dbtTurn(owner, session, "继续", null), "继续", null, events::add);
+
+        JsonNode live = ODS_JSON.valueToTree(events);
+        List<JsonNode> updates = live.findValues("compression");
+        assertEquals(List.of("RUNNING", "COMPLETED"), updates.stream().map(c -> c.path("status").asString()).toList());
+        assertEquals(List.of(updates.get(0)), during.get(0).findValues("compression"));
+        assertEquals("CONTEXT_COMPRESSION", live.get(1).path("type").asString());
+        assertEquals("MODEL_STARTED", live.get(3).path("type").asString());
+        assertEquals(1, live.get(1).path("iteration").asInt());
+        JsonNode result = updates.get(1);
+        assertEquals(2, result.path("messageCount").asInt());
+        assertTrue(result.path("tokensBefore").asInt() > result.path("tokensAfter").asInt());
+        assertTrue(result.path("durationMs").asLong() >= 0);
+        assertTrue(result.path("visitId").isNull());
+        JsonNode saved = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
+        assertEquals(List.of(result), saved.findValues("compression"));
+        assertEquals("compression", saved.at("/messages/3/parts/0/kind").asString());
+        assertEquals("最终回答", saved.at("/messages/3/parts/1/text").asString());
+        assertFalse(live.toString().contains("内部摘要正文"));
+        assertFalse(saved.toString().contains("内部摘要正文"));
+    }
+
+    @Test void contextCompressionFailurePreservesWorkflowToolsAndRetriesInTheSameVisit() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<AgentEvent> events = new ArrayList<>();
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单\"}"),
+                toolCall("one", "git_diff", "{}"), toolCall("two", "git_diff", "{}"), toolCall("three", "git_diff", "{}"),
+                new AssistantMessage("需求"), new AssistantMessage("计划"), new AssistantMessage("草稿")));
+        List<String> inputs = new ArrayList<>();
+        ConversationSummarizerHook summary = new ConversationSummarizerHook(prompt -> {
+            inputs.add(prompt.getUserMessage().getText());
+            if (inputs.size() == 1) throw new IllegalStateException("私有模型错误");
+            return new ChatResponse(List.of(new Generation(new AssistantMessage("内部摘要"))));
+        }, 1, 1);
+        ChatRuntime runtime = scriptedDbtRuntime(script, new AgentHooks(List.of(summary)));
+        runtime.run(dbtTurn(owner, session, "订单", null), "订单", null, events::add);
+        JsonNode live = ODS_JSON.valueToTree(events);
+        List<JsonNode> updates = live.findValues("compression");
+        assertEquals(List.of("RUNNING", "FAILED", "RUNNING", "COMPLETED"),
+                updates.stream().map(c -> c.path("status").asString()).toList());
+        assertTrue(inputs.get(1).contains("one"));
+        assertFalse(live.toString().contains("私有模型错误"));
+        JsonNode saved = ODS_JSON.valueToTree(bean(ChatService.class).history(owner, session).orElseThrow());
+        JsonNode visit = saved.findValues("node").get(0).path("visitId");
+        assertTrue(updates.stream().allMatch(c -> visit.equals(c.path("visitId"))));
+        assertEquals(List.of(updates.get(1), updates.get(3)), saved.findValues("compression"));
+        assertEquals("review", saved.at("/pendingQuestion/kind").asString());
+        assertEquals(List.of("one", "two", "three"), saved.findValues("tool").stream()
+                .filter(tool -> visit.equals(tool.path("visitId"))).map(tool -> tool.path("id").asString()).toList());
+    }
+
+    @Test void workflowHistoryKeepsNodeResultsAndToolVisitsAcrossReviewAndRework() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
+                new AssistantMessage("订单需求"), toolCall("diff", "git_diff", "{}"),
+                new AssistantMessage("订单计划"), new AssistantMessage("草稿一"),
+                new AssistantMessage("草稿二"), new AssistantMessage("已保留")));
+        ChatRuntime runtime = scriptedDbtRuntime(script);
+        ChatService chat = bean(ChatService.class);
+        List<AgentEvent> events = new ArrayList<>();
+        runtime.run(dbtTurn(owner, session, "订单", null), "订单", null, events::add);
+        JsonNode first = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
+        List<JsonNode> nodes = first.findValues("node");
+        assertEquals(List.of("spec", "plan", "draft", "review"),
+                nodes.stream().map(node -> node.path("nodeId").asString()).toList());
+        assertEquals("订单计划", nodes.get(1).path("output").asString());
+        assertEquals("WAITING", nodes.get(3).path("status").asString());
+        JsonNode diff = first.findValues("tool").stream().filter(tool -> "diff".equals(tool.path("id").asString("")))
+                .findFirst().orElseThrow();
+        assertEquals(nodes.get(1).path("visitId").asString(), diff.path("visitId").asString());
+        assertTrue(chat.history(new AccountIdentity(createUser()), session).isEmpty());
+
+        QuestionReply revise = new QuestionReply(first.at("/pendingQuestion/toolCallId").asString(), "revise");
+        runtime.run(dbtTurn(owner, session, "加维度", revise), "加维度", revise, events::add);
+        PendingQuestion review = chat.history(owner, session).orElseThrow().pendingQuestion();
+        QuestionReply keep = new QuestionReply(review.toolCallId(), "keepDraft");
+        runtime.run(dbtTurn(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
+        JsonNode restored = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
+        List<JsonNode> history = restored.findValues("node");
+        assertEquals(List.of("spec", "plan", "draft", "review", "review", "draft", "review", "review"),
+                history.stream().map(node -> node.path("nodeId").asString()).toList());
+        assertEquals(history.get(3).path("visitId"), history.get(4).path("visitId"));
+        assertNotEquals(history.get(2).path("visitId"), history.get(5).path("visitId"));
+        assertEquals("草稿一", history.get(2).path("output").asString());
+        assertEquals("草稿二", history.get(5).path("output").asString());
+        assertEquals("COMPLETED", history.get(7).path("status").asString());
+        JsonNode live = ODS_JSON.valueToTree(events);
+        assertEquals(history, live.findValues("node").stream()
+                .filter(node -> !"RUNNING".equals(node.path("status").asString())).toList());
+    }
+
     @Test void missingSourceDuringPlanEndsWithoutReview() {
         AccountIdentity owner = new AccountIdentity(createUser());
         String session = UUID.randomUUID().toString();
         List<AgentEvent> events = new ArrayList<>();
         assertNull(stopAtOdsPlan(owner, session, false, events));
+        assertEquals(List.of("spec", "plan"), events.stream().filter(event -> event.getNode() != null
+                        && event.getNode().status() == WorkflowNodeStatus.RUNNING)
+                .map(event -> event.getNode().nodeId()).toList());
+        assertTrue(events.stream().anyMatch(event -> event.getNode() != null
+                && event.getNode().status() == WorkflowNodeStatus.STOPPED && event.getNode().output().contains("未选择上游数据源")));
+        assertEquals(WorkflowNodeStatus.STOPPED, bean(ChatService.class).history(owner, session).orElseThrow()
+                .messages().get(1).parts().stream().filter(part -> part.node() != null && "plan".equals(part.node().nodeId()))
+                .findFirst().orElseThrow().node().status());
         assertTrue(bean(WorkflowInstancePersistenceService.class).findWaiting(owner.userId(), session).isEmpty());
         assertTrue(bean(GitChangeSetRepository.class).find(owner.userId(), session).isEmpty());
         assertTrue(events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
@@ -1327,6 +1485,31 @@ class PersistenceNamingIntegrationTest {
         assertEquals("main 的计划", review.variables().get("plan"));
         assertEquals("review", review.nodeId());
         assertEquals(before.getChangeSetId(), drafts.find(owner.userId(), session).orElseThrow().getChangeSetId());
+        JsonNode snapshot = ODS_JSON.valueToTree(bean(ChatService.class).history(owner, session).orElseThrow());
+        assertTrue(snapshot.findValues("tool").stream().anyMatch(tool ->
+                review.nodeVisitId().equals(tool.path("visitId").asString(""))
+                        && "git_diff".equals(tool.path("name").asString())
+                        && tool.path("result").asString().contains("model.sql")));
+    }
+
+    @Test void oldDbtHistoryShowsSavedResultsWithoutInventingToolVisits() {
+        AccountIdentity owner = new AccountIdentity(createUser());
+        String session = UUID.randomUUID().toString();
+        List<AgentEvent> events = new ArrayList<>();
+        ChatRuntime runtime = scriptedDbtRuntime(new ArrayDeque<>(List.of(
+                toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
+                new AssistantMessage("原需求"), toolCall("diff", "git_diff", "{}"),
+                new AssistantMessage("原计划"), new AssistantMessage("原草稿"), new AssistantMessage("已结束"))));
+        runtime.run(dbtTurn(owner, session, "建模", null), "建模", null, events::add);
+        ChatService chat = bean(ChatService.class);
+        QuestionReply keep = new QuestionReply(chat.history(owner, session).orElseThrow().pendingQuestion().toolCallId(), "keepDraft");
+        runtime.run(dbtTurn(owner, session, "保留草稿", keep), "保留草稿", keep, events::add);
+        jdbc.update("DELETE FROM chat_message WHERE session_id=? AND event_type='WORKFLOW_NODE'", session);
+        JsonNode restored = ODS_JSON.valueToTree(chat.history(owner, session).orElseThrow());
+        assertEquals(List.of("原需求", "原计划", "原草稿", "保留草稿"),
+                restored.findValues("node").stream().map(node -> node.path("output").asString()).toList());
+        assertTrue(restored.findValues("node").stream().allMatch(node -> "RECORDED".equals(node.path("status").asString())));
+        assertTrue(restored.findValues("tool").stream().noneMatch(tool -> tool.has("visitId")));
     }
 
     private GitChangeSet stopAtOdsPlan(AccountIdentity owner, String session, boolean draft, List<AgentEvent> events) {
@@ -1544,10 +1727,13 @@ class PersistenceNamingIntegrationTest {
                     part.id().equals("start") && part.toToolResponse().responseData().contains("上游数据源已变更"));
             if (stopped) {
                 assertTrue(tools.isEmpty());
-                assertFalse(instructions.contains("ods_shop"));
             } else {
-                assertTrue(instructions.contains("ods_shop"));
+                ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+                OdsBinding binding = (OdsBinding) options.getToolContext().get(OdsBinding.CONTEXT_KEY);
+                assertEquals("ods_shop", binding.schema());
+                assertEquals("电商生产", binding.name());
             }
+            assertFalse(instructions.contains("电商生产"));
             String visible = prompt.getInstructions().toString();
             for (String secret : List.of(reader.host(), reader.username(), reader.password(), "fixture-token")) {
                 assertFalse(visible.contains(secret));

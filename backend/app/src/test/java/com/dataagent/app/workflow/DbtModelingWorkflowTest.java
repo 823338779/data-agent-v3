@@ -2,8 +2,11 @@ package com.dataagent.app.workflow;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
+import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
+import com.dataagent.model.agent.AgentToolCall;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.QuestionReply;
 import com.dataagent.model.chat.UserAnswer;
@@ -23,9 +26,11 @@ import com.dataagent.runtime.interceptor.ToolInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.git.GitBeginEditTool;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
+import com.dataagent.tool.git.GitEditTool;
 import com.dataagent.tool.git.GitRepositoryFactory;
 import com.dataagent.tool.git.GitToolContext;
 import com.dataagent.tool.git.GiteaClient;
@@ -42,6 +47,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -50,8 +56,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import reactor.core.publisher.Flux;
-import com.dataagent.model.agent.AcceptedRun;
-import com.dataagent.model.agent.RunContext;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -67,6 +72,45 @@ class DbtModelingWorkflowTest {
     private final WorkflowTestConversationStore store = new WorkflowTestConversationStore();
     private final List<AgentEvent> events = new ArrayList<>();
     private final List<Prompt> prompts = new ArrayList<>();
+
+    @Test
+    void failedEditReachesModelAndUiAsAnErrorThenCorrectedCreateWritesTheDraft() throws Exception {
+        try (StubGiteaCommitServer server = new StubGiteaCommitServer()) {
+            GitChangeSetService changes = new GitChangeSetService(repository);
+            GitRepositoryFactory repositories = new GitRepositoryFactory(new GiteaClient(server.apiUrl()), repository);
+            Queue<AssistantMessage> script = new ArrayDeque<>(List.of(
+                    toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"新建 dbt 项目\"}"),
+                    new AssistantMessage("新建 dbt 项目"),
+                    new AssistantMessage("创建 dbt_project.yml"),
+                    toolCall("begin", "git_begin_edit", "{}"),
+                    toolCall("missing", "git_edit", """
+                            {"operation":"create","path":"dbt_project.yml"}
+                            """),
+                    toolCall("fixed", "git_edit", """
+                            {"operation":"create","path":"dbt_project.yml","newText":"name: orders\\n"}
+                            """),
+                    new AssistantMessage("已创建项目配置")));
+            ChatRuntime runtime = buildRuntime(script, changes, new GitCommitTool(changes, repositories), List.of(),
+                    new GitBeginEditTool(changes, repositories), new GitEditTool(changes, repositories));
+
+            runTurn(runtime, "r1", "新建 dbt 项目", null, null);
+
+            List<AgentToolCall> edits = events.stream().filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
+                    .map(AgentEvent::getToolCall).filter(call -> "git_edit".equals(call.getToolName())).toList();
+            assertEquals(List.of(true, false), edits.stream().map(AgentToolCall::isToolExecutionFailed).toList());
+            ToolResultPart failure = prompts.stream().flatMap(prompt -> prompt.getInstructions().stream())
+                    .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast)
+                    .flatMap(message -> message.getResults().stream())
+                    .filter(result -> "missing".equals(result.id())).findFirst().orElseThrow();
+            assertTrue(failure.isError());
+            String body = failure.toToolResponse().responseData();
+            assertEquals(edits.get(0).getResultText(), body);
+            assertEquals("INVALID_ARGUMENT", JsonMapper.shared().readTree(body).path("code").asString());
+            assertEquals("name: orders\n", repository.find(userId, sessionId).orElseThrow()
+                    .getFileChangesByPath().get("dbt_project.yml").currentContent());
+            assertEquals("review", store.workflow.nodeId());
+        }
+    }
 
     @Test
     void unknownCommitRoutesToConfirmCommitAndLoopsLookupUntilCommitted() throws Exception {
@@ -154,7 +198,7 @@ class DbtModelingWorkflowTest {
     }
 
     private ChatRuntime buildRuntime(Queue<AssistantMessage> script, GitChangeSetService changeSetService,
-            GitCommitTool commitTool, List<ToolInterceptor> interceptors) {
+            GitCommitTool commitTool, List<ToolInterceptor> interceptors, AgentTool... extraTools) {
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, interceptors);
         ModelInterceptor scripted = (account, state, tools, attributes, prompt, next) -> {
@@ -169,8 +213,8 @@ class DbtModelingWorkflowTest {
                     throw new AssertionError("不应调用外部模型");
                 }, List.of(scripted)),
                 hooks, executor,
-                () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
-                        new AskUserTool(), odsStub));
+                () -> Stream.concat(Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
+                        new AskUserTool(), odsStub), Stream.of(extraTools)));
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))), store);
     }
 

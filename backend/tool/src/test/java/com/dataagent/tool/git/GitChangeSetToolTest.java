@@ -4,20 +4,27 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.git.GitCreateBranchRequest;
 import com.dataagent.model.git.GitDiffArguments;
 import com.dataagent.model.git.GitRepositoryException;
+import com.networknt.schema.Schema;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.dialect.Dialects;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -115,6 +122,98 @@ class GitChangeSetToolTest {
         assertTrue(schema.at("/properties/oldText/description").asString().contains("replace"));
         String newText = schema.at("/properties/newText/description").asString();
         assertTrue(newText.contains("create") && newText.contains("replace"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            false | {"operation":"create","path":"dbt_project.yml"}
+            false | {"operation":"create","path":"model.sql","newText":null}
+            false | {"operation":"replace","path":"model.sql"}
+            false | {"operation":"replace","path":"model.sql","newText":"select 2"}
+            false | {"operation":"replace","path":"model.sql","oldText":"select 1"}
+            false | {"operation":"replace","path":"model.sql","oldText":"","newText":"select 2"}
+            true  | {"operation":"create","path":"model.sql","newText":""}
+            true  | {"operation":"replace","path":"model.sql","oldText":"select 1","newText":"select 2"}
+            true  | {"operation":"replace","path":"model.sql","oldText":"select 1","newText":""}
+            true  | {"operation":"delete","path":"model.sql"}
+            """)
+    void editSchemaRequiresTextByOperation(boolean valid, String input) {
+        String definition = new GitEditTool(service, repositories).getToolDefinition().inputSchema();
+        Schema schema = SchemaRegistry.withDefaultDialect(Dialects.getDraft202012()).getSchema(definition);
+        assertEquals(valid, schema.validate(json.readTree(input)).isEmpty());
+    }
+
+    @Test
+    void missingEditTextIsReportedBeforeReadingGitAndLeavesDraftIntact() {
+        createDraft();
+        String draft = new GitDiffTool(service).call("{}", context);
+        server.createContext("/api/v1/repos/org/repo/git/trees/" + BASE, exchange -> respond(exchange, 500, "{}"));
+        GitEditTool edit = new GitEditTool(service, repositories);
+        ToolExecutionException create = assertThrows(ToolExecutionException.class, () -> edit.call("""
+                {"operation":"create","path":".gitkeep_test.txt"}
+                """, context));
+        JsonNode error = json.readTree(create.getCause().getMessage());
+        assertEquals("INVALID_ARGUMENT", error.path("code").asString());
+        assertEquals(json.readTree("[\"newText\"]"), error.path("missingFields"));
+
+        ToolExecutionException replace = assertThrows(ToolExecutionException.class, () -> edit.call("""
+                {"operation":"replace","path":"model.sql"}
+                """, context));
+        assertEquals(json.readTree("[\"oldText\",\"newText\"]"),
+                json.readTree(replace.getCause().getMessage()).path("missingFields"));
+        assertEquals(draft, new GitDiffTool(service).call("{}", context));
+    }
+
+    @Test
+    void retryShowsAllRequiredFieldsOnlyToTheAgentThatMissedThem() {
+        createDraft();
+        try (AnnotationConfigApplicationContext spring = new AnnotationConfigApplicationContext()) {
+            spring.registerBean(GitChangeSetService.class, () -> service);
+            spring.registerBean(GitRepositoryFactory.class, () -> repositories);
+            spring.register(GitEditTool.class);
+            spring.refresh();
+            GitEditTool edit = spring.getBean(GitEditTool.class);
+            String original = edit.getToolDefinition().inputSchema();
+
+            assertThrows(ToolExecutionException.class, () -> edit.call("""
+                    {"operation":"replace","path":"model.sql","oldText":"select 1"}
+                    """, context));
+            JsonNode retry = json.readTree(edit.getToolDefinition().inputSchema());
+            assertEquals(Set.of("operation", "path", "oldText", "newText"),
+                    retry.path("required").valueStream().map(JsonNode::asString).collect(Collectors.toSet()));
+            assertEquals(json.readTree("[\"replace\"]"), retry.at("/properties/operation/enum"));
+            assertEquals(original, spring.getBean(GitEditTool.class).getToolDefinition().inputSchema());
+
+            edit.call("""
+                    {"operation":"replace","path":"model.sql","oldText":"select 1","newText":"select 2"}
+                    """, context);
+            assertEquals(original, edit.getToolDefinition().inputSchema());
+            assertEquals("select 2", store.find(account.userId(), "session").orElseThrow()
+                    .getFileChangesByPath().get("model.sql").currentContent());
+
+            assertThrows(ToolExecutionException.class, () -> edit.call("""
+                    {"operation":"create","path":"dbt_project.yml"}
+                    """, context));
+            JsonNode create = json.readTree(edit.getToolDefinition().inputSchema());
+            assertEquals(Set.of("operation", "path", "newText"),
+                    create.path("required").valueStream().map(JsonNode::asString).collect(Collectors.toSet()));
+            assertEquals(json.readTree("[\"create\"]"), create.at("/properties/operation/enum"));
+        }
+    }
+
+    @Test
+    void explicitEmptyTextCreatesAFileAndDeleteNeedsOnlyItsPath() {
+        new GitBeginEditTool(service, repositories).call("{}", context);
+        GitEditTool edit = new GitEditTool(service, repositories);
+        edit.call("""
+                {"operation":"create","path":"model.sql","newText":""}
+                """, context);
+        assertEquals("", store.find(account.userId(), "session").orElseThrow()
+                .getFileChangesByPath().get("model.sql").currentContent());
+        edit.call("""
+                {"operation":"delete","path":"model.sql"}
+                """, context);
+        assertTrue(service.diff("session", account.userId(), null).diffs().isEmpty());
     }
 
     @Test

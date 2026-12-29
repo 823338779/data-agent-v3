@@ -58,7 +58,7 @@ export default function OdsSourcePicker({ binding, pending, disabled, revision, 
           onOpenSettings();
         }}>去账号设置<ArrowUpRight className="size-3.5" /></Button>
       </div>
-      <p className="text-xs leading-relaxed text-zinc-500">选择后可查看上游的原始业务表、字段和数据。查询范围仅限所选 schema 的原生表。查询结果会发送给当前模型，并保留在会话历史中。</p>
+      <p className="text-xs leading-relaxed text-zinc-500">选择后，助手可按数据库账号权限直接执行 SQL，包括跨库查询、修改或删除原始业务表。结果会发送给当前模型，并保留在会话历史中。</p>
       {error && <AlertBanner tone="error">{error}</AlertBanner>}
       {!choices && !error && <div role="status" className="flex items-center gap-2 py-2 text-zinc-500">
         <Loader2 className="animate-spin" />正在加载…

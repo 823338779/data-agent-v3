@@ -1,7 +1,7 @@
-import type { AgentEvent } from './types';
+import { compressionStatuses, workflowNodeStatuses, type AgentEvent } from './types';
 
 const eventTypes = new Set(['STARTED', 'MODEL_STARTED', 'REASONING_DELTA', 'TEXT_DELTA', 'MODEL_COMPLETED',
-  'TOOL_STARTED', 'TOOL_COMPLETED', 'TOOL_SKIPPED', 'COMPLETED', 'ERROR']);
+  'TOOL_STARTED', 'TOOL_COMPLETED', 'TOOL_SKIPPED', 'WORKFLOW_NODE', 'CONTEXT_COMPRESSION', 'COMPLETED', 'ERROR']);
 const statuses = new Set(['COMPLETED', 'ITERATION_LIMIT', 'FAILED', 'CANCELLED', null]);
 
 function parseEvent(data: string, eventName: string, sessionId: string): AgentEvent {
@@ -13,6 +13,20 @@ function parseEvent(data: string, eventName: string, sessionId: string): AgentEv
   }
   if (typeof value !== 'object' || value === null) throw new Error('服务端响应格式错误，请重试。');
   const event = value as AgentEvent;
+  const compression = event.compression;
+  if (event.type === 'CONTEXT_COMPRESSION' && (!compression || !compressionStatuses.includes(compression.status)
+    || (compression.visitId !== null && typeof compression.visitId !== 'string')
+    || !Number.isInteger(compression.messageCount) || !Number.isInteger(compression.tokensBefore)
+    || (compression.tokensAfter !== null && !Number.isInteger(compression.tokensAfter))
+    || (compression.durationMs !== null && !Number.isInteger(compression.durationMs)))) {
+    throw new Error('上下文压缩事件格式错误。');
+  }
+  const node = event.node;
+  if (event.type === 'WORKFLOW_NODE' && (!node || typeof node.instanceId !== 'string'
+    || typeof node.workflowName !== 'string' || typeof node.nodeId !== 'string' || typeof node.visitId !== 'string'
+    || !workflowNodeStatuses.includes(node.status) || (node.output !== null && typeof node.output !== 'string'))) {
+    throw new Error('工作流节点事件格式错误。');
+  }
   if (!eventTypes.has(event.type) || eventName !== event.type
     || !Number.isInteger(event.iteration) || event.iteration < 0
     || (event.text !== null && typeof event.text !== 'string')
@@ -20,6 +34,7 @@ function parseEvent(data: string, eventName: string, sessionId: string): AgentEv
     || (event.tool !== null && (typeof event.tool !== 'object'
       || typeof event.tool.id !== 'string' || typeof event.tool.name !== 'string'
       || typeof event.tool.arguments !== 'string' || typeof event.tool.error !== 'boolean'
+      || (event.tool.visitId !== undefined && typeof event.tool.visitId !== 'string')
       || (event.tool.result !== null && typeof event.tool.result !== 'string')
       || (event.tool.durationMs !== null && typeof event.tool.durationMs !== 'number')))) {
     throw new Error('服务端响应格式错误，请重试。');

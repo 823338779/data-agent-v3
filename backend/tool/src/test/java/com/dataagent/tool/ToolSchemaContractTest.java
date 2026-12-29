@@ -42,8 +42,8 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class ToolSchemaContractTest {
     @Test void odsToolsHaveNoConnectionArguments() throws Exception {
-        check(new com.dataagent.tool.ods.OdsQueryTool(null, null, null, null, null, null), "ods_query",
-                Set.of("sql", "limit", "offset"), Set.of("sql"));
+        check(new com.dataagent.tool.ods.OdsQueryTool(null, null), "ods_query",
+                Set.of("sql"), Set.of("sql"));
     }
 
     @TempDir Path skillsDirectory;

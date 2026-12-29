@@ -1,22 +1,19 @@
 package com.dataagent.tool.ods;
 
 import com.dataagent.model.ods.OdsConnection;
+import com.mysql.cj.jdbc.JdbcConnection;
 import com.mysql.cj.jdbc.MysqlDataSource;
+import com.mysql.cj.protocol.ServerSession;
+import com.mysql.cj.protocol.a.NativeServerSession;
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.Locale;
-import java.util.Set;
 import org.springframework.stereotype.Component;
 
 @Component
 public class StarRocksConnections {
-    private static final Set<String> SYSTEM_DATABASES = Set.of("information_schema", "sys", "mysql",
-            "performance_schema", "statistics", "_statistics_", "_statistics", "starrocks_monitor", "__internal_schema");
-
     public void validate(String host, int port, String schema) {
-        if (schema == null || !schema.matches("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}")
-                || SYSTEM_DATABASES.contains(schema.toLowerCase(Locale.ROOT))) {
-            throw new OdsException("ODS_INVALID_SCHEMA", "请填写单个业务 schema 名称");
+        if (schema == null || !schema.matches("[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}")) {
+            throw new OdsException("ODS_INVALID_SCHEMA", "请填写默认数据库名称");
         }
         if (host == null || !host.matches("[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)*") || port < 1 || port > 65535) {
             throw new OdsException("ODS_INVALID_ENDPOINT", "请填写单个主机和有效端口");
@@ -32,10 +29,13 @@ public class StarRocksConnections {
         try {
             source.setSslMode("DISABLED");
             source.setConnectTimeout(5000);
-            source.setSocketTimeout(15000);
-            source.setAllowMultiQueries(false);
+            source.setAllowMultiQueries(true);
             source.setAllowLoadLocalInfile(false);
-            return source.getConnection(settings.username(), settings.password());
+            JdbcConnection connection = source.getConnection(settings.username(), settings.password()).unwrap(JdbcConnection.class);
+            // StarRocks 3.5 会返回多组结果，但握手未声明 CLIENT_MULTI_RESULTS，Connector/J 需要该标记才能读下一组。
+            ServerSession session = connection.getSession().getServerSession();
+            session.setClientParam(session.getClientParam() | NativeServerSession.CLIENT_MULTI_RESULTS);
+            return connection;
         } catch (SQLException error) {
             OdsException failure = OdsException.database(error);
             if ("ODS_QUERY_FAILED".equals(failure.code())) {

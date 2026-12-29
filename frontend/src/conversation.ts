@@ -41,6 +41,21 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
       return { ...message, phase: 'model', parts: setRoundText(message.parts, event.iteration, event.text ?? '', true) };
     case 'MODEL_COMPLETED':
       return { ...message, parts: setRoundText(message.parts, event.iteration, event.text ?? '') };
+    case 'CONTEXT_COMPRESSION': {
+      const part: MessagePart = { kind: 'compression', iteration: event.iteration, compression: event.compression! };
+      const index = message.parts.findIndex(item => item.kind === 'compression' && item.iteration === event.iteration);
+      const parts = [...message.parts];
+      parts[index < 0 ? parts.length : index] = part;
+      return { ...message, parts };
+    }
+    case 'WORKFLOW_NODE': {
+      const node = event.node!;
+      const part: MessagePart = { kind: 'workflow', iteration: event.iteration, node };
+      const index = message.parts.findIndex(item => item.kind === 'workflow' && item.node.visitId === node.visitId);
+      const parts = [...message.parts];
+      parts[index < 0 ? parts.length : index] = part;
+      return { ...message, parts };
+    }
     case 'TOOL_STARTED':
     case 'TOOL_COMPLETED':
     case 'TOOL_SKIPPED': {
@@ -50,7 +65,7 @@ export function applyAgentEvent(message: AssistantMessage, event: AgentEvent): A
       const part: MessagePart = { kind: 'tool', iteration: event.iteration, tool, state };
       // 模型可以在下一轮复用调用 ID，回执须匹配发起调用的模型轮次。
       const matches = (item: MessagePart) => item.kind === 'tool'
-        && item.iteration === event.iteration && item.tool.id === tool.id;
+        && item.iteration === event.iteration && item.tool.id === tool.id && item.tool.visitId === tool.visitId;
       const exists = message.parts.some(matches);
       return {
         ...message, phase: 'tool',

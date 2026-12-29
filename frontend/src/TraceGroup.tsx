@@ -7,11 +7,14 @@ export type TracePart = Extract<MessagePart, { kind: 'reasoning' | 'tool' }>;
 
 export type GroupedMessageBlock =
   | { kind: 'text'; key: string; part: Extract<MessagePart, { kind: 'text' }> }
+  | { kind: 'compression'; key: string; part: Extract<MessagePart, { kind: 'compression' }> }
+  | { kind: 'workflow'; key: string; instanceId: string }
   | { kind: 'trace'; key: string; items: TracePart[]; endsAtLast: boolean };
 
 /** 将相邻的思考与工具分片归入同一组。 */
 export function groupMessageParts(parts: MessagePart[]): GroupedMessageBlock[] {
   const blocks: GroupedMessageBlock[] = [];
+  const workflows = new Set<string>();
   let traceItems: TracePart[] = [];
   let traceStart = 0;
 
@@ -27,7 +30,21 @@ export function groupMessageParts(parts: MessagePart[]): GroupedMessageBlock[] {
   }
 
   parts.forEach((part, index) => {
-    if (part.kind === 'text') {
+    if (part.kind === 'workflow') {
+      flushTrace(index - 1);
+      const { instanceId } = part.node;
+      if (!workflows.has(instanceId)) {
+        workflows.add(instanceId);
+        blocks.push({ kind: 'workflow', key: 'workflow-' + instanceId, instanceId });
+      }
+    } else if (part.kind === 'compression') {
+      if (part.compression.visitId) return;
+      flushTrace(index - 1);
+      blocks.push({ kind: 'compression', key: 'compression-' + part.iteration, part });
+    } else if (part.kind === 'tool' && part.tool.visitId) {
+      // 节点内的工具只在工作流卡片中展示。
+      return;
+    } else if (part.kind === 'text') {
       flushTrace(index - 1);
       blocks.push({ kind: 'text', key: `text-${part.iteration}-${index}`, part });
     } else {

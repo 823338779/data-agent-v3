@@ -4,6 +4,8 @@ import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.workflow.PausedAgentNode;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
@@ -30,6 +32,7 @@ public final class WorkflowGraph {
     @Getter private final String workflowName;
     @Getter private final int definitionVersion;
     private final Map<String, WorkflowNode> nodes = new HashMap<>();
+    private final Map<String, String> publicOutputs = new HashMap<>();
     private final Map<String, Function<WorkflowNodeContext, String>> edges = new HashMap<>();
 
     public void addActionNode(String id, Consumer<WorkflowNodeContext> action) {
@@ -54,6 +57,19 @@ public final class WorkflowGraph {
         edges.put(from, context -> to);
     }
 
+    /** 仅公开流程定义明确选择的业务结果，其他共享变量和 Agent 上下文保留在快照中。 */
+    public void showNodeOutput(String nodeId, String key) {
+        publicOutputs.put(nodeId, key);
+    }
+
+    WorkflowNodeProgress completedNode(WorkflowSnapshot current, WorkflowSnapshot next, boolean stopped) {
+        if (stopped) return current.progress(WorkflowNodeStatus.STOPPED, (String) next.variables().get("result"));
+        String key = publicOutputs.get(current.nodeId());
+        String output = key == null ? null : (String) next.variables().get(key);
+        if (current.humanQuestion() != null) output = current.pendingAnswer().answerText();
+        return current.progress(WorkflowNodeStatus.COMPLETED, output);
+    }
+
     public void addConditionEdge(String from, Function<WorkflowNodeContext, String> next) {
         edges.put(from, next);
     }
@@ -69,7 +85,7 @@ public final class WorkflowGraph {
      */
     WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
         Map<String, Object> toolContext = runExecution == null ? Map.of() : runExecution.context().toolContext();
-        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext);
+        WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext, runExecution);
         WorkflowNode node = nodes.get(snapshot.nodeId());
         if (node instanceof WorkflowActionNode actionNode) {
             actionNode.action().accept(context);

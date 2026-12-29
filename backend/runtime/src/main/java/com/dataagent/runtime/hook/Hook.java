@@ -5,6 +5,7 @@ import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
+import com.dataagent.runtime.agent.RunExecution;
 import java.util.Map;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
@@ -19,7 +20,7 @@ public interface Hook {
             UserAnswer answer, Map<String, Object> attributes) {}
     default void afterAgent(AgentLoopState state) {}
 
-    default void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {}
+    default void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {}
     default void afterModel(AgentLoopState state) {}
 
     default void beforeToolCall(AgentLoopState state, ToolCall call) {}

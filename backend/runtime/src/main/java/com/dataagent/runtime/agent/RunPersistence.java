@@ -1,6 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
@@ -24,6 +25,10 @@ public final class RunPersistence {
         this.store = store;
         this.context = context;
         this.progress = progress;
+    }
+
+    void appendCompression(int iteration, ContextCompression compression) {
+        store.appendCompression(context.identity(), context.runId(), iteration, compression);
     }
 
     /** 按当前游标保存完整助手消息，不修改序号和流式缓存。 */

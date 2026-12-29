@@ -14,7 +14,7 @@ import { Input } from './components/ui/Input';
 const tabs = [
   { id: 'repository', title: 'Git 仓库', icon: GitBranch, description: '绑定 Git 仓库，用于查看和维护 dbt 模型及指标、维度、数据集等数据资产的定义。' },
   { id: 'platform', title: '指标平台', icon: KeyRound, description: '配置读取资产目录和查询指标所需的个人令牌。' },
-  { id: 'ods', title: '上游数据源', icon: Database, description: '配置读取原始业务表的 StarRocks 连接。请使用只读账号，每个连接仅访问一个 schema 的原生表。' },
+  { id: 'ods', title: '上游数据源', icon: Database, description: '配置 StarRocks 连接。Schema 是默认库，跨库访问和写入权限由数据库账号决定。仅需查询时建议使用只读账号。' },
 ] as const;
 
 type Tab = typeof tabs[number]['id'];

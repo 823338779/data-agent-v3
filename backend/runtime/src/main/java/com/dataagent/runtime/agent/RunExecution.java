@@ -1,6 +1,7 @@
 package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentEvent;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -26,5 +27,12 @@ public final class RunExecution {
         this.workflow = new RunWorkflowTrack(claimedWorkflow);
         this.events = new RunEventPublisher(context.sessionId(), this.progress, events);
         this.persistence = new RunPersistence(store, this.context, this.progress);
+    }
+
+    /** 压缩发生在下一次模型调用之前。用该轮次配对开始和结果，压缩本身不占用模型轮次。 */
+    public void reportCompression(ContextCompression compression) {
+        int iteration = progress.modelCallCount() + 1;
+        persistence.appendCompression(iteration, compression);
+        events.contextCompression(iteration, compression);
     }
 }

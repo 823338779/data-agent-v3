@@ -12,6 +12,32 @@ export interface AgentToolCall {
   error: boolean;
   /** 工具耗时（毫秒），开始事件中为 null。 */
   durationMs: number | null;
+  /** 工作流内的一次节点访问，跨轮恢复时不变。 */
+  visitId?: string;
+}
+
+export const workflowNodeStatuses = [
+  'RUNNING', 'WAITING', 'COMPLETED', 'STOPPED', 'FAILED', 'ITERATION_LIMIT', 'INTERRUPTED', 'RECORDED',
+] as const;
+
+export interface WorkflowNodeProgress {
+  instanceId: string;
+  workflowName: string;
+  nodeId: string;
+  visitId: string;
+  status: typeof workflowNodeStatuses[number];
+  output: string | null;
+}
+
+export const compressionStatuses = ['RUNNING', 'COMPLETED', 'FAILED', 'INTERRUPTED'] as const;
+
+export interface ContextCompression {
+  status: typeof compressionStatuses[number];
+  visitId: string | null;
+  messageCount: number;
+  tokensBefore: number;
+  tokensAfter: number | null;
+  durationMs: number | null;
 }
 
 export interface PendingQuestion {
@@ -29,7 +55,9 @@ export type WorkflowAction = 'commit' | 'keepDraft' | 'revise' | 'changeSpec' | 
 export interface AgentEvent {
   /** 与 SSE event 行相同的事件类型。 */
   type: 'STARTED' | 'MODEL_STARTED' | 'REASONING_DELTA' | 'TEXT_DELTA' | 'MODEL_COMPLETED'
-    | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'TOOL_SKIPPED' | 'COMPLETED' | 'ERROR';
+    | 'TOOL_STARTED' | 'TOOL_COMPLETED' | 'TOOL_SKIPPED' | 'WORKFLOW_NODE' | 'CONTEXT_COMPRESSION' | 'COMPLETED' | 'ERROR';
+  node?: WorkflowNodeProgress;
+  compression?: ContextCompression;
   /** 发起此次请求的会话，用于校验事件归属。 */
   sessionId: string;
   /** 模型调用轮次从 1 开始，STARTED 为 0。 */
@@ -61,6 +89,8 @@ type ToolCallState = 'running' | 'pending' | 'success' | 'error' | 'unknown' | '
 export type MessagePart =
   | { kind: 'reasoning'; iteration: number; text: string }
   | { kind: 'text'; iteration: number; text: string }
+  | { kind: 'workflow'; iteration: number; node: WorkflowNodeProgress }
+  | { kind: 'compression'; iteration: number; compression: ContextCompression }
   | { kind: 'tool'; iteration: number; tool: AgentToolCall; state: ToolCallState };
 
 /** 界面中的一条完整助手回复，可包含多次模型调用的正文和工具卡片。 */

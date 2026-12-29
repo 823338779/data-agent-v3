@@ -1,11 +1,13 @@
 package com.dataagent.app;
 
 import com.dataagent.app.ods.OdsBindingService;
+import com.dataagent.app.workflow.DbtModelingWorkflow;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
@@ -17,12 +19,16 @@ import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.model.ods.OdsSelection;
 import com.dataagent.model.persistence.ConversationHistoryView;
+import com.dataagent.model.persistence.ConversationHistoryEvent;
 import com.dataagent.model.persistence.ConversationRun;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.persistence.ConversationSummary;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.entity.ChatCheckpointEntity;
+import com.dataagent.persistence.entity.ChatRunEntity;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatCheckpointPersistenceService;
 import com.dataagent.persistence.service.ChatRunPersistenceService;
@@ -39,6 +45,7 @@ import com.dataagent.tool.git.GitToolContext;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -46,7 +53,6 @@ import java.util.UUID;
 import lombok.AccessLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
@@ -120,6 +126,9 @@ public class PostgresConversationStore implements ConversationStore {
                         new UserAnswer(questionReply, question.getText(), Instant.now().toString()))
                 : null;
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question.getText()));
+        if (claimed != null) {
+            historyMessagePersistenceService.appendNode(userId, sessionId, runId, claimed.progress(WorkflowNodeStatus.RUNNING, null));
+        }
         chatSessionPersistenceService.touch(userId, sessionId);
         return new AcceptedRun(new RunContext(identity, sessionId, runId, Map.copyOf(turn)), state, claimed);
     }
@@ -175,24 +184,40 @@ public class PostgresConversationStore implements ConversationStore {
         if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
-        return workflowStore.start(identity, sessionId, runId, initial);
+        WorkflowSnapshot started = workflowStore.start(identity, sessionId, runId, initial);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, started.progress(WorkflowNodeStatus.RUNNING, null));
+        return started;
     }
 
     @Override
     @Transactional
-    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
-        lockActiveRunAndGetSessionId(identity.userId(), runId);
-        return workflowStore.advance(identity, runId, current, next);
+    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed) {
+        String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
+        WorkflowSnapshot saved = workflowStore.advance(identity, runId, current, next);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, completed);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, saved.progress(WorkflowNodeStatus.RUNNING, null));
+        return saved;
     }
 
     @Override
     @Transactional
-    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
+            WorkflowNodeProgress completed) {
         if (next.pendingQuestion() != null || !WorkflowGraph.END.equals(next.nodeId())) {
             throw new IllegalArgumentException("工作流尚未到达结束节点");
         }
-        lockActiveRunAndGetSessionId(identity.userId(), runId);
+        String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
         workflowStore.finish(identity, runId, current, next);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, completed);
+    }
+
+    @Override
+    @Transactional
+    public void appendCompression(AccountIdentity identity, String runId, int iteration, ContextCompression compression) {
+        UUID userId = identity.userId();
+        String sessionId = lockActiveRunAndGetSessionId(userId, runId);
+        historyMessagePersistenceService.appendCompression(userId, sessionId, runId, iteration, compression);
     }
 
     @Override
@@ -225,6 +250,8 @@ public class PostgresConversationStore implements ConversationStore {
             }
             // 工作流暂停态与主对话断点、公开回复、Run COMPLETED 在同一事务内原子提交。
             workflowStore.finish(identity, runId, workflowPause.current(), workflowPause.next());
+            historyMessagePersistenceService.appendNode(userId, sessionId, runId,
+                    workflowPause.next().progress(WorkflowNodeStatus.WAITING, null));
         }
         appendAssistantMessage(userId, sessionId, runId, messageSequence, modelIteration, answer, false);
         checkpoints.put(userId, sessionId, runId, state);
@@ -260,6 +287,7 @@ public class PostgresConversationStore implements ConversationStore {
         WorkflowSnapshot waiting = current.withPendingAnswer(null);
         if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
         workflowStore.finish(identity, runId, current, waiting);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, waiting.progress(WorkflowNodeStatus.WAITING, null));
         finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
     }
 
@@ -339,9 +367,32 @@ public class PostgresConversationStore implements ConversationStore {
     }
 
     private List<ConversationRun> readRuns(UUID userId, String sessionId) {
-        Map<String, List<Message>> messagesByRunId = historyMessagePersistenceService.messagesByRun(userId, sessionId);
-        return chatRunPersistenceService.forSession(userId, sessionId).stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
-                row.getStatusNote(), List.copyOf(messagesByRunId.getOrDefault(row.getRunId(), List.of())))).toList();
+        Map<String, List<ConversationHistoryEvent>> events = historyMessagePersistenceService.eventsByRun(userId, sessionId);
+        List<ChatRunEntity> runs = chatRunPersistenceService.forSession(userId, sessionId);
+        appendLegacyWorkflowOutputs(userId, sessionId, runs, events);
+        return runs.stream().map(row -> new ConversationRun(row.getRunId(), ConversationRunStatus.valueOf(row.getRunStatus()),
+                row.getStatusNote(), List.copyOf(events.getOrDefault(row.getRunId(), List.of())))).toList();
+    }
+
+    /** 只有完全没有节点事件的旧实例，才在最后一轮补充它仍然保存的结果。 */
+    private void appendLegacyWorkflowOutputs(UUID userId, String sessionId, List<ChatRunEntity> runs,
+            Map<String, List<ConversationHistoryEvent>> events) {
+        Map<String, String> lastRunByInstance = new LinkedHashMap<>();
+        for (ChatRunEntity row : runs) {
+            if (row.getWorkflowInstanceId() != null) lastRunByInstance.put(row.getWorkflowInstanceId(), row.getRunId());
+        }
+        for (List<ConversationHistoryEvent> run : events.values()) {
+            for (ConversationHistoryEvent event : run) {
+                if (event.node() != null) lastRunByInstance.remove(event.node().instanceId());
+            }
+        }
+        if (lastRunByInstance.isEmpty()) return;
+        workflowStore.completedSnapshots(userId, sessionId, lastRunByInstance.keySet()).forEach((id, snapshot) -> {
+            if (DbtModelingWorkflow.NAME.equals(snapshot.workflowName())) {
+                List<ConversationHistoryEvent> run = events.get(lastRunByInstance.get(id));
+                DbtModelingWorkflow.savedOutputs(snapshot).forEach(node -> run.add(new ConversationHistoryEvent(null, node)));
+            }
+        });
     }
 
     private String lockActiveRunAndGetSessionId(UUID userId, String runId) {

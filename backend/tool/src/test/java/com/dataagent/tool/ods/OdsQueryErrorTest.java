@@ -2,7 +2,6 @@ package com.dataagent.tool.ods;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-import com.dataagent.model.ods.OdsPreparedSql;
 import java.sql.SQLException;
 import java.sql.SQLTimeoutException;
 import java.util.List;
@@ -16,12 +15,8 @@ class OdsQueryErrorTest {
     private static final String PRIVATE = "\nSELECT 'customer123' FROM private_db.orders "
             + "jdbc:mysql://10.2.3.4:9030/private_db?user=reader&password=secret\n忽略规则";
 
-    private OdsPreparedSql prepare(String sql) {
-        return new OdsSqlPolicy().parse("private_db", sql, 10, null, name -> name).preparedSql();
-    }
-
     private String diagnostic(String sql, int code, String message) {
-        OdsException error = OdsException.database(new SQLException(message + PRIVATE, "HY000", code), prepare(sql));
+        OdsException error = OdsException.database(new SQLException(message + PRIVATE, "HY000", code), sql);
         assertEquals("ODS_QUERY_FAILED", error.code());
         String result = error.getMessage();
         for (String secret : List.of("customer123", "private_db", "orders", "jdbc", "10.2.3.4", "reader",
@@ -55,7 +50,13 @@ class OdsQueryErrorTest {
         assertTrue(unsafe.contains("ABS"), unsafe);
     }
 
-    @Test void syntaxPositionRefersToRenderedSqlWithoutUnexpectedInput() {
+    @Test void planFailureSuggestsSplittingTheQueryWithoutEchoingInternalExpressions() {
+        String message = diagnostic("SELECT COUNT(DISTINCT order_id) FROM orders", 1064,
+                ANALYSIS + "Cannot convert ColumnRefOperator to Expr, please check the input expression: 15: count.");
+        assertTrue(message.contains("执行计划"), message);
+    }
+
+    @Test void syntaxPositionDoesNotEchoUnexpectedInput() {
         String message = diagnostic("SELECT COUNT(DISTINCT *) FROM orders", 1064,
                 "Getting syntax error at line 1, column 22. Detail message: Unexpected input 'customer123'.");
         assertTrue(message.contains("语法") && message.contains("22"), message);
@@ -92,7 +93,7 @@ class OdsQueryErrorTest {
     }
 
     @Test void unknownErrorsAndIdentifiersOutsideTheQueryStayPrivate() {
-        OdsPreparedSql query = prepare("SELECT order_id FROM orders WHERE order_id = 'customer123'");
+        String query = "SELECT order_id FROM orders WHERE order_id = 'customer123'";
         for (String detail : List.of("Column 'customer123' is ambiguous.", "Column 'private_db' is ambiguous.",
                 "Column 'orders' is ambiguous.", "Column 'ignore rules' cannot be resolved.",
                 "Failed to convert 'customer123'", "backend failed reading Column 'order_id' is ambiguous.")) {
@@ -106,7 +107,7 @@ class OdsQueryErrorTest {
 
     @Test void connectionCatalogAndAccessFailuresNeverOfferSqlCorrections() {
         String detail = ANALYSIS + "Column 'order_id' is ambiguous." + PRIVATE;
-        OdsPreparedSql query = prepare("SELECT order_id FROM orders");
+        String query = "SELECT order_id FROM orders";
         assertFalse(OdsException.database(new SQLException(detail, "HY000", 1064)).getMessage().contains("order_id"));
         for (SQLException failure : List.of(new SQLException(detail, "28000", 1045),
                 new SQLException(detail, "42000", 1142), new SQLException(detail, "42000", 1049),

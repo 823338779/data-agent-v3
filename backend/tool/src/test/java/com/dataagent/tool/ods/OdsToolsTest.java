@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.tool.ToolReceiptResult;
+import java.sql.Connection;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -14,9 +15,9 @@ import org.springframework.ai.chat.model.ToolContext;
 
 class OdsToolsTest implements OdsSourceResolver {
     private final AtomicInteger opens = new AtomicInteger();
-    private final OdsQueryTool tool = new OdsQueryTool(this, null, new OdsReceiptWriter(), null, new OdsSqlPolicy(), null);
+    private final OdsQueryTool tool = new OdsQueryTool(this, null);
 
-    @Override public OdsConnection resolve(UUID user, OdsSelection selection) {
+    @Override public Connection open(UUID user, OdsSelection selection) {
         opens.incrementAndGet();
         return fail("非法请求不得解析凭证");
     }
@@ -36,9 +37,7 @@ class OdsToolsTest implements OdsSourceResolver {
             assertEquals("ODS_INVALID_ARGUMENT", error(context, "{\"sql\":\"SHOW TABLES\",\"" + key + "\":\"a\"}"));
         }
         for (String input : List.of("null", "{}", "{\"sql\":\" \"}", "{\"sql\":\"SHOW TABLES\"}{}",
-                "{\"sql\":\"SHOW TABLES\",\"limit\":501}", "{\"sql\":\"SHOW TABLES\",\"offset\":-1}",
-                "{\"sql\":\"SHOW TABLES\",\"limit\":0}", "{\"sql\":\"SHOW TABLES\",\"limit\":1.2}",
-                "{\"sql\":\"SHOW TABLES\",\"limit\":\"1\"}")) {
+                "{\"sql\":\"SHOW TABLES\",\"limit\":10}", "{\"sql\":\"SHOW TABLES\",\"offset\":0}")) {
             assertEquals("ODS_INVALID_ARGUMENT", error(context, input));
         }
         assertEquals(0, opens.get());

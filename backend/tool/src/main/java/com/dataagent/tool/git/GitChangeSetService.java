@@ -48,8 +48,11 @@ public class GitChangeSetService {
     }
 
     GitChangeSetResponse edit(String sessionId, GitRepository repository, String path, String operation, String oldText, String newText) {
-        GitChangeSet changeSet = draft(sessionId, repository.userId());
         requirePath(path);
+        if ("create".equals(operation) || "replace".equals(operation)) {
+            requireEditText(operation, oldText, newText);
+        }
+        GitChangeSet changeSet = draft(sessionId, repository.userId());
         GitRepositorySnapshot draftSnapshot = repository.snapshot();
         String currentContent = draftSnapshot.content(path);
         String updatedContent;
@@ -58,12 +61,9 @@ public class GitChangeSetService {
             draftSnapshot.requireParentDirectories(path);
             // Gitea 批量写入按提交前的树校验父路径，不能在同一批中把文件转换为目录。
             base(changeSet, repository).requireParentDirectories(path);
-            requireText(newText);
             updatedContent = newText;
         } else if ("replace".equals(operation)) {
             if (currentContent == null) throw failure("NOT_FOUND", "文件不存在，请先读取或创建文件。");
-            requireText(newText);
-            if (oldText == null || oldText.isEmpty()) throw failure("INVALID_ARGUMENT", "oldText 不能为空。");
             int matchStartIndex = currentContent.indexOf(oldText);
             if (matchStartIndex < 0 || currentContent.indexOf(oldText, matchStartIndex + 1) >= 0) {
                 throw failure("REPLACE_NOT_UNIQUE", "oldText 必须在当前文件中恰好出现一次，请重新读取并提供足够上下文。");
@@ -187,10 +187,20 @@ public class GitChangeSetService {
         }
     }
 
-    private static void requireText(String text) {
-        if (text == null) throw failure("INVALID_ARGUMENT", "请提供 newText，空字符串表示空内容。");
+    private static void requireEditText(String operation, String oldText, String newText) {
+        List<String> missing = new ArrayList<>();
+        if ("replace".equals(operation) && (oldText == null || oldText.isEmpty())) missing.add("oldText");
+        if (newText == null) missing.add("newText");
+        if (!missing.isEmpty()) {
+            String required = "create".equals(operation)
+                    ? "newText 必须是完整文件内容，只有创建空文件时才传空字符串"
+                    : "oldText 必须是唯一匹配的非空原文，newText 是替换后的片段，删除片段时传空字符串";
+            throw new GitRepositoryException("INVALID_ARGUMENT",
+                    "git_edit " + operation + " 缺少 " + String.join("、", missing) + "。" + required
+                            + "。请保留原 path，补齐后再调用，不要换文件试探。", missing);
+        }
         try {
-            GitText.scan(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)), null, line -> {});
+            GitText.scan(new ByteArrayInputStream(newText.getBytes(StandardCharsets.UTF_8)), null, line -> {});
         } catch (IOException failure) { throw new IllegalStateException(failure); }
     }
 

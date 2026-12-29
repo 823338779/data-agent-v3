@@ -38,7 +38,7 @@ it('testsUnsavedValuesWithoutSaving', async () => {
   fireEvent.change(screen.getByLabelText('端口'), { target: { value: '9031' } });
   fireEvent.change(password, { target: { value: 'new password' } });
   fireEvent.click(screen.getByText('测试连接'));
-  await screen.findByText(/未发现可读原生表/);
+  await screen.findByText(/没有可见的表或视图/);
   expect(calls.at(-1)).toMatchObject({ path: base + '/test', method: 'POST',
     body: { id: 'a', expectedVersion: 4, password: 'new password', port: 9031 } });
   expect(calls.filter(call => call.method === 'PUT')).toHaveLength(0);
@@ -54,7 +54,7 @@ it.each(['', 'test-password'])('testsAndSavesTheSameConnectionFields with passwo
   }
   expect((screen.getByLabelText('密码') as HTMLInputElement).required).toBe(false);
   fireEvent.click(screen.getByText('测试连接'));
-  await screen.findByText(/未发现可读原生表/);
+  await screen.findByText(/没有可见的表或视图/);
   fireEvent.click(screen.getByText('保存数据源'));
   await screen.findByText('数据源已保存。');
   const body = { name: '订单库', host: 'shop.example', port: 9030, schema: 'ods_shop', username: 'reader', password };
@@ -71,7 +71,7 @@ it('testsAndSavesAnExplicitEmptyPasswordWhenEditing', async () => {
   expect(password.disabled).toBe(true);
   expect(password.value).toBe('');
   fireEvent.click(screen.getByText('测试连接'));
-  await screen.findByText(/未发现可读原生表/);
+  await screen.findByText(/没有可见的表或视图/);
   fireEvent.click(screen.getByText('保存数据源'));
   await screen.findByText('数据源已保存。');
   expect(calls[1]).toMatchObject({ path: base + '/test', body: { password: '', useEmptyPassword: true } });
@@ -128,7 +128,7 @@ it.each([['主机', 'other'], ['端口', '9031'], ['数据库用户名', 'new_re
     expect(password.value).toBe('');
     expect(password.required).toBe(false);
     fireEvent.click(screen.getByText('测试连接'));
-    await screen.findByText(/未发现可读原生表/);
+    await screen.findByText(/没有可见的表或视图/);
     fireEvent.click(screen.getByText('保存数据源'));
     await screen.findByText('数据源已保存。');
     expect(calls[1]).toMatchObject({ path: base + '/test', body: { password: '' } });

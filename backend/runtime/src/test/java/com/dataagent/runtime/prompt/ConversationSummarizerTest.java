@@ -1,22 +1,37 @@
 package com.dataagent.runtime.prompt;
 
 import com.dataagent.model.account.AccountIdentity;
+import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ContextCompressionStatus;
+import com.dataagent.model.agent.RunContext;
+import com.dataagent.runtime.agent.RecordingConversationStore;
+import com.dataagent.runtime.agent.RunExecution;
+import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
-import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ConversationSummarizerTest {
+    private final List<AgentEvent> events = new ArrayList<>();
+    private final RunContext context = new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of());
+    private final RunExecution run = new RunExecution(context, null, events::add, new RecordingConversationStore());
+    private final ToolCallingChatOptions options = ToolCallingChatOptions.builder().build();
+
     @Test
     void summarizationReplacesOlderMessages() {
         ChatModel summaryModel = new SummaryChatModel();
@@ -29,10 +44,25 @@ class ConversationSummarizerTest {
                 new AssistantMessage("second answer"),
                 new UserMessage("latest question")
         ));
-        summarizer.beforeModel(new AccountIdentity(UUID.randomUUID()), state, ToolCallingChatOptions.builder().build());
+        summarizer.beforeModel(run, state, options);
 
         List<Message> updated = state.messages();
         assertTrue(updated.stream().anyMatch(ConversationSummarizerHook::isSummary));
         assertTrue(updated.size() < 6);
+        summarizer.beforeModel(run, state, options);
+        assertEquals(List.of(ContextCompressionStatus.RUNNING, ContextCompressionStatus.COMPLETED),
+                events.stream().map(event -> event.getCompression().status()).toList());
+    }
+
+    @Test
+    void emptySummaryReportsFailureAndKeepsTheOriginalContext() {
+        List<Message> original = List.of(new UserMessage("原问题"), new AssistantMessage("原回答"), new UserMessage("新问题"));
+        AgentLoopState state = new AgentLoopState(original);
+        ChatModel empty = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("  "))));
+        new ConversationSummarizerHook(empty, 1, 1).beforeModel(run, state, options);
+
+        assertEquals(original, state.messages());
+        assertEquals(List.of(ContextCompressionStatus.RUNNING, ContextCompressionStatus.FAILED),
+                events.stream().map(event -> event.getCompression().status()).toList());
     }
 }

@@ -10,18 +10,21 @@ import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.git.GitChangeSetStatus;
 import com.dataagent.model.git.GitFileChange;
 import com.dataagent.model.tool.AgentTool;
+import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowNodeStatus;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowNodeContext;
 import com.dataagent.tool.git.GitCommitTool;
 import com.dataagent.tool.git.GitDiffTool;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;
 import org.springframework.stereotype.Component;
 
@@ -30,6 +33,7 @@ import org.springframework.stereotype.Component;
 public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     public static final String NAME = "dbt-modeling";
     public static final int VERSION = 1;
+
     private static final String KNOWLEDGE_RULE = """
             检索结果之间或与前序节点的资料出现未解决的矛盾时，立即单独调用 ask_user，列明出处与分歧。
             等待明确答复后再执行依赖操作。将用到的口径、出处和用户选择写入本节点的输出。
@@ -50,6 +54,24 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         this.changeSetRepository = changeSetRepository;
         this.diffTool = diffTool;
         this.commitTool = commitTool;
+    }
+
+    /** 旧版只保存最后一次建模结果。没有记录的节点、重试和工具归属不做推断。 */
+    public static List<WorkflowNodeProgress> savedOutputs(WorkflowSnapshot snapshot) {
+        List<WorkflowNodeProgress> outputs = new ArrayList<>();
+        for (String node : List.of("spec", "plan", "draft", "review")) {
+            String output = switch (node) {
+                case "draft" -> (String) snapshot.variables().get("draftSummary");
+                case "review" -> "keepDraft".equals(snapshot.variables().get("reviewAction")) ? "保留草稿" :
+                        "commit".equals(snapshot.variables().get("reviewAction")) ? "提交当前草稿" : null;
+                default -> (String) snapshot.variables().get(node);
+            };
+            if (output != null) {
+                outputs.add(new WorkflowNodeProgress(snapshot.instanceId(), NAME, node,
+                        snapshot.instanceId() + "-" + node, WorkflowNodeStatus.RECORDED, output));
+            }
+        }
+        return outputs;
     }
 
     @Override
@@ -100,6 +122,12 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                 (context, reply) -> {});
         graph.addActionNode("lookupCommit", this::lookupCommit);
 
+        graph.showNodeOutput("spec", "spec");
+        graph.showNodeOutput("plan", "plan");
+        graph.showNodeOutput("draft", "draftSummary");
+        graph.showNodeOutput("commit", "result");
+        graph.showNodeOutput("lookupCommit", "result");
+
         graph.addEdge(WorkflowGraph.START, "spec");
         graph.addConditionEdge("spec", context -> nextAfterOds(context, "plan"));
         graph.addConditionEdge("plan", context -> nextAfterOds(context, "draft"));
@@ -124,7 +152,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         String reason = missing ? "本会话未选择上游数据源" : "上游数据源已变更或删除";
         String action = missing ? "请从输入框选择数据源并发送「继续」。"
                 : "请在新会话选择数据源后重新核实。原草稿可在本会话查看。";
-        Map<String, Object> diff = reviewDiff(context.toolContext());
+        Map<String, Object> diff = reviewDiff(context);
         List<?> files = (List<?>) diff.get("diffs");
         String draft = files.isEmpty() ? "没有待提交的文件。"
                 : "已保留 " + diff.get("branch") + " 的草稿文件 "
@@ -135,7 +163,7 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
     }
 
     private PendingQuestion buildReviewQuestion(WorkflowNodeContext nodeContext) {
-        Map<String, Object> capturedDiff = reviewDiff(nodeContext.toolContext());
+        Map<String, Object> capturedDiff = reviewDiff(nodeContext);
         boolean hasChanges = !((List<?>) capturedDiff.get("diffs")).isEmpty();
         return question(reviewText(nodeContext.variables(), capturedDiff), "review", hasChanges
                 ? List.of("commit", "keepDraft", "revise", "changeSpec")
@@ -164,23 +192,21 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
 
     @SuppressWarnings("unchecked")
     private void commit(WorkflowNodeContext nodeContext) {
-        Map<String, Object> toolContextValues = nodeContext.toolContext();
         Map<String, Object> data = nodeContext.variables();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String approvedChangeSetId = (String) approved.get("changeSetId");
         Map<String, Object> result = approvedChangeSetId.isEmpty()
                 ? Map.of("status", "REJECTED", "message", "当前会话没有待提交的草稿。")
-                : submitDraft(toolContextValues, "dbt: " + firstLine((String) data.get("spec")));
+                : submitDraft(nodeContext, "dbt: " + firstLine((String) data.get("spec")));
         applyCommitOutcome(data, result);
     }
 
     @SuppressWarnings("unchecked")
     private void lookupCommit(WorkflowNodeContext nodeContext) {
-        Map<String, Object> toolContextValues = nodeContext.toolContext();
         Map<String, Object> data = nodeContext.variables();
         Map<String, Object> approved = (Map<String, Object>) data.get("approval");
         String approvedChangeSetId = (String) approved.get("changeSetId");
-        Map<String, Object> result = lookupCommitStatus(toolContextValues, approvedChangeSetId);
+        Map<String, Object> result = lookupCommitStatus(nodeContext, approvedChangeSetId);
         applyCommitOutcome(data, result);
     }
 
@@ -212,10 +238,10 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         return currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSetStatus.DRAFT);
     }
 
-    private Map<String, Object> reviewDiff(Map<String, Object> toolContextValues) {
-        Optional<GitChangeSet> draft = currentDraft(toolContextValues);
+    private Map<String, Object> reviewDiff(WorkflowNodeContext context) {
+        Optional<GitChangeSet> draft = currentDraft(context.toolContext());
         if (draft.isEmpty()) return Map.of("diffs", List.of());
-        JSONObject result = JSON.parseObject(diffTool.call("{}", new ToolContext(toolContextValues)));
+        JSONObject result = JSON.parseObject(context.callTool(diffTool, "{}"));
         // git_diff 限制单文件返回长度，审阅时同时提供该文件的完整前后内容。
         for (JSONObject file : result.getList("diffs", JSONObject.class)) {
             if (file.getBooleanValue("truncated")) {
@@ -227,11 +253,11 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         return result;
     }
 
-    private Map<String, Object> submitDraft(Map<String, Object> toolContextValues, String message) {
+    private Map<String, Object> submitDraft(WorkflowNodeContext context, String message) {
         try {
-            return callCommit(toolContextValues, message);
+            return callCommit(context, message);
         } catch (RuntimeException failure) {
-            if (currentChangeSet(toolContextValues).filter(change -> change.getStatus() == GitChangeSetStatus.SUBMITTING).isPresent()) {
+            if (currentChangeSet(context.toolContext()).filter(change -> change.getStatus() == GitChangeSetStatus.SUBMITTING).isPresent()) {
                 return Map.of("status", "UNKNOWN");
             }
             if (failure instanceof ToolExecutionException error) {
@@ -241,19 +267,19 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
         }
     }
 
-    private Map<String, Object> lookupCommitStatus(Map<String, Object> toolContextValues, String changeSetId) {
+    private Map<String, Object> lookupCommitStatus(WorkflowNodeContext context, String changeSetId) {
         // 只有原修改集处于已发送状态时，git_commit 才具有只读查询语义。
-        if (currentChangeSet(toolContextValues).filter(change -> change.getChangeSetId().equals(changeSetId)
+        if (currentChangeSet(context.toolContext()).filter(change -> change.getChangeSetId().equals(changeSetId)
                 && change.getStatus() != GitChangeSetStatus.DRAFT).isEmpty()) return Map.of("status", "UNKNOWN");
         try {
-            return callCommit(toolContextValues, "");
+            return callCommit(context, "");
         } catch (RuntimeException unavailable) {
             return Map.of("status", "UNKNOWN");
         }
     }
 
-    private JSONObject callCommit(Map<String, Object> toolContextValues, String message) {
-        return JSON.parseObject(commitTool.call(JSON.toJSONString(Map.of("message", message)), new ToolContext(toolContextValues)));
+    private JSONObject callCommit(WorkflowNodeContext context, String message) {
+        return JSON.parseObject(context.callTool(commitTool, JSON.toJSONString(Map.of("message", message))));
     }
 
     private static String firstLine(String text) {

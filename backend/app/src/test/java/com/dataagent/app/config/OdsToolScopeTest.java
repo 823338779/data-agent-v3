@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.ods.*;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.agent.ReactAgent;
@@ -15,22 +16,24 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.ods.OdsSourceResolver;
+import java.sql.Connection;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import reactor.core.publisher.Flux;
-import com.dataagent.model.agent.RunContext;
 
 class OdsToolScopeTest implements OdsSourceResolver {
     private final List<String> prompts = new ArrayList<>();
+    private final List<OdsBinding> bindings = new ArrayList<>();
     private final List<Set<String>> toolSets = new ArrayList<>();
 
-    @Override public OdsConnection resolve(UUID user, OdsSelection selection) {
+    @Override public Connection open(UUID user, OdsSelection selection) {
         return fail("模型请求不应解密凭证");
     }
 
@@ -38,17 +41,18 @@ class OdsToolScopeTest implements OdsSourceResolver {
         return fail();
     }
 
-    @Test void scopesPromptToRun() {
+    @Test void keepsDatabaseConfigurationInToolContextAcrossRunsAndWorkflowNodes() {
         try (AnnotationConfigApplicationContext spring = context()) {
             ReactAgent agent = agent(spring);
             run(agent, "ods_a");
             run(agent, "ods_b");
-            run(agent, "ods_a");
-            assertTrue(prompts.get(0).contains("ods_a"));
-            assertFalse(prompts.get(0).contains("ods_b"));
-            assertFalse(prompts.get(1).contains("ods_a"));
-            assertEquals(prompts.get(0), prompts.get(2));
-            assertFalse(prompts.toString().contains("sample-secret"));
+            run(agent.forNode("developer"), "ods_a");
+            assertEquals(List.of("ods_a", "ods_b", "ods_a"), bindings.stream().map(OdsBinding::schema).toList());
+            assertEquals("仅工具可见", bindings.get(0).name());
+            assertEquals(1, new HashSet<>(prompts).size());
+            for (String value : List.of("ods_a", "ods_b", "仅工具可见", "sample-secret")) {
+                assertFalse(prompts.toString().contains(value), value);
+            }
         }
     }
 
@@ -99,6 +103,8 @@ class OdsToolScopeTest implements OdsSourceResolver {
     private ReactAgent agent(AnnotationConfigApplicationContext spring) {
         ModelInterceptor capture = (id, state, tools, attrs, prompt, next) -> {
             prompts.add(prompt.getInstructions().get(0).getText());
+            ToolCallingChatOptions options = (ToolCallingChatOptions) prompt.getOptions();
+            bindings.add((OdsBinding) options.getToolContext().get(OdsBinding.CONTEXT_KEY));
             toolSets.add(tools.keySet());
             return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("完成")))));
         };
@@ -111,7 +117,7 @@ class OdsToolScopeTest implements OdsSourceResolver {
     private void run(ReactAgent agent, String schema) {
         Map<String, Object> values = new HashMap<>();
         values.put("private", "sample-secret");
-        if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "A", schema, false));
+        if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "仅工具可见", schema, false));
         RunExecution run = new RunExecution(
                 new RunContext(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(), values),
                 null, event -> {}, null);

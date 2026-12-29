@@ -14,7 +14,9 @@ import com.dataagent.persistence.mapper.WorkflowInstanceMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.stereotype.Service;
@@ -53,6 +55,15 @@ public class WorkflowInstancePersistenceService {
                 .eq(WorkflowInstanceEntity::getUserId, userId)
                 .eq(WorkflowInstanceEntity::getWorkflowInstanceId, instanceId)
                 .one();
+    }
+
+    public Map<String, WorkflowSnapshot> completedSnapshots(UUID userId, String sessionId, Set<String> instanceIds) {
+        return ChainWrappers.lambdaQueryChain(mapper)
+                .eq(WorkflowInstanceEntity::getUserId, userId)
+                .eq(WorkflowInstanceEntity::getSessionId, sessionId)
+                .eq(WorkflowInstanceEntity::getWorkflowStatus, "COMPLETED")
+                .in(WorkflowInstanceEntity::getWorkflowInstanceId, instanceIds)
+                .list().stream().collect(Collectors.toMap(WorkflowInstanceEntity::getWorkflowInstanceId, this::decode));
     }
 
     // 受理事务用行锁领取等待实例，避免两个回复都拿到执行权。

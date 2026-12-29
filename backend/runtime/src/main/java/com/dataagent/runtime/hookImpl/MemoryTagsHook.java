@@ -1,8 +1,8 @@
 package com.dataagent.runtime.hookImpl;
 
-import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.persistence.service.UserMemoryPersistenceService;
+import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.Hook;
 import com.dataagent.tool.memory.MemoryTool;
 import java.util.List;
@@ -21,14 +21,14 @@ public final class MemoryTagsHook implements Hook {
     private final UserMemoryPersistenceService userMemoryService;
 
     @Override
-    public void beforeModel(AccountIdentity identity, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
         List<String> tags = null;
         List<ToolCallback> toolCallbacks = options.getToolCallbacks();
         if (toolCallbacks != null) {
             for (ToolCallback tool : toolCallbacks) {
                 if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
                 if (tags == null) {
-                    tags = userMemoryService.listTags(identity.userId());
+                    tags = userMemoryService.listTags(run.context().identity().userId());
                 }
                 memory.refreshTags(tags);
             }

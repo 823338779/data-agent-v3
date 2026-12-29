@@ -51,7 +51,7 @@ class DbtOdsStopInterceptorTest {
         ToolContext chatContext = new ToolContext(Map.of());
 
         ToolReceiptResult sqlSyntax = new ToolReceiptResult(new ToolResultPart("c1", OdsQueryTool.NAME,
-                List.of(TextPart.of("syntax error")), true, null, Map.of("odsError", "ODS_SQL_SYNTAX")));
+                List.of(TextPart.of("syntax error")), true, null, Map.of("odsError", "ODS_QUERY_FAILED")));
         assertSame(sqlSyntax, interceptor.interceptToolCall(state, call, dbtContext, request -> sqlSyntax));
 
         ToolReceiptResult sourceMissingOutsideDbt = new ToolReceiptResult(new ToolResultPart("c1", OdsQueryTool.NAME,

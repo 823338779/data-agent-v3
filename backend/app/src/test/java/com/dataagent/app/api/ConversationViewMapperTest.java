@@ -1,5 +1,7 @@
 package com.dataagent.app.api;
 
+import com.dataagent.model.agent.ContextCompression;
+import com.dataagent.model.agent.ContextCompressionStatus;
 import com.dataagent.model.api.ConversationHistoryResponse;
 import com.dataagent.model.api.ConversationMessagePartView;
 import com.dataagent.model.api.ConversationMessageView;
@@ -19,6 +21,23 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConversationViewMapperTest {
+    private ConversationRun run(String id, ConversationRunStatus status, String note, List<Message> messages) {
+        return new ConversationRun(id, status, note, messages.stream()
+                .map(message -> new ConversationHistoryEvent(message, null)).toList());
+    }
+
+    @Test void interruptedRunClosesAnUnfinishedCompression() {
+        ContextCompression start = new ContextCompression(ContextCompressionStatus.RUNNING, null, 5, 4000, null, null);
+        ConversationRun run = new ConversationRun("r", ConversationRunStatus.INTERRUPTED, "服务重启",
+                List.of(new ConversationHistoryEvent(null, null, 3, start)));
+        ConversationHistoryView history = new ConversationHistoryView(
+                new ConversationSummary("s", "订单", Instant.EPOCH), List.of(run), null);
+        ConversationMessagePartView part = ConversationViewMapper.from(history).messages().get(0).parts().get(0);
+        assertEquals(3, part.iteration());
+        assertEquals(ContextCompressionStatus.INTERRUPTED, part.compression().status());
+        assertNull(part.compression().tokensAfter());
+    }
+
     @Test void returnsOnlySelectedOds() {
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s", "订单", Instant.EPOCH), List.of(), null);
@@ -34,9 +53,9 @@ class ConversationViewMapperTest {
         AssistantMessage question = HistoryMessages.restoreAssistant(1, 1, "",
                 List.of(new AssistantMessage.ToolCall("q", "function", "ask_user", "{}")), false);
         ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s", "口径", Instant.EPOCH), List.of(
-                new ConversationRun("old", ConversationRunStatus.FAILED, "中断", List.of(question)),
-                new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(parent)),
-                new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(question))),
+                run("old", ConversationRunStatus.FAILED, "中断", List.of(question)),
+                run("r1", ConversationRunStatus.COMPLETED, null, List.of(parent)),
+                run("r2", ConversationRunStatus.COMPLETED, null, List.of(question))),
                 new PendingQuestion("q", "核对口径", List.of()), "parent", "r1");
         ConversationHistoryResponse view = ConversationViewMapper.from(snapshot);
         assertEquals("unknown", view.messages().get(0).parts().get(0).state());
@@ -52,8 +71,8 @@ class ConversationViewMapperTest {
                 Map.of(ConversationTranscript.TOOL_ORIGIN_RUN, "r1"));
         ToolResponseMessage response = HistoryMessages.restoreToolReceipt(4, 2, 1, receipt, 5L);
         ConversationHistoryView snapshot = new ConversationHistoryView(new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(first)),
-                        new ConversationRun("r2", ConversationRunStatus.COMPLETED, null, List.of(second, response))), null);
+                List.of(run("r1", ConversationRunStatus.COMPLETED, null, List.of(first)),
+                        run("r2", ConversationRunStatus.COMPLETED, null, List.of(second, response))), null);
         List<ConversationMessageView> messages = ConversationViewMapper.from(snapshot).messages();
         assertEquals("origin-result", messages.get(0).parts().get(0).tool().getResultText());
         assertNull(messages.get(1).parts().get(0).tool().getResultText());
@@ -68,7 +87,7 @@ class ConversationViewMapperTest {
         PendingQuestion innerQuestion = new PendingQuestion("inner-review-1", "请审阅草稿", List.of(), "review", List.of("commit"), true);
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),
+                List.of(run("r1", ConversationRunStatus.COMPLETED, null, List.of(toolMessage, questionText))),
                 innerQuestion, "call-wf-1", "r1");
 
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
@@ -92,7 +111,7 @@ class ConversationViewMapperTest {
 
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
+                List.of(run("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(3, parts.size());
         assertEquals("reasoning", parts.get(0).kind());
@@ -115,7 +134,7 @@ class ConversationViewMapperTest {
                 .build();
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
+                List.of(run("r1", ConversationRunStatus.COMPLETED, null, List.of(assistant))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(2, parts.size());
         assertEquals("reasoning", parts.get(0).kind());
@@ -129,7 +148,7 @@ class ConversationViewMapperTest {
         AssistantMessage reasoningOnly = HistoryMessages.restoreAssistant(2, 2, List.of("仅思考"), "", List.of(), true);
         ConversationHistoryView snapshot = new ConversationHistoryView(
                 new ConversationSummary("s1", "test", Instant.EPOCH),
-                List.of(new ConversationRun("r1", ConversationRunStatus.FAILED, "中断", List.of(empty, reasoningOnly))), null);
+                List.of(run("r1", ConversationRunStatus.FAILED, "中断", List.of(empty, reasoningOnly))), null);
         List<ConversationMessagePartView> parts = ConversationViewMapper.from(snapshot).messages().get(0).parts();
         assertEquals(1, parts.size());
         assertEquals("reasoning", parts.get(0).kind());
