@@ -16,7 +16,10 @@
    - `repo-explorer`（仓库与模型探查）：专注探查 dbt Git 仓库目录、模型代码、草稿差异与技能规范；
    - `data-explorer`（数据与口径探查）：专注探查上游 StarRocks 表结构/数据、指标平台语义指标/SQL 与知识库/长期记忆中的业务口径。
 3. **干净上下文输入与单次结果回传**：SubAgent 仅接收主 Agent 显式委派的 `task` 指令启动全新 `AgentLoopState`，不混入主对话历史消息；完成后仅将最终回复文本作为 `sub_agent` 工具回执交回主 Agent。
-4. **复用 `Workflow` 底座实现挂起恢复与单节点卡片展示**：
+4. **主 Agent 状态显式区分与 Snapshot ID 全程绑定**：
+   - 主 `AgentLoopState`（通过 `PendingToolBatch` 与状态查询方法）显式区分当前是进入 `WORKFLOW`（`AWAITING_WORKFLOW`）还是进入 `SUB_AGENT`（`AWAITING_SUB_AGENT`），不混用同一挂起模式；
+   - 在创建 `WorkflowSnapshot` 的第一时间（进入节点执行前），即将该 Snapshot 的 `instanceId` 绑定到主 `AgentLoopState` 上（而非等到暂停时才回填），使主 Agent 状态在运行期内存、暂停期 `chat_checkpoint` 快照以及跨轮恢复校验中全程持有确定的子执行类型与 `snapshotId`，直至子执行完成回填后清空。
+5. **复用 `Workflow` 底座实现挂起恢复与单节点卡片展示**：
    - SubAgent 底层构建为仅含单个 `WorkflowAgentNode`（`START -> node -> END`）的 [`WorkflowGraph`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowGraph.java)，直接复用 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)、`workflow_instance` 表与 `chat_checkpoint` 单事务挂起恢复机制；
    - 支持 SubAgent 在信息不足或存在歧义时调用 `ask_user` 跨轮挂起，用户回复后原地恢复该 SubAgent 继续执行，直至完成后回填主 Agent；
    - 前端无需向用户区分「工作流」与「SubAgent」，直接通过现有 [`WorkflowCard.tsx`](file:///e:/IdeaProjects/agent-root/agent/frontend/src/WorkflowCard.tsx) 渲染为单节点流程卡片，实时展示子工具调用、上下文压缩、节点输出与待答状态。
@@ -42,7 +45,7 @@
   - 禁止内部类（Builder 除外），所有新增 record / enum / class / interface（含测试桩）必须定义为独立文件中的顶层类型。
   - 纯数据、无业务逻辑的类统一放在 `model` 模块的 `com.dataagent.model.<使用域>` 包中；含业务逻辑或具体实现的类型放在对应职责模块（`tool`、`runtime`、`app`）中。
 - **契约兼容性**：
-  - 保持 [`ChatApiNamingContractTest`](file:///e:/IdeaProjects/agent-root/agent/backend/app/src/test/java/com/dataagent/app/api/ChatApiNamingContractTest.java)、[`ToolSchemaContractTest`](file:///e:/IdeaProjects/agent-root/agent/backend/tool/src/test/java/com/dataagent/tool/ToolSchemaContractTest.java)、[`PendingToolBatchCodecTest`](file:///e:/IdeaProjects/agent-root/agent/backend/persistence/src/test/java/com/dataagent/persistence/service/PendingToolBatchCodecTest.java) 等既有协议与快照编解码契约成立。
+  - 保持 [`ChatApiNamingContractTest`](file:///e:/IdeaProjects/agent-root/agent/backend/app/src/test/java/com/dataagent/app/api/ChatApiNamingContractTest.java)、[`ToolSchemaContractTest`](file:///e:/IdeaProjects/agent-root/agent/backend/tool/src/test/java/com/dataagent/tool/ToolSchemaContractTest.java) 等既有对外 HTTP/SSE 与工具 Schema 契约成立；`PendingToolBatch` 快照 JSON 同步更新测试以覆盖 `AWAITING_SUB_AGENT` 与 `snapshotId` 关联。
   - 保持既有 `DbtModelingWorkflow` 节点触发 100 轮上限时返回 `ConversationRunStatus.ITERATION_LIMIT` 的既有运行语义不变。
 
 ---
@@ -85,32 +88,38 @@
   │
   ▼
 【工具层：SubAgentTool.execute】
-  校验 agent 已注册且 task 非空白 → 返回 StartWorkflowResult(agent, task)
+  校验 agent 已注册且 task 非空白 → 返回 StartSubAgentResult(agent, task)
   │
   ▼
 【批执行器：ToolBatchExecutor.executeCalls】
   推送 sub_agent 的 TOOL_STARTED 事件
-  记录 PendingToolBatch(AWAITING_WORKFLOW, completedReceipts, origin, null)
-  返回 ReactRunResult.handoff(start)（同批尾部未执行工具将在恢复回填时按策略 1 标记跳过）
+  主 chatState 记录 PendingToolBatch(AWAITING_SUB_AGENT, completedReceipts, origin, null)
+  返回 ReactRunResult.subAgentHandoff(start)（同批尾部未执行工具将在恢复回填时按策略 1 标记跳过）
   │
   ▼
-【顶层运行时：ChatRuntime.executeTurn → WorkflowRunner.start】
-  WorkflowRunner 初始化快照变量 Map.of("request", ..., "task", start.confirmedRequest())
-  启动目标 SubAgent 对应的单节点 WorkflowGraph（START -> singleAgentNode -> END）：
+【顶层运行时：ChatRuntime.executeTurn → WorkflowRunner.startSubAgent】
+  1. 创建 SubAgent 对应的单节点 WorkflowSnapshot(kind=SUB_AGENT, instanceId=..., variables={"task": task})
+  2. 立即将该 snapshot.instanceId() 绑定回主 chatState（chatState.bindChildSnapshot(snapshot.instanceId())），
+     此时 chatState.inSubAgent() == true 且 chatState.activeSnapshotId() == snapshot.instanceId()
+  3. 落库启动实例并驱动单节点 WorkflowGraph（START -> singleAgentNode -> END）：
     - 子 ReactAgent 以全新 AgentLoopState([SystemMessage(rolePrompt), UserMessage(task)]) 启动
     - 节点运行期间推送 WORKFLOW_NODE(RUNNING) 及带 visitId 的子工具 / 压缩事件
     ├─ 情况 1：子 Agent 调用 ask_user 挂起
     │    └─► 返回 WorkflowExecutionResult.paused(pauseCommit)
-    │          → ChatRuntime 在单事务 finishCompleted 中保存 WAITING 实例与主断点
+    │          → 主 chatState 已持有 AWAITING_SUB_AGENT + snapshotId，ChatRuntime 在单事务 finishCompleted 中
+    │            原子保存 WAITING 实例与主 chat_checkpoint 快照
     │          → 前端显示单节点流程卡片（等待回答）、展开 ask_user 选项按钮，外层 sub_agent 卡片置为等待结果
-    │          → 用户下一轮回复时，PostgresConversationStore.begin 校验并 claim 该实例
+    │          → 用户下一轮回复时，PostgresConversationStore.begin 校验主 chatState 的 AWAITING_SUB_AGENT + snapshotId
+    │            与 WAITING WorkflowSnapshot(kind=SUB_AGENT, instanceId) 一致后 claim 该实例
     │          → ChatRuntime 调用 WorkflowRunner.resume 续跑同一子 Agent 直至完成
     │
     └─ 情况 2：子 Agent 正常得出结论
          └─► 写入结论到 result，推送 WORKFLOW_NODE(COMPLETED, result)
-               → ChatRuntime 调用主 agent.resumeAfterWorkflow 回填 sub_agent 工具回执、跳过同批尾部调用
+               → ChatRuntime 调用主 agent.resumeAfterChildExecution 回填 sub_agent 工具回执、跳过同批尾部调用，
+                 同时清空主 chatState 的 pendingToolBatch（退出 inSubAgent 状态并解除 snapshotId 关联）
                → 主 ReactAgent 基于干净结论继续推理（可继续调其他工具/下一个 sub_agent/startWorkFlow，或直接输出最终回复）
 ```
+（注：`startWorkFlow` 同样在 `WorkflowRunner.startWorkflow` 创建 `WorkflowSnapshot(kind=WORKFLOW)` 时第一时间将 `snapshot.instanceId()` 绑定到主 `chatState`，消除原先运行期 `instanceId` 为 `null`、仅在暂停时才补填的不一致。）
 
 ### 5.3 模块与类型设计（严格遵守顶层类与模块归属规范）
 
@@ -119,34 +128,53 @@
    - 字段：
      - `String agent`：`@ToolParam(description = "要调用的专职子 Agent 名称，从当前已注册的子 Agent 中选择一项。")`
      - `String task`：`@ToolParam(description = "交给子 Agent 在独立上下文中完成的任务目标、范围与必要已知线索，至少包含一个非空白字符。")` + `@Schema(pattern = ToolArgumentPatterns.NON_BLANK)`
-2. **调整 [`PendingToolBatch`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/chat/PendingToolBatch.java)**：
-   - `pausedToolCall(AssistantMessage batch)` 在 `mode == PendingBatchMode.AWAITING_WORKFLOW` 时，将原硬编码的 `!"startWorkFlow".equals(paused.name())` 扩展为允许 `"startWorkFlow"` 或 `"sub_agent"`（定义为顶层或类内私有不可变常量集合 `HANDOFF_TOOL_NAMES = Set.of("startWorkFlow", "sub_agent")`），其余字段与 JSON 快照格式保持 100% 不变。
+2. **新增 `com.dataagent.model.tool.StartSubAgentResult`**（独立顶层 record，加入 `ToolExecutionResult` permits 列表）：
+   - `(String agentName, String task)`，直白表达启动专职 SubAgent 的交接意图，不混用 `StartWorkflowResult.confirmedRequest`。
+3. **新增 `com.dataagent.model.workflow.WorkflowKind`**（独立顶层枚举）：
+   - `WORKFLOW`、`SUB_AGENT`；加入 `WorkflowSnapshot` 字段（默认/工作流为 `WORKFLOW`，SubAgent 单节点图为 `SUB_AGENT`，随 `workflow_instance.snapshot` JSONB 序列化，零 DDL 变更）。
+4. **扩展 [`PendingBatchMode`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/chat/PendingBatchMode.java)、[`PendingToolBatch`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/chat/PendingToolBatch.java) 与 [`AgentLoopState`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/agent/AgentLoopState.java)**：
+   - `PendingBatchMode` 显式定义为三态：`AWAITING_USER_ANSWER`、`AWAITING_WORKFLOW`、`AWAITING_SUB_AGENT`。
+   - `PendingToolBatch` 将关联 ID 字段统一命名为语义直白的 `String snapshotId`（JSON 快照键同步为 `snapshotId`），提供：
+     - `awaitingWorkflow(List<ToolResultPart> completedReceipts, ToolBatchOrigin origin, String snapshotId)`
+     - `awaitingSubAgent(List<ToolResultPart> completedReceipts, ToolBatchOrigin origin, String snapshotId)`
+     - `isWorkflowPause()`、`isSubAgentPause()`、`isChildExecutionPause()`、`withSnapshotId(String snapshotId)`
+     - `pausedToolCall(AssistantMessage batch)` 按模式严格一一校验：`AWAITING_USER_ANSWER -> "ask_user"`，`AWAITING_WORKFLOW -> "startWorkFlow"`，`AWAITING_SUB_AGENT -> "sub_agent"`。
+   - 主 `AgentLoopState` 提供直白的状态查询与关联方法：
+     - `boolean inWorkflow()`（当前是否已进入工作流执行/等待）
+     - `boolean inSubAgent()`（当前是否已进入 SubAgent 执行/等待）
+     - `String activeSnapshotId()`（当前关联的 Workflow 或 SubAgent 的 `WorkflowSnapshot.instanceId()`，未进入时为 `null`）
+     - `void bindChildSnapshot(String snapshotId)`（在创建子执行 Snapshot 时立即写入关联 ID）。
+5. **扩展 [`ReactRunResult`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/agent/ReactRunResult.java)**：
+   - 支持承载 `StartWorkflowResult` 或 `StartSubAgentResult` 两类顶层交接请求（`workflowHandoff` / `subAgentHandoff`）。
 
 #### 5.3.2 `tool` 模块
-1. **新增 `com.dataagent.tool.subagent.SubAgentTool`**（独立顶层 final 类，继承 `AbstractTool<SubAgentArguments, StartWorkflowResult>`）：
+1. **新增 `com.dataagent.tool.subagent.SubAgentTool`**（独立顶层 final 类，继承 `AbstractTool<SubAgentArguments, StartSubAgentResult>`）：
    - `public static final String NAME = "sub_agent";`
    - 构造器接收 `Map<String, String> subAgentDescriptionsByName`（按名称 `TreeMap` 排序）：
      - 生成清晰的 `ToolDefinition` 描述（说明子 Agent 拥有独立干净上下文、仅返回最终结论，并逐项列出可选 `agent` 及其职责）；
      - 使用 `ToolSchemaGenerator.generateForType(SubAgentArguments.class, Map.of("agent", Map.of("enum", sorted.keySet())))` 生成带 `enum` 约束的严格 Schema。
    - `parse(String arguments)` 与 `execute(SubAgentArguments input, ToolContext context)`：
      - 校验 `agent` 在已注册集合内、`task` 非空白；
-     - 返回 `new StartWorkflowResult(input.agent(), input.task().trim())`。
+     - 返回 `new StartSubAgentResult(input.agent(), input.task().trim())`。
 
-#### 5.3.3 `runtime` 模块
-1. **扩展 [`ReactAgent`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactAgent.java)**：
-   - 沿用 `ReactAgent` 既有的统一模型轮次安全上限（`MAX_MODEL_ITERATIONS = 100`），不对 SubAgent 额外施加更小的轮次限制；`WorkflowGraph` 与 `WorkflowAgentNode` 无需任何改动。
+#### 5.3.3 `runtime` 与 `persistence` 模块
+1. **扩展 [`ReactAgent`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactAgent.java) 与 [`ToolBatchExecutor`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/toolexecutor/ToolBatchExecutor.java)**：
+   - 沿用 `ReactAgent` 既有的统一模型轮次安全上限（`MAX_MODEL_ITERATIONS = 100`），不对 SubAgent 额外施加更小的轮次限制。
    - `forNode(String name, String... excludedTools)` 在过滤条件中新增 `!SubAgentTool.NAME.equals(toolName)`，与 `StartWorkflowTool.NAME`、`MemoryTool.isWrite(toolName)` 一起统一排除。
-   - 新增派生方法 `public ReactAgent forSubAgent(String name, String subAgentSystemPrompt, Set<String> allowedTools)`：
-     - 校验 `subAgentSystemPrompt` 非空白；
-     - 基于 `forNode(name)` 过滤底座，仅保留 `allowedTools.contains(toolName)` 的工具，使用专属 `subAgentSystemPrompt` 构造子 `ReactAgent`。
-2. **扩展 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)**：
-   - 构造器校验传入的 `List<WorkflowGraph>` 中 `workflowName` 唯一无重名。
-   - `start(...)` 初始化快照变量时同时写入 `"request"`（供既有工作流使用，保持 `userInput + "\n已确认的对话上下文：" + start.confirmedRequest()` 不变）与 `"task"`（值为纯净的 `start.confirmedRequest()`，供 SubAgent 单节点模板 `{task}` 使用，不混入外层未拆解的复合用户原文）。
+   - 新增派生方法 `public ReactAgent forSubAgent(String name, String subAgentSystemPrompt, Set<String> allowedTools)`：基于 `forNode(name)` 过滤底座，仅保留 `allowedTools.contains(toolName)` 的工具并使用专属 `subAgentSystemPrompt`。
+   - `ToolBatchExecutor.executeCalls` 遇到 `StartSubAgentResult` 时写入 `PendingToolBatch.awaitingSubAgent(receipts, origin, null)` 并返回 `ReactRunResult.subAgentHandoff(start)`。
+2. **扩展 [`WorkflowGraph`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowGraph.java) 与 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)**：
+   - `WorkflowGraph` 持有 `WorkflowKind kind`（既有构造器默认为 `WorkflowKind.WORKFLOW`，SubAgent 单节点图传 `WorkflowKind.SUB_AGENT`），`graph.start(...)` 将 `kind` 写入 `WorkflowSnapshot`。
+   - `WorkflowRunner` 构造器校验传入的 `List<WorkflowGraph>` 中 `workflowName` 唯一无重名，并分别提供直白的启动入口：
+     - `startWorkflow(RunExecution, AgentLoopState chatState, StartWorkflowResult, String userInput)`：校验目标图 `kind == WORKFLOW`，构造 `{request}` 快照后**立即调用 `chatState.bindChildSnapshot(snapshot.instanceId())`**，再落库并驱动执行；
+     - `startSubAgent(RunExecution, AgentLoopState chatState, StartSubAgentResult)`：校验目标图 `kind == SUB_AGENT`，构造纯净 `{task}` 快照后**立即调用 `chatState.bindChildSnapshot(snapshot.instanceId())`**，再落库并驱动执行。
 3. **新增 `com.dataagent.runtime.subagent.AbstractSubAgentDefinition`**（独立顶层抽象类）：
    - 持有 `subAgentName`、`definitionVersion`、`nodeDisplayName`、`description`、`systemPrompt`、`allowedTools`。
-   - 提供 `public final WorkflowGraph build(ReactAgent mainAgent)`：
-     - 调用 `mainAgent.forSubAgent(subAgentName, systemPrompt, allowedTools)` 构造专职 `ReactAgent`；
-     - 创建单节点 `WorkflowGraph(subAgentName, definitionVersion)`，直接使用现成的 `addAgentNode(nodeDisplayName, subAgent, "{task}", "result")`、`showNodeOutput(nodeDisplayName, "result")`、`START -> nodeDisplayName -> END` 构建完整图。
+   - `public final WorkflowGraph build(ReactAgent mainAgent)`：构造 `WorkflowGraph(subAgentName, definitionVersion, WorkflowKind.SUB_AGENT)`，通过 `addAgentNode(nodeDisplayName, subAgent, "{task}", "result")`、`showNodeOutput(nodeDisplayName, "result")`、`START -> nodeDisplayName -> END` 构建单节点图。
+4. **同步快照编解码与恢复校验（[`CheckpointJsonCodec`](file:///e:/IdeaProjects/agent-root/agent/backend/persistence/src/main/java/com/dataagent/persistence/service/CheckpointJsonCodec.java)、[`WorkflowInstancePersistenceService`](file:///e:/IdeaProjects/agent-root/agent/backend/persistence/src/main/java/com/dataagent/persistence/service/WorkflowInstancePersistenceService.java)、[`PostgresConversationStore`](file:///e:/IdeaProjects/agent-root/agent/backend/app/src/main/java/com/dataagent/app/PostgresConversationStore.java)）**：
+   - `CheckpointJsonCodec` 读写 `PendingBatchMode`（含 `AWAITING_SUB_AGENT`）与 `snapshotId`；
+   - `WorkflowInstancePersistenceService` 在 `snapshot` JSON 中读写 `kind`（缺省回退 `WORKFLOW`）；
+   - `PostgresConversationStore` 的 `matchesWaitingWorkflow` 升级为同时校验 `batch.snapshotId().equals(waiting.instanceId())` 以及主状态挂起模式与 Snapshot `kind` 一一对应（`AWAITING_WORKFLOW <-> WORKFLOW`、`AWAITING_SUB_AGENT <-> SUB_AGENT`）。
 
 #### 5.3.4 `app` 模块
 1. **新增两个内置专职 SubAgent Bean**（位于 `com.dataagent.app.subagent` 包，各自为独立顶层 `@Component` 类）：
@@ -173,7 +201,7 @@
 
 - `RepoExplorerSubAgent` 与 `DataExplorerSubAgent` 系统提示词的具体措辞打磨。
 - 单元测试与契约测试补齐：
-  - `model`：`PendingToolBatchTest` 覆盖 `sub_agent` 作为 `AWAITING_WORKFLOW` 挂起调用的匹配校验；
-  - `tool`：`SubAgentToolTest` 与 `ToolSchemaContractTest` 覆盖 `sub_agent` 的 Schema、枚举排序、非空白正则与参数校验；
-  - `runtime`：`ChatRuntimeTest` 覆盖主 Agent 调用 `sub_agent` 当轮完成、SubAgent 内部调用 `ask_user` 跨轮挂起与恢复、同轮连续调用多个 `sub_agent`、以及 SubAgent 内禁止递归调用 `sub_agent` / `startWorkFlow` / 记忆写工具的场景；
+  - `model` & `persistence`：`PendingToolBatchTest` 与 `PendingToolBatchCodecTest` 覆盖 `AWAITING_WORKFLOW` / `AWAITING_SUB_AGENT` 三态模式、`AgentLoopState` 的 `inWorkflow()` / `inSubAgent()` / `activeSnapshotId()` 关联，以及 `WorkflowSnapshot` `kind` 编解码；
+  - `tool`：`SubAgentToolTest` 与 `ToolSchemaContractTest` 覆盖 `sub_agent` 的 Schema、枚举排序、非空白正则与 `StartSubAgentResult` 返回；
+  - `runtime`：`ChatRuntimeTest` 覆盖主 Agent 进入 Workflow / SubAgent 时 `chatState` 立即关联 `snapshotId`、完成后自动清空、SubAgent 内部调用 `ask_user` 跨轮挂起与按 `snapshotId + kind` 精确恢复、同轮连续调用多个 `sub_agent`、以及禁止递归调用 `sub_agent` / `startWorkFlow` / 记忆写工具的场景；
   - `app` & `frontend`：`ChatConfigurationBindingTest` 校验 `StartWorkflowTool` 与 `SubAgentTool` 枚举互不串扰；前端单测覆盖 `sub_agent` 工具名与单节点流程卡片标题渲染。
