@@ -1,5 +1,6 @@
 package com.dataagent.runtime.workflow;
 
+import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
@@ -9,27 +10,37 @@ import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.persistence.ConversationStore;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import lombok.RequiredArgsConstructor;
+import org.springframework.util.Assert;
 
 /** 负责工作流实例的启动、恢复与逐节点推进，暂停快照直接通过 WorkflowExecutionResult 返回给顶层运行时提交。 */
-@RequiredArgsConstructor
 public final class WorkflowRunner {
     private final ConversationStore store;
     private final List<WorkflowGraph> graphs;
 
-    /** 启动一个新的工作流实例并推进到暂停点或终点。 */
-    public WorkflowExecutionResult start(RunExecution runExecution, StartWorkflowResult start, String userInput) {
+    public WorkflowRunner(ConversationStore store, List<WorkflowGraph> graphs) {
+        Set<String> names = new HashSet<>();
+        for (WorkflowGraph graph : graphs) {
+            Assert.isTrue(names.add(graph.workflowName()), "工作流名称重复：" + graph.workflowName());
+        }
+        this.store = store;
+        this.graphs = List.copyOf(graphs);
+    }
+
+    /** 启动一个新的工作流实例，第一时间将快照 ID 关联到主状态并推进到暂停点或终点。 */
+    public WorkflowExecutionResult start(RunExecution runExecution, AgentLoopState chatState, StartWorkflowResult start) {
         long startedNanos = System.nanoTime();
         RunContext context = runExecution.runContext();
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(start.workflowName()))
-                .reduce((previous, latest) -> latest)
+                .findFirst()
                 .orElseThrow(() -> new IllegalStateException("请选择当前运行已注册的工作流"));
-        String request = userInput + "\n已确认的对话上下文：" + start.confirmedRequest();
-        WorkflowSnapshot snapshot = graph.start(Map.of("request", request));
+        WorkflowSnapshot snapshot = graph.start(Map.of("request", start.confirmedRequest()));
+        chatState.bindWorkflowInstanceId(snapshot.instanceId());
         store.startWorkflow(context.identity(), context.sessionId(), context.runId(), snapshot);
         return drive(runExecution, snapshot, null, startedNanos);
     }

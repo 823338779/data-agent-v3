@@ -43,6 +43,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
@@ -276,7 +277,7 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void workflowStartedAfterAskUserUsesLatestUserMessageAsRequest() {
+    void workflowStartedAfterAskUserReceivesConfirmedRequestDirectly() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
         graph.addActionNode("done", context -> context.variables().put("result", "ok"));
         graph.addEdge(WorkflowGraph.START, "done");
@@ -289,7 +290,7 @@ class ChatRuntimeTest {
         model.reply(new AssistantMessage("完成"));
         resume("确认用 ods_order", null);
 
-        assertEquals("构建订单宽表模型\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
+        assertEquals("确认需求", store.workflow.variables().get("request"));
     }
 
     @Test
@@ -951,7 +952,7 @@ class ChatRuntimeTest {
         assertEquals("COMPLETED", store.workflowStatus);
         assertTrue(store.writes.stream().anyMatch(w -> w.startsWith("start/") && w.endsWith("/r1/1")));
         assertTrue(store.writes.stream().anyMatch(w -> w.startsWith("last/") && w.endsWith("/r1/1")));
-        assertEquals("需求\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
+        assertEquals("确认需求", store.workflow.variables().get("request"));
         assertEquals("最终结果", store.workflow.variables().get("result"));
         assertTrue(knowledgeQueries.isEmpty());
     }
@@ -988,6 +989,71 @@ class ChatRuntimeTest {
         ToolCallingChatOptions parent = (ToolCallingChatOptions) model.requests.get(1).getOptions();
         assertEquals(tools, parent.getToolCallbacks().subList(0, tools.size()));
         assertInstanceOf(SearchKnowledgeTool.class, parent.getToolCallbacks().get(tools.size()));
+    }
+
+    @Test
+    void bindsActiveWorkflowSnapshotIdDuringExecutionAndSwitchesAcrossSequentialSingleNodeWorkflows() {
+        List<String> observedIdsDuringNodeRun = new ArrayList<>();
+        ReactAgent root = new ReactAgent("assistant", "主助手提示词",
+                new ModelStreamCaller(model, List.of((account, state, resolved, attributes, prompt, next) -> {
+                    states.add(state);
+                    return next.apply(prompt);
+                })),
+                new AgentHooks(List.of()),
+                new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), new AgentHooks(List.of()), List.of()),
+                () -> Stream.of(new NamedStubToolCallback("echo"), new NamedStubToolCallback("memory_upsert"),
+                        new AskUserTool(),
+                        new StartWorkflowTool(Map.of("repo-explorer", "仓库", "data-explorer", "数据"))));
+
+        WorkflowGraph first = new WorkflowGraph("repo-explorer", 1);
+        ReactAgent repoNode = root.forNodeWithTools("repo-node", "专注仓库探查",
+                Set.of("echo", "memory_upsert", StartWorkflowTool.NAME, AskUserTool.NAME));
+        first.addAgentNode("explore", repoNode, "{request}", "result",
+                context -> observedIdsDuringNodeRun.add(states.get(0).activeWorkflowInstanceId()));
+        first.showNodeOutput("explore", "result");
+        first.addEdge(WorkflowGraph.START, "explore");
+        first.addEdge("explore", WorkflowGraph.END);
+
+        WorkflowGraph second = new WorkflowGraph("data-explorer", 1);
+        ReactAgent dataNode = root.forNodeWithTools("data-node", "专注数据探查", Set.of("echo"));
+        second.addAgentNode("explore", dataNode, "{request}", "result",
+                context -> observedIdsDuringNodeRun.add(states.get(0).activeWorkflowInstanceId()));
+        second.showNodeOutput("explore", "result");
+        second.addEdge(WorkflowGraph.START, "explore");
+        second.addEdge("explore", WorkflowGraph.END);
+
+        runtime = new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(first, second)), store);
+
+        model.reply(batch(new ToolCall("w1", "function", StartWorkflowTool.NAME,
+                "{\"workflow\":\"repo-explorer\",\"request\":\"仅探查订单模型路径\"}")));
+        model.reply(new AssistantMessage("找到 models/orders.sql"));
+        model.reply(batch(new ToolCall("w2", "function", StartWorkflowTool.NAME,
+                "{\"workflow\":\"data-explorer\",\"request\":\"仅核对订单表行数\"}")));
+        model.reply(new AssistantMessage("共 1200 行"));
+        model.reply(new AssistantMessage("综合结论已就绪"));
+
+        chat("帮我查仓库模型、核对行数再写报告");
+
+        assertEquals(2, observedIdsDuringNodeRun.size());
+        assertNotNull(observedIdsDuringNodeRun.get(0));
+        assertNotNull(observedIdsDuringNodeRun.get(1));
+        assertNotEquals(observedIdsDuringNodeRun.get(0), observedIdsDuringNodeRun.get(1));
+        assertFalse(store.checkpoint.inWorkflow());
+        assertNull(store.checkpoint.activeWorkflowInstanceId());
+
+        assertEquals("专注仓库探查", model.requests.get(1).getInstructions().get(0).getText());
+        assertEquals("仅探查订单模型路径", model.requests.get(1).getUserMessage().getText());
+        ToolCallingChatOptions firstNodeOptions = (ToolCallingChatOptions) model.requests.get(1).getOptions();
+        List<String> firstNodeTools = firstNodeOptions.getToolCallbacks().stream()
+                .map(callback -> callback.getToolDefinition().name()).sorted().toList();
+        assertEquals(List.of("ask_user", "echo"), firstNodeTools);
+    }
+
+    @Test
+    void workflowRunnerRejectsDuplicateWorkflowNames() {
+        WorkflowGraph first = new WorkflowGraph("dup", 1);
+        WorkflowGraph second = new WorkflowGraph("dup", 2);
+        assertThrows(IllegalArgumentException.class, () -> new WorkflowRunner(store, List.of(first, second)));
     }
 
     private static AssistantMessage batch(ToolCall... calls) {

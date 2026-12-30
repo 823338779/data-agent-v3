@@ -63,8 +63,13 @@ public final class ReactAgent {
     }
 
     public ReactAgent forNodeWithTools(String name, Set<String> allowed) {
+        return forNodeWithTools(name, systemPrompt, allowed);
+    }
+
+    public ReactAgent forNodeWithTools(String name, String nodeSystemPrompt, Set<String> allowed) {
+        Assert.hasText(nodeSystemPrompt, "节点系统提示词不能为空");
         ReactAgent node = forNode(name);
-        return new ReactAgent(name, systemPrompt, model, hooks, executor,
+        return new ReactAgent(name, nodeSystemPrompt, model, hooks, executor,
                 () -> node.toolProvider.get().filter(tool -> allowed.contains(tool.getToolDefinition().name())));
     }
 

@@ -25,7 +25,6 @@ import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
-import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Component;
@@ -90,12 +89,10 @@ public final class ChatRuntime {
             int callModelIteration = runExecution.progress().modelCallCount();
             WorkflowExecutionResult workflowResult = workflowToResume != null
                     ? workflows.resume(runExecution, workflowToResume, userInput)
-                    : workflows.start(runExecution, nextWorkflow, latestUserInput(chatState));
+                    : workflows.start(runExecution, chatState, nextWorkflow);
             workflowToResume = null;
 
             if (workflowResult.isPaused()) {
-                chatState.setPendingToolBatch(
-                        chatState.getPendingToolBatch().withWorkflowInstanceId(workflowResult.workflowInstanceId()));
                 return ChatTurnResult.awaitingWorkflow(workflowResult.pauseCommit());
             }
 
@@ -134,16 +131,6 @@ public final class ChatRuntime {
         }
         runExecution.events().modelCompleted(visible.getText());
         runExecution.events().complete(visible.getText(), question, pendingToolCallId(chatState));
-    }
-
-    private static String latestUserInput(AgentLoopState state) {
-        AssistantMessage batch = state.lastAssistant();
-        return state.messages().stream()
-                .takeWhile(message -> message != batch)
-                .filter(UserMessage.class::isInstance)
-                .reduce((previous, latest) -> latest)
-                .map(Message::getText)
-                .orElse("");
     }
 
     /**
