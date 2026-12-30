@@ -69,4 +69,22 @@ public final class AgentLoopState {
     public PendingQuestion pendingQuestion() {
         return pendingToolBatch == null ? null : pendingToolBatch.pendingQuestion();
     }
+
+    public boolean inWorkflow() {
+        return pendingToolBatch != null && pendingToolBatch.isWorkflowPause();
+    }
+
+    public String activeWorkflowInstanceId() {
+        return inWorkflow() ? pendingToolBatch.fromWorkflowInstanceId() : null;
+    }
+
+    public void bindWorkflowInstanceId(String workflowInstanceId) {
+        if (!inWorkflow()) {
+            throw new IllegalStateException("当前状态未进入工作流");
+        }
+        if (workflowInstanceId == null || workflowInstanceId.isBlank()) {
+            throw new IllegalArgumentException("工作流实例 ID 不能为空");
+        }
+        pendingToolBatch = pendingToolBatch.withWorkflowInstanceId(workflowInstanceId);
+    }
 }

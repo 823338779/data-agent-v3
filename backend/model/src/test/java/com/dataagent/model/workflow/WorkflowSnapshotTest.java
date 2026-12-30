@@ -111,4 +111,32 @@ class WorkflowSnapshotTest {
         state.setStopCode("ODS_SOURCE_REQUIRED");
         assertEquals("ODS_SOURCE_REQUIRED", state.getStopCode());
     }
+
+    @Test
+    void agentLoopStateTracksActiveWorkflowSnapshotLifecycle() {
+        AgentLoopState state = new AgentLoopState(List.of());
+        assertFalse(state.inWorkflow());
+        assertNull(state.activeWorkflowInstanceId());
+        assertThrows(IllegalStateException.class, () -> state.bindWorkflowInstanceId("wf-1"));
+
+        PendingQuestion ask = new PendingQuestion("ask-1", "确认？", List.of());
+        state.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(ask, List.of(), new ToolBatchOrigin("run-1", 1)));
+        assertFalse(state.inWorkflow());
+        assertNull(state.activeWorkflowInstanceId());
+        assertThrows(IllegalStateException.class, () -> state.bindWorkflowInstanceId("wf-1"));
+
+        state.setPendingToolBatch(PendingToolBatch.awaitingWorkflow(List.of(), new ToolBatchOrigin("run-1", 2), null));
+        assertTrue(state.inWorkflow());
+        assertNull(state.activeWorkflowInstanceId());
+        assertThrows(IllegalArgumentException.class, () -> state.bindWorkflowInstanceId(" "));
+
+        state.bindWorkflowInstanceId("wf-42");
+        assertTrue(state.inWorkflow());
+        assertEquals("wf-42", state.activeWorkflowInstanceId());
+        assertEquals("wf-42", state.getPendingToolBatch().fromWorkflowInstanceId());
+
+        state.setPendingToolBatch(null);
+        assertFalse(state.inWorkflow());
+        assertNull(state.activeWorkflowInstanceId());
+    }
 }
