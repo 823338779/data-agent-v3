@@ -377,6 +377,10 @@ it('renders single-node exploration workflows as clean process cards and falls b
       instanceId: 'custom-1', workflowName: 'adhoc-audit', nodeId: 'scan',
       visitId: 'v-custom', status: 'COMPLETED', output: '完成',
     } },
+    { kind: 'workflow', iteration: 4, node: {
+      instanceId: 'proto-1', workflowName: 'toString', nodeId: 'constructor',
+      visitId: 'v-proto', status: 'COMPLETED', output: '原型属性安全',
+    } },
   ] }];
   await open();
 
@@ -393,4 +397,7 @@ it('renders single-node exploration workflows as clean process cards and falls b
 
   const customCard = await screen.findByRole('region', { name: 'adhoc-audit 工作流' });
   expect(customCard.textContent).toContain('scan');
+
+  const protoCard = await screen.findByRole('region', { name: 'toString 工作流' });
+  expect(protoCard.textContent).toContain('constructor');
 });

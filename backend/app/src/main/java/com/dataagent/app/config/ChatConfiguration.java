@@ -65,7 +65,9 @@ public class ChatConfiguration {
             return null;
         }
         Map<String, String> descriptions = new LinkedHashMap<>();
-        definitions.forEach(definition -> descriptions.put(definition.workflowName(), definition.description()));
+        definitions.forEach(definition -> Assert.isTrue(
+                descriptions.put(definition.workflowName(), definition.description()) == null,
+                "工作流名称重复：" + definition.workflowName()));
         return new StartWorkflowTool(descriptions);
     }
 

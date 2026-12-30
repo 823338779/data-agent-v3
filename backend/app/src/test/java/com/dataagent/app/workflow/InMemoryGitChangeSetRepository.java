@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-final class InMemoryGitChangeSetRepository implements GitChangeSetRepository {
+public final class InMemoryGitChangeSetRepository implements GitChangeSetRepository {
     private final Map<String, GitChangeSet> byKey = new HashMap<>();
 
     @Override

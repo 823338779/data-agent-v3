@@ -86,7 +86,8 @@ function NodeRow({ visit, renderTool }: { visit: Visit; renderTool: RenderTool }
   const open = manualOpen ?? (running || waiting || (!recorded && !completed));
   const errors = tools.filter(part => part.state === 'error').length;
   const warning = completed && errors > 0;
-  const name = workflowNodes[node.workflowName]?.[node.nodeId];
+  const nodes = Object.hasOwn(workflowNodes, node.workflowName) ? workflowNodes[node.workflowName] : undefined;
+  const name = nodes && Object.hasOwn(nodes, node.nodeId) ? nodes[node.nodeId] : undefined;
   const Icon = running ? Loader2 : waiting ? Clock3 : recorded ? History : completed && !warning ? Check : CircleAlert;
   const tone = running ? 'text-sky-700 bg-sky-50' : waiting || warning ? 'text-amber-700 bg-amber-50'
     : recorded ? 'text-zinc-600 bg-zinc-100' : completed ? 'text-emerald-700 bg-emerald-50' : 'text-red-700 bg-red-50';
@@ -134,7 +135,9 @@ export function WorkflowCard({ trace, messageId, renderTool }: {
 }) {
   const visits = [...trace.visits.values()];
   const last = visits.at(-1)!.node;
-  const title = workflowTitles[last.workflowName] ?? (last.workflowName + ' 工作流');
+  const title = Object.hasOwn(workflowTitles, last.workflowName)
+    ? workflowTitles[last.workflowName]
+    : last.workflowName + ' 工作流';
   const id = 'workflow-' + last.instanceId;
   if (trace.lastMessageId !== messageId) {
     return <button type="button" className="trace-summary" onClick={() => {

@@ -15,6 +15,7 @@ import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.chat.AskUserTool;
+import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemoryUpsertTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.ArrayDeque;
@@ -28,6 +29,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
@@ -88,7 +90,8 @@ class ExplorationWorkflowsTest {
                 new StubAgentTool("git_diff"), new StubAgentTool("git_edit"), new StubAgentTool("git_commit"),
                 new StubAgentTool("ods_query"), new StubAgentTool("query_metrics"), new StubAgentTool("query_sql"),
                 new StubAgentTool("search_knowledge"), new StubAgentTool("memory_search"),
-                new StubAgentTool(MemoryUpsertTool.NAME), new StubAgentTool("read_skill"),
+                new StubAgentTool(MemoryUpsertTool.NAME), new StubAgentTool(MemoryDeleteTool.NAME),
+                new StubAgentTool("read_skill"),
                 new StubAgentTool("run_python"), new StubAgentTool("current_time"), new StubAgentTool("convert_time_zone"));
 
         AgentHooks hooks = new AgentHooks(List.of());
@@ -113,6 +116,7 @@ class ExplorationWorkflowsTest {
         assertFalse(capturedToolNames.get(3).contains("run_python"));
         assertFalse(capturedToolNames.get(3).contains("git_edit"));
         assertFalse(capturedToolNames.get(3).contains(MemoryUpsertTool.NAME));
+        assertFalse(capturedToolNames.get(3).contains(MemoryDeleteTool.NAME));
 
         assertTrue(store.checkpoint.inWorkflow());
         assertNotNull(store.workflow);
@@ -124,6 +128,18 @@ class ExplorationWorkflowsTest {
                 store.workflow.withVersion(store.workflow.instanceVersion() + 1)),
                 "成功时间", secondTurnEvents::add);
 
+        assertEquals(DataExplorationWorkflow.ALLOWED_TOOLS, capturedToolNames.get(4));
+        assertFalse(capturedPrompts.get(4).getInstructions().get(0).getText().contains("startWorkFlow"));
+        ToolResponseMessage summaryReceipt = capturedPrompts.get(5).getInstructions().stream()
+                .filter(ToolResponseMessage.class::isInstance)
+                .map(ToolResponseMessage.class::cast)
+                .reduce((previous, latest) -> latest)
+                .orElseThrow();
+        assertEquals("w2", summaryReceipt.getResults().get(0).id());
+        assertEquals("成功退款口径：按 refund_succeeded_at 汇总",
+                summaryReceipt.getResults().get(0).toToolResponse().responseData());
+
+        assertNull(store.checkpoint.getPendingToolBatch());
         assertFalse(store.checkpoint.inWorkflow());
         assertNull(store.checkpoint.activeWorkflowInstanceId());
         assertEquals("最终答复：models/refunds.sql 按成功时间汇总", store.answer.getText());
