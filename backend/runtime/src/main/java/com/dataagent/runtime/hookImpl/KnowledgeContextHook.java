@@ -1,7 +1,6 @@
 package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.account.AccountIdentity;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.knowledge.KnowledgeCatalogProvider;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.hook.Hook;
@@ -24,7 +23,7 @@ public final class KnowledgeContextHook implements Hook {
 
     @Override
     public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
-            UserAnswer answer, Map<String, Object> attributes) {
+            Map<String, Object> attributes) {
         if (tools.get(SearchKnowledgeTool.NAME) instanceof SearchKnowledgeTool search) {
             try {
                 search.setCatalog(catalogProvider.listCatalog(identity.userId()));

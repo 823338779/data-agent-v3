@@ -8,8 +8,6 @@ import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentToolCall;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetStatus;
 import com.dataagent.model.git.GitFileChange;
@@ -93,7 +91,7 @@ class DbtModelingWorkflowTest {
             ChatRuntime runtime = buildRuntime(script, changes, new GitCommitTool(changes), List.of(),
                     new GitCreateTool(changes), new GitEditTool(changes), new GitDeleteTool(changes));
 
-            runTurn(runtime, "r1", "新建 dbt 项目", null, null);
+            runTurn(runtime, "r1", "新建 dbt 项目", null);
 
             for (String name : List.of("git_create", "git_edit", "git_delete")) {
                 assertFalse(availableTools.get(1).contains(name), name);
@@ -134,15 +132,13 @@ class DbtModelingWorkflowTest {
                     new AssistantMessage("主助手总结：已提交")));
             ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of());
 
-            runTurn(runtime, "r1", "改订单模型", null, null);
+            runTurn(runtime, "r1", "改订单模型", null);
             assertEquals("WAITING", store.workflowStatus);
             assertEquals("review", store.workflow.nodeId());
             PendingQuestion reviewQ = store.workflow.pendingQuestion();
             assertTrue(reviewQ.allowedActions().contains("commit"));
 
-            UserAnswer followUp = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"),
-                    "提交当前草稿会修改哪些文件？", "2026-12-28T00:00:00Z");
-            runTurn(runtime, "review-question", followUp.answerText(), followUp.questionReply(),
+            runTurn(runtime, "review-question", "提交当前草稿会修改哪些文件？",
                     store.workflow.withVersion(store.workflow.instanceVersion() + 1));
             assertEquals("review", store.workflow.nodeId());
             assertEquals("WAITING", store.workflowStatus);
@@ -180,9 +176,7 @@ class DbtModelingWorkflowTest {
     }
 
     private void replyWithText(ChatRuntime runtime, String runId, String text) {
-        QuestionReply reply = new QuestionReply(store.workflow.pendingQuestion().toolCallId(), null);
-        UserAnswer answer = new UserAnswer(reply, text, "2026-12-28T00:00:00Z");
-        runTurn(runtime, runId, text, reply, store.workflow.withVersion(store.workflow.instanceVersion() + 1));
+        runTurn(runtime, runId, text, store.workflow.withVersion(store.workflow.instanceVersion() + 1));
     }
 
     @Test
@@ -207,7 +201,7 @@ class DbtModelingWorkflowTest {
                 new AssistantMessage("请先在输入框选择数据源后再继续")));
         ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of(new DbtOdsStopInterceptor(), stubOds));
 
-        runTurn(runtime, "r1", "核实订单", null, null);
+        runTurn(runtime, "r1", "核实订单", null);
 
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
@@ -240,13 +234,12 @@ class DbtModelingWorkflowTest {
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))), store);
     }
 
-    private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
+    private void runTurn(ChatRuntime runtime, String runId, String message, WorkflowSnapshot claimed) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
-        UserAnswer answer = reply == null ? null : new UserAnswer(reply, message, "2026-12-10T00:00:00Z");
         AcceptedRun accepted = new AcceptedRun(
                 new RunContext(identity, sessionId, runId, Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account,
                         GitToolContext.CONTEXT_KEY, new GitToolContext(account, sessionId, null))),
-                store.restoreChat(), claimed, answer);
+                store.restoreChat(), claimed);
         runtime.run(accepted, message, events::add);
     }
 

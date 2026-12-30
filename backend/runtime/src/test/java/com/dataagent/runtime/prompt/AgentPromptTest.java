@@ -57,7 +57,7 @@ class AgentPromptTest {
             return List.of(new KnowledgeBaseSummary(baseId, "财务口径", "收入指标说明", 2, Instant.now()));
         });
         SkillCatalogInterceptor catalog = new SkillCatalogInterceptor(new FileSystemSkillRegistry(skills));
-        knowledge.beforeAgent(identity, "s", tools, null, attributes);
+        knowledge.beforeAgent(identity, "s", tools, attributes);
         ToolCallingChatOptions options = ToolCallingChatOptions.builder()
                 .toolCallbacks(new NamedStubToolCallback("read_skill"), search).build();
         Prompt request = intercept(new Prompt(history, options), catalog);
@@ -90,7 +90,7 @@ class AgentPromptTest {
             throw new IllegalStateException("目录不可用");
         });
         String original = search.getToolDefinition().inputSchema();
-        knowledge.beforeAgent(identity, "s", tools, null, attributes);
+        knowledge.beforeAgent(identity, "s", tools, attributes);
         assertTrue(attributes.isEmpty());
         assertEquals(original, search.getToolDefinition().inputSchema());
     }

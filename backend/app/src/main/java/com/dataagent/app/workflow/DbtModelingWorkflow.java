@@ -4,7 +4,6 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
 import com.dataagent.model.git.GitChangeSetStatus;
@@ -179,24 +178,24 @@ public final class DbtModelingWorkflow extends AbstractWorkflowDefinition {
                 : List.of("keepDraft", "revise", "changeSpec"));
     }
 
-    private void handleReviewAnswer(WorkflowNodeContext nodeContext, UserAnswer reply) {
+    private void handleReviewAnswer(WorkflowNodeContext nodeContext, String answerText) {
         Map<String, Object> toolContextValues = nodeContext.toolContext();
         Map<String, Object> data = nodeContext.variables();
         PendingQuestion question = nodeContext.pendingQuestion();
-        String action = reviewAction(question, reply.answerText().strip());
+        String action = reviewAction(question, answerText.strip());
         boolean review = "review".equals(question.questionKind());
         if (review) data.put("reviewAction", action);
         if ("discuss".equals(action)) {
             if (review) data.put("canCommit", question.allowedActions().contains("commit"));
             if (data.containsKey("reviewText")) data.put("discussionContext", question.questionText());
             else data.put("reviewText", question.questionText());
-            data.put("discussionInput", reply.answerText());
+            data.put("discussionInput", answerText);
             return;
         }
         String originalReview = Objects.toString(data.remove("reviewText"), question.questionText());
         switch (action) {
             case "commit" -> data.put("approval", Map.of("changeSetId", currentDraft(toolContextValues).map(GitChangeSet::getChangeSetId).orElse("")));
-            case "revise", "changeSpec" -> data.put("feedback", reply.answerText());
+            case "revise", "changeSpec" -> data.put("feedback", answerText);
             case "lookupCommit" -> {}
             case "keepDraft" -> {
                 String note;

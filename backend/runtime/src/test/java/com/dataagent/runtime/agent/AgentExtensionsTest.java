@@ -153,7 +153,7 @@ class AgentExtensionsTest {
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
             AcceptedRun accepted = new AcceptedRun(
-                    new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null, null);
+                    new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null);
             runtime.run(accepted, "开始", event -> {});
         }
     }

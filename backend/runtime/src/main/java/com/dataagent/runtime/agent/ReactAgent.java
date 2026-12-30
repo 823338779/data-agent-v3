@@ -5,7 +5,6 @@ import com.dataagent.model.agent.ModelCallResult;
 import com.dataagent.model.agent.ReactRunResult;
 import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.agent.RunContext;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.hook.AgentHooks;
@@ -69,11 +68,11 @@ public final class ReactAgent {
                 () -> node.toolProvider.get().filter(tool -> allowed.contains(tool.getToolDefinition().name())));
     }
 
-    public ReactRunResult run(RunExecution runExecution, AgentLoopState state, UserAnswer answer, ReactRunScope scope) {
-        return executeWithHooks(runExecution, state, answer, (tools, attributes) -> {
+    public ReactRunResult run(RunExecution runExecution, AgentLoopState state, String answerText, ReactRunScope scope) {
+        return executeWithHooks(runExecution, state, (tools, attributes) -> {
             ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, scope);
             if (state.getPendingToolBatch() != null) {
-                batches.resumeChatAnswer(answer);
+                batches.resumeChatAnswer(answerText);
             }
             return reactLoop(runExecution, state, tools, attributes, scope, batches);
         });
@@ -81,22 +80,22 @@ public final class ReactAgent {
 
     /** 工作流完成后回填 startWorkFlow 回执并跳过同批尾部调用，交回主 Agent 生成最终总结。 */
     public ReactRunResult resumeAfterWorkflow(RunExecution runExecution, AgentLoopState state,
-            String workflowResult, long durationMs, String receivedAt, int callModelIteration) {
+            String workflowResult, long durationMs, int callModelIteration) {
         ReactRunScope rootScope = ReactRunScope.root();
-        return executeWithHooks(runExecution, state, null, (tools, attributes) -> {
+        return executeWithHooks(runExecution, state, (tools, attributes) -> {
             ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, rootScope);
-            batches.completeWorkflowCall(workflowResult, durationMs, receivedAt, callModelIteration);
+            batches.completeWorkflowCall(workflowResult, durationMs, callModelIteration);
             return reactLoop(runExecution, state, tools, attributes, rootScope, batches);
         });
     }
 
-    private ReactRunResult executeWithHooks(RunExecution runExecution, AgentLoopState state, UserAnswer answer,
+    private ReactRunResult executeWithHooks(RunExecution runExecution, AgentLoopState state,
             java.util.function.BiFunction<Map<String, AgentTool>, Map<String, Object>, ReactRunResult> body) {
         RunContext context = runExecution.context();
         Map<String, AgentTool> tools = resolveTools();
         Map<String, Object> attributes = new HashMap<>();
         try {
-            hooks.before(hook -> hook.beforeAgent(context.identity(), context.sessionId(), tools, answer, attributes));
+            hooks.before(hook -> hook.beforeAgent(context.identity(), context.sessionId(), tools, attributes));
             ReactRunResult outcome = body.apply(tools, attributes);
             hooks.after(hook -> hook.afterAgent(state));
             return outcome;

@@ -5,7 +5,6 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -67,9 +66,8 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
-        UserAnswer answer = reply == null ? null : new UserAnswer(reply, "确认", "2026-12-13T00:00:00Z");
         AcceptedRun accepted = new AcceptedRun(
-                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null, answer);
+                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
         runtime.run(accepted, reply == null ? "开始" : "确认", event -> {});
     }
@@ -156,17 +154,16 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
         AcceptedRun firstRun = new AcceptedRun(
-                new RunContext(identity, "s", "r1", toolContext), null, null, null);
+                new RunContext(identity, "s", "r1", toolContext), null, null);
         runtime.run(firstRun, "开发", event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
-        UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
         WorkflowSnapshot claimed = store.workflow.withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
         AcceptedRun secondRun = new AcceptedRun(
-                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed, answer);
+                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
         runtime.run(secondRun, "继续", event -> {});
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);

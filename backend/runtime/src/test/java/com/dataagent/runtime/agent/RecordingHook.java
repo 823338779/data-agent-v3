@@ -3,11 +3,9 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ReactRunScope;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
 import com.dataagent.runtime.hook.Hook;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import lombok.Getter;
@@ -20,13 +18,11 @@ import org.springframework.core.Ordered;
 final class RecordingHook implements Hook, Ordered {
     @Getter private final int order;
     private final List<String> trace;
-    final List<UserAnswer> answers = new ArrayList<>();
 
     @Override
     public void beforeAgent(AccountIdentity identity, String sessionId, Map<String, AgentTool> tools,
-            UserAnswer answer, Map<String, Object> attributes) {
+            Map<String, Object> attributes) {
         trace.add(order + "+agent");
-        answers.add(answer);
         attributes.put("session", sessionId);
     }
 

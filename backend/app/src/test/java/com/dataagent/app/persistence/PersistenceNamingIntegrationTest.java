@@ -1558,7 +1558,7 @@ class PersistenceNamingIntegrationTest {
                 toolCall("again", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"沿用需求核实分支\"}"),
                 new AssistantMessage("订单需求"), toolCall("diff", "git_diff", "{}"),
                 new AssistantMessage("main 的计划"), new AssistantMessage("已核实草稿")));
-        scriptedDbtRuntime(script).run(next, "继续", null, event -> {});
+        scriptedDbtRuntime(script).run(next, "继续", event -> {});
         WorkflowSnapshot review = bean(WorkflowInstancePersistenceService.class).findWaiting(owner.userId(), session).orElseThrow();
         assertEquals("订单需求", review.variables().get("spec"));
         assertEquals("main 的计划", review.variables().get("plan"));
@@ -1610,7 +1610,7 @@ class PersistenceNamingIntegrationTest {
                 toolCall("start", StartWorkflowTool.NAME, "{\"workflow\":\"dbt-modeling\",\"request\":\"订单模型\"}"),
                 new AssistantMessage("订单需求"), toolCall("source", "ods_query", "{\"sql\":\"SHOW TABLES\"}"),
                 new AssistantMessage("请选源继续")));
-        scriptedDbtRuntime(script).run(first, "订单模型", null, events::add);
+        scriptedDbtRuntime(script).run(first, "订单模型", events::add);
         assertTrue(script.isEmpty());
         return before;
     }

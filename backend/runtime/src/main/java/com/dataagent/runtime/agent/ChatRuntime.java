@@ -8,9 +8,7 @@ import com.dataagent.model.agent.ReactRunResult;
 import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
-import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
@@ -19,10 +17,11 @@ import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
+
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -31,7 +30,9 @@ import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.stereotype.Component;
 
-/** 已受理聊天的唯一运行时。顶层平级调度主 ReactAgent 与 WorkflowRunner，统一校验待答与提交终态。 */
+/**
+ * 已受理聊天的唯一运行时。顶层平级调度主 ReactAgent 与 WorkflowRunner，并统一提交终态。
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -54,12 +55,7 @@ public final class ChatRuntime {
                 chatState = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             }
             WorkflowSnapshot claimedWorkflow = acceptedRun.claimedWorkflow();
-            UserAnswer answer = acceptedRun.pendingAnswer();
-            verifyTurnAnswer(claimedWorkflow, chatState, answer);
-
-            ChatTurnResult turnResult = claimedWorkflow != null
-                    ? runWorkflowTurn(runExecution, agent, chatState, claimedWorkflow, answer)
-                    : runChatTurn(runExecution, agent, chatState, answer, userInput);
+            ChatTurnResult turnResult = executeTurn(runExecution, agent, chatState, claimedWorkflow, userInput);
             finishTurn(runExecution, chatState, turnResult);
         } catch (ReactIterationLimitException limit) {
             runExecution.persistence().finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
@@ -78,70 +74,49 @@ public final class ChatRuntime {
         }
     }
 
-    /** 无论问题来自主 Agent 还是工作流，统一在入口校验答复与当前唯一待答问题是否匹配。 */
-    private static void verifyTurnAnswer(WorkflowSnapshot claimedWorkflow, AgentLoopState chatState, UserAnswer answer) {
-        PendingQuestion expected = claimedWorkflow != null ? claimedWorkflow.pendingQuestion() : chatState.pendingQuestion();
-        if (expected == null) {
-            if (answer != null) {
-                throw new StaleQuestionReplyException();
+    private ChatTurnResult executeTurn(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
+                                       WorkflowSnapshot claimedWorkflow, String userInput) {
+        StartWorkflowResult nextWorkflow = null;
+        if (claimedWorkflow == null) {
+            ReactRunResult outcome = runMainAgent(runExecution, agent, chatState, userInput);
+            if (!outcome.isWorkflowHandoff()) {
+                return turnResultForChat(chatState);
             }
-            return;
+            nextWorkflow = outcome.workflowHandoff();
         }
-        if (answer == null || !expected.accepts(answer.questionReply(), answer.answerText())) {
-            throw new StaleQuestionReplyException();
-        }
-    }
 
-    private ChatTurnResult runWorkflowTurn(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
-            WorkflowSnapshot claimedWorkflow, UserAnswer answer) {
-        long started = System.nanoTime();
-        WorkflowExecutionResult workflowResult = workflows.resume(runExecution, claimedWorkflow, answer);
-        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, answer.receivedAt(), 0);
-    }
-
-    private ChatTurnResult runChatTurn(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
-            UserAnswer answer, String userInput) {
-        if (answer == null) {
-            chatState.appendMessage(new UserMessage(userInput));
-        }
-        ReactRunResult outcome = agent.run(runExecution, chatState, answer, ReactRunScope.root());
-        if (!outcome.isWorkflowHandoff()) {
-            return turnResultForChat(chatState);
-        }
-        long started = System.nanoTime();
-        int callModelIteration = runExecution.progress().modelCallCount();
-        WorkflowExecutionResult workflowResult = startWorkflow(runExecution, chatState, outcome.workflowHandoff());
-        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, null, callModelIteration);
-    }
-
-    private ChatTurnResult driveWorkflowAndSummarize(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
-            WorkflowExecutionResult workflowResult, long startedNanos, String receivedAt, int callModelIteration) {
-        WorkflowExecutionResult currentResult = workflowResult;
-        long currentStarted = startedNanos;
-        String currentReceivedAt = receivedAt;
-        int currentCallIteration = callModelIteration;
+        WorkflowSnapshot workflowToResume = claimedWorkflow;
         while (true) {
-            if (currentResult.isPaused()) {
-                WorkflowPauseCommit pause = currentResult.pauseCommit();
-                chatState.setPendingToolBatch(chatState.getPendingToolBatch().withWorkflowInstanceId(currentResult.workflowInstanceId()));
-                return ChatTurnResult.awaitingWorkflow(pause);
+            int callModelIteration = runExecution.progress().modelCallCount();
+            WorkflowExecutionResult workflowResult = workflowToResume != null
+                    ? workflows.resume(runExecution, workflowToResume, userInput)
+                    : workflows.start(runExecution, nextWorkflow, latestUserInput(chatState));
+            workflowToResume = null;
+
+            if (workflowResult.isPaused()) {
+                chatState.setPendingToolBatch(
+                        chatState.getPendingToolBatch().withWorkflowInstanceId(workflowResult.workflowInstanceId()));
+                return ChatTurnResult.awaitingWorkflow(workflowResult.pauseCommit());
             }
-            long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - currentStarted);
+
             ReactRunResult summaryOutcome = agent.resumeAfterWorkflow(runExecution, chatState,
-                    currentResult.result(), durationMs, currentReceivedAt, currentCallIteration);
+                    workflowResult.result(), workflowResult.durationMs(), callModelIteration);
             if (!summaryOutcome.isWorkflowHandoff()) {
                 return turnResultForChat(chatState);
             }
-            currentStarted = System.nanoTime();
-            currentReceivedAt = null;
-            currentCallIteration = runExecution.progress().modelCallCount();
-            currentResult = startWorkflow(runExecution, chatState, summaryOutcome.workflowHandoff());
+            nextWorkflow = summaryOutcome.workflowHandoff();
         }
     }
 
-    private WorkflowExecutionResult startWorkflow(RunExecution runExecution, AgentLoopState chatState,
-            StartWorkflowResult handoff) {
-        return workflows.start(runExecution, handoff, latestUserInput(chatState));
+    private ReactRunResult runMainAgent(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
+                                        String userInput) {
+        String answerText = null;
+        if (chatState.getPendingToolBatch() == null) {
+            chatState.appendMessage(new UserMessage(userInput));
+        } else {
+            answerText = userInput;
+        }
+        return agent.run(runExecution, chatState, answerText, ReactRunScope.root());
     }
 
     private static ChatTurnResult turnResultForChat(AgentLoopState chatState) {
@@ -171,7 +146,9 @@ public final class ChatRuntime {
                 .orElse("");
     }
 
-    /** 提问只展示正文，断点内仍保留原始调用批次。 */
+    /**
+     * 提问只展示正文，断点内仍保留原始调用批次。
+     */
     private AssistantMessage visibleReply(AgentLoopState state, PendingQuestion question) {
         AssistantMessage reply = state.lastAssistant();
         if (question == null) {
@@ -181,7 +158,9 @@ public final class ChatRuntime {
         return new AssistantMessage(prefix + question.questionText());
     }
 
-    /** 解析当前挂起批次对应的父工具调用 ID（ask_user 或 startWorkFlow）。 */
+    /**
+     * 解析当前挂起批次对应的父工具调用 ID（ask_user 或 startWorkFlow）。
+     */
     private String pendingToolCallId(AgentLoopState state) {
         PendingToolBatch pending = state.getPendingToolBatch();
         if (pending == null) {

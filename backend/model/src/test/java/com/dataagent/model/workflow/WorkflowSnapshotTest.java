@@ -1,5 +1,6 @@
 package com.dataagent.model.workflow;
 
+import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ChatTurnResult;
 import com.dataagent.model.agent.ReactRunResult;
@@ -11,6 +12,8 @@ import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.tool.StopBatchResult;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.tool.ToolExecutionResult;
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -23,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkflowSnapshotTest {
@@ -59,6 +63,9 @@ class WorkflowSnapshotTest {
 
     @Test
     void snapshotHasNineComponentsWithoutPendingAnswerAndModelsExposeFlatContracts() {
+        assertEquals(List.of("context", "restoredChatState", "claimedWorkflow"),
+                Arrays.stream(AcceptedRun.class.getRecordComponents()).map(RecordComponent::getName).toList());
+        assertThrows(ClassNotFoundException.class, () -> Class.forName("com.dataagent.model.chat.UserAnswer"));
         WorkflowSnapshot started = WorkflowSnapshot.start("demo", 1, "spec", Map.of("k", "v"));
         assertEquals(9, WorkflowSnapshot.class.getRecordComponents().length);
         ReactRunScope rootScope = ReactRunScope.root();

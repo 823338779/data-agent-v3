@@ -12,7 +12,6 @@ import com.dataagent.model.api.ChatRequest;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ActiveConversationRunException;
 import com.dataagent.model.exception.StaleQuestionReplyException;
 import com.dataagent.model.persistence.ConversationHistoryView;
@@ -38,7 +37,6 @@ import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import com.dataagent.runtime.workflow.WorkflowGraph;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -110,9 +108,6 @@ public class PostgresConversationStore implements ConversationStore {
         if (!validReply) {
             throw new StaleQuestionReplyException();
         }
-        UserAnswer pendingAnswer = pendingQuestion == null
-                ? null
-                : new UserAnswer(questionReply, question, Instant.now().toString());
         // 创建对话运行轮次
         RunContext runContext = runContexts.create(identity, session, request, questionReply != null);
         String runId = runContext.runId();
@@ -126,7 +121,7 @@ public class PostgresConversationStore implements ConversationStore {
             historyMessagePersistenceService.appendNode(userId, sessionId, runId, claimedWorkFlow.progress(WorkflowNodeStatus.RUNNING, null));
         }
         chatSessionPersistenceService.touch(userId, sessionId);
-        return new AcceptedRun(runContext, state, claimedWorkFlow, pendingAnswer);
+        return new AcceptedRun(runContext, state, claimedWorkFlow);
     }
 
     private static AgentLoopState closeExpiredWorkflowPause(AgentLoopState state) {
