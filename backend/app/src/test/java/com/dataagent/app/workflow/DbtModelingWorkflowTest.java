@@ -143,7 +143,7 @@ class DbtModelingWorkflowTest {
             UserAnswer followUp = new UserAnswer(new QuestionReply(reviewQ.toolCallId(), "commit"),
                     "提交当前草稿会修改哪些文件？", "2026-12-28T00:00:00Z");
             runTurn(runtime, "review-question", followUp.answerText(), followUp.questionReply(),
-                    store.workflow.withPendingAnswer(followUp).withVersion(store.workflow.instanceVersion() + 1));
+                    store.workflow.withVersion(store.workflow.instanceVersion() + 1));
             assertEquals("review", store.workflow.nodeId());
             assertEquals("WAITING", store.workflowStatus);
             assertTrue(store.answer.getText().contains("当前草稿会改动 orders.sql。"));
@@ -182,7 +182,7 @@ class DbtModelingWorkflowTest {
     private void replyWithText(ChatRuntime runtime, String runId, String text) {
         QuestionReply reply = new QuestionReply(store.workflow.pendingQuestion().toolCallId(), null);
         UserAnswer answer = new UserAnswer(reply, text, "2026-12-28T00:00:00Z");
-        runTurn(runtime, runId, text, reply, store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1));
+        runTurn(runtime, runId, text, reply, store.workflow.withVersion(store.workflow.instanceVersion() + 1));
     }
 
     @Test
@@ -242,11 +242,12 @@ class DbtModelingWorkflowTest {
 
     private void runTurn(ChatRuntime runtime, String runId, String message, QuestionReply reply, WorkflowSnapshot claimed) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
+        UserAnswer answer = reply == null ? null : new UserAnswer(reply, message, "2026-12-10T00:00:00Z");
         AcceptedRun accepted = new AcceptedRun(
                 new RunContext(identity, sessionId, runId, Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account,
                         GitToolContext.CONTEXT_KEY, new GitToolContext(account, sessionId, null))),
-                store.restoreChat(), claimed);
-        runtime.run(accepted, message, reply, events::add);
+                store.restoreChat(), claimed, answer);
+        runtime.run(accepted, message, events::add);
     }
 
     private GitChangeSet createDraft() {

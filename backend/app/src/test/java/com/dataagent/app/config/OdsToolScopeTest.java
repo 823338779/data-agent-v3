@@ -102,7 +102,8 @@ class OdsToolScopeTest {
         if (schema != null) values.put(OdsBinding.CONTEXT_KEY, new OdsBinding(UUID.randomUUID(), 1L, "仅工具可见", schema, false));
         RunExecution run = new RunExecution(
                 new RunContext(new AccountIdentity(UUID.randomUUID()), "s", UUID.randomUUID().toString(), values),
-                null, event -> {}, null);
-        agent.run(run, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
+                event -> {}, null);
+        agent.run(run, new AgentLoopState(List.of(new SystemMessage("规则"))), null,
+                com.dataagent.model.agent.ReactRunScope.root());
     }
 }

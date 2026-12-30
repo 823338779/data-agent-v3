@@ -96,39 +96,29 @@ public class PostgresConversationStore implements ConversationStore {
         AgentLoopState state = checkpoint.map(checkpoints::decode).orElse(null);
         PendingToolBatch pendingBatch = state == null ? null : state.getPendingToolBatch();
         WorkflowSnapshot workflowSnapshot = null;
-        PendingQuestion chatQuestion = null;
         if (pendingBatch != null && pendingBatch.isWorkflowPause()) {
             workflowSnapshot = workflowStore.waiting(userId, sessionId).orElse(null);
             if (!matchesWaitingWorkflow(pendingBatch, workflowSnapshot)) {
                 state = closeExpiredWorkflowPause(state);
                 workflowSnapshot = null;
             }
-        } else if (pendingBatch != null) {
-            chatQuestion = pendingBatch.pendingQuestion();
         }
-
-        boolean validReply;
-        if (workflowSnapshot != null) {
-            validReply = workflowSnapshot.pendingQuestion().accepts(questionReply, question);
-        } else if (chatQuestion != null) {
-            validReply = chatQuestion.accepts(questionReply, question);
-        } else {
-            validReply = questionReply == null;
-        }
+        PendingQuestion pendingQuestion = resolvePendingQuestion(state == null ? null : state.getPendingToolBatch(), workflowSnapshot);
+        boolean validReply = pendingQuestion == null
+                ? questionReply == null
+                : pendingQuestion.accepts(questionReply, question);
         if (!validReply) {
             throw new StaleQuestionReplyException();
         }
+        UserAnswer pendingAnswer = pendingQuestion == null
+                ? null
+                : new UserAnswer(questionReply, question, Instant.now().toString());
         // 创建对话运行轮次
         RunContext runContext = runContexts.create(identity, session, request, questionReply != null);
-        if (chatQuestion != null) {
-            // 保存已回答的 ask_user 和后续调用，Run 失败时从回答之后重跑。
-            checkpoints.put(userId, sessionId, checkpoint.orElseThrow().getRunId(), checkpointAfterChatAnswer(state, question));
-        }
         String runId = runContext.runId();
         chatRunPersistenceService.create(userId, runId, sessionId);
         WorkflowSnapshot claimedWorkFlow = workflowSnapshot != null
-                ? workflowStore.claim(userId, sessionId, runId, workflowSnapshot,
-                        new UserAnswer(questionReply, question, Instant.now().toString()))
+                ? workflowStore.claim(userId, sessionId, runId, workflowSnapshot)
                 : null;
         // 这个新的消息存入
         historyMessagePersistenceService.append(userId, sessionId, runId, new UserMessage(question));
@@ -136,30 +126,14 @@ public class PostgresConversationStore implements ConversationStore {
             historyMessagePersistenceService.appendNode(userId, sessionId, runId, claimedWorkFlow.progress(WorkflowNodeStatus.RUNNING, null));
         }
         chatSessionPersistenceService.touch(userId, sessionId);
-        return new AcceptedRun(runContext, state, claimedWorkFlow);
-    }
-
-    private static AgentLoopState checkpointAfterChatAnswer(AgentLoopState state, String answer) {
-        AgentLoopState checkpoint = ConversationTranscript.copyState(state);
-        AssistantMessage batch = checkpoint.lastAssistant();
-        PendingToolBatch pending = checkpoint.getPendingToolBatch();
-        AssistantMessage.ToolCall askUser = pending.verifyForAnswerClaim(batch);
-        List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
-        receipts.add(ConversationTranscript.toolResult(askUser, answer));
-        if (receipts.size() < batch.getToolCalls().size()) {
-            checkpoint.setPendingToolBatch(new PendingToolBatch(null, receipts, pending.allowedToolNames(), pending.origin()));
-        } else {
-            checkpoint.insertToolResponse(ToolResponseMessage.builder().results(receipts).build());
-            checkpoint.setPendingToolBatch(null);
-        }
-        return checkpoint;
+        return new AcceptedRun(runContext, state, claimedWorkFlow, pendingAnswer);
     }
 
     private static AgentLoopState closeExpiredWorkflowPause(AgentLoopState state) {
         AgentLoopState closed = ConversationTranscript.copyState(state);
         AssistantMessage batch = closed.lastAssistant();
         PendingToolBatch pending = closed.getPendingToolBatch();
-        AssistantMessage.ToolCall workflowCall = pending.verifyForResume(batch);
+        AssistantMessage.ToolCall workflowCall = pending.pausedToolCall(batch);
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
         closed.removeToolCallsAfter(workflowCall.id());
         receipts.add(ConversationTranscript.toolResult(workflowCall, "工作流暂停点已失效，无法恢复"));
@@ -170,13 +144,13 @@ public class PostgresConversationStore implements ConversationStore {
 
     @Override
     @Transactional
-    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+    public void startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot) {
         if (!sessionId.equals(lockActiveRunAndGetSessionId(identity.userId(), runId))) {
             throw new IllegalStateException("运行与工作流的会话不一致");
         }
-        WorkflowSnapshot started = workflowStore.start(identity, sessionId, runId, initial);
-        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, started.progress(WorkflowNodeStatus.RUNNING, null));
-        return started;
+        workflowStore.start(identity, sessionId, runId, snapshot);
+        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId,
+                snapshot.progress(WorkflowNodeStatus.RUNNING, null));
     }
 
     @Override
@@ -269,21 +243,19 @@ public class PostgresConversationStore implements ConversationStore {
         chatSessionPersistenceService.touch(userId, sessionId);
     }
 
-    /** 工具范围校验发生在恢复副作用前：归还原待答现场，只将本次 Run 标记失败。 */
-    @Override
-    @Transactional
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
-        String sessionId = lockActiveRunAndGetSessionId(identity.userId(), runId);
-        WorkflowSnapshot waiting = current.withPendingAnswer(null);
-        if (waiting.pendingQuestion() == null) throw new IllegalStateException("待归还的工作流没有待答问题");
-        workflowStore.finish(identity, runId, current, waiting);
-        historyMessagePersistenceService.appendNode(identity.userId(), sessionId, runId, waiting.progress(WorkflowNodeStatus.WAITING, null));
-        finishRun(identity.userId(), sessionId, runId, ConversationRunStatus.FAILED, note);
-    }
-
     public List<ConversationSummary> recent(AccountIdentity identity) {
         UUID userId = identity.userId();
         return chatSessionPersistenceService.recent(userId).stream().map(PostgresConversationStore::summary).toList();
+    }
+
+    private static PendingQuestion resolvePendingQuestion(PendingToolBatch pendingBatch, WorkflowSnapshot waitingWorkflow) {
+        if (pendingBatch == null) {
+            return null;
+        }
+        if (pendingBatch.isWorkflowPause()) {
+            return matchesWaitingWorkflow(pendingBatch, waitingWorkflow) ? waitingWorkflow.pendingQuestion() : null;
+        }
+        return pendingBatch.pendingQuestion();
     }
 
     static boolean matchesWaitingWorkflow(PendingToolBatch batch, WorkflowSnapshot waiting) {
@@ -299,15 +271,10 @@ public class PostgresConversationStore implements ConversationStore {
                 .map(session -> {
                     AgentLoopState latest = checkpoints.getLatestCompleted(userId, sessionId).map(checkpoints::decode).orElse(null);
                     PendingToolBatch pendingBatch = latest == null ? null : latest.getPendingToolBatch();
-                    PendingQuestion pendingQuestion = null;
-                    if (pendingBatch != null && pendingBatch.isWorkflowPause()) {
-                        WorkflowSnapshot waiting = workflowStore.findWaiting(userId, sessionId).orElse(null);
-                        if (matchesWaitingWorkflow(pendingBatch, waiting)) {
-                            pendingQuestion = waiting.pendingQuestion();
-                        }
-                    } else if (pendingBatch != null) {
-                        pendingQuestion = pendingBatch.pendingQuestion();
-                    }
+                    WorkflowSnapshot waiting = pendingBatch != null && pendingBatch.isWorkflowPause()
+                            ? workflowStore.findWaiting(userId, sessionId).orElse(null)
+                            : null;
+                    PendingQuestion pendingQuestion = resolvePendingQuestion(pendingBatch, waiting);
                     String pendingToolCallId = pendingQuestion == null ? null
                             : latest.lastAssistant().getToolCalls().get(pendingBatch.completedReceipts().size()).id();
                     String pendingToolOriginRunId = pendingQuestion == null ? null : pendingBatch.origin().runId();

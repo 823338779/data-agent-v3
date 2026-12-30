@@ -78,8 +78,9 @@ class MemoryToolScopeTest {
         RunExecution runExecution = new RunExecution(
                 new RunContext(new AccountIdentity(userId), "session", userId.toString(),
                         Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account)),
-                null, event -> {}, store);
-        agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null, null);
+                event -> {}, store);
+        agent.run(runExecution, new AgentLoopState(List.of(new SystemMessage("规则"))), null,
+                com.dataagent.model.agent.ReactRunScope.root());
     }
 
     private Flux<ChatResponse> reply(AssistantMessage message) {

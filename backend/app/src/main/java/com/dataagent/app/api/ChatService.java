@@ -74,7 +74,7 @@ public class ChatService {
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {
             try {
-                runtime.run(acceptedRun, message, request.getQuestionReply(), eventSink::tryEmitNext);
+                runtime.run(acceptedRun, message, eventSink::tryEmitNext);
             } finally {
                 eventSink.tryEmitComplete();
             }

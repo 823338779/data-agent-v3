@@ -62,8 +62,8 @@ class WebSearchToolScopeTest {
             AgentLoopState state = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt())));
             RunExecution run = new RunExecution(
                     new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()),
-                    null, event -> {}, null);
-            agent.run(run, state, null, null);
+                    event -> {}, null);
+            agent.run(run, state, null, com.dataagent.model.agent.ReactRunScope.root());
             return names;
         }
     }
