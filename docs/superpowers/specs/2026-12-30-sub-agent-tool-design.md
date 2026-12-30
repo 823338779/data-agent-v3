@@ -18,7 +18,7 @@
 1. **零新增概念，完全复用 `Workflow` 体系**：不引入任何 `SubAgent` 类、枚举、模式或新工具名；所有专职上下文隔离任务均以单节点 `AbstractWorkflowDefinition` 注册进现有的 `startWorkFlow` 工具与 `WorkflowRunner`。
 2. **主 `AgentLoopState` 全程关联 `WorkflowSnapshot` ID**：在 `WorkflowRunner.start` 创建出 `WorkflowSnapshot` 的第一时间（落库与执行节点前），立即将 `snapshot.instanceId()` 绑定回主 `AgentLoopState`（消除原先运行期间 `fromWorkflowInstanceId` 为 `null`、仅在暂停返回时才补填的缺口），并在工作流完成回填回执时清空。
 3. **单节点 Workflow 兼容补齐**：
-   - **纯净任务输入 `{task}`**：保留既有 `{request}` 兼容 `DbtModelingWorkflow`，同时在 `WorkflowRunner.start` 提供纯净的 `{task}`（仅含主 Agent 传入的 `confirmedRequest`，不混入外层未拆解的复合用户原文）；
+   - **单一纯净输入 `{request}`**：删除 `ChatRuntime.latestUserInput` 与 `WorkflowRunner.start` 中拼接外层最后一条 `userInput` 的兜底逻辑，全局统一 `Map.of("request", start.confirmedRequest())`，所有多节点与单节点 Workflow 共用唯一纯净的 `{request}`；
    - **节点独立 `systemPrompt`**：`ReactAgent` 支持为节点指定专属 `systemPrompt` 并筛选白名单工具集，避免主 Agent 的编排指令渗入子节点；
    - **前端标题自然映射**：为新增的单节点 Workflow 补充中文卡片标题与节点名称映射。
 4. **首批内置两类单节点探查 Workflow**：
@@ -77,17 +77,16 @@
      - `public boolean inWorkflow()`：`pendingToolBatch != null && pendingToolBatch.isWorkflowPause()`
      - `public String activeWorkflowInstanceId()`：`pendingToolBatch != null && pendingToolBatch.isWorkflowPause() ? pendingToolBatch.fromWorkflowInstanceId() : null`
      - `public void bindWorkflowInstanceId(String workflowInstanceId)`：要求当前处于 `isWorkflowPause()`，原地将 `pendingToolBatch` 更新为 `pendingToolBatch.withWorkflowInstanceId(workflowInstanceId)`。
-  2. [`WorkflowRunner.start`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java) 签名接收主 `AgentLoopState chatState`（`start(RunExecution runExecution, AgentLoopState chatState, StartWorkflowResult start, String userInput)`）：
+  2. [`WorkflowRunner.start`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java) 签名更新为 `start(RunExecution runExecution, AgentLoopState chatState, StartWorkflowResult start)`（移除 `String userInput` 参数）：
      - 在 `WorkflowSnapshot snapshot = graph.start(...)` 生成快照的**第一时间**（调用 `store.startWorkflow` 和 `drive` 之前），立即执行 `chatState.bindWorkflowInstanceId(snapshot.instanceId())`；
      - `ChatRuntime.executeTurn` 移除暂停分支中事后补写 `withWorkflowInstanceId` 的冗余代码；工作流完成进入 `agent.resumeAfterWorkflow` -> `completeWorkflowCall` 时，`state.setPendingToolBatch(null)` 自动解除工作流状态与 `instanceId` 关联。
 
-#### 5.2.2 `WorkflowRunner.start` 提供纯净委派输入变量 `{task}`
-- **现状缺口**：`WorkflowRunner.start` 目前只初始化 `Map.of("request", userInput + "\n已确认的对话上下文：" + start.confirmedRequest())`。当用户提出复合问题、主 Agent 仅将其中一项独立探查任务通过 `startWorkFlow` 委派出去时，`userInput` 中的无关任务要求会混入单节点上下文。
+#### 5.2.2 `WorkflowRunner.start` 收口为唯一纯净输入 `{request}`
+- **现状缺口**：`WorkflowRunner.start` 原先通过 `ChatRuntime.latestUserInput(chatState)` 截取最后一条用户消息硬拼进 `request`（`userInput + "\n已确认的对话上下文：" + start.confirmedRequest()`）。多轮对话中最后一条用户消息往往只是简短确认，而在复合问题拆解委派给单节点探查 Workflow 时，硬拼外层原文反而会把无关任务混入子上下文。
 - **设计调整**：
-  - `WorkflowRunner.start` 初始化快照变量为 `Map.of("request", request, "task", start.confirmedRequest())`：
-    - `DbtModelingWorkflow` 继续使用 `{request}`，行为零变化；
-    - 单节点探查 Workflow 模板使用 `{task}`，仅接收主 Agent 显式委派的独立任务目标与必要线索。
-  - [`StartWorkflowArguments`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/workflow/StartWorkflowArguments.java) 的 `request` 参数描述微调为兼顾两类场景：`"交给目标工作流执行的任务指令、需求说明与已确认的必要上下文，至少包含一个非空白字符。"`
+  - 删除 `ChatRuntime.latestUserInput(AgentLoopState)` 方法及 `WorkflowRunner.start` 的 `userInput` 参数；
+  - `WorkflowRunner.start` 全局统一初始化唯一输入变量 `Map.of("request", start.confirmedRequest())`，`DbtModelingWorkflow` 与所有新增单节点探查 Workflow 均统一读取 `{request}`；
+  - [`StartWorkflowArguments`](file:///e:/IdeaProjects/agent-root/agent/backend/model/src/main/java/com/dataagent/model/workflow/StartWorkflowArguments.java) 的 `request` 参数描述调整为：`"交给目标工作流独立执行的完整任务指令、需求说明与已确认的必要上下文，至少包含一个非空白字符。"`
 
 #### 5.2.3 `ReactAgent` 支持节点独立 `systemPrompt` 重载与重名防护
 - **现状缺口**：`ReactAgent.forNodeWithTools(String name, Set<String> allowed)` 固定复用主 Agent 的 `systemPrompt`。主 Agent 补充委派指引后，子节点不应继承引导调用 `startWorkFlow` 的提示词，且专职探查节点需要各自聚焦的系统角色提示词。
@@ -117,5 +116,5 @@
 - `RepoExplorationWorkflow` 与 `DataExplorationWorkflow` 节点 `systemPrompt` 的具体提示词措辞打磨。
 - 单元测试补齐：
   - `model`：`AgentLoopState` 的 `inWorkflow()`、`activeWorkflowInstanceId()`、`bindWorkflowInstanceId(...)` 状态流转单测；
-  - `runtime`：`ChatRuntimeTest` 覆盖 `WorkflowRunner.start` 执行期间主 `chatState` 已实时绑定 `snapshot.instanceId()`、完成后清空、单节点 `{task}` 纯净上下文隔离、单节点内 `ask_user` 挂起与恢复、同轮连续启动多个单节点 Workflow，以及同名 Workflow 注册校验；
+  - `runtime`：`ChatRuntimeTest` 同步更新 `{request}` 直通断言，并覆盖 `WorkflowRunner.start` 执行期间主 `chatState` 已实时绑定 `snapshot.instanceId()`、完成后清空、单节点干净上下文执行、单节点内 `ask_user` 挂起与恢复、同轮连续启动多个单节点 Workflow，以及同名 Workflow 注册校验；
   - `app` & `frontend`：`ChatConfigurationBindingTest` 覆盖新增单节点 Workflow 自动注册进 `StartWorkflowTool`；前端单测覆盖单节点流程卡片标题与节点中文名渲染。
