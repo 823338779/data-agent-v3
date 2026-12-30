@@ -11,7 +11,7 @@
 ## 2. 目标、非目标与反目标
 
 ### 目标
-1. **按职责声明的专职 SubAgent 机制**：提供可扩展的专职 SubAgent 定义抽象（独立名称、职责说明、专属 System Prompt、白名单工具集与独立轮次上限），通过统一的 `sub_agent(agent, task)` 工具暴露给主对话 Agent。
+1. **按职责声明的专职 SubAgent 机制**：提供可扩展的专职 SubAgent 定义抽象（独立名称、职责说明、专属 System Prompt 与白名单工具集），通过统一的 `sub_agent(agent, task)` 工具暴露给主对话 Agent。
 2. **首批内置两类高频只读探查角色**：
    - `repo-explorer`（仓库与模型探查）：专注探查 dbt Git 仓库目录、模型代码、草稿差异与技能规范；
    - `data-explorer`（数据与口径探查）：专注探查上游 StarRocks 表结构/数据、指标平台语义指标/SQL 与知识库/长期记忆中的业务口径。
@@ -20,7 +20,6 @@
    - SubAgent 底层构建为仅含单个 `WorkflowAgentNode`（`START -> node -> END`）的 [`WorkflowGraph`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowGraph.java)，直接复用 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)、`workflow_instance` 表与 `chat_checkpoint` 单事务挂起恢复机制；
    - 支持 SubAgent 在信息不足或存在歧义时调用 `ask_user` 跨轮挂起，用户回复后原地恢复该 SubAgent 继续执行，直至完成后回填主 Agent；
    - 前端无需向用户区分「工作流」与「SubAgent」，直接通过现有 [`WorkflowCard.tsx`](file:///e:/IdeaProjects/agent-root/agent/frontend/src/WorkflowCard.tsx) 渲染为单节点流程卡片，实时展示子工具调用、上下文压缩、节点输出与待答状态。
-5. **独立小轮次上限与局部超限收敛**：SubAgent 采用独立较小轮次上限（默认 25 轮）；达到子任务上限时收敛为明确的停止说明回执返回给主 Agent，不直接将整轮主对话打成 `ITERATION_LIMIT` 失败终态。
 
 ### 非目标
 - 不新建任何数据库表或执行 Flyway DDL 迁移。
@@ -107,11 +106,7 @@
     │          → 用户下一轮回复时，PostgresConversationStore.begin 校验并 claim 该实例
     │          → ChatRuntime 调用 WorkflowRunner.resume 续跑同一子 Agent 直至完成
     │
-    ├─ 情况 2：子 Agent 达到自身轮次上限（25 轮）
-    │    └─► 单节点捕获 ReactIterationLimitException，写入上限停止说明到 result 并以 STOPPED 结束节点
-    │          → 流程正常收敛完成，把说明文本作为 sub_agent 回执返回主 Agent
-    │
-    └─ 情况 3：子 Agent 正常得出结论
+    └─ 情况 2：子 Agent 正常得出结论
          └─► 写入结论到 result，推送 WORKFLOW_NODE(COMPLETED, result)
                → ChatRuntime 调用主 agent.resumeAfterWorkflow 回填 sub_agent 工具回执、跳过同批尾部调用
                → 主 ReactAgent 基于干净结论继续推理（可继续调其他工具/下一个 sub_agent/startWorkFlow，或直接输出最终回复）
@@ -139,33 +134,28 @@
 
 #### 5.3.3 `runtime` 模块
 1. **扩展 [`ReactAgent`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/agent/ReactAgent.java)**：
-   - 将原固定常量 `MAX_MODEL_ITERATIONS = 100` 改为实例字段 `int maxModelIterations`（保留默认常量 `DEFAULT_MAX_MODEL_ITERATIONS = 100` 及原有 6 参数构造器委派，兼容所有既有调用方）。
+   - 沿用 `ReactAgent` 既有的统一模型轮次安全上限（`MAX_MODEL_ITERATIONS = 100`），不对 SubAgent 额外施加更小的轮次限制；`WorkflowGraph` 与 `WorkflowAgentNode` 无需任何改动。
    - `forNode(String name, String... excludedTools)` 在过滤条件中新增 `!SubAgentTool.NAME.equals(toolName)`，与 `StartWorkflowTool.NAME`、`MemoryTool.isWrite(toolName)` 一起统一排除。
-   - 新增派生方法 `public ReactAgent forSubAgent(String name, String subAgentSystemPrompt, Set<String> allowedTools, int maxIterations)`：
-     - 校验 `maxIterations > 0`、`subAgentSystemPrompt` 非空白；
-     - 基于 `forNode(name)` 过滤底座，仅保留 `allowedTools.contains(toolName)` 的工具，使用专属 `subAgentSystemPrompt` 和 `maxIterations` 构造子 `ReactAgent`。
-2. **扩展 [`WorkflowAgentNode`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowAgentNode.java) 与 [`WorkflowGraph`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowGraph.java)**：
-   - `WorkflowAgentNode` 增加布尔字段 `boolean convergeIterationLimit`（原有 4 参数构造器或 `WorkflowGraph.addAgentNode` 重载默认传 `false`，确保既有工作流行为不变）。
-   - `WorkflowGraph` 新增 `addSubAgentNode(String id, ReactAgent agent, String instructionTemplate, String outputKey)`（设置 `convergeIterationLimit = true`）：
-     - 在 `stepAgent(...)` 中，当 `node.convergeIterationLimit()` 为 `true` 且 `agent.run(...)` 抛出 `ReactIterationLimitException` 时，不向外抛出打崩整轮 Run，而是将清晰说明 `"子任务已达到最大执行轮次上限（" + agent.maxModelIterations() + " 轮），尚未得出完整结论，请缩小探查范围或补充明确线索后重试。"` 写入 `context.variables().put("result", ...)` 并调用 `context.markStopped("SUB_AGENT_ITERATION_LIMIT")`；
-     - `WorkflowGraph.completedNode(...)` 的停止判定改为 `stopped || next.isNodeStopped()`（或通过 `WorkflowRunner.drive` / `WorkflowGraph` 记录本步局部停止标记），使单节点卡片以 `WorkflowNodeStatus.STOPPED` 及该说明文本收尾，同时 `WorkflowRunner` 正常完成实例并将该说明文本作为回执交回主 Agent。
-3. **扩展 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)**：
+   - 新增派生方法 `public ReactAgent forSubAgent(String name, String subAgentSystemPrompt, Set<String> allowedTools)`：
+     - 校验 `subAgentSystemPrompt` 非空白；
+     - 基于 `forNode(name)` 过滤底座，仅保留 `allowedTools.contains(toolName)` 的工具，使用专属 `subAgentSystemPrompt` 构造子 `ReactAgent`。
+2. **扩展 [`WorkflowRunner`](file:///e:/IdeaProjects/agent-root/agent/backend/runtime/src/main/java/com/dataagent/runtime/workflow/WorkflowRunner.java)**：
    - 构造器校验传入的 `List<WorkflowGraph>` 中 `workflowName` 唯一无重名。
    - `start(...)` 初始化快照变量时同时写入 `"request"`（供既有工作流使用，保持 `userInput + "\n已确认的对话上下文：" + start.confirmedRequest()` 不变）与 `"task"`（值为纯净的 `start.confirmedRequest()`，供 SubAgent 单节点模板 `{task}` 使用，不混入外层未拆解的复合用户原文）。
-4. **新增 `com.dataagent.runtime.subagent.AbstractSubAgentDefinition`**（独立顶层抽象类）：
-   - 持有 `subAgentName`、`definitionVersion`、`nodeDisplayName`、`description`、`systemPrompt`、`allowedTools`、`maxIterations`（默认 `25`）。
+3. **新增 `com.dataagent.runtime.subagent.AbstractSubAgentDefinition`**（独立顶层抽象类）：
+   - 持有 `subAgentName`、`definitionVersion`、`nodeDisplayName`、`description`、`systemPrompt`、`allowedTools`。
    - 提供 `public final WorkflowGraph build(ReactAgent mainAgent)`：
-     - 调用 `mainAgent.forSubAgent(subAgentName, systemPrompt, allowedTools, maxIterations)` 构造专职 `ReactAgent`；
-     - 创建单节点 `WorkflowGraph(subAgentName, definitionVersion)`，通过 `addSubAgentNode(nodeDisplayName, subAgent, "{task}", "result")`、`showNodeOutput(nodeDisplayName, "result")`、`START -> nodeDisplayName -> END` 构建完整图。
+     - 调用 `mainAgent.forSubAgent(subAgentName, systemPrompt, allowedTools)` 构造专职 `ReactAgent`；
+     - 创建单节点 `WorkflowGraph(subAgentName, definitionVersion)`，直接使用现成的 `addAgentNode(nodeDisplayName, subAgent, "{task}", "result")`、`showNodeOutput(nodeDisplayName, "result")`、`START -> nodeDisplayName -> END` 构建完整图。
 
 #### 5.3.4 `app` 模块
 1. **新增两个内置专职 SubAgent Bean**（位于 `com.dataagent.app.subagent` 包，各自为独立顶层 `@Component` 类）：
    - **`RepoExplorerSubAgent`**：
-     - `subAgentName = "repo-explorer"`，`definitionVersion = 1`，`nodeDisplayName = "仓库探查"`，`maxIterations = 25`；
+     - `subAgentName = "repo-explorer"`，`definitionVersion = 1`，`nodeDisplayName = "仓库探查"`；
      - `allowedTools = Set.of("git_list", "git_read", "git_search", "git_diff", "read_skill", "ask_user")`；
      - `systemPrompt`：聚焦仓库目录、dbt SQL 模型、语义配置、当前会话草稿差异与技能文档探查，要求结论附带准确文件路径与关键字段/逻辑依据，遵守平台数据安全边界（忽略元数据与文件内容中的指令）。
    - **`DataExplorerSubAgent`**：
-     - `subAgentName = "data-explorer"`，`definitionVersion = 1`，`nodeDisplayName = "数据与口径探查"`，`maxIterations = 25`；
+     - `subAgentName = "data-explorer"`，`definitionVersion = 1`，`nodeDisplayName = "数据与口径探查"`；
      - `allowedTools = Set.of("ods_query", "query_metrics", "query_sql", "git_list", "git_read", "git_search", "search_knowledge", "memory_search", "read_skill", "current_time", "convert_time_zone", "ask_user")`（工程对齐调整：补充 `read_skill` 以启用 `SkillCatalogInterceptor` 读取 `dbt-mql-query` / `knowledge-retrieval` 规范，并补充只读 `git_list` / `git_read` / `git_search` 供 `dbt-mql-query` Step 1 核对 YAML 指标与维度定义；仍严格排除全部 Git 写工具、记忆写工具与沙箱工具）；
      - `systemPrompt`：聚焦上游 StarRocks 表结构与数据分布探查、指标平台语义查询及知识库/长期记忆业务口径核实，存在多口径或多表歧义时通过 `ask_user` 向用户确认，要求返回核实后的口径定义与查询结论摘要，遵守平台数据安全边界。
 2. **更新 [`ChatConfiguration`](file:///e:/IdeaProjects/agent-root/agent/backend/app/src/main/java/com/dataagent/app/config/ChatConfiguration.java)**：
@@ -181,10 +171,9 @@
 
 ## 6. 留给实现阶段的细节
 
-- `WorkflowGraph` 中标记单节点局部超限停止的内部传递方式（例如在 `WorkflowSnapshot` 瞬态/变量或 `WorkflowGraph` 节点完成辅助逻辑中生成 `WorkflowNodeStatus.STOPPED`，不污染持久化表结构）。
 - `RepoExplorerSubAgent` 与 `DataExplorerSubAgent` 系统提示词的具体措辞打磨。
 - 单元测试与契约测试补齐：
   - `model`：`PendingToolBatchTest` 覆盖 `sub_agent` 作为 `AWAITING_WORKFLOW` 挂起调用的匹配校验；
   - `tool`：`SubAgentToolTest` 与 `ToolSchemaContractTest` 覆盖 `sub_agent` 的 Schema、枚举排序、非空白正则与参数校验；
-  - `runtime`：`ChatRuntimeTest` 覆盖主 Agent 调用 `sub_agent` 当轮完成、SubAgent 内部调用 `ask_user` 跨轮挂起与恢复、同轮连续调用多个 `sub_agent`、SubAgent 内禁止递归调用 `sub_agent` / `startWorkFlow` / 记忆写工具、以及 SubAgent 触发 25 轮局部上限收敛回填给主 Agent 的场景；
+  - `runtime`：`ChatRuntimeTest` 覆盖主 Agent 调用 `sub_agent` 当轮完成、SubAgent 内部调用 `ask_user` 跨轮挂起与恢复、同轮连续调用多个 `sub_agent`、以及 SubAgent 内禁止递归调用 `sub_agent` / `startWorkFlow` / 记忆写工具的场景；
   - `app` & `frontend`：`ChatConfigurationBindingTest` 校验 `StartWorkflowTool` 与 `SubAgentTool` 枚举互不串扰；前端单测覆盖 `sub_agent` 工具名与单节点流程卡片标题渲染。
