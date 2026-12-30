@@ -45,7 +45,6 @@ import com.dataagent.app.ods.OdsSourceService;
 
 
 import com.dataagent.app.ods.StarRocksFixture;
-import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.tool.ods.OdsQueryTool;
 import com.dataagent.tool.git.GitChangeSetService;
 import com.dataagent.tool.git.GitListTool;
@@ -1840,7 +1839,7 @@ class PersistenceNamingIntegrationTest {
             return Flux.just(new ChatResponse(List.of(new Generation(answer))));
         };
         ReactAgent agent = new ReactAgent("assistant", "数据助手", new ModelStreamCaller(prompt -> fail("外部模型"),
-                List.of(new OdsContextInterceptor(), scripted)), bean(AgentHooks.class), bean(ToolExecutor.class),
+                List.of(scripted)), bean(AgentHooks.class), bean(ToolExecutor.class),
                 () -> Stream.of(new StartWorkflowTool(Map.of(DbtModelingWorkflow.NAME, "建模")),
                         bean(OdsQueryTool.class),
                         new GitListTool(changes), new GitReadTool(changes),

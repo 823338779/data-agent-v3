@@ -11,10 +11,10 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.interceptorImpl.OdsContextInterceptor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.chat.AskUserTool;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
+import com.dataagent.tool.ods.OdsQueryTool;
 import java.util.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -46,20 +46,14 @@ class OdsToolScopeTest {
         }
     }
 
-    @Test void prefersSelectedOdsForTableListsEvenWithAnExistingSystemPrompt() {
+    @Test void toolDefinitionGuidesOdsTableQueries() {
         try (AnnotationConfigApplicationContext spring = context()) {
-            ReactAgent agent = agent(spring);
-            run(agent, "ecommerce_dw");
-            run(agent, null);
-            String selected = prompts.get(0);
-            assertTrue(agent.systemPrompt().contains("上游数据源") && agent.systemPrompt().contains("原始业务表"));
-            assertTrue(selected.contains("上游数据源") && selected.contains("原始业务表"));
-            assertTrue(selected.contains("当前仓库中有哪些表"));
-            assertTrue(selected.contains("优先调用 ods_query") && selected.contains("SHOW TABLES"));
-            assertTrue(selected.contains("不询问分支"));
-            assertTrue(selected.contains("dbt") && selected.contains("Git"));
-            assertFalse(prompts.get(1).contains("SHOW TABLES"));
-            assertTrue(prompts.get(1).contains("未选择上游数据源"));
+            String description = spring.getBean(OdsQueryTool.class).getToolDefinition().description();
+            assertTrue(description.contains("上游数据源"));
+            assertTrue(description.contains("当前仓库中有哪些表"));
+            assertTrue(description.contains("SHOW TABLES"));
+            assertTrue(description.contains("不询问分支"));
+            assertTrue(description.contains("未选数据源或数据源失效"));
         }
     }
 
@@ -101,7 +95,7 @@ class OdsToolScopeTest {
         AgentHooks hooks = new AgentHooks(List.of());
         ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks, List.of());
         return new ChatConfiguration().mainAgent(Optional.of(prompt -> fail()), hooks,
-                List.of(new OdsContextInterceptor(), capture), executor, spring.getBeanProvider(AgentTool.class));
+                List.of(capture), executor, spring.getBeanProvider(AgentTool.class));
     }
 
     private void run(ReactAgent agent, String schema) {
