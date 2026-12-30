@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.extension.toolkit.ChainWrappers;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.PausedAgentNode;
 import com.dataagent.model.workflow.WorkflowSnapshot;
@@ -35,19 +34,18 @@ public class WorkflowInstancePersistenceService {
     private final ChatRunPersistenceService chatRunPersistenceService;
 
     @Transactional
-    public WorkflowSnapshot start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
+    public void start(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot) {
         WorkflowInstanceEntity instance = new WorkflowInstanceEntity();
-        instance.setWorkflowInstanceId(initial.instanceId());
+        instance.setWorkflowInstanceId(snapshot.instanceId());
         instance.setUserId(identity.userId());
         instance.setSessionId(sessionId);
         instance.setOwnerRunId(runId);
-        instance.setWorkflowName(initial.workflowName());
-        instance.setDefinitionVersion(initial.definitionVersion());
+        instance.setWorkflowName(snapshot.workflowName());
+        instance.setDefinitionVersion(snapshot.definitionVersion());
         instance.setWorkflowStatus("RUNNING");
-        instance.setWorkflowSnapshotJson(encodeSnapshot(initial));
+        instance.setWorkflowSnapshotJson(encodeSnapshot(snapshot));
         mapper.insert(instance);
-        bind(identity.userId(), sessionId, runId, initial.instanceId());
-        return initial;
+        bind(identity.userId(), sessionId, runId, snapshot.instanceId());
     }
 
     public WorkflowInstanceEntity findById(UUID userId, String instanceId) {
@@ -88,12 +86,10 @@ public class WorkflowInstancePersistenceService {
     }
 
     @Transactional
-    public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting, UserAnswer answer) {
-        WorkflowSnapshot claimed = waiting.withPendingAnswer(answer);
+    public WorkflowSnapshot claim(UUID userId, String sessionId, String runId, WorkflowSnapshot waiting) {
         WorkflowInstanceEntity update = new WorkflowInstanceEntity();
         update.setOwnerRunId(runId);
         update.setWorkflowStatus("RUNNING");
-        update.setWorkflowSnapshotJson(encodeSnapshot(claimed));
         boolean changed = ChainWrappers.lambdaUpdateChain(mapper)
                 .eq(WorkflowInstanceEntity::getWorkflowInstanceId, waiting.instanceId())
                 .eq(WorkflowInstanceEntity::getUserId, userId)
@@ -104,7 +100,7 @@ public class WorkflowInstancePersistenceService {
                 .update(update);
         requireOwnership(changed);
         bind(userId, sessionId, runId, waiting.instanceId());
-        return claimed.withVersion(waiting.instanceVersion() + 1);
+        return waiting.withVersion(waiting.instanceVersion() + 1);
     }
 
     private void bind(UUID userId, String sessionId, String runId, String instanceId) {
@@ -174,8 +170,7 @@ public class WorkflowInstancePersistenceService {
                 "visitId", snapshot.nodeVisitId(),
                 "data", snapshot.variables(),
                 "activeReact", react,
-                "directQuestion", direct,
-                "answer", snapshot.pendingAnswer() == null ? null : CheckpointJsonCodec.encodeAnswer(snapshot.pendingAnswer())));
+                "directQuestion", direct));
     }
 
     private WorkflowSnapshot decode(WorkflowInstanceEntity row) {
@@ -204,7 +199,6 @@ public class WorkflowInstancePersistenceService {
         return new WorkflowSnapshot(instanceId, instanceVersion, workflowName, definitionVersion,
                 value.getString("node"), value.getString("visitId"),
                 variables, pausedAgent,
-                pausedAgent == null ? direct : null,
-                value.get("answer") == null ? null : CheckpointJsonCodec.decodeAnswer(value.getJSONObject("answer")));
+                pausedAgent == null ? direct : null);
     }
 }

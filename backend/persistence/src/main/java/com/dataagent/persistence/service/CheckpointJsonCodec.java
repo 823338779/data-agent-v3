@@ -13,10 +13,9 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter;
+import com.dataagent.model.chat.PendingBatchMode;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.chat.QuestionReply;
-import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import org.springframework.ai.chat.messages.AbstractMessage;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -41,28 +40,26 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        JSONObject encoded = JSONObject.of("completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
-                "allowedToolNames", batch.allowedToolNames(),
+        JSONObject encoded = JSONObject.of("mode", batch.mode().name(),
+                "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
                 "originRunId", batch.origin().runId(),
                 "originAssistantSequence", batch.origin().assistantMessageSequence());
         encoded.put("fromWorkflowInstanceId", batch.fromWorkflowInstanceId());
         if (!batch.isWorkflowPause()) {
-            encoded.put("question", batch.pendingQuestion() == null ? null : encodeQuestion(batch.pendingQuestion()));
+            encoded.put("question", encodeQuestion(batch.pendingQuestion()));
         }
         return encoded;
     }
 
     static void restorePendingBatch(AgentLoopState state, JSONObject stored) {
-        String workflowId = stored.getString("fromWorkflowInstanceId", stored.getString("workflowInstanceId"));
-        // 旧快照也保存过工作流问题，恢复时只认工作流实例中的当前问题。
-        JSONObject question = workflowId == null ? stored.getJSONObject("question") : null;
+        PendingBatchMode mode = PendingBatchMode.valueOf(stored.getString("mode"));
+        String workflowId = stored.getString("fromWorkflowInstanceId");
+        JSONObject question = mode == PendingBatchMode.AWAITING_USER_ANSWER ? stored.getJSONObject("question") : null;
         List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                 .map(part -> (ToolResultPart) decodePart(part)).toList();
-        JSONArray allowedToolNames = stored.getJSONArray("allowedToolNames");
-        List<String> allowed = allowedToolNames == null ? null : allowedToolNames.toJavaList(String.class);
         ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
-        PendingToolBatch batch = new PendingToolBatch(question == null ? null : decodeQuestion(question), completedReceipts,
-                allowed, origin, workflowId);
+        PendingToolBatch batch = new PendingToolBatch(mode, question == null ? null : decodeQuestion(question),
+                completedReceipts, origin, workflowId);
         state.setPendingToolBatch(batch);
     }
 
@@ -77,25 +74,6 @@ final class CheckpointJsonCodec {
         return new PendingQuestion(question.getString("toolCallId"), question.getString("question"),
                 question.getJSONArray("options").toJavaList(String.class), question.getString("kind"),
                 actions == null ? null : actions.toJavaList(String.class));
-    }
-
-    static JSONObject encodeReply(QuestionReply reply) {
-        return JSONObject.of("toolCallId", reply.toolCallId(), "action", reply.selectedAction());
-    }
-
-    static QuestionReply decodeReply(JSONObject reply) {
-        return new QuestionReply(reply.getString("toolCallId"), reply.getString("action"));
-    }
-
-    static JSONObject encodeAnswer(UserAnswer answer) {
-        return JSONObject.of("feedback", answer.questionReply() == null ? null : encodeReply(answer.questionReply()),
-                "text", answer.answerText(), "receivedAt", answer.receivedAt());
-    }
-
-    static UserAnswer decodeAnswer(JSONObject answer) {
-        JSONObject reply = answer.getJSONObject("feedback");
-        return new UserAnswer(reply == null ? null : decodeReply(reply),
-                answer.getString("text"), answer.getString("receivedAt"));
     }
 
     static String write(Object value) {
