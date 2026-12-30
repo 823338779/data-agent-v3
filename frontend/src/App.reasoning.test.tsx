@@ -358,3 +358,39 @@ it('keeps the latest calls in sight on a long running node and lets the user exp
   fireEvent.click(screen.getByRole('button', { name: /显示前.*次调用/ }));
   expect(card.textContent).toContain('tool_0');
 });
+
+it('renders single-node exploration workflows as clean process cards and falls back for custom workflows', async () => {
+  snapshot.messages = [{ id: 'r1', role: 'assistant', phase: 'model', state: 'completed', note: null, parts: [
+    { kind: 'workflow', iteration: 1, node: {
+      instanceId: 'exp-1', workflowName: 'repo-explorer', nodeId: 'explore',
+      visitId: 'v-repo', status: 'COMPLETED', output: '定位到 `models/marts/orders.sql`',
+    } },
+    { kind: 'tool', iteration: 1, state: 'success', tool: {
+      id: 'g1', visitId: 'v-repo', name: 'git_search', arguments: '{"query":"orders"}',
+      result: 'matched', durationMs: 18, error: false,
+    } },
+    { kind: 'workflow', iteration: 2, node: {
+      instanceId: 'exp-2', workflowName: 'data-explorer', nodeId: 'explore',
+      visitId: 'v-data', status: 'WAITING', output: null,
+    } },
+    { kind: 'workflow', iteration: 3, node: {
+      instanceId: 'custom-1', workflowName: 'adhoc-audit', nodeId: 'scan',
+      visitId: 'v-custom', status: 'COMPLETED', output: '完成',
+    } },
+  ] }];
+  await open();
+
+  const repoCard = await screen.findByRole('region', { name: '仓库与模型探查' });
+  expect(repoCard.textContent).toContain('1 个节点 · 1 次工具调用');
+  expect(repoCard.textContent).toContain('探查仓库资产');
+  fireEvent.click(screen.getByText('探查仓库资产'));
+  expect(repoCard.textContent).toContain('models/marts/orders.sql');
+  expect(repoCard.textContent).toContain('git_search');
+
+  const dataCard = await screen.findByRole('region', { name: '数据与口径探查' });
+  expect(dataCard.textContent).toContain('探查数据与口径');
+  expect(dataCard.textContent).toContain('等待回答');
+
+  const customCard = await screen.findByRole('region', { name: 'adhoc-audit 工作流' });
+  expect(customCard.textContent).toContain('scan');
+});

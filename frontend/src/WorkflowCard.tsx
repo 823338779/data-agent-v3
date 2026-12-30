@@ -11,9 +11,19 @@ type NodeStep = Extract<MessagePart, { kind: 'tool' | 'compression' }>;
 type Visit = { node: WorkflowNodeProgress; steps: NodeStep[]; pauses: number };
 export type WorkflowTrace = { lastMessageId: string; visits: Map<string, Visit> };
 
-const dbtNodes: Record<string, string> = {
-  spec: '需求分析', plan: '开发规划', draft: '草稿生成', review: '人工审阅',
-  discuss: '回复追问', commit: '提交草稿', confirmCommit: '确认提交结果', lookupCommit: '查询提交结果',
+const workflowTitles: Record<string, string> = {
+  'dbt-modeling': 'dbt 建模工作流',
+  'repo-explorer': '仓库与模型探查',
+  'data-explorer': '数据与口径探查',
+};
+
+const workflowNodes: Record<string, Record<string, string>> = {
+  'dbt-modeling': {
+    spec: '需求分析', plan: '开发规划', draft: '草稿生成', review: '人工审阅',
+    discuss: '回复追问', commit: '提交草稿', confirmCommit: '确认提交结果', lookupCommit: '查询提交结果',
+  },
+  'repo-explorer': { explore: '探查仓库资产' },
+  'data-explorer': { explore: '探查数据与口径' },
 };
 const recentToolCount = 4;
 
@@ -76,7 +86,7 @@ function NodeRow({ visit, renderTool }: { visit: Visit; renderTool: RenderTool }
   const open = manualOpen ?? (running || waiting || (!recorded && !completed));
   const errors = tools.filter(part => part.state === 'error').length;
   const warning = completed && errors > 0;
-  const name = node.workflowName === 'dbt-modeling' ? dbtNodes[node.nodeId] : undefined;
+  const name = workflowNodes[node.workflowName]?.[node.nodeId];
   const Icon = running ? Loader2 : waiting ? Clock3 : recorded ? History : completed && !warning ? Check : CircleAlert;
   const tone = running ? 'text-sky-700 bg-sky-50' : waiting || warning ? 'text-amber-700 bg-amber-50'
     : recorded ? 'text-zinc-600 bg-zinc-100' : completed ? 'text-emerald-700 bg-emerald-50' : 'text-red-700 bg-red-50';
@@ -124,7 +134,7 @@ export function WorkflowCard({ trace, messageId, renderTool }: {
 }) {
   const visits = [...trace.visits.values()];
   const last = visits.at(-1)!.node;
-  const title = last.workflowName === 'dbt-modeling' ? 'dbt 建模工作流' : last.workflowName + ' 工作流';
+  const title = workflowTitles[last.workflowName] ?? (last.workflowName + ' 工作流');
   const id = 'workflow-' + last.instanceId;
   if (trace.lastMessageId !== messageId) {
     return <button type="button" className="trace-summary" onClick={() => {
