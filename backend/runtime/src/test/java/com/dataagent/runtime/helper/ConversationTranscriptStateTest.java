@@ -68,8 +68,8 @@ class ConversationTranscriptStateTest {
         Media media = Media.builder().mimeType(MimeTypeUtils.IMAGE_PNG).data(new byte[]{1, 2}).build();
         MediaPart originalMedia = new MediaPart(media, null, Map.of());
         ToolResultPart error = new ToolResultPart("read", "read", List.of(originalMedia), true, null, Map.of());
-        source.setPendingToolBatch(new PendingToolBatch(new PendingQuestion("ask", "继续？", List.of()),
-                List.of(error), List.of("read", "ask_user"), new ToolBatchOrigin("original", 3)));
+        source.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(new PendingQuestion("ask", "继续？", List.of()),
+                List.of(error), new ToolBatchOrigin("original", 3)));
 
         AgentLoopState copy = ConversationTranscript.copyState(source);
         assertEquals(7, copy.getLoopIteration());

@@ -96,7 +96,7 @@ public final class ChatRuntime {
             WorkflowSnapshot claimedWorkflow, UserAnswer answer) {
         long started = System.nanoTime();
         WorkflowExecutionResult workflowResult = workflows.resume(runExecution, claimedWorkflow, answer);
-        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, answer.receivedAt());
+        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, answer.receivedAt(), 0);
     }
 
     private ChatTurnResult runChatTurn(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
@@ -109,15 +109,17 @@ public final class ChatRuntime {
             return turnResultForChat(chatState);
         }
         long started = System.nanoTime();
+        int callModelIteration = runExecution.progress().modelCallCount();
         WorkflowExecutionResult workflowResult = startWorkflow(runExecution, chatState, outcome.workflowHandoff());
-        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, null);
+        return driveWorkflowAndSummarize(runExecution, agent, chatState, workflowResult, started, null, callModelIteration);
     }
 
     private ChatTurnResult driveWorkflowAndSummarize(RunExecution runExecution, ReactAgent agent, AgentLoopState chatState,
-            WorkflowExecutionResult workflowResult, long startedNanos, String receivedAt) {
+            WorkflowExecutionResult workflowResult, long startedNanos, String receivedAt, int callModelIteration) {
         WorkflowExecutionResult currentResult = workflowResult;
         long currentStarted = startedNanos;
         String currentReceivedAt = receivedAt;
+        int currentCallIteration = callModelIteration;
         while (true) {
             if (currentResult.isPaused()) {
                 WorkflowPauseCommit pause = currentResult.pauseCommit();
@@ -126,12 +128,13 @@ public final class ChatRuntime {
             }
             long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - currentStarted);
             ReactRunResult summaryOutcome = agent.resumeAfterWorkflow(runExecution, chatState,
-                    currentResult.result(), durationMs, currentReceivedAt);
+                    currentResult.result(), durationMs, currentReceivedAt, currentCallIteration);
             if (!summaryOutcome.isWorkflowHandoff()) {
                 return turnResultForChat(chatState);
             }
             currentStarted = System.nanoTime();
             currentReceivedAt = null;
+            currentCallIteration = runExecution.progress().modelCallCount();
             currentResult = startWorkflow(runExecution, chatState, summaryOutcome.workflowHandoff());
         }
     }

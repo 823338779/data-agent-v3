@@ -75,15 +75,16 @@ public final class ToolBatchExecutor {
         PendingToolBatch pending = state.getPendingToolBatch();
         ToolCall pausedCall = pending.pausedToolCall(state.lastAssistant());
         ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answer.answerText());
-        finishPausedBatch(pending, pausedCall, reply, 0L, scope.inWorkflow(), answer.receivedAt());
+        finishPausedBatch(pending, pausedCall, reply, 0L, scope.inWorkflow(), answer.receivedAt(),
+                runExecution.progress().modelCallCount());
     }
 
     /** 完成工作流交接：回填 startWorkFlow 工具回执并跳过同批尾部未执行工具，交回主模型总结。 */
-    public void completeWorkflowCall(String workflowResult, long durationMs, String receivedAt) {
+    public void completeWorkflowCall(String workflowResult, long durationMs, String receivedAt, int callModelIteration) {
         PendingToolBatch pending = state.getPendingToolBatch();
         ToolCall pausedCall = pending.pausedToolCall(state.lastAssistant());
         ToolResultPart receipt = ConversationTranscript.toolResult(pausedCall, workflowResult);
-        finishPausedBatch(pending, pausedCall, receipt, durationMs, true, receivedAt);
+        finishPausedBatch(pending, pausedCall, receipt, durationMs, true, receivedAt, callModelIteration);
     }
 
     private ReactRunResult executeCalls(ToolBatchOrigin origin, ToolCallingChatOptions options, List<String> allowed) {
@@ -138,19 +139,18 @@ public final class ToolBatchExecutor {
     }
 
     private void finishPausedBatch(PendingToolBatch pending, ToolCall pausedCall, ToolResultPart pausedReceipt,
-            long durationMs, boolean emitCommittedEvent, String receivedAt) {
-        RunProgress progress = runExecution.progress();
+            long durationMs, boolean emitCommittedEvent, String receivedAt, int modelIteration) {
         ToolBatchOrigin origin = pending.origin();
         List<ToolCall> calls = state.lastAssistant().getToolCalls();
         List<ToolResultPart> receipts = new ArrayList<>(pending.completedReceipts());
 
         state.setPendingToolBatch(null);
-        commitReceipt(origin, progress.modelCallCount(), pausedCall, pausedReceipt, durationMs, emitCommittedEvent);
+        commitReceipt(origin, modelIteration, pausedCall, pausedReceipt, durationMs, emitCommittedEvent);
         receipts.add(pausedReceipt);
 
         for (ToolCall trailing : calls.subList(receipts.size(), calls.size())) {
             ToolResultPart skipped = skippedReceipt(trailing, INTERRUPTED_SKIP_REASON);
-            commitReceipt(origin, progress.modelCallCount(), trailing, skipped, 0L, true);
+            commitReceipt(origin, modelIteration, trailing, skipped, 0L, true);
             receipts.add(skipped);
         }
         state.insertToolResponse(ToolResponseMessage.builder().results(receipts)

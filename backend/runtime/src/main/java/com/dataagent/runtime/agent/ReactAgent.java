@@ -81,11 +81,11 @@ public final class ReactAgent {
 
     /** 工作流完成后回填 startWorkFlow 回执并跳过同批尾部调用，交回主 Agent 生成最终总结。 */
     public ReactRunResult resumeAfterWorkflow(RunExecution runExecution, AgentLoopState state,
-            String workflowResult, long durationMs, String receivedAt) {
+            String workflowResult, long durationMs, String receivedAt, int callModelIteration) {
         ReactRunScope rootScope = ReactRunScope.root();
         return executeWithHooks(runExecution, state, null, (tools, attributes) -> {
             ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, rootScope);
-            batches.completeWorkflowCall(workflowResult, durationMs, receivedAt);
+            batches.completeWorkflowCall(workflowResult, durationMs, receivedAt, callModelIteration);
             return reactLoop(runExecution, state, tools, attributes, rootScope, batches);
         });
     }
