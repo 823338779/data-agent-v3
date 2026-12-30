@@ -78,7 +78,7 @@ public final class ModelStreamCaller {
     }
 
     ModelCallResult call(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
-            Map<String, Object> attributes, ToolCallingChatOptions options) {
+            Map<String, Object> attributes, ToolCallingChatOptions options, com.dataagent.model.agent.ReactRunScope scope) {
         RunContext context = runExecution.context();
         RunProgress progress = runExecution.progress();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
@@ -92,7 +92,7 @@ public final class ModelStreamCaller {
             Function<Prompt, Flux<ChatResponse>> next = chain;
             chain = prompt -> interceptor.interceptModel(context.identity(), state, tools, attributes, prompt, next);
         }
-        boolean publish = !runExecution.workflow().inWorkflow();
+        boolean publish = scope.isRoot();
         Prompt prompt = new Prompt(state.messages(), options);
         ChatResponse response = aggregateStream(chain.apply(prompt), reasoning -> {
             if (publish) {

@@ -7,7 +7,9 @@ import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentEventType;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.AgentTerminalStatus;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.agent.RunContext;
+import com.dataagent.model.chat.PendingBatchMode;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.chat.QuestionReply;
@@ -134,7 +136,7 @@ class ChatRuntimeTest {
         assertEquals(1, edits.get());
         assertNull(state.getPendingToolBatch());
         assertEquals("STOP_CODE", state.getStopCode());
-        assertEquals(1, model.requests.size());
+        assertEquals(2, model.requests.size());
     }
 
     @Test void ordinaryErrorDoesNotEndNode() {
@@ -163,8 +165,8 @@ class ChatRuntimeTest {
         ReactAgent node = new ReactAgent("developer", "开发", new ModelStreamCaller(model, List.of()), hooks, executor,
                 () -> Stream.of(new NamedStubToolCallback("git_edit"), new NamedStubToolCallback("probe"),
                         new AskUserTool()));
-        RunExecution execution = new RunExecution(new RunContext(identity, "s", "r1", Map.of()), null, events::add, store);
-        execution.workflow().enter(WorkflowSnapshot.start("demo", 1, "draft", Map.of()));
+        RunExecution execution = new RunExecution(new RunContext(identity, "s", "r1", Map.of()), events::add, store);
+        ReactRunScope nodeScope = ReactRunScope.workflowNode(WorkflowSnapshot.start("demo", 1, "draft", Map.of()));
         AgentLoopState state = new AgentLoopState(List.of(new org.springframework.ai.chat.messages.SystemMessage("开发"),
                 new org.springframework.ai.chat.messages.UserMessage("生成模型")));
         List<ToolCall> calls = new ArrayList<>();
@@ -174,8 +176,12 @@ class ChatRuntimeTest {
         calls.add(new ToolCall("second", "function", "git_edit", "{}"));
         calls.add(ask());
         model.reply(batch(calls.toArray(ToolCall[]::new)));
-        node.run(execution, state, null, null);
-        if (resume) node.run(execution, state, new UserAnswer(new QuestionReply("q", null), "确认", "now"), null);
+        if (resume) {
+            model.reply(batch(new ToolCall("trigger2", "function", "probe", "{}"),
+                    new ToolCall("second2", "function", "git_edit", "{}")));
+        }
+        node.run(execution, state, null, nodeScope);
+        if (resume) node.run(execution, state, new UserAnswer(new QuestionReply("q", null), "确认", "now"), nodeScope);
         return state;
     }
 
@@ -251,7 +257,7 @@ class ChatRuntimeTest {
         chat("开始");
         if (pause) {
             UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
-            resume("继续", answer.questionReply(), store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1));
+            resume("继续", answer, store.workflow.withVersion(store.workflow.instanceVersion() + 1));
         }
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals(0, writes.get());
@@ -263,32 +269,35 @@ class ChatRuntimeTest {
     }
 
     private void chat(String input) {
-        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of()), null, null);
-        runtime.run(accepted, input, null, events::add);
+        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of()), null, null, null);
+        runtime.run(accepted, input, events::add);
     }
 
     private void resume(String input, QuestionReply reply, WorkflowSnapshot workflow) {
-        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r2", Map.of()), store.restoreChat(), workflow);
-        runtime.run(accepted, input, reply, events::add);
+        UserAnswer answer = reply == null ? null : new UserAnswer(reply, input, "2026-12-01T00:00:00Z");
+        resume(input, answer, workflow);
+    }
+
+    private void resume(String input, UserAnswer answer, WorkflowSnapshot workflow) {
+        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r2", Map.of()), store.restoreChat(), workflow, answer);
+        runtime.run(accepted, input, events::add);
     }
 
     @Test
-    void retriedWorkflowUsesOriginalRequestAndWaitsForItsOwnAnswer() {
+    void workflowStartedAfterAskUserUsesLatestUserMessageAsRequest() {
         WorkflowGraph graph = new WorkflowGraph("demo", 1);
-        graph.addHumanNode("review", context -> new PendingQuestion("review", "继续吗？", List.of()),
-                (context, answer) -> fail("新消息不能替代工作流答复"));
-        graph.addEdge(WorkflowGraph.START, "review");
+        graph.addActionNode("done", context -> context.variables().put("result", "ok"));
+        graph.addEdge(WorkflowGraph.START, "done");
+        graph.addEdge("done", WorkflowGraph.END);
         runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
-        store.checkpoint = new AgentLoopState(List.of(new UserMessage("原始需求"), batch(ask(), start())));
-        store.checkpoint.setPendingToolBatch(new PendingToolBatch(null, List.of(ConversationTranscript.toolResult(ask(), "是")),
-                List.of(AskUserTool.NAME, StartWorkflowTool.NAME), new ToolBatchOrigin("r1", 1)));
 
-        resume("新消息", null, null);
+        model.reply(batch(ask()));
+        chat("构建订单宽表模型");
+        model.reply(batch(start()));
+        model.reply(new AssistantMessage("完成"));
+        resume("确认用 ods_order", new QuestionReply("ask", null), null);
 
-        assertEquals("原始需求\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
-        assertNull(store.checkpoint.pendingQuestion());
-        assertEquals("review", store.workflow.pendingQuestion().toolCallId());
-        assertEquals("新消息", store.checkpoint.messages().get(2).getText());
+        assertEquals("构建订单宽表模型\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
     }
 
     @Test
@@ -313,7 +322,7 @@ class ChatRuntimeTest {
 
         UserAnswer answer = new UserAnswer(new QuestionReply("review", null), "继续", "2026-12-01T00:00:00Z");
         model.reply(new AssistantMessage("主助手已汇总：继续"));
-        resume("继续", answer.questionReply(), store.workflow.withPendingAnswer(answer).withVersion(2));
+        resume("继续", answer, store.workflow.withVersion(2));
 
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals("主助手已汇总：继续", store.answer.getText());
@@ -341,7 +350,7 @@ class ChatRuntimeTest {
         UserAnswer answer = new UserAnswer(new QuestionReply("review", null), "继续", "2026-12-01T00:00:00Z");
         model.reply(new AssistantMessage("核对完成"));
         model.reply(new AssistantMessage("汇总：继续核对完成"));
-        resume("继续", answer.questionReply(), store.workflow.withPendingAnswer(answer).withVersion(2));
+        resume("继续", answer, store.workflow.withVersion(2));
 
         assertNull(store.workflow.pendingQuestion());
         assertEquals("汇总：继续核对完成", store.answer.getText());
@@ -422,11 +431,11 @@ class ChatRuntimeTest {
     void pausesUntilTheMetricIsChosen() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
         AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account)),
-                null, null);
+                null, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"GMV\"}")));
         model.reply(batch(new ToolCall("gmv-1", "function", "ask_user",
                 "{\"question\":\"财务《财务指标规范》交易额扣除退款，运营《运营指标规范》交易额包含退款，采用哪种？\"}")));
-        runtime.run(accepted, "支付 100 元退款 20 元的 GMV 是多少？", null, events::add);
+        runtime.run(accepted, "支付 100 元退款 20 元的 GMV 是多少？", events::add);
 
         ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
         String hits = results.getResults().get(0).toToolResponse().responseData();
@@ -452,11 +461,11 @@ class ChatRuntimeTest {
     void onlySearchesForTheQueryRequestedByTheKnowledgeTool() {
         AccountToolContext account = new AccountToolContext(identity.userId(), "repo", "token", 1L, null);
         AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account)),
-                null, null);
+                null, null, null);
         model.reply(batch(new ToolCall("search", "function", SearchKnowledgeTool.NAME, "{\"query\":\"退款口径\"}")));
         model.reply(new AssistantMessage("答复"));
 
-        runtime.run(accepted, "怎么计算退款？", null, events::add);
+        runtime.run(accepted, "怎么计算退款？", events::add);
 
         assertEquals(List.of("退款口径"), knowledgeQueries);
         ToolResponseMessage results = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
@@ -638,9 +647,9 @@ class ChatRuntimeTest {
     void publishesToolAndRunCompletionOnlyAfterTheirWrites() {
         model.reply(batch(echo("first"), echo("last")));
         model.reply(new AssistantMessage("答复"));
-        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of()), null, null);
+        AcceptedRun accepted = new AcceptedRun(new RunContext(identity, "s", "r1", Map.of()), null, null, null);
 
-        runtime.run(accepted, "开始", null, event -> {
+        runtime.run(accepted, "开始", event -> {
             if (event.getEventType() == AgentEventType.TOOL_COMPLETED) {
                 String id = event.getToolCall().getToolCallId();
                 assertTrue(store.writes.stream().anyMatch(write -> write.startsWith(id + "/")));
@@ -721,8 +730,8 @@ class ChatRuntimeTest {
 
         UserAnswer revise = new UserAnswer(new QuestionReply("review-1", "revise"), "改一下", "2026-12-01T00:00:00Z");
         AcceptedRun secondRun = new AcceptedRun(new RunContext(identity, "s", "r2", Map.of()),
-                store.restoreChat(), store.workflow.withPendingAnswer(revise).withVersion(store.workflow.instanceVersion() + 1));
-        runtime.run(secondRun, "改一下", revise.questionReply(), events::add);
+                store.restoreChat(), store.workflow.withVersion(store.workflow.instanceVersion() + 1), revise);
+        runtime.run(secondRun, "改一下", events::add);
         assertNull(store.checkpoint.pendingQuestion());
         assertEquals("review-2", events.get(events.size() - 1).getPendingQuestion().toolCallId());
         assertEquals("r1", store.checkpoint.getPendingToolBatch().origin().runId());
@@ -731,8 +740,8 @@ class ChatRuntimeTest {
         UserAnswer commit = new UserAnswer(new QuestionReply("review-2", "commit"), "提交", "2026-12-01T00:01:00Z");
         model.reply(new AssistantMessage("已按你的修改完成提交"));
         AcceptedRun thirdRun = new AcceptedRun(new RunContext(identity, "s", "r3", Map.of()),
-                store.restoreChat(), store.workflow.withPendingAnswer(commit).withVersion(store.workflow.instanceVersion() + 1));
-        runtime.run(thirdRun, "提交", commit.questionReply(), events::add);
+                store.restoreChat(), store.workflow.withVersion(store.workflow.instanceVersion() + 1), commit);
+        runtime.run(thirdRun, "提交", events::add);
 
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals("已按你的修改完成提交", store.answer.getText());
@@ -772,8 +781,8 @@ class ChatRuntimeTest {
 
     private void resumePlanner(WorkflowSnapshot snapshot) {
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
-        WorkflowSnapshot claimed = snapshot.withPendingAnswer(answer).withVersion(snapshot.instanceVersion() + 1);
-        resume("继续", answer.questionReply(), claimed);
+        WorkflowSnapshot claimed = snapshot.withVersion(snapshot.instanceVersion() + 1);
+        resume("继续", answer, claimed);
     }
 
     @Test
@@ -786,8 +795,12 @@ class ChatRuntimeTest {
 
         assertEquals(List.of(WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING, WorkflowNodeStatus.RUNNING,
                 WorkflowNodeStatus.COMPLETED), nodeStatuses());
-        assertEquals(List.of("ask", "tail"), events.stream()
+        assertEquals(List.of("ask"), events.stream()
                 .filter(event -> event.getEventType() == AgentEventType.TOOL_COMPLETED)
+                .filter(event -> visit.equals(event.getToolCall().getVisitId()))
+                .map(event -> event.getToolCall().getToolCallId()).toList());
+        assertEquals(List.of("tail"), events.stream()
+                .filter(event -> event.getEventType() == AgentEventType.TOOL_SKIPPED)
                 .filter(event -> visit.equals(event.getToolCall().getVisitId()))
                 .map(event -> event.getToolCall().getToolCallId()).toList());
         for (AgentEvent event : events) {
@@ -841,22 +854,79 @@ class ChatRuntimeTest {
     }
 
     @Test
-    void scopeFailurePreservesOriginalQuestion() {
-        pausePlanner();
-        int requestsBeforeResume = model.requests.size();
-        PendingQuestion original = store.workflow.pendingQuestion();
-        plannerGraph(agent.forNode("planner", "echo"));
+    void interruptingAskUserOrWorkflowSkipsTrailingCallsInSameBatch() {
+        java.util.concurrent.atomic.AtomicInteger trailingExecutions = new java.util.concurrent.atomic.AtomicInteger();
+        AgentHooks hooks = new AgentHooks(List.of());
+        ToolExecutor executor = new ToolExecutor(new DefaultToolExecutionExceptionProcessor(false), hooks,
+                List.of((state, call, ctx, next) -> {
+                    if ("write_action".equals(call.name())) trailingExecutions.incrementAndGet();
+                    return next.apply(call);
+                }));
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addActionNode("done", ctx -> ctx.variables().put("result", "工作流完成"));
+        graph.addEdge(WorkflowGraph.START, "done");
+        graph.addEdge("done", WorkflowGraph.END);
+        ReactAgent customAgent = new ReactAgent("assistant", "规则", new ModelStreamCaller(model, List.of()), hooks, executor,
+                () -> Stream.of(new NamedStubToolCallback("echo"), new NamedStubToolCallback("write_action"),
+                        new AskUserTool(), new StartWorkflowTool(Map.of("demo", "演示"))));
+        runtime = new ChatRuntime(Optional.of(customAgent), new WorkflowRunner(store, List.of(graph)), store);
 
-        resumePlanner(store.workflow);
+        model.reply(batch(echo("first"), ask(), new ToolCall("tail-1", "function", "write_action", "{}")));
+        chat("开始");
+        assertEquals(0, trailingExecutions.get());
 
-        assertEquals(requestsBeforeResume, model.requests.size());
-        assertEquals(ConversationRunStatus.FAILED, store.status);
+        model.reply(batch(start(), new ToolCall("tail-2", "function", "write_action", "{}")));
+        model.reply(new AssistantMessage("全部完成"));
+        resume("确认", new QuestionReply("ask", null), null);
+
+        assertEquals(0, trailingExecutions.get());
+        ToolResponseMessage afterAsk = (ToolResponseMessage) model.requests.get(1).getInstructions().get(3);
+        assertEquals(List.of("first", "ask", "tail-1"), afterAsk.getResults().stream().map(ToolResultPart::id).toList());
+        assertEquals("true", afterAsk.getResults().get(2).attributes().get(ConversationTranscript.TOOL_SKIPPED));
+        ToolResponseMessage afterWf = (ToolResponseMessage) model.requests.get(2).getInstructions().get(5);
+        assertEquals(List.of("start", "tail-2"), afterWf.getResults().stream().map(ToolResultPart::id).toList());
+        assertEquals("true", afterWf.getResults().get(1).attributes().get(ConversationTranscript.TOOL_SKIPPED));
+    }
+
+    @Test
+    void mainAgentCanAskUserOrStartAnotherWorkflowDuringSummary() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addActionNode("done", ctx -> ctx.variables().put("result", "草稿已提交"));
+        graph.addEdge(WorkflowGraph.START, "done");
+        graph.addEdge("done", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
+
+        model.reply(batch(start()));
+        model.reply(batch(ask()));
+        chat("建模型");
+
+        assertEquals("COMPLETED", store.workflowStatus);
+        assertEquals(PendingBatchMode.AWAITING_USER_ANSWER, store.checkpoint.getPendingToolBatch().mode());
+        assertEquals("ask", store.checkpoint.pendingQuestion().toolCallId());
+    }
+
+    @Test
+    void consecutiveAgentAndHumanPausesDoNotReusePreviousAnswer() {
+        WorkflowGraph graph = new WorkflowGraph("demo", 1);
+        graph.addAgentNode("spec", agent.forNode("spec"), "分析：{request}", "spec");
+        graph.addHumanNode("review", ctx -> new PendingQuestion("rev-1", "审阅：" + ctx.variables().get("spec"), List.of()),
+                (ctx, ans) -> ctx.variables().put("result", "提交：" + ans.answerText()));
+        graph.addEdge(WorkflowGraph.START, "spec");
+        graph.addEdge("spec", "review");
+        graph.addEdge("review", WorkflowGraph.END);
+        runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of(graph)), store);
+
+        model.reply(batch(start()));
+        model.reply(batch(ask()));
+        chat("需求");
+        assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
+
+        model.reply(new AssistantMessage("口径已确认"));
+        UserAnswer specAnswer = new UserAnswer(new QuestionReply("ask", null), "含税口径", "2026-12-01T00:00:00Z");
+        resume("含税口径", specAnswer, store.workflow.withVersion(1));
+
         assertEquals("WAITING", store.workflowStatus);
-        assertEquals(List.of(WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING,
-                WorkflowNodeStatus.RUNNING, WorkflowNodeStatus.WAITING), nodeStatuses());
-        assertEquals(original, store.workflow.pendingQuestion());
-        assertNull(store.workflow.pendingAnswer());
-        assertTrue(store.writes.stream().noneMatch(w -> w.startsWith("ask/")));
+        assertEquals("rev-1", store.workflow.pendingQuestion().toolCallId());
     }
 
     @Test
@@ -877,16 +947,16 @@ class ChatRuntimeTest {
         assertTrue(model.requests.get(1).getUserMessage().getText().contains("确认需求"));
 
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-01T00:00:00Z");
-        WorkflowSnapshot claimed = store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
+        WorkflowSnapshot claimed = store.workflow.withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("最终结果"));
         model.reply(new AssistantMessage("主助手汇总：最终结果"));
-        resume("继续", answer.questionReply(), claimed);
+        resume("继续", answer, claimed);
 
         assertEquals("主助手汇总：最终结果", store.answer.getText());
         assertEquals("COMPLETED", store.workflowStatus);
         assertTrue(store.writes.stream().anyMatch(w -> w.startsWith("start/") && w.endsWith("/r1/1")));
         assertTrue(store.writes.stream().anyMatch(w -> w.startsWith("last/") && w.endsWith("/r1/1")));
-        assertEquals(answer, recording.answers.get(3));
+        assertEquals(answer, recording.answers.get(2));
         assertEquals("需求\n已确认的对话上下文：确认需求", store.workflow.variables().get("request"));
         assertEquals("最终结果", store.workflow.variables().get("result"));
         assertTrue(knowledgeQueries.isEmpty());

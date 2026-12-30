@@ -2,6 +2,7 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -30,7 +31,7 @@ final class RecordingHook implements Hook, Ordered {
     }
 
     @Override
-    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options, ReactRunScope scope) {
         trace.add(order + "+model");
     }
 

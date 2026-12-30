@@ -1,6 +1,7 @@
 package com.dataagent.runtime.workflow;
 
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.workflow.PausedAgentNode;
@@ -62,11 +63,13 @@ public final class WorkflowGraph {
         publicOutputs.put(nodeId, key);
     }
 
-    WorkflowNodeProgress completedNode(WorkflowSnapshot current, WorkflowSnapshot next, boolean stopped) {
+    WorkflowNodeProgress completedNode(WorkflowSnapshot current, WorkflowSnapshot next, UserAnswer consumedAnswer, boolean stopped) {
         if (stopped) return current.progress(WorkflowNodeStatus.STOPPED, (String) next.variables().get("result"));
         String key = publicOutputs.get(current.nodeId());
         String output = key == null ? null : (String) next.variables().get(key);
-        if (current.humanQuestion() != null) output = current.pendingAnswer().answerText();
+        if (current.humanQuestion() != null && consumedAnswer != null) {
+            output = consumedAnswer.answerText();
+        }
         return current.progress(WorkflowNodeStatus.COMPLETED, output);
     }
 
@@ -83,7 +86,7 @@ public final class WorkflowGraph {
      * - 节点暂停：直接返回停留在当前节点的等待快照；
      * - 节点完成：按出边计算下一节点并返回新的访问快照。
      */
-    WorkflowSnapshot step(WorkflowSnapshot snapshot, RunExecution runExecution) {
+    WorkflowSnapshot step(WorkflowSnapshot snapshot, UserAnswer answer, RunExecution runExecution) {
         Map<String, Object> toolContext = runExecution == null ? Map.of() : runExecution.context().toolContext();
         WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext, runExecution);
         WorkflowNode node = nodes.get(snapshot.nodeId());
@@ -92,21 +95,21 @@ public final class WorkflowGraph {
             return snapshot.nextNode(next(snapshot.nodeId(), context), context.variables());
         }
         if (node instanceof WorkflowHumanNode humanNode) {
-            return stepHuman(humanNode, snapshot, context);
+            return stepHuman(humanNode, snapshot, answer, context);
         }
         if (node instanceof WorkflowAgentNode agentNode) {
-            return stepAgent(agentNode, snapshot, context, runExecution);
+            return stepAgent(agentNode, snapshot, answer, context, runExecution);
         }
         throw new IllegalStateException("未注册的工作流节点：" + snapshot.nodeId());
     }
 
-    private WorkflowSnapshot stepHuman(WorkflowHumanNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context) {
+    private WorkflowSnapshot stepHuman(WorkflowHumanNode node, WorkflowSnapshot snapshot, UserAnswer answer,
+            WorkflowNodeContext context) {
         PendingQuestion existing = snapshot.humanQuestion();
         if (existing == null) {
             PendingQuestion question = node.questionFactory().apply(context);
             return snapshot.withHumanQuestion(question, context.variables());
         }
-        UserAnswer answer = snapshot.pendingAnswer();
         if (answer == null) {
             throw new IllegalStateException("人工节点缺少待消费的用户答复");
         }
@@ -117,24 +120,25 @@ public final class WorkflowGraph {
         return snapshot.nextNode(next(snapshot.nodeId(), context), context.variables());
     }
 
-    private WorkflowSnapshot stepAgent(WorkflowAgentNode node, WorkflowSnapshot snapshot, WorkflowNodeContext context,
-            RunExecution runExecution) {
+    private WorkflowSnapshot stepAgent(WorkflowAgentNode node, WorkflowSnapshot snapshot, UserAnswer answer,
+            WorkflowNodeContext context, RunExecution runExecution) {
         ReactAgent agent = node.agent();
         PausedAgentNode paused = snapshot.pausedAgent();
+        ReactRunScope nodeScope = ReactRunScope.workflowNode(snapshot);
         AgentLoopState state;
         if (paused == null) {
             String instruction = context.renderInstruction(node.instructionTemplate());
             state = new AgentLoopState(List.of(new SystemMessage(agent.systemPrompt()), new UserMessage(instruction)));
-            agent.run(runExecution, state, null, null);
+            agent.run(runExecution, state, null, nodeScope);
         } else {
             if (!paused.agentName().equals(agent.agentName())) {
                 throw new IllegalStateException("活动 ReAct 与当前节点不匹配");
             }
-            if (snapshot.pendingAnswer() == null) {
+            if (answer == null) {
                 throw new IllegalStateException("子 Agent 节点缺少待消费的用户答复");
             }
             state = ConversationTranscript.copyState(paused.agentState());
-            agent.run(runExecution, state, snapshot.pendingAnswer(), null);
+            agent.run(runExecution, state, answer, nodeScope);
         }
 
         if (state.getPendingToolBatch() != null) {

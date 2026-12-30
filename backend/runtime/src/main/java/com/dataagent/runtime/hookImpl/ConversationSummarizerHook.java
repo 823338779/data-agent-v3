@@ -64,7 +64,8 @@ public final class ConversationSummarizerHook implements Hook {
     }
 
     @Override
-    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options,
+            com.dataagent.model.agent.ReactRunScope scope) {
         Prompt prompt = new Prompt(state.messages(), options);
         List<Message> messages = prompt.getInstructions();
         if (messages.size() <= recentMessagesToKeep) return;
@@ -101,7 +102,7 @@ public final class ConversationSummarizerHook implements Hook {
             return;
         }
 
-        String visitId = run.workflow().inWorkflow() ? run.workflow().runningSnapshot().nodeVisitId() : null;
+        String visitId = scope.nodeVisitId();
         int count = messagesToSummarize.size();
         run.reportCompression(new ContextCompression(ContextCompressionStatus.RUNNING, visitId, count, tokensBefore, null, null));
         long started = System.nanoTime();

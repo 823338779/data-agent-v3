@@ -2,6 +2,7 @@ package com.dataagent.runtime.hook;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.tool.AgentTool;
 import com.dataagent.model.tool.ToolExecutionResult;
@@ -20,7 +21,7 @@ public interface Hook {
             UserAnswer answer, Map<String, Object> attributes) {}
     default void afterAgent(AgentLoopState state) {}
 
-    default void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {}
+    default void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options, ReactRunScope scope) {}
     default void afterModel(AgentLoopState state) {}
 
     default void beforeToolCall(AgentLoopState state, ToolCall call) {}

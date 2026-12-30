@@ -6,7 +6,6 @@ import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
-import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
 import java.util.LinkedHashMap;
@@ -56,11 +55,6 @@ public final class RunPersistence {
     void finishCompleted(AgentLoopState chatState, AssistantMessage visible, WorkflowPauseCommit workflowPause) {
         store.finishCompleted(context.identity(), context.runId(), progress.nextMessageSequence(),
                 progress.modelCallCount(), chatState, visible, workflowPause);
-    }
-
-    /** 恢复工作流时因工具范围变化拒绝恢复，归还待答现场并标记本次 Run 失败。 */
-    void rejectWorkflowResume(WorkflowSnapshot workflow, String note) {
-        store.rejectWorkflowResume(context.identity(), context.runId(), workflow, note);
     }
 
     /** 提交失败或超轮次终态以及已有正文，不写新的可恢复聊天快照。 */

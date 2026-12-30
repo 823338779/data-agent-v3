@@ -4,6 +4,7 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ContextCompressionStatus;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.runtime.agent.RecordingConversationStore;
 import com.dataagent.runtime.agent.RunExecution;
@@ -29,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConversationSummarizerTest {
     private final List<AgentEvent> events = new ArrayList<>();
     private final RunContext context = new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of());
-    private final RunExecution run = new RunExecution(context, null, events::add, new RecordingConversationStore());
+    private final RunExecution run = new RunExecution(context, events::add, new RecordingConversationStore());
     private final ToolCallingChatOptions options = ToolCallingChatOptions.builder().build();
 
     @Test
@@ -44,12 +45,12 @@ class ConversationSummarizerTest {
                 new AssistantMessage("second answer"),
                 new UserMessage("latest question")
         ));
-        summarizer.beforeModel(run, state, options);
+        summarizer.beforeModel(run, state, options, ReactRunScope.root());
 
         List<Message> updated = state.messages();
         assertTrue(updated.stream().anyMatch(ConversationSummarizerHook::isSummary));
         assertTrue(updated.size() < 6);
-        summarizer.beforeModel(run, state, options);
+        summarizer.beforeModel(run, state, options, ReactRunScope.root());
         assertEquals(List.of(ContextCompressionStatus.RUNNING, ContextCompressionStatus.COMPLETED),
                 events.stream().map(event -> event.getCompression().status()).toList());
     }
@@ -59,7 +60,7 @@ class ConversationSummarizerTest {
         List<Message> original = List.of(new UserMessage("原问题"), new AssistantMessage("原回答"), new UserMessage("新问题"));
         AgentLoopState state = new AgentLoopState(original);
         ChatModel empty = prompt -> new ChatResponse(List.of(new Generation(new AssistantMessage("  "))));
-        new ConversationSummarizerHook(empty, 1, 1).beforeModel(run, state, options);
+        new ConversationSummarizerHook(empty, 1, 1).beforeModel(run, state, options, ReactRunScope.root());
 
         assertEquals(original, state.messages());
         assertEquals(List.of(ContextCompressionStatus.RUNNING, ContextCompressionStatus.FAILED),

@@ -13,7 +13,7 @@ import org.springframework.ai.chat.messages.part.ToolResultPart;
 /** 已受理 Run 的消息、工作流进度和终态写入。会话受理与查询由应用层负责。 */
 public interface ConversationStore {
     /** 创建 RUNNING 态工作流实例并绑定到当前 Run。 */
-    WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial);
+    void startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot);
 
     /** 在同一 Run 内推进工作流到下一个节点快照并返回更新后的绑定版本。 */
     WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
@@ -22,9 +22,6 @@ public interface ConversationStore {
     /** 将工作流提交为 COMPLETED 态（仅更新工作流实例，不结束 Run）。 */
     void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
             WorkflowNodeProgress completed);
-
-    /** 恢复工作流时工具范围不满足，归还待答并标记本次 Run 失败。 */
-    void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note);
 
     /** 记录本轮模型调用前的上下文压缩进度，不改变消息序号。 */
     void appendCompression(AccountIdentity identity, String runId, int iteration, ContextCompression compression);

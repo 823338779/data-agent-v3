@@ -34,10 +34,9 @@ public final class RecordingConversationStore implements ConversationStore {
     }
 
     @Override
-    public WorkflowSnapshot startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot initial) {
-        workflow = initial;
+    public void startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot) {
+        workflow = snapshot;
         workflowStatus = "RUNNING";
-        return initial;
     }
 
     @Override
@@ -53,13 +52,6 @@ public final class RecordingConversationStore implements ConversationStore {
         writes.add("wf-complete/" + next.instanceId());
         workflow = copySnapshot(next).withVersion(current.instanceVersion() + 1);
         workflowStatus = "COMPLETED";
-    }
-
-    @Override
-    public void rejectWorkflowResume(AccountIdentity identity, String runId, WorkflowSnapshot current, String note) {
-        workflow = current.withPendingAnswer(null).withVersion(current.instanceVersion() + 1);
-        workflowStatus = "WAITING";
-        status = ConversationRunStatus.FAILED;
     }
 
     @Override
@@ -104,7 +96,7 @@ public final class RecordingConversationStore implements ConversationStore {
         return new WorkflowSnapshot(source.instanceId(), source.instanceVersion(), source.workflowName(),
                 source.definitionVersion(), source.nodeId(), source.nodeVisitId(),
                 ConversationTranscript.copyValues(source.variables()), paused,
-                source.humanQuestion(), source.pendingAnswer());
+                source.humanQuestion());
     }
 
     @Override

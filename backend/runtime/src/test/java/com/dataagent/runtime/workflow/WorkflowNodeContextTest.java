@@ -44,7 +44,7 @@ class WorkflowNodeContextTest {
         oldAgent.setLoopIteration(100);
         WorkflowSnapshot previous = graph.start(Map.of()).withPausedAgent("planner", oldAgent, Map.of());
 
-        WorkflowSnapshot next = graph.step(previous, null);
+        WorkflowSnapshot next = graph.step(previous, null, null);
 
         assertEquals(previous.instanceId(), next.instanceId());
         assertEquals(previous.instanceVersion(), next.instanceVersion());
@@ -70,18 +70,17 @@ class WorkflowNodeContextTest {
         graph.addEdge("review", WorkflowGraph.END);
 
         WorkflowSnapshot initial = graph.start(Map.of());
-        WorkflowSnapshot paused = graph.step(initial, null);
+        WorkflowSnapshot paused = graph.step(initial, null, null);
         assertEquals(1, questionBuildCount.get());
         assertEquals("review", paused.nodeId());
         assertNull(paused.pausedAgent());
         assertEquals(original, paused.pendingQuestion());
 
         UserAnswer answer = new UserAnswer(new QuestionReply("first", null), "yes", "2026-12-10T00:00:00Z");
-        WorkflowSnapshot finished = graph.step(paused.withPendingAnswer(answer), null);
+        WorkflowSnapshot finished = graph.step(paused, answer, null);
         assertEquals(1, questionBuildCount.get());
         assertEquals(WorkflowGraph.END, finished.nodeId());
         assertNull(finished.pendingQuestion());
-        assertNull(finished.pendingAnswer());
         assertEquals("yes", finished.variables().get("chosen"));
     }
 
@@ -93,14 +92,14 @@ class WorkflowNodeContextTest {
         graph.addEdge(WorkflowGraph.START, "confirm");
         graph.addEdge("confirm", WorkflowGraph.END);
 
-        WorkflowSnapshot paused = graph.step(graph.start(Map.of()), null);
+        WorkflowSnapshot paused = graph.step(graph.start(Map.of()), null, null);
         UserAnswer freeText = new UserAnswer(new QuestionReply("confirm-1", null), "继续会改哪些文件？", "2026-12-11T00:00:00Z");
-        assertEquals(freeText.answerText(), graph.step(paused.withPendingAnswer(freeText), null).variables().get("ans"));
+        assertEquals(freeText.answerText(), graph.step(paused, freeText, null).variables().get("ans"));
         UserAnswer stale = new UserAnswer(new QuestionReply("old", null), "是", "2026-12-11T00:00:00Z");
-        assertThrows(IllegalStateException.class, () -> graph.step(paused.withPendingAnswer(stale), null));
+        assertThrows(IllegalStateException.class, () -> graph.step(paused, stale, null));
 
         UserAnswer validChoice = new UserAnswer(new QuestionReply("confirm-1", null), "是", "2026-12-11T00:00:01Z");
-        WorkflowSnapshot finished = graph.step(paused.withPendingAnswer(validChoice), null);
+        WorkflowSnapshot finished = graph.step(paused, validChoice, null);
         assertEquals("是", finished.variables().get("ans"));
     }
 }

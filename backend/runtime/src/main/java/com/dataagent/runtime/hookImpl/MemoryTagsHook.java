@@ -1,6 +1,7 @@
 package com.dataagent.runtime.hookImpl;
 
 import com.dataagent.model.agent.AgentLoopState;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.persistence.service.UserMemoryPersistenceService;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.Hook;
@@ -21,7 +22,7 @@ public final class MemoryTagsHook implements Hook {
     private final UserMemoryPersistenceService userMemoryService;
 
     @Override
-    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options) {
+    public void beforeModel(RunExecution run, AgentLoopState state, ToolCallingChatOptions options, ReactRunScope scope) {
         List<String> tags = null;
         List<ToolCallback> toolCallbacks = options.getToolCallbacks();
         if (toolCallbacks != null) {

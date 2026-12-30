@@ -2,6 +2,8 @@ package com.dataagent.runtime.agent;
 
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ModelCallResult;
+import com.dataagent.model.agent.ReactRunResult;
+import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.agent.RunContext;
 import com.dataagent.model.chat.UserAnswer;
 import com.dataagent.model.exception.ReactIterationLimitException;
@@ -9,7 +11,6 @@ import com.dataagent.model.tool.AgentTool;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.toolexecutor.ToolBatchExecutor;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
-import com.dataagent.runtime.workflow.WorkflowRunner;
 import com.dataagent.tool.memory.MemoryTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.Collections;
@@ -26,7 +27,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.util.Assert;
 
-/** 聊天和工作流节点共用的 ReAct 循环。Agent 只持有可复用的依赖和工具范围。 */
+/** 聊天和工作流节点共用的纯净 ReAct 循环。不依赖 WorkflowRunner，通过只读 ReactRunScope 区分作用域。 */
 @RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class ReactAgent {
@@ -68,52 +69,72 @@ public final class ReactAgent {
                 () -> node.toolProvider.get().filter(tool -> allowed.contains(tool.getToolDefinition().name())));
     }
 
-    public void run(RunExecution runExecution, AgentLoopState state, UserAnswer answer, WorkflowRunner workflows) {
+    public ReactRunResult run(RunExecution runExecution, AgentLoopState state, UserAnswer answer, ReactRunScope scope) {
+        return executeWithHooks(runExecution, state, answer, (tools, attributes) -> {
+            ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, scope);
+            if (state.getPendingToolBatch() != null) {
+                batches.resumeChatAnswer(answer);
+            }
+            return reactLoop(runExecution, state, tools, attributes, scope, batches);
+        });
+    }
+
+    /** 工作流完成后回填 startWorkFlow 回执并跳过同批尾部调用，交回主 Agent 生成最终总结。 */
+    public ReactRunResult resumeAfterWorkflow(RunExecution runExecution, AgentLoopState state,
+            String workflowResult, long durationMs, String receivedAt) {
+        ReactRunScope rootScope = ReactRunScope.root();
+        return executeWithHooks(runExecution, state, null, (tools, attributes) -> {
+            ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, rootScope);
+            batches.completeWorkflowCall(workflowResult, durationMs, receivedAt);
+            return reactLoop(runExecution, state, tools, attributes, rootScope, batches);
+        });
+    }
+
+    private ReactRunResult executeWithHooks(RunExecution runExecution, AgentLoopState state, UserAnswer answer,
+            java.util.function.BiFunction<Map<String, AgentTool>, Map<String, Object>, ReactRunResult> body) {
         RunContext context = runExecution.context();
         Map<String, AgentTool> tools = resolveTools();
         Map<String, Object> attributes = new HashMap<>();
         try {
             hooks.before(hook -> hook.beforeAgent(context.identity(), context.sessionId(), tools, answer, attributes));
-            react(runExecution, state, tools, attributes, answer, workflows);
+            ReactRunResult outcome = body.apply(tools, attributes);
             hooks.after(hook -> hook.afterAgent(state));
+            return outcome;
         } catch (RuntimeException failure) {
             hooks.onError(state, failure);
             throw failure;
         }
     }
 
-    private void react(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
-            Map<String, Object> attributes, UserAnswer answer, WorkflowRunner workflows) {
+    private ReactRunResult reactLoop(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
+            Map<String, Object> attributes, ReactRunScope scope, ToolBatchExecutor batches) {
         RunProgress progress = runExecution.progress();
-        RunWorkflowTrack workflowTrack = runExecution.workflow();
-        boolean root = !workflowTrack.inWorkflow();
-        ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, workflows);
-        if (state.getPendingToolBatch() != null) {
-            batches.resume(model.options(runExecution, agentName, tools), answer);
-        }
-
         while (state.getPendingToolBatch() == null && state.getStopCode() == null) {
             if (state.getLoopIteration() >= MAX_MODEL_ITERATIONS) {
                 throw new ReactIterationLimitException();
             }
             state.setLoopIteration(state.getLoopIteration() + 1);
             // 若批次中止信号禁用了主 Agent 工具，则主 Agent 仅生成最终说明，不再调用工具。
-            Map<String, AgentTool> available = root && progress.rootToolsDisabled() ? Map.of() : tools;
+            Map<String, AgentTool> available = scope.isRoot() && progress.rootToolsDisabled() ? Map.of() : tools;
             ToolCallingChatOptions options = model.options(runExecution, agentName, available);
-            hooks.before(hook -> hook.beforeModel(runExecution, state, options));
+            hooks.before(hook -> hook.beforeModel(runExecution, state, options, scope));
             progress.nextModelCall();
-            if (root) {
+            if (scope.isRoot()) {
                 runExecution.events().modelStarted();
             }
-            ModelCallResult result = model.call(runExecution, state, available, attributes, options);
+            ModelCallResult result = model.call(runExecution, state, available, attributes, options, scope);
             state.appendMessage(result.reply());
             hooks.after(hook -> hook.afterModel(state));
 
             AssistantMessage reply = state.lastAssistant();
             if (!reply.hasToolCalls()) {
-                return;
+                return ReactRunResult.finished();
             }
-            batches.execute(reply, result.options());
+            ReactRunResult batchResult = batches.execute(reply, result.options());
+            if (batchResult.isWorkflowHandoff()) {
+                return batchResult;
+            }
         }
+        return ReactRunResult.finished();
     }
 }

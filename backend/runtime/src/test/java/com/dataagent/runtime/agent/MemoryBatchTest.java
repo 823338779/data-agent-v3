@@ -67,10 +67,11 @@ class MemoryBatchTest {
     }
 
     private void chat(String runId, QuestionReply reply) {
+        UserAnswer answer = reply == null ? null : new UserAnswer(reply, "确认", "2026-12-13T00:00:00Z");
         AcceptedRun accepted = new AcceptedRun(
-                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
+                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null, answer);
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
-        runtime.run(accepted, reply == null ? "开始" : "确认", reply, event -> {});
+        runtime.run(accepted, reply == null ? "开始" : "确认", event -> {});
     }
 
     private PendingQuestion pending() {
@@ -84,7 +85,7 @@ class MemoryBatchTest {
 
     @Test
     void pendingQuestionAndReplyCarryNoMemoryConfirmationSnapshot() {
-        assertEquals(List.of("pendingQuestion", "completedReceipts", "allowedToolNames", "origin", "fromWorkflowInstanceId"),
+        assertEquals(List.of("mode", "pendingQuestion", "completedReceipts", "origin", "fromWorkflowInstanceId"),
                 java.util.Arrays.stream(PendingToolBatch.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
         assertEquals(List.of("toolCallId", "selectedAction"),
@@ -155,18 +156,18 @@ class MemoryBatchTest {
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
         model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
         AcceptedRun firstRun = new AcceptedRun(
-                new RunContext(identity, "s", "r1", toolContext), null, null);
-        runtime.run(firstRun, "开发", null, event -> {});
+                new RunContext(identity, "s", "r1", toolContext), null, null, null);
+        runtime.run(firstRun, "开发", event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
         UserAnswer answer = new UserAnswer(new QuestionReply("ask", null), "继续", "2026-12-13T01:00:00Z");
-        WorkflowSnapshot claimed = store.workflow.withPendingAnswer(answer).withVersion(store.workflow.instanceVersion() + 1);
+        WorkflowSnapshot claimed = store.workflow.withVersion(store.workflow.instanceVersion() + 1);
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
         AcceptedRun secondRun = new AcceptedRun(
-                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
-        runtime.run(secondRun, "继续", answer.questionReply(), event -> {});
+                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed, answer);
+        runtime.run(secondRun, "继续", event -> {});
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         for (int index = 1; index <= 4; index++) {
@@ -174,12 +175,14 @@ class MemoryBatchTest {
         }
         // 工作流结束回到主 Agent 汇总时，主 Agent 拥有完整记忆读写工具。
         assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(5));
-        for (int index : List.of(2, 4)) {
-            ToolResponseMessage response = model.requests.get(index).getInstructions().stream()
-                    .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
-            assertTrue(response.getResults().stream().anyMatch(receipt -> receipt.isError()
-                    && receipt.toToolResponse().responseData().contains("工具未提供或无权调用")));
-        }
+        ToolResponseMessage afterAsk = model.requests.get(2).getInstructions().stream()
+                .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
+        assertTrue(afterAsk.getResults().stream().anyMatch(receipt -> receipt.isError()
+                && "true".equals(receipt.attributes().get("runtime.toolSkipped"))));
+        ToolResponseMessage developResp = model.requests.get(4).getInstructions().stream()
+                .filter(ToolResponseMessage.class::isInstance).map(ToolResponseMessage.class::cast).findFirst().orElseThrow();
+        assertTrue(developResp.getResults().stream().anyMatch(receipt -> receipt.isError()
+                && receipt.toToolResponse().responseData().contains("工具未提供或无权调用")));
         assertEquals(0, userMemoryService.updateCount);
         assertEquals(0, userMemoryService.deleteCount);
         model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
