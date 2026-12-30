@@ -11,7 +11,7 @@ public final class GitDeleteTool extends AbstractGiteaTool<GitDeleteArguments, G
 
     public GitDeleteTool(GitChangeSetService git) {
         super(git, GitDeleteArguments.class, NAME,
-                "在会话草稿中删除整个 UTF-8 文件，不提交远端。删除部分行请用 git_edit。");
+                "在会话草稿中删除整个 UTF-8 文件，不提交远端。");
     }
 
     @Override

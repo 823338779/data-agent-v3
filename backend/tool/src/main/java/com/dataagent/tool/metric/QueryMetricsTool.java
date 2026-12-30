@@ -27,7 +27,7 @@ import java.util.function.Function;
 /** 用当前用户的平台身份查询已部署的 dbt 指标。 */
 public final class QueryMetricsTool extends AbstractDeployedQueryTool<QueryMetricsArguments, QueryMetricsResponse> {
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("query_metrics")
-            .description("通过指标平台查询目标环境已部署的 dbt 语义指标。工具按生效构建转换维度路径。权限拒绝或维度尚未核实时，不改用 query_sql 代替。")
+            .description("通过指标平台查询目标环境已部署的 dbt 语义指标，按生效构建转换维度路径并返回结果。")
             .inputSchema(inputSchema()).build();
 
     public QueryMetricsTool(String platformUrl, Function<UUID, String> platformTokenProvider) {

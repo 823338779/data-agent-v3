@@ -11,7 +11,7 @@ public final class GitEditTool extends AbstractGiteaTool<GitEditArguments, GitCh
 
     public GitEditTool(GitChangeSetService git) {
         super(git, GitEditArguments.class, NAME,
-                "按行批量修改草稿中的 UTF-8 文件，不提交远端。先用 git_read 读取当前行号，每次编辑后续改前重新读取。");
+                "按行号范围批量修改会话草稿中的 UTF-8 文件，不提交远端。");
     }
 
     @Override

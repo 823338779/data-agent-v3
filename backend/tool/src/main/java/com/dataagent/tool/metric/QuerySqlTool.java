@@ -19,7 +19,7 @@ import java.util.function.Function;
 /** 通过绑定仓库在目标环境发布的数据集执行只读 SQL。 */
 public final class QuerySqlTool extends AbstractDeployedQueryTool<QuerySqlArguments, QuerySqlResponse> {
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("query_sql")
-            .description("通过当前账号绑定的 dbt 模型查询数据集明细或执行自定义取数。先核对模型的物理关系和输出列。只查已部署数据，不验证草稿。")
+            .description("通过指标平台对当前账号绑定的已部署 dbt 模型执行 SQL 查询，返回结果集，不作用于未部署草稿。")
             .inputSchema(inputSchema()).build();
     private static final Set<String> ALLOWED_ARGUMENT_NAMES = Set.of("environmentId", "expectedBuildId", "sql", "mode", "limit");
     private final GiteaClient giteaClient;

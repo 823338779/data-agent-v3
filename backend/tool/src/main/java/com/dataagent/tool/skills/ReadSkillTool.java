@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 @Component
 public final class ReadSkillTool extends AbstractTool<ReadSkillArguments, ReadSkillResponse> {
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("read_skill")
-            .description("按技能目录中的名称读取 SKILL.md 完整正文；传入可选的 reference 时读取该技能 references 目录下的指定参考文档。任务符合技能描述时先调用本工具，再按正文执行。")
+            .description("按技能名称读取 SKILL.md 完整正文；传入可选的 reference 时读取该技能 references 目录下的指定参考文档。")
             .inputSchema(JsonSchemaGenerator.generateForType(ReadSkillArguments.class)).build();
 
     private final FileSystemSkillRegistry skillRegistry;

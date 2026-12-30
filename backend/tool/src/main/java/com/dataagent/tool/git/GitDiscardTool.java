@@ -12,7 +12,7 @@ public final class GitDiscardTool extends AbstractGiteaTool<GitDiscardArguments,
 
     public GitDiscardTool(GitChangeSetService git) {
         super(git, GitDiscardArguments.class, NAME,
-                "仅在用户要求撤销时使用。撤销当前草稿中 path 文件的修改；省略 path 放弃整份草稿。不会修改远端，提交结果不明时不可丢弃。");
+                "撤销当前草稿中 path 指定文件的修改；省略 path 时放弃整份草稿。不修改远端，提交状态不明时不可丢弃。");
     }
 
     @Override

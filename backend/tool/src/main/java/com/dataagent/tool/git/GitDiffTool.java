@@ -12,7 +12,7 @@ public final class GitDiffTool extends AbstractGiteaTool<GitDiffArguments, GitDi
 
     public GitDiffTool(GitChangeSetService git) {
         super(git, GitDiffArguments.class, NAME,
-                "查看当前修改集状态、文件清单和 unified diff，可用 path 限定文件。truncated 表示 diff 超出显示上限，可结合 git_read 核对。");
+                "查看当前修改集状态、文件清单和 unified diff，可用 path 限定文件。truncated 表示 diff 超出显示上限。");
     }
 
     @Override

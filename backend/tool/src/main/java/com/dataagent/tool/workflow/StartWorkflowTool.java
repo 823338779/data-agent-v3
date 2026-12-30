@@ -26,7 +26,7 @@ public final class StartWorkflowTool extends AbstractTool<StartWorkflowArguments
     public StartWorkflowTool(Map<String, String> workflowDescriptionsByName) {
         Map<String, String> sortedWorkflowDescriptionsByName = new TreeMap<>(workflowDescriptionsByName);
         this.workflowNames = Set.copyOf(sortedWorkflowDescriptionsByName.keySet());
-        StringBuilder usage = new StringBuilder("根据用户意图选择下面用途匹配的工作流，选择后调用此工具。没有匹配项时继续普通对话。");
+        StringBuilder usage = new StringBuilder("启动指定的已注册工作流。可选工作流：");
         sortedWorkflowDescriptionsByName.forEach((name, description) -> usage.append("\n- ").append(name).append(" — ").append(description));
         this.toolDefinition = ToolDefinition.builder().name(NAME)
                 .description(usage.toString())

@@ -12,7 +12,7 @@ public final class GitCommitTool extends AbstractGiteaTool<GitCommitArguments, G
 
     public GitCommitTool(GitChangeSetService git) {
         super(git, GitCommitArguments.class, NAME,
-                "将当前修改集一次提交到绑定的已有分支，message 为提交说明。会写远端，不会运行 dbt 或发布。普通对话仅在用户明确要求提交当前草稿时调用；dbt-modeling 由审阅确认后的节点提交。SUBMITTING 时只查询原结果，COMMITTED 时返回已有提交。");
+                "将当前修改集一次提交到会话绑定的已有分支，message 为提交说明。会写入远端，不执行 dbt 或发布。SUBMITTING 时查询原结果，COMMITTED 时返回已有提交。");
     }
 
     @Override

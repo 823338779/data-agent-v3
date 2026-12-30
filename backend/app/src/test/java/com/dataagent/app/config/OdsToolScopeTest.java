@@ -46,14 +46,12 @@ class OdsToolScopeTest {
         }
     }
 
-    @Test void toolDefinitionGuidesOdsTableQueries() {
+    @Test void toolDefinitionDescribesOnlyItself() {
         try (AnnotationConfigApplicationContext spring = context()) {
             String description = spring.getBean(OdsQueryTool.class).getToolDefinition().description();
             assertTrue(description.contains("上游数据源"));
-            assertTrue(description.contains("当前仓库中有哪些表"));
-            assertTrue(description.contains("SHOW TABLES"));
-            assertTrue(description.contains("不询问分支"));
-            assertTrue(description.contains("未选数据源或数据源失效"));
+            assertTrue(description.contains("SQL"));
+            assertFalse(description.contains("Git"));
         }
     }
 

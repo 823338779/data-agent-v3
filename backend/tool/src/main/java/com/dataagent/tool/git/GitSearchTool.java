@@ -15,7 +15,7 @@ public final class GitSearchTool extends AbstractGiteaTool<GitSearchArguments, G
 
     public GitSearchTool(GitChangeSetService git) {
         super(git, GitSearchArguments.class, NAME,
-                "在当前会话绑定分支逐字搜索 query。target 默认为 content，按文件名搜索用 path。可用 path 限定目录，续页时把回执 data.nextOffset 填入 offset，沿用原搜索条件。若返回 data.suggestedPath，可用 git_read 核对文件。");
+                "在当前会话绑定分支逐字搜索 query。target 默认为 content，按文件名搜索用 path，可用 path 限定目录；续页时将回执 data.nextOffset 填入 offset。");
     }
 
     @Override
