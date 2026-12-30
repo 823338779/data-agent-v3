@@ -52,7 +52,7 @@ public final class WorkflowNodeContext {
     /** 人工和动作节点直接调用工具时也写公开请求和回执，不向 Agent 对话插入额外模型消息。 */
     public String callTool(AgentTool tool, String arguments) {
         ToolCall call = new ToolCall(UUID.randomUUID().toString(), "function", tool.getToolDefinition().name(), arguments);
-        ToolBatchOrigin origin = new ToolBatchOrigin(run.context().runId(), run.progress().nextMessageSequence());
+        ToolBatchOrigin origin = new ToolBatchOrigin(run.runContext().runId(), run.progress().nextMessageSequence());
         run.persistence().appendAssistant(AssistantMessage.builder().toolCalls(List.of(call)).build());
         run.progress().advanceMessageSequence();
         run.events().toolStarted(run.progress().modelCallCount(), call);

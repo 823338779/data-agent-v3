@@ -29,7 +29,7 @@ public final class MemoryTagsHook implements Hook {
             for (ToolCallback tool : toolCallbacks) {
                 if (!(tool instanceof MemoryTool<?, ?> memory) || !memory.hasTagsParameter()) continue;
                 if (tags == null) {
-                    tags = userMemoryService.listTags(run.context().identity().userId());
+                    tags = userMemoryService.listTags(run.runContext().identity().userId());
                 }
                 memory.refreshTags(tags);
             }

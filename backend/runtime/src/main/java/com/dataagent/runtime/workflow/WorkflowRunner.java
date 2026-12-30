@@ -23,7 +23,7 @@ public final class WorkflowRunner {
     /** 启动一个新的工作流实例并推进到暂停点或终点。 */
     public WorkflowExecutionResult start(RunExecution runExecution, StartWorkflowResult start, String userInput) {
         long startedNanos = System.nanoTime();
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         WorkflowGraph graph = graphs.stream()
                 .filter(candidate -> candidate.workflowName().equals(start.workflowName()))
                 .reduce((previous, latest) -> latest)
@@ -41,7 +41,7 @@ public final class WorkflowRunner {
 
     private WorkflowExecutionResult drive(RunExecution runExecution, WorkflowSnapshot startSnapshot,
             String initialAnswer, long startedNanos) {
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         WorkflowSnapshot current = startSnapshot;
         String nextAnswer = initialAnswer;
         runExecution.events().workflowNode(current.progress(WorkflowNodeStatus.RUNNING, null));

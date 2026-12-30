@@ -52,7 +52,7 @@ public final class ToolBatchExecutor {
             Assert.isTrue("function".equals(call.type()), "仅支持 function 类型的工具调用");
             Assert.isTrue(ids.add(call.id()), "同一批工具调用的 ID 不能重复");
         }
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         RunProgress progress = runExecution.progress();
         int sequence = progress.nextMessageSequence();
         // 工作流子节点实时流已屏蔽思考与正文，公开历史只落库工具调用本身以保证视图一致。

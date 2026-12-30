@@ -91,7 +91,7 @@ public final class ReactAgent {
 
     private ReactRunResult executeWithHooks(RunExecution runExecution, AgentLoopState state,
             java.util.function.BiFunction<Map<String, AgentTool>, Map<String, Object>, ReactRunResult> body) {
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         Map<String, AgentTool> tools = resolveTools();
         Map<String, Object> attributes = new HashMap<>();
         try {

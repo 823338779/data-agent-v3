@@ -86,7 +86,7 @@ public final class WorkflowGraph {
      * - 节点完成：按出边计算下一节点并返回新的访问快照。
      */
     WorkflowSnapshot step(WorkflowSnapshot snapshot, String answerText, RunExecution runExecution) {
-        Map<String, Object> toolContext = runExecution == null ? Map.of() : runExecution.context().toolContext();
+        Map<String, Object> toolContext = runExecution == null ? Map.of() : runExecution.runContext().toolContext();
         WorkflowNodeContext context = new WorkflowNodeContext(snapshot, toolContext, runExecution);
         WorkflowNode node = nodes.get(snapshot.nodeId());
         if (node instanceof WorkflowActionNode actionNode) {

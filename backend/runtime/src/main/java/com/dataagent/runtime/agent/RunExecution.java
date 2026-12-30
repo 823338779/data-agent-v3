@@ -12,17 +12,17 @@ import lombok.experimental.Accessors;
 @Getter
 @Accessors(fluent = true)
 public final class RunExecution {
-    private final RunContext context;
+    private final RunContext runContext;
     private final RunProgress progress;
     private final RunEventPublisher events;
     private final RunPersistence persistence;
 
     /** 装配单次 Run 的运行期协作者，不持有可恢复对话状态，也不启动执行。 */
-    public RunExecution(RunContext context, Consumer<AgentEvent> events, ConversationStore store) {
-        this.context = context;
+    public RunExecution(RunContext runContext, Consumer<AgentEvent> events, ConversationStore store) {
+        this.runContext = runContext;
         this.progress = new RunProgress();
-        this.events = new RunEventPublisher(context.sessionId(), this.progress, events);
-        this.persistence = new RunPersistence(store, this.context, this.progress);
+        this.events = new RunEventPublisher(runContext.sessionId(), this.progress, events);
+        this.persistence = new RunPersistence(store, this.runContext, this.progress);
     }
 
     /** 压缩发生在下一次模型调用之前。用该轮次配对开始和结果，压缩本身不占用模型轮次。 */

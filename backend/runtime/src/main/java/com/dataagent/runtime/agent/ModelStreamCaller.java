@@ -52,7 +52,7 @@ public final class ModelStreamCaller {
     }
 
     ToolCallingChatOptions options(RunExecution runExecution, String agentName, Map<String, AgentTool> tools) {
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         ToolCallingChatOptions.Builder<?> builder = chatModel.getOptions() instanceof ToolCallingChatOptions defaults
                 ? defaults.mutate() : ToolCallingChatOptions.builder();
         return builder.toolCallbacks(List.copyOf(tools.values()))
@@ -79,7 +79,7 @@ public final class ModelStreamCaller {
 
     ModelCallResult call(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ToolCallingChatOptions options, com.dataagent.model.agent.ReactRunScope scope) {
-        RunContext context = runExecution.context();
+        RunContext context = runExecution.runContext();
         RunProgress progress = runExecution.progress();
         AtomicReference<ToolCallingChatOptions> effective = new AtomicReference<>(options);
         Function<Prompt, Flux<ChatResponse>> chain = prompt -> {
