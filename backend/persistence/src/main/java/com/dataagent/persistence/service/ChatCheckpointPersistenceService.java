@@ -41,7 +41,7 @@ public class ChatCheckpointPersistenceService {
         PendingToolBatch pending = state.getPendingToolBatch();
         String messagesJson = CheckpointJsonCodec.write(encodedMessages);
         String pendingBatchJson = pending == null ? null : CheckpointJsonCodec.write(CheckpointJsonCodec.encodePendingBatch(pending));
-        String businessDataJson = "{}";
+        String workflowInstanceId = state.activeWorkflowInstanceId();
 
         Optional<ChatCheckpointEntity> existing = ChainWrappers.lambdaQueryChain(mapper)
                 .eq(ChatCheckpointEntity::getUserId, userId)
@@ -52,7 +52,7 @@ public class ChatCheckpointPersistenceService {
             row.setRunId(runId);
             row.setModelMessagesJson(messagesJson);
             row.setPendingToolBatchJson(pendingBatchJson);
-            row.setBusinessDataJson(businessDataJson);
+            row.setWorkflowInstanceId(workflowInstanceId);
             mapper.updateById(row);
         } else {
             ChatCheckpointEntity row = new ChatCheckpointEntity();
@@ -61,7 +61,7 @@ public class ChatCheckpointPersistenceService {
             row.setRunId(runId);
             row.setModelMessagesJson(messagesJson);
             row.setPendingToolBatchJson(pendingBatchJson);
-            row.setBusinessDataJson(businessDataJson);
+            row.setWorkflowInstanceId(workflowInstanceId);
             mapper.insert(row);
         }
     }

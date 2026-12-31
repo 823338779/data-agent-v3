@@ -13,7 +13,6 @@ import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
 import com.alibaba.fastjson2.JSONReader;
 import com.alibaba.fastjson2.JSONWriter;
-import com.dataagent.model.chat.PendingBatchMode;
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
 import com.dataagent.model.tool.ToolBatchOrigin;
@@ -40,26 +39,24 @@ final class CheckpointJsonCodec {
     private CheckpointJsonCodec() {}
 
     static JSONObject encodePendingBatch(PendingToolBatch batch) {
-        JSONObject encoded = JSONObject.of("mode", batch.mode().name(),
-                "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList(),
+        JSONObject encoded = JSONObject.of(
                 "originRunId", batch.origin().runId(),
-                "originAssistantSequence", batch.origin().assistantMessageSequence());
-        encoded.put("fromWorkflowInstanceId", batch.fromWorkflowInstanceId());
-        if (!batch.isWorkflowPause()) {
+                "originAssistantSequence", batch.origin().assistantMessageSequence(),
+                "completedPrefix", batch.completedReceipts().stream().map(CheckpointJsonCodec::encodePart).toList());
+        if (batch.pendingQuestion() != null) {
             encoded.put("question", encodeQuestion(batch.pendingQuestion()));
         }
         return encoded;
     }
 
     static void restorePendingBatch(AgentLoopState state, JSONObject stored) {
-        PendingBatchMode mode = PendingBatchMode.valueOf(stored.getString("mode"));
-        String workflowId = stored.getString("fromWorkflowInstanceId");
-        JSONObject question = mode == PendingBatchMode.AWAITING_USER_ANSWER ? stored.getJSONObject("question") : null;
+        JSONObject question = stored.getJSONObject("question");
         List<ToolResultPart> completedReceipts = stored.getJSONArray("completedPrefix").stream().map(JSONObject.class::cast)
                 .map(part -> (ToolResultPart) decodePart(part)).toList();
         ToolBatchOrigin origin = new ToolBatchOrigin(stored.getString("originRunId"), stored.getIntValue("originAssistantSequence"));
-        PendingToolBatch batch = new PendingToolBatch(mode, question == null ? null : decodeQuestion(question),
-                completedReceipts, origin, workflowId);
+        PendingToolBatch batch = question == null
+                ? PendingToolBatch.awaitingToolResult(completedReceipts, origin)
+                : PendingToolBatch.awaitingUserAnswer(decodeQuestion(question), completedReceipts, origin);
         state.setPendingToolBatch(batch);
     }
 

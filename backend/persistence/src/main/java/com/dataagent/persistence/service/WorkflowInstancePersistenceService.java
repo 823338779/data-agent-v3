@@ -111,8 +111,8 @@ public class WorkflowInstancePersistenceService {
         return saveSnapshot(identity, runId, current, next, "RUNNING");
     }
 
-    public void finish(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
-        saveSnapshot(identity, runId, current, next, next.pendingQuestion() == null ? "COMPLETED" : "WAITING");
+    public WorkflowSnapshot finish(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next) {
+        return saveSnapshot(identity, runId, current, next, next.pendingQuestion() == null ? "COMPLETED" : "WAITING");
     }
 
     private WorkflowSnapshot saveSnapshot(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next, String status) {
@@ -160,7 +160,6 @@ public class WorkflowInstancePersistenceService {
         PausedAgentNode paused = snapshot.pausedAgent();
         JSONObject react = paused == null ? null : JSONObject.of(
                 "agentName", paused.agentName(),
-                "iterations", paused.agentState().getLoopIteration(),
                 "messages", paused.agentState().messages().stream().map(CheckpointJsonCodec::encodeMessage).toList(),
                 "pendingBatch", CheckpointJsonCodec.encodePendingBatch(paused.agentState().getPendingToolBatch()));
         JSONObject direct = paused == null && snapshot.humanQuestion() != null
@@ -189,7 +188,6 @@ public class WorkflowInstancePersistenceService {
         if (react != null) {
             List<Message> messages = CheckpointJsonCodec.readMessages(react.getJSONArray("messages"));
             AgentLoopState state = new AgentLoopState(messages);
-            state.setLoopIteration(react.getIntValue("iterations"));
             JSONObject storedBatch = react.getJSONObject("pendingBatch");
             if (storedBatch != null) {
                 CheckpointJsonCodec.restorePendingBatch(state, storedBatch);
