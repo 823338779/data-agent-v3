@@ -128,14 +128,21 @@ class ToolSchemaContractTest {
         assertEquals(10, knowledge.at("/properties/topK/maximum").asInt());
     }
 
-    @Test void workflowSelectionReadsLegacyArguments() {
-        AbstractTool<StartWorkflowArguments, StartWorkflowResult> tool = new StartWorkflowTool(Map.of("dbt", "建模"));
-        String input = "{\"workflow\":\"dbt\",\"request\":\"建模\"}";
-        ToolCall call = new ToolCall("id", "function", StartWorkflowTool.NAME, input);
-        StartWorkflowResult selection = assertInstanceOf(StartWorkflowResult.class,
+    @Test void startWorkflowEmitsConfirmationQuestionWithTargetWorkflowAndRequest() {
+        StartWorkflowTool tool = new StartWorkflowTool(Map.of("dbt", "建模"));
+        String input = "{\"workflow\":\"dbt\",\"request\":\"构建退款汇总表\"}";
+        ToolCall call = new ToolCall("wf-call-1", "function", StartWorkflowTool.NAME, input);
+        AwaitUserInputResult waiting = assertInstanceOf(AwaitUserInputResult.class,
                 tool.invoke(call, new ToolContext(Map.of())));
-        assertEquals("dbt", selection.workflowName());
-        assertEquals("建模", selection.confirmedRequest());
+        assertEquals("wf-call-1", waiting.pendingQuestion().toolCallId());
+        assertEquals(StartWorkflowTool.QUESTION_KIND, waiting.pendingQuestion().questionKind());
+        assertEquals(List.of(StartWorkflowTool.ACTION_CONFIRM, StartWorkflowTool.ACTION_CANCEL),
+                waiting.pendingQuestion().allowedActions());
+        assertEquals(List.of(), waiting.pendingQuestion().answerOptions());
+        assertTrue(waiting.pendingQuestion().questionText().contains("dbt"));
+        assertTrue(waiting.pendingQuestion().questionText().contains("建模"));
+        assertTrue(waiting.pendingQuestion().questionText().contains("构建退款汇总表"));
+        assertEquals(new StartWorkflowResult("dbt", "构建退款汇总表"), tool.resolveConfirmed(input));
         assertThrows(UnsupportedOperationException.class, () -> tool.call(input));
     }
 
@@ -164,11 +171,17 @@ class ToolSchemaContractTest {
         assertThrows(IllegalArgumentException.class, () -> tool.execute(new AskUserArguments(" ", List.of()), context));
     }
 
-    @Test void typedWorkflowRequiresRegistrationAndNonBlankRequest() {
+    @Test void typedWorkflowRequiresRegistrationNonBlankRequestAndExactConfirmation() {
         StartWorkflowTool tool = new StartWorkflowTool(Map.of("dbt", "建模"));
-        ToolContext context = new ToolContext(Map.of());
+        ToolContext context = new ToolContext(Map.of(AgentTool.TOOL_CALL_ID, "wf-1"));
         assertThrows(IllegalArgumentException.class, () -> tool.execute(new StartWorkflowArguments("missing", "建模"), context));
         assertThrows(IllegalArgumentException.class, () -> tool.execute(new StartWorkflowArguments("dbt", " "), context));
+        assertThrows(IllegalArgumentException.class, () -> tool.resolveConfirmed("{\"workflow\":\"missing\",\"request\":\"建模\"}"));
+        assertTrue(StartWorkflowTool.isConfirmed("确认启动工作流"));
+        assertTrue(StartWorkflowTool.isConfirmed(" 确认启动工作流 \n"));
+        assertFalse(StartWorkflowTool.isConfirmed("取消启动"));
+        assertFalse(StartWorkflowTool.isConfirmed("确认启动工作流，但改成近7天"));
+        assertFalse(StartWorkflowTool.isConfirmed(null));
     }
 
     @Test void runtimeEntryUsesTheSameSerializationAndValidationAsSpringCallbacks() {
