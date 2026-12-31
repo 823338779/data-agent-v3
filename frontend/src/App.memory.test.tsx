@@ -129,3 +129,40 @@ it.each([['memory_upsert', '保存长期记忆'], ['memory_delete', '删除长�
     expect(await screen.findByText(label)).toBeTruthy();
     expect(await screen.findByText('记忆已变化，请重新查询后再申请')).toBeTruthy();
   });
+
+it('renders startWorkflow confirmation actions and posts toolCallId feedback on confirm', async () => {
+  const startWorkflowSnapshot = {
+    id: 's',
+    title: '历史会话',
+    pendingQuestion: {
+      toolCallId: 'wf-call-1',
+      question: '即将启动工作流 dbt-modeling',
+      options: [],
+      kind: 'startWorkflow',
+      actions: ['confirmWorkflow', 'cancelWorkflow'],
+      allowFreeText: true,
+    },
+    messages: [{
+      id: 'a',
+      role: 'assistant',
+      state: 'completed',
+      phase: 'tool',
+      note: null,
+      parts: [{
+        kind: 'tool',
+        iteration: 1,
+        state: 'pending',
+        tool: { id: 'wf-call-1', name: 'startWorkFlow', arguments: '{"workflow":"dbt-modeling","request":"新建订单模型"}', result: null, error: false, durationMs: null },
+      }],
+    }],
+  };
+  await open(startWorkflowSnapshot);
+  const confirmButton = await screen.findByRole('button', { name: '确认启动工作流' });
+  expect(screen.getByRole('button', { name: '取消启动' })).toBeTruthy();
+  apiFetch.mockResolvedValueOnce(stream('s'));
+  fireEvent.click(confirmButton);
+  await waitFor(() => expect(apiFetch).toHaveBeenCalledTimes(1));
+  const body = JSON.parse(apiFetch.mock.calls[0][1].body);
+  expect(body.message).toBe('确认启动工作流');
+  expect(body.feedback).toEqual({ toolCallId: 'wf-call-1' });
+});

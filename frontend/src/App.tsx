@@ -45,6 +45,7 @@ type ActiveChatRequest = {
 const actionLabels: Record<WorkflowAction, string> = {
   commit: '提交当前草稿', keepDraft: '保留草稿', revise: '修改草稿',
   changeSpec: '变更需求', lookupCommit: '查询提交结果',
+  confirmWorkflow: '确认启动工作流', cancelWorkflow: '取消启动',
 };
 
 function newConversation(id: string = crypto.randomUUID()): Conversation {
@@ -717,7 +718,7 @@ export default function App({ account, onLogout }: { account: Account; onLogout:
                             const label = actionLabels[action];
                             const reply = withComment ? `${label}：${draft.trim()}` : label;
                             return (
-                              <Button key={action} variant={action === 'commit' ? 'primary' : 'secondary'}
+                              <Button key={action} variant={action === 'commit' || action === 'confirmWorkflow' ? 'primary' : 'secondary'}
                                 disabled={!canReply || reply.length > 16000}
                                 onClick={() => void send(undefined, reply, withComment)}>
                                 {label}<ArrowRight className="size-3.5" />
