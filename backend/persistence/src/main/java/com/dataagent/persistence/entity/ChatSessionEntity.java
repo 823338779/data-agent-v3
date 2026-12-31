@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import com.dataagent.model.git.GitRepositoryBranch;
+import com.dataagent.model.persistence.ConversationSummary;
 import java.util.UUID;
 import lombok.Getter;
 import lombok.Setter;
@@ -26,5 +27,9 @@ public class ChatSessionEntity extends BaseEntity {
 
     public GitRepositoryBranch gitSelection() {
         return gitRepository == null ? null : new GitRepositoryBranch(gitRepository, gitBranch);
+    }
+
+    public ConversationSummary toSummary() {
+        return new ConversationSummary(sessionId, title, getUpdatedAt(), gitSelection());
     }
 }

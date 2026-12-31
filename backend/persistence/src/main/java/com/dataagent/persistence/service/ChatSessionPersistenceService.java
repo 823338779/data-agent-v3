@@ -12,7 +12,7 @@ import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-/** 会话表操作，跨表事务由 PostgresConversationStore 统一控制。 */
+/** 会话表操作，跨表事务由应用层会话服务统一控制。 */
 @Service
 @RequiredArgsConstructor
 public class ChatSessionPersistenceService {
