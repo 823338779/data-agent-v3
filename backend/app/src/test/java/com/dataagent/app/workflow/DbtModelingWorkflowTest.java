@@ -59,6 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -91,7 +92,14 @@ class DbtModelingWorkflowTest {
             ChatRuntime runtime = buildRuntime(script, changes, new GitCommitTool(changes), List.of(),
                     new GitCreateTool(changes), new GitEditTool(changes), new GitDeleteTool(changes));
 
-            runTurn(runtime, "r1", "新建 dbt 项目", null);
+            runTurn(runtime, "r1", "新建 dbt 项目");
+            assertFalse(store.checkpoint.inWorkflow());
+            assertNull(store.workflow);
+            assertEquals(StartWorkflowTool.QUESTION_KIND, store.checkpoint.pendingQuestion().questionKind());
+
+            runTurn(runtime, "r1-confirm", StartWorkflowTool.CONFIRM_REPLY);
+            assertTrue(store.checkpoint.inWorkflow());
+            assertNotNull(store.checkpoint.getActiveWorkflow());
 
             for (String name : List.of("git_create", "git_edit", "git_delete")) {
                 assertFalse(availableTools.get(1).contains(name), name);
@@ -132,14 +140,19 @@ class DbtModelingWorkflowTest {
                     new AssistantMessage("主助手总结：已提交")));
             ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of());
 
-            runTurn(runtime, "r1", "改订单模型", null);
+            runTurn(runtime, "r1", "改订单模型");
+            assertFalse(store.checkpoint.inWorkflow());
+            assertNull(store.workflow);
+
+            runTurn(runtime, "r1-confirm", StartWorkflowTool.CONFIRM_REPLY);
             assertEquals("WAITING", store.workflowStatus);
+            assertTrue(store.checkpoint.inWorkflow());
+            assertNotNull(store.checkpoint.getActiveWorkflow());
             assertEquals("review", store.workflow.nodeId());
             PendingQuestion reviewQ = store.workflow.pendingQuestion();
             assertTrue(reviewQ.allowedActions().contains("commit"));
 
-            runTurn(runtime, "review-question", "提交当前草稿会修改哪些文件？",
-                    store.workflow.withVersion(store.workflow.instanceVersion() + 1));
+            runTurn(runtime, "review-question", "提交当前草稿会修改哪些文件？");
             assertEquals("review", store.workflow.nodeId());
             assertEquals("WAITING", store.workflowStatus);
             assertTrue(store.answer.getText().contains("当前草稿会改动 orders.sql。"));
@@ -169,6 +182,8 @@ class DbtModelingWorkflowTest {
             replyWithText(runtime, "r4", "查询提交结果");
             assertEquals("COMPLETED", store.workflowStatus);
             assertEquals(ConversationRunStatus.COMPLETED, store.status);
+            assertFalse(store.checkpoint.inWorkflow());
+            assertNull(store.checkpoint.getActiveWorkflow());
             assertEquals("主助手总结：已提交", store.answer.getText());
             assertNull(store.workflow.variables().get("approval"));
             assertTrue(String.valueOf(store.workflow.variables().get("result")).contains(StubGiteaCommitServer.COMMIT_SHA));
@@ -176,7 +191,7 @@ class DbtModelingWorkflowTest {
     }
 
     private void replyWithText(ChatRuntime runtime, String runId, String text) {
-        runTurn(runtime, runId, text, store.workflow.withVersion(store.workflow.instanceVersion() + 1));
+        runTurn(runtime, runId, text);
     }
 
     @Test
@@ -201,10 +216,16 @@ class DbtModelingWorkflowTest {
                 new AssistantMessage("请先在输入框选择数据源后再继续")));
         ChatRuntime runtime = buildRuntime(script, changeSetService, commitTool, List.of(new DbtOdsStopInterceptor(), stubOds));
 
-        runTurn(runtime, "r1", "核实订单", null);
+        runTurn(runtime, "r1", "核实订单");
+        assertFalse(store.checkpoint.inWorkflow());
+        assertNull(store.workflow);
+
+        runTurn(runtime, "r1-confirm", StartWorkflowTool.CONFIRM_REPLY);
 
         assertEquals("COMPLETED", store.workflowStatus);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
+        assertFalse(store.checkpoint.inWorkflow());
+        assertNull(store.checkpoint.getActiveWorkflow());
         assertEquals("请先在输入框选择数据源后再继续", store.answer.getText());
         assertTrue(String.valueOf(store.workflow.variables().get("result")).contains("本会话未选择上游数据源"));
         assertEquals(2, events.stream().filter(e -> e.getEventType() == AgentEventType.TOOL_SKIPPED).count());
@@ -234,12 +255,12 @@ class DbtModelingWorkflowTest {
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(store, List.of(workflow.build(root))), store);
     }
 
-    private void runTurn(ChatRuntime runtime, String runId, String message, WorkflowSnapshot claimed) {
+    private void runTurn(ChatRuntime runtime, String runId, String message) {
         AccountToolContext account = new AccountToolContext(userId, "org/repo", "test-token", 1L, null);
         AcceptedRun accepted = new AcceptedRun(
                 new RunContext(identity, sessionId, runId, Map.of(AccountToolContext.TOOL_CONTEXT_KEY, account,
                         GitToolContext.CONTEXT_KEY, new GitToolContext(account, sessionId, null))),
-                store.restoreChat(), claimed);
+                store.claimWaitingChat());
         runtime.run(accepted, message, events::add);
     }
 

@@ -2,8 +2,6 @@ package com.dataagent.app;
 
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.chat.PendingQuestion;
-import com.dataagent.model.chat.PendingToolBatch;
-import com.dataagent.model.tool.ToolBatchOrigin;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.persistence.service.WorkflowInstancePersistenceService;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -48,15 +46,13 @@ class PostgresConversationStoreContractTest {
     void workflowPauseRequiresMatchingInstanceAndAnOpenQuestion() {
         WorkflowSnapshot initial = WorkflowSnapshot.start("dbt-modeling", 1, "review", Map.of());
         WorkflowSnapshot snapshot = initial.withHumanQuestion(new PendingQuestion("review-2", "第二次审阅", List.of()), Map.of());
-        PendingToolBatch batch = PendingToolBatch.awaitingWorkflow(List.of(),
-                new ToolBatchOrigin("r1", 1), snapshot.instanceId());
         WorkflowSnapshot other = WorkflowSnapshot.start("dbt-modeling", 1, "review", Map.of())
                 .withHumanQuestion(snapshot.pendingQuestion(), Map.of());
 
-        assertTrue(PostgresConversationStore.matchesWaitingWorkflow(batch, snapshot));
-        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, initial));
-        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, other));
-        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(batch, null));
+        assertTrue(PostgresConversationStore.matchesWaitingWorkflow(snapshot.instanceId(), snapshot));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(initial.instanceId(), initial));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(snapshot.instanceId(), other));
+        assertFalse(PostgresConversationStore.matchesWaitingWorkflow(snapshot.instanceId(), null));
     }
 
     @Test

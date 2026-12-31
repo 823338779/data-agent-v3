@@ -105,12 +105,25 @@ class ExplorationWorkflowsTest {
 
         AccountIdentity account = new AccountIdentity(UUID.randomUUID());
         List<AgentEvent> firstTurnEvents = new ArrayList<>();
-        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r1", Map.of()), null, null),
+        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r1", Map.of()), null),
                 "查退款模型和口径", firstTurnEvents::add);
+        assertFalse(store.checkpoint.inWorkflow());
+        assertNull(store.workflow);
+        assertEquals(StartWorkflowTool.QUESTION_KIND, store.checkpoint.pendingQuestion().questionKind());
+        assertEquals("w1", store.checkpoint.pendingQuestion().toolCallId());
+
+        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r1-confirm", Map.of()), store.claimWaitingChat()),
+                StartWorkflowTool.CONFIRM_REPLY, firstTurnEvents::add);
 
         assertEquals(RepoExplorationWorkflow.ALLOWED_TOOLS, capturedToolNames.get(1));
         assertFalse(capturedPrompts.get(1).getInstructions().get(0).getText().contains("startWorkFlow"));
         assertEquals("查找退款模型路径", capturedPrompts.get(1).getUserMessage().getText());
+        assertFalse(store.checkpoint.inWorkflow());
+        assertEquals(StartWorkflowTool.QUESTION_KIND, store.checkpoint.pendingQuestion().questionKind());
+        assertEquals("w2", store.checkpoint.pendingQuestion().toolCallId());
+
+        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r2-confirm", Map.of()), store.claimWaitingChat()),
+                StartWorkflowTool.CONFIRM_REPLY, firstTurnEvents::add);
 
         assertEquals(DataExplorationWorkflow.ALLOWED_TOOLS, capturedToolNames.get(3));
         assertFalse(capturedToolNames.get(3).contains("run_python"));
@@ -119,13 +132,13 @@ class ExplorationWorkflowsTest {
         assertFalse(capturedToolNames.get(3).contains(MemoryDeleteTool.NAME));
 
         assertTrue(store.checkpoint.inWorkflow());
+        assertNotNull(store.checkpoint.getActiveWorkflow());
         assertNotNull(store.workflow);
         assertEquals(store.workflow.instanceId(), store.checkpoint.activeWorkflowInstanceId());
-        assertEquals("ask-1", store.workflow.pendingQuestion().toolCallId());
+        assertEquals("ask-1", store.checkpoint.pendingQuestion().toolCallId());
 
         List<AgentEvent> secondTurnEvents = new ArrayList<>();
-        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r2", Map.of()), store.restoreChat(),
-                store.workflow.withVersion(store.workflow.instanceVersion() + 1)),
+        runtime.run(new AcceptedRun(new RunContext(account, "s1", "r3", Map.of()), store.claimWaitingChat()),
                 "成功时间", secondTurnEvents::add);
 
         assertEquals(DataExplorationWorkflow.ALLOWED_TOOLS, capturedToolNames.get(4));

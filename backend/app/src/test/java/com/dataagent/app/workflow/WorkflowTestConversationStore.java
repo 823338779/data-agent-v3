@@ -21,7 +21,18 @@ final class WorkflowTestConversationStore implements ConversationStore {
     ConversationRunStatus status;
 
     AgentLoopState restoreChat() {
-        return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
+        return checkpoint == null ? null : ConversationTranscript.copyState(checkpoint);
+    }
+
+    AgentLoopState claimWaitingChat() {
+        if (checkpoint == null) {
+            return null;
+        }
+        AgentLoopState copy = ConversationTranscript.copyState(checkpoint);
+        if (copy.getActiveWorkflow() != null) {
+            copy.setActiveWorkflow(workflow.withVersion(workflow.instanceVersion() + 1));
+        }
+        return copy;
     }
 
     @Override
@@ -63,8 +74,9 @@ final class WorkflowTestConversationStore implements ConversationStore {
         if (workflowPause != null) {
             workflow = copySnapshot(workflowPause.next()).withVersion(workflowPause.current().instanceVersion() + 1);
             workflowStatus = "WAITING";
+            state.setActiveWorkflow(workflow);
         }
-        this.checkpoint = ConversationTranscript.copyChatState(state);
+        this.checkpoint = ConversationTranscript.copyState(state);
         this.answer = answer;
         status = ConversationRunStatus.COMPLETED;
     }
