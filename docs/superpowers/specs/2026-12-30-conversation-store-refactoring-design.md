@@ -90,8 +90,7 @@
 ```text
 backend/model
  └── com.dataagent.model.persistence
-      ├── RunMessageCursor.java            (新增顶层纯数据 record)
-      └── RestoredTurnState.java           (新增顶层纯数据 record)
+      └── RunMessageCursor.java            (新增顶层纯数据 record)
 
 backend/persistence
  └── com.dataagent.persistence.entity
@@ -117,7 +116,7 @@ backend/app
  │    ├── ConversationHistoryQueryService.java (新增：纯只读 REPEATABLE_READ 历史视图拼装)
  │    ├── PostgresRunExecutionStore.java       (新增：RunExecutionStore 的 PostgreSQL 跨表事务实现)
  │    ├── RunContextFactory.java               (同包迁入，包级可见)
- │    └── WorkflowPauseSupport.java            (新增：包级无状态辅助类，统一工作流暂停匹配、待答解析与失效暂停闭合)
+ │    └── WorkflowPauseSupport.java            (新增：包级无状态辅助类，统一外键关联等待工作流匹配与失效暂停闭合)
  ├── com.dataagent.app.api
  │    └── ChatService.java                 (注入 ConversationSessionService 与 ConversationHistoryQueryService)
  └── com.dataagent.app.config
@@ -142,22 +141,9 @@ backend/app
            int modelIteration) {
    }
    ```
+   （注：最新主干中 `AgentLoopState` 已内聚 `activeWorkflow` 快照链表指针、`AcceptedRun` 已精简为 `(RunContext context, AgentLoopState restoredChatState)`，因此无需额外定义中间恢复包装类型。）
 
-2. **`RestoredTurnState`**（`com.dataagent.model.persistence.RestoredTurnState`）
-   ```java
-   package com.dataagent.model.persistence;
-
-   import com.dataagent.model.agent.AgentLoopState;
-   import com.dataagent.model.workflow.WorkflowSnapshot;
-
-   /** 受理新轮次时从最新已完成断点与等待中工作流恢复出的会话现场。 */
-   public record RestoredTurnState(
-           AgentLoopState chatState,
-           WorkflowSnapshot waitingWorkflow) {
-   }
-   ```
-
-3. **`ChatSessionEntity.toSummary()`**（`com.dataagent.persistence.entity.ChatSessionEntity`）
+2. **`ChatSessionEntity.toSummary()`**（`com.dataagent.persistence.entity.ChatSessionEntity`）
    - 在 `ChatSessionEntity` 上新增 `public ConversationSummary toSummary()`，返回 `new ConversationSummary(sessionId, title, getUpdatedAt(), gitSelection())`，供 `ConversationSessionService` 与 `ConversationHistoryQueryService` 直接复用。
 
 ---
@@ -181,9 +167,9 @@ backend/app
 - `void recordToolResultReceipt(RunMessageCursor cursor, int originAssistantSequence, ToolResultPart receipt, long durationMs)`
   - 锁定活跃 Run，按 `cursor` 保存单条工具回执，关联发起批次的助手消息序号 `originAssistantSequence` 与耗时。
 - `void completeRunWithCheckpoint(RunMessageCursor cursor, AgentLoopState checkpoint, AssistantMessage visibleReply)`
-  - 锁定活跃 Run，在同一事务内保存公开回复（`partial = false`）、写入可恢复 `ChatCheckpoint`（含普通完成或主 Agent `ask_user` 待答），并将 `chat_run` 标记为 `COMPLETED`、刷新会话活跃时间。
+  - 锁定活跃 Run，在同一事务内保存公开回复（`partial = false`）、写入可恢复 `ChatCheckpoint`（含普通完成、主 Agent `ask_user` 待答或 `startWorkFlow` 启动确认待答），并将 `chat_run` 标记为 `COMPLETED`、刷新会话活跃时间。
 - `void pauseWorkflowAndCompleteRunWithCheckpoint(RunMessageCursor cursor, AgentLoopState checkpoint, AssistantMessage visibleReply, WorkflowPauseCommit workflowPause)`
-  - 校验 `workflowPause.next().pendingQuestion() != null`，锁定活跃 Run，在同一事务内将工作流实例切换为 `WAITING`、追加节点 `WAITING` 历史事件、保存公开回复、写入可恢复 `ChatCheckpoint`，并将 `chat_run` 标记为 `COMPLETED`、刷新会话活跃时间。
+  - 校验 `workflowPause != null && workflowPause.next().pendingQuestion() != null`，锁定活跃 Run，在同一事务内将工作流实例切换为 `WAITING`（拿到递增版本后的 `saved` 快照）、通过 `checkpoint.setActiveWorkflow(saved)` 更新主状态链表指针以便 `chat_checkpoint.workflow_instance_id` 外键同步落库、追加 `saved` 节点 `WAITING` 历史事件、保存公开回复、写入 `ChatCheckpoint`，并将 `chat_run` 标记为 `COMPLETED`、刷新会话活跃时间。
 - `void abortRunWithoutCheckpoint(RunMessageCursor cursor, ConversationRunStatus terminalStatus, String statusNote, AssistantMessage partialReply)`
   - 校验 `terminalStatus` 不是 `RUNNING` 或 `COMPLETED`，锁定活跃 Run，按需保存已流式输出的部分回复（`partial = true`），将该 Run 持有的 `RUNNING` 工作流标记为对应未完成状态（`ITERATION_LIMIT` 或 `FAILED`），不写入新 `ChatCheckpoint`，最后将 `chat_run` 标记为 `terminalStatus` 并刷新会话活跃时间。
 
@@ -199,11 +185,12 @@ backend/app
     - `void pauseWorkflowAndCompleteRunWithCheckpoint(AgentLoopState chatState, AssistantMessage visibleReply, WorkflowPauseCommit workflowPause)`
     - `void abortRunWithoutCheckpoint(ConversationRunStatus terminalStatus, String statusNote)`（内部读取 `progress.partialAssistantMessage()` 并保留 `runUninterruptibly(...)`）
 - **`ChatRuntime`**：
+  - 保留最新主干的 `executeTurn` 与带 `sameRunOrigin` 判断的 `visibleReply(runExecution, chatState, question)`；
   - `finishTurn` 不再向持久化层传递可空 `pauseCommit`，直接按 `pause == null` 分支：
     - `pause == null` → 调用 `runExecution.persistence().completeRunWithCheckpoint(chatState, visible)`；
     - `pause != null` → 调用 `runExecution.persistence().pauseWorkflowAndCompleteRunWithCheckpoint(chatState, visible, pause)` 并紧接发送 `runExecution.events().endActiveNode(WorkflowNodeStatus.WAITING, null)`。
   - `catch` 分支统一调用 `runExecution.persistence().abortRunWithoutCheckpoint(...)`。
-  - `pendingToolCallId(AgentLoopState state)` 直接调用 `pending.pausedToolCall(state.lastAssistant()).id()`，复用 `PendingToolBatch` 的统一校验定位逻辑。
+  - `pendingToolCallId(AgentLoopState state)` 调用 `pending.pausedToolCall(state.lastAssistant()).id()`。
 - **`WorkflowRunner`**：
   - 分别调用 `store.startWorkflowAndRecordRunningNode(...)`、`store.advanceWorkflowAndRecordNodeEvents(...)`、`store.completeWorkflowAndRecordNodeEvent(...)`。
 
@@ -212,10 +199,9 @@ backend/app
 ### 5.4 `app` 层三个聚焦组件与辅助类设计（`com.dataagent.app.conversation`）
 
 #### 1. `WorkflowPauseSupport`（包级无状态辅助类）
-集中承载“主对话断点挂起批次”与“等待中工作流快照”的关联规则，供 `ConversationSessionService` 与 `ConversationHistoryQueryService` 共用：
-- `static boolean matchesWaitingWorkflow(PendingToolBatch batch, WorkflowSnapshot waiting)`：校验 `waiting != null && batch.fromWorkflowInstanceId().equals(waiting.instanceId()) && waiting.pendingQuestion() != null`。
-- `static PendingQuestion resolvePendingQuestion(PendingToolBatch pendingBatch, WorkflowSnapshot waitingWorkflow)`：无挂起批次返回 `null`；若为工作流挂起，仅当 `matchesWaitingWorkflow` 成立时返回 `waitingWorkflow.pendingQuestion()`；否则返回主 Agent 的 `pendingBatch.pendingQuestion()`。
-- `static AgentLoopState closeExpiredWorkflowPause(AgentLoopState state)`：当断点记录了工作流挂起但对应的 `WAITING` 工作流已不存在或不匹配时，深拷贝状态、移除该工作流工具调用之后的尾部调用、补写 `"工作流暂停点已失效，无法恢复"` 工具回执并清空 `pendingToolBatch`。
+集中承载“`chat_checkpoint.workflow_instance_id` 外键指针”与“等待中工作流快照”的关联校验及过期修复规则，供 `ConversationSessionService` 与 `ConversationHistoryQueryService` 共用：
+- `static boolean matchesWaitingWorkflow(String workflowInstanceId, WorkflowSnapshot waiting)`：校验 `waiting != null && workflowInstanceId != null && workflowInstanceId.equals(waiting.instanceId()) && waiting.pendingQuestion() != null`。
+- `static AgentLoopState closeExpiredWorkflowPause(AgentLoopState state)`：当断点外键指向了工作流实例但对应的 `WAITING` 工作流已不存在或不匹配时，深拷贝状态、移除该工作流工具调用之后的尾部调用、补写 `"工作流暂停点已失效，无法恢复"` 工具回执，并同时清空 `pendingToolBatch` 与 `activeWorkflow`。
 
 #### 2. `ConversationSessionService`（`@Service`，公开）
 负责会话生命周期管理、冷启动清理与新轮次受理事务。公开方法与内部步骤结构：
@@ -223,10 +209,10 @@ backend/app
 - `@Transactional public AcceptedRun acceptChatTurn(AccountIdentity identity, ChatRequest request)`
   内部按 5 个直白步骤方法顺序编排，读入口即知全流程：
   1. `lockAccountAndEnsureIdleSession(userId, sessionId, userMessageText)`：锁定用户账号 → `createIfAbsent` 初始化会话标题 → `lockAndGet` 锁定会话行（不存在抛 404 `AccountException`）→ 校验无活跃 Run（存在抛 `ActiveConversationRunException`）。
-  2. `restoreCheckpointAndLockWaitingWorkflow(userId, sessionId)`：读取并解码最新已完成断点；若断点处于工作流暂停，使用带 `FOR UPDATE` 的 `workflowStore.waiting(userId, sessionId)` 锁定等待实例；若不匹配则调用 `WorkflowPauseSupport.closeExpiredWorkflowPause(state)` 闭合过期暂停点，返回 `RestoredTurnState(state, workflowSnapshot)`。
-  3. `validateQuestionReply(restoredState, questionReply, userMessageText)`：通过 `WorkflowPauseSupport.resolvePendingQuestion` 解析当前待答问题，校验无待答时 `questionReply == null`、有待答时 `pendingQuestion.accepts(questionReply, userMessageText)`，不合法抛 `StaleQuestionReplyException`。
-  4. `runContextFactory.create(identity, session, request, questionReply != null)` + `createRunAndClaimWaitingWorkflow(userId, sessionId, runId, waitingWorkflow)`：绑定会话 ODS/Git 资源生成 `RunContext`，插入 `RUNNING` 态 `chat_run`，并在存在等待工作流时调用 `workflowStore.claim(...)` 认领执行权。
-  5. `recordAcceptedTurnHistory(userId, sessionId, runId, userMessageText, claimedWorkflow)`：写入 `UserMessage`；若认领了工作流则追加节点 `RUNNING` 历史事件；刷新会话 `updated_at`。
+  2. `restoreCheckpointAndLinkWaitingWorkflow(userId, sessionId)`：读取最新已完成断点及其 `workflowInstanceId` 外键并解码 `AgentLoopState`；若存在 `linkedWorkflowId`，使用带 `FOR UPDATE` 的 `workflowStore.waiting(userId, sessionId)` 锁定等待实例：匹配则调用 `state.setActiveWorkflow(waiting)` 挂接快照链表，不匹配则调用 `WorkflowPauseSupport.closeExpiredWorkflowPause(state)` 闭合过期暂停点。
+  3. `validateQuestionReply(state, questionReply, userMessageText)`：直接通过 `state == null ? null : state.pendingQuestion()` 获取当前唯一待答问题，校验无待答时 `questionReply == null`、有待答时 `pendingQuestion.accepts(questionReply, userMessageText)`，不合法抛 `StaleQuestionReplyException`。
+  4. `runContextFactory.create(identity, session, request, questionReply != null)` + `createRunAndClaimWaitingWorkflow(userId, sessionId, runId, state)`：绑定会话 ODS/Git 资源生成 `RunContext`，插入 `RUNNING` 态 `chat_run`；若 `state != null && state.inWorkflow()`，调用 `workflowStore.claim(...)` 认领执行权并将递增版本后的快照写回 `state.setActiveWorkflow(claimed)`。
+  5. `recordAcceptedTurnHistory(userId, sessionId, runId, userMessageText, state)`：写入 `UserMessage`；若 `state != null && state.inWorkflow()` 则追加 `state.getActiveWorkflow().progress(WorkflowNodeStatus.RUNNING, null)` 节点事件；刷新会话 `updated_at`，最终返回 `new AcceptedRun(runContext, state)`。
 - `public List<ConversationSummary> listRecentConversations(AccountIdentity identity)`：查询最近 50 条会话并映射 `ChatSessionEntity::toSummary`。
 - `public void renameConversation(AccountIdentity identity, String sessionId, String title)`：更新标题，未命中抛 404 `AccountException`。
 - `@Transactional public void deleteIdleConversation(AccountIdentity identity, String sessionId)`：锁定账号 → 锁定会话（未命中抛 404）→ 校验无活跃 Run（否则抛 `ActiveConversationRunException`）→ 校验无提交中 Git 变更集（否则抛 409 `COMMIT_PENDING` `AccountException`）→ 软删除会话。
@@ -236,10 +222,9 @@ backend/app
 只读查询会话完整历史视图，不持有任何写操作方法或账号/Git 锁依赖：
 - `@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ) public Optional<ConversationHistoryView> findConversationHistoryView(AccountIdentity identity, String sessionId)`
   - 查询会话，不存在直接返回 `Optional.empty()`。
-  - `assembleHistoryView(UUID userId, ChatSessionEntity session)` 按三个清晰子步骤组装：
-    1. 读取最新已完成断点与无锁 `workflowStore.findWaiting(userId, sessionId)`，调用 `WorkflowPauseSupport.resolvePendingQuestion` 解析当前挂起问题；若存在挂起问题，通过 `pendingBatch.pausedToolCall(latest.lastAssistant()).id()` 与 `pendingBatch.origin().runId()` 提取挂起工具调用 ID 和来源 Run ID。
-    2. `loadRunsWithEvents(userId, sessionId)`：读取 `eventsByRun` 与 `forSession` 运行列表，并调用 `backfillLegacyDbtWorkflowOutputs(userId, sessionId, runs, events)` 为历史上无节点事件的已完成 `dbt-modeling` 实例补齐保存的节点输出。
-    3. 组装并返回 `ConversationHistoryView`（含 `odsBindings.view(session)`）。
+  - 读取最新已完成断点 `ChatCheckpointEntity`（解码 `AgentLoopState` 并取出 `linkedWorkflowId`）；若 `latest != null && linkedWorkflowId != null`，调用无锁 `workflowStore.findWaiting(userId, sessionId)`；读取 `loadRunsWithEvents(userId, sessionId)`（含 `backfillLegacyDbtWorkflowOutputs` 补齐旧版无节点事件的已完成 `dbt-modeling` 输出），最后交由纯函数 `buildHistoryView(session, runs, latest, linkedWorkflowId, waitingWorkflow, odsBindings.view(session))` 组装：
+    - 仅当 `linkedWorkflowId != null && WorkflowPauseSupport.matchesWaitingWorkflow(linkedWorkflowId, waitingWorkflow)` 时执行 `latest.setActiveWorkflow(waitingWorkflow)`；
+    - 通过 `latest == null ? null : latest.pendingQuestion()` 解析挂起问题；当 `pendingQuestion == null` 时，`pendingToolCallId` 与 `pendingToolOriginRunId` 均为 `null`；非空时通过 `pendingBatch.pausedToolCall(latest.lastAssistant()).id()` 与 `pendingBatch.origin().runId()` 提取。
 
 #### 4. `PostgresRunExecutionStore`（`@Service`，公开，实现 `RunExecutionStore`）
 仅注入 5 个运行期相关持久化服务（`ChatRunPersistenceService`、`ChatSessionPersistenceService`、`HistoryMessagePersistenceService`、`ChatCheckpointPersistenceService`、`WorkflowInstancePersistenceService`）：
