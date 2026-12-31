@@ -3,7 +3,7 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.agent.AgentEvent;
 import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.agent.RunContext;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import java.util.function.Consumer;
 import lombok.Getter;
 import lombok.experimental.Accessors;
@@ -18,7 +18,7 @@ public final class RunExecution {
     private final RunPersistence persistence;
 
     /** 装配单次 Run 的运行期协作者，不持有可恢复对话状态，也不启动执行。 */
-    public RunExecution(RunContext runContext, Consumer<AgentEvent> events, ConversationStore store) {
+    public RunExecution(RunContext runContext, Consumer<AgentEvent> events, RunExecutionStore store) {
         this.runContext = runContext;
         this.progress = new RunProgress();
         this.events = new RunEventPublisher(runContext.sessionId(), this.progress, events);
@@ -28,7 +28,7 @@ public final class RunExecution {
     /** 压缩发生在下一次模型调用之前。用该轮次配对开始和结果，压缩本身不占用模型轮次。 */
     public void reportCompression(ContextCompression compression) {
         int iteration = progress.modelCallCount() + 1;
-        persistence.appendCompression(iteration, compression);
+        persistence.recordCompression(iteration, compression);
         events.contextCompression(iteration, compression);
     }
 }

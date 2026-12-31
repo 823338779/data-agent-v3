@@ -44,7 +44,7 @@ class MemoryBatchTest {
     private final Map<String, Object> toolContext = Map.of(AccountToolContext.TOOL_CONTEXT_KEY,
             new AccountToolContext(identity.userId(), null, null, 1L, null));
     private final ScriptedChatModel model = new ScriptedChatModel();
-    private final RecordingConversationStore store = new RecordingConversationStore();
+    private final RecordingRunExecutionStore store = new RecordingRunExecutionStore();
     private final FixedUserMemoryService userMemoryService = new FixedUserMemoryService();
     private final UUID x = UUID.randomUUID();
     private final ToolCall search = new ToolCall("search", "function", "memory_search", "{\"tags\":[\"偏好\"]}");

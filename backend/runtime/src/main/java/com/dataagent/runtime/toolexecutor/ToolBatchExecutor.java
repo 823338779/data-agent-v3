@@ -60,7 +60,7 @@ public final class ToolBatchExecutor {
         AssistantMessage persisted = scope.inWorkflow()
                 ? AssistantMessage.builder().toolCalls(reply.getToolCalls()).build()
                 : reply;
-        runExecution.persistence().appendAssistant(persisted);
+        runExecution.persistence().recordAssistantToolRequest(persisted);
         progress.clearPartialOutput();
         progress.advanceMessageSequence();
         if (scope.isRoot()) {
@@ -172,7 +172,7 @@ public final class ToolBatchExecutor {
 
     private void commitReceipt(ToolBatchOrigin origin, int modelIteration, ToolCall call,
             ToolResultPart receipt, long durationMs, boolean emitCommittedEvent) {
-        runExecution.persistence().appendTool(origin, receipt, durationMs);
+        runExecution.persistence().recordToolReceipt(origin, receipt, durationMs);
         runExecution.progress().advanceMessageSequence();
         if (emitCommittedEvent) {
             runExecution.events().toolCommitted(modelIteration, call, receipt, durationMs);

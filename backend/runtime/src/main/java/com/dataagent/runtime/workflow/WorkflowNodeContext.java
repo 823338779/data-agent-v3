@@ -53,7 +53,7 @@ public final class WorkflowNodeContext {
     public String callTool(AgentTool tool, String arguments) {
         ToolCall call = new ToolCall(UUID.randomUUID().toString(), "function", tool.getToolDefinition().name(), arguments);
         ToolBatchOrigin origin = new ToolBatchOrigin(run.runContext().runId(), run.progress().nextMessageSequence());
-        run.persistence().appendAssistant(AssistantMessage.builder().toolCalls(List.of(call)).build());
+        run.persistence().recordAssistantToolRequest(AssistantMessage.builder().toolCalls(List.of(call)).build());
         run.progress().advanceMessageSequence();
         run.events().toolStarted(run.progress().modelCallCount(), call);
         long started = System.nanoTime();
@@ -72,7 +72,7 @@ public final class WorkflowNodeContext {
 
     private void recordResult(ToolBatchOrigin origin, ToolCall call, ToolResultPart receipt, long started) {
         long duration = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-        run.persistence().appendTool(origin, receipt, duration);
+        run.persistence().recordToolReceipt(origin, receipt, duration);
         run.progress().advanceMessageSequence();
         run.events().toolCommitted(run.progress().modelCallCount(), call, receipt, duration);
     }

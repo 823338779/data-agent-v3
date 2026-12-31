@@ -3,8 +3,11 @@ package com.dataagent.runtime.agent;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.RunContext;
+import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.tool.ToolBatchOrigin;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import java.util.List;
 import java.util.Map;
@@ -31,20 +34,29 @@ class RunPersistenceTest {
     private final ToolResultPart receipt = ConversationTranscript.toolResult(new ToolCall("c1", "function", "echo", "{}"), "ok");
 
     @Test
-    void writesAssistantToolAndTerminalStatesWithoutMutatingRunProgress() {
-        RecordingConversationStore store = new RecordingConversationStore();
+    void writesAssistantToolNormalCompletionWorkflowPauseAndAbortWithoutMutatingProgress() {
+        RecordingRunExecutionStore store = new RecordingRunExecutionStore();
         RunPersistence persistence = new RunPersistence(store, context, progress);
         progress.advanceMessageSequence();
         progress.nextModelCall();
         progress.appendPartialText("部分");
         AssistantMessage answer = new AssistantMessage("答案");
-        persistence.appendAssistant(answer);
-        persistence.appendTool(origin, receipt, 3);
-        persistence.finishCompleted(chatState, answer, null);
+        persistence.recordAssistantToolRequest(answer);
+        persistence.recordToolReceipt(origin, receipt, 3);
+        persistence.completeRunWithCheckpoint(chatState, answer);
         assertEquals(List.of("assistant/2/1", "c1/2/1/r1/5", "finish/2/1"), store.writes);
         assertSame(answer, store.answer);
         assertEquals(ConversationRunStatus.COMPLETED, store.status);
-        persistence.finishIncomplete(ConversationRunStatus.FAILED, "失败");
+
+        WorkflowSnapshot current = WorkflowSnapshot.start("demo", 1, "ask", Map.of());
+        WorkflowSnapshot paused = current.withHumanQuestion(new PendingQuestion("q1", "确认？", List.of()), Map.of());
+        persistence.pauseWorkflowAndCompleteRunWithCheckpoint(chatState, answer, new WorkflowPauseCommit(current, paused));
+        assertEquals("WAITING", store.workflowStatus);
+        assertEquals(1L, chatState.getActiveWorkflow().instanceVersion());
+        assertEquals(List.of("assistant/2/1", "c1/2/1/r1/5", "finish/2/1",
+                "wf-pause/" + paused.instanceId(), "finish/2/1"), store.writes);
+
+        persistence.abortRunWithoutCheckpoint(ConversationRunStatus.FAILED, "失败");
         assertEquals(ConversationRunStatus.FAILED, store.status);
         assertEquals("部分", store.answer.getText());
         assertEquals(2, progress.nextMessageSequence());
@@ -54,11 +66,11 @@ class RunPersistenceTest {
 
     @Test
     void failedWriteLeavesSequenceAndPartialTextUnchanged() {
-        RecordingConversationStore store = new RecordingConversationStore();
+        RecordingRunExecutionStore store = new RecordingRunExecutionStore();
         store.failOnReceipt = true;
         RunPersistence persistence = new RunPersistence(store, context, progress);
         progress.appendPartialText("保留");
-        assertThrows(IllegalStateException.class, () -> persistence.appendTool(origin, receipt, 0));
+        assertThrows(IllegalStateException.class, () -> persistence.recordToolReceipt(origin, receipt, 0));
         assertEquals(1, progress.nextMessageSequence());
         assertEquals("保留", progress.partialAssistantMessage().getText());
         assertTrue(store.writes.isEmpty());
@@ -75,14 +87,17 @@ class RunPersistenceTest {
     }
 
     @Test
-    void appendToolAndFinishIncompleteRunUninterruptiblyAndRestoreInterruptFlag() {
-        RecordingConversationStore store = new RecordingConversationStore();
+    void recordToolReceiptAndAbortRunWithoutCheckpointRunUninterruptiblyAndRestoreInterruptFlagEvenOnFailure() {
+        RecordingRunExecutionStore store = new RecordingRunExecutionStore();
         RunPersistence persistence = new RunPersistence(store, context, progress);
         try {
             Thread.currentThread().interrupt();
-            persistence.appendTool(origin, receipt, 0);
+            persistence.recordToolReceipt(origin, receipt, 0);
             assertTrue(Thread.currentThread().isInterrupted());
-            persistence.finishIncomplete(ConversationRunStatus.FAILED, "失败");
+            persistence.abortRunWithoutCheckpoint(ConversationRunStatus.FAILED, "失败");
+            assertTrue(Thread.currentThread().isInterrupted());
+            store.failOnReceipt = true;
+            assertThrows(IllegalStateException.class, () -> persistence.recordToolReceipt(origin, receipt, 0));
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
             Thread.interrupted();

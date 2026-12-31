@@ -13,7 +13,7 @@ import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.WorkflowExecutionResult;
 import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import com.dataagent.runtime.workflow.WorkflowRunner;
 import java.util.List;
 import java.util.Optional;
@@ -34,7 +34,7 @@ import org.springframework.stereotype.Component;
 public final class ChatRuntime {
     private final Optional<ReactAgent> chatAgent;
     private final WorkflowRunner workflows;
-    private final ConversationStore store;
+    private final RunExecutionStore store;
 
     public boolean configured() {
         return chatAgent.isPresent();
@@ -52,14 +52,14 @@ public final class ChatRuntime {
             ChatTurnResult turnResult = executeTurn(runExecution, agent, chatState, userInput);
             finishTurn(runExecution, chatState, turnResult);
         } catch (ReactIterationLimitException limit) {
-            runExecution.persistence().finishIncomplete(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
+            runExecution.persistence().abortRunWithoutCheckpoint(ConversationRunStatus.ITERATION_LIMIT, limit.getMessage());
             runExecution.events().endActiveNode(WorkflowNodeStatus.ITERATION_LIMIT, limit.getMessage());
             runExecution.events().iterationLimit();
         } catch (RuntimeException failure) {
             log.warn("对话运行异常：{}", failure.getClass().getSimpleName());
             String note = "本轮未完成，请检查模型或对话存储后重试。";
             try {
-                runExecution.persistence().finishIncomplete(ConversationRunStatus.FAILED, note);
+                runExecution.persistence().abortRunWithoutCheckpoint(ConversationRunStatus.FAILED, note);
             } catch (RuntimeException storageFailure) {
                 log.warn("写入失败终态异常：{}", storageFailure.getClass().getSimpleName());
             }
@@ -106,8 +106,10 @@ public final class ChatRuntime {
         PendingQuestion question = chatState.pendingQuestion();
         WorkflowPauseCommit pause = turnResult.pauseCommit();
         AssistantMessage visible = visibleReply(runExecution, chatState, question);
-        runExecution.persistence().finishCompleted(chatState, visible, pause);
-        if (pause != null) {
+        if (pause == null) {
+            runExecution.persistence().completeRunWithCheckpoint(chatState, visible);
+        } else {
+            runExecution.persistence().pauseWorkflowAndCompleteRunWithCheckpoint(chatState, visible, pause);
             runExecution.events().endActiveNode(WorkflowNodeStatus.WAITING, null);
         }
         runExecution.events().modelCompleted(visible.getText());
@@ -136,6 +138,6 @@ public final class ChatRuntime {
         if (pending == null) {
             return null;
         }
-        return state.lastAssistant().getToolCalls().get(pending.completedReceipts().size()).id();
+        return pending.pausedToolCall(state.lastAssistant()).id();
     }
 }

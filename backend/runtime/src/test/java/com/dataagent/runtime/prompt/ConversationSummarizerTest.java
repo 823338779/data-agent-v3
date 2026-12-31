@@ -6,7 +6,7 @@ import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ContextCompressionStatus;
 import com.dataagent.model.agent.ReactRunScope;
 import com.dataagent.model.agent.RunContext;
-import com.dataagent.runtime.agent.RecordingConversationStore;
+import com.dataagent.runtime.agent.RecordingRunExecutionStore;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import java.util.ArrayList;
@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ConversationSummarizerTest {
     private final List<AgentEvent> events = new ArrayList<>();
     private final RunContext context = new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of());
-    private final RunExecution run = new RunExecution(context, events::add, new RecordingConversationStore());
+    private final RunExecution run = new RunExecution(context, events::add, new RecordingRunExecutionStore());
     private final ToolCallingChatOptions options = ToolCallingChatOptions.builder().build();
 
     @Test

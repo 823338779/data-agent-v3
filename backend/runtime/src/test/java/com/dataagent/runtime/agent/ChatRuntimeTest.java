@@ -68,7 +68,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChatRuntimeTest {
     private final AccountIdentity identity = new AccountIdentity(UUID.randomUUID());
     private final ScriptedChatModel model = new ScriptedChatModel();
-    private final RecordingConversationStore store = new RecordingConversationStore();
+    private final RecordingRunExecutionStore store = new RecordingRunExecutionStore();
     private final List<AgentEvent> events = new ArrayList<>();
     private final List<AgentTool> tools = List.of(new NamedStubToolCallback("echo"), new AskUserTool(),
             new StartWorkflowTool(Map.of("demo", "演示")));

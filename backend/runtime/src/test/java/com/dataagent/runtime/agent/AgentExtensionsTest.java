@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AgentExtensionsTest {
     private final List<String> trace = new ArrayList<>();
     private final ScriptedChatModel model = new ScriptedChatModel();
-    private final RecordingConversationStore store = new RecordingConversationStore();
+    private final RecordingRunExecutionStore store = new RecordingRunExecutionStore();
     private final NamedStubToolCallback echo = new NamedStubToolCallback("echo");
 
     @Test

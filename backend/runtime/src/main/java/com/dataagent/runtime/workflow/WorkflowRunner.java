@@ -9,7 +9,7 @@ import com.dataagent.model.workflow.WorkflowNodeStatus;
 import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.agent.RunExecution;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -19,10 +19,10 @@ import org.springframework.util.Assert;
 
 /** 负责工作流实例的启动、恢复与逐节点推进，全程实时更新主 AgentLoopState.activeWorkflow 快照链表指针。 */
 public final class WorkflowRunner {
-    private final ConversationStore store;
+    private final RunExecutionStore store;
     private final List<WorkflowGraph> graphs;
 
-    public WorkflowRunner(ConversationStore store, List<WorkflowGraph> graphs) {
+    public WorkflowRunner(RunExecutionStore store, List<WorkflowGraph> graphs) {
         Set<String> names = new HashSet<>();
         for (WorkflowGraph graph : graphs) {
             Assert.isTrue(names.add(graph.workflowName()), "工作流名称重复：" + graph.workflowName());
@@ -41,7 +41,7 @@ public final class WorkflowRunner {
                 .orElseThrow(() -> new IllegalStateException("请选择当前运行已注册的工作流"));
         WorkflowSnapshot snapshot = graph.start(Map.of("request", start.confirmedRequest()));
         chatState.setActiveWorkflow(snapshot);
-        store.startWorkflow(context.identity(), context.sessionId(), context.runId(), snapshot);
+        store.startWorkflowAndRecordRunningNode(context.identity(), context.sessionId(), context.runId(), snapshot);
         return drive(runExecution, chatState, snapshot, null, startedNanos);
     }
 
@@ -76,13 +76,13 @@ public final class WorkflowRunner {
             WorkflowNodeProgress completed = graph.completedNode(current, next, consumedAnswer,
                     runExecution.progress().batchStopSignal() != null);
             if (WorkflowGraph.END.equals(next.nodeId())) {
-                store.completeWorkflow(context.identity(), context.runId(), current, next, completed);
+                store.completeWorkflowAndRecordNodeEvent(context.identity(), context.runId(), current, next, completed);
                 chatState.setActiveWorkflow(null);
                 runExecution.events().workflowNode(completed);
                 long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
                 return WorkflowExecutionResult.completed((String) next.variables().get("result"), durationMs);
             }
-            WorkflowSnapshot saved = store.advanceWorkflow(context.identity(), context.runId(), current, next, completed);
+            WorkflowSnapshot saved = store.advanceWorkflowAndRecordNodeEvents(context.identity(), context.runId(), current, next, completed);
             chatState.setActiveWorkflow(saved);
             runExecution.events().workflowNode(completed);
             runExecution.events().workflowNode(saved.progress(WorkflowNodeStatus.RUNNING, null));
