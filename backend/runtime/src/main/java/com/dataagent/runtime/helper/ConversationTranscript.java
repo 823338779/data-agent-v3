@@ -2,6 +2,8 @@ package com.dataagent.runtime.helper;
 
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.workflow.PausedAgentNode;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,7 +18,7 @@ import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 import org.springframework.ai.content.Media;
 
-/** 构造运行历史、配对工具回执，并复制模型工作状态。 */
+/** 构造运行历史、配对工具回执，并递归深拷贝快照链表状态。 */
 public final class ConversationTranscript {
     /** 标记某条工具回执实际未执行（如被跳过）的属性键。 */
     public static final String TOOL_SKIPPED = "runtime.toolSkipped";
@@ -26,26 +28,28 @@ public final class ConversationTranscript {
     /** 工具类不允许实例化。 */
     private ConversationTranscript() {}
 
-    /** 两份状态需要独立修改时，隔离消息与已完成回执的内容。 */
+    /** 两份状态需要独立修改时，隔离消息、已完成回执以及下一跳工作流快照链表的内容。 */
     public static AgentLoopState copyState(AgentLoopState source) {
         AgentLoopState copy = new AgentLoopState(copyMessages(source.messages()));
-        copy.setLoopIteration(source.getLoopIteration());
         copy.setStopCode(source.getStopCode());
         PendingToolBatch pending = source.getPendingToolBatch();
         if (pending != null) {
             List<ToolResultPart> receipts = pending.completedReceipts().stream()
                     .map(ConversationTranscript::copyReceipt).toList();
-            copy.setPendingToolBatch(new PendingToolBatch(pending.mode(), pending.pendingQuestion(), receipts,
-                    pending.origin(), pending.fromWorkflowInstanceId()));
+            copy.setPendingToolBatch(new PendingToolBatch(pending.origin(), receipts, pending.pendingQuestion()));
+        }
+        if (source.getActiveWorkflow() != null) {
+            copy.setActiveWorkflow(copyWorkflow(source.getActiveWorkflow()));
         }
         return copy;
     }
 
-    /** 普通聊天在下一个 Run 重新计数。 */
-    public static AgentLoopState copyChatState(AgentLoopState source) {
-        AgentLoopState copy = copyState(source);
-        copy.setLoopIteration(0);
-        return copy;
+    private static WorkflowSnapshot copyWorkflow(WorkflowSnapshot source) {
+        PausedAgentNode paused = source.pausedAgent() == null ? null
+                : new PausedAgentNode(source.pausedAgent().agentName(), copyState(source.pausedAgent().agentState()));
+        return new WorkflowSnapshot(source.instanceId(), source.instanceVersion(), source.workflowName(),
+                source.definitionVersion(), source.nodeId(), source.nodeVisitId(),
+                copyValues(source.variables()), paused, source.humanQuestion());
     }
 
     /** 为指定调用生成一条成功的文本回执。 */
@@ -115,5 +119,4 @@ public final class ConversationTranscript {
         }
         return value;
     }
-
 }

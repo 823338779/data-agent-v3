@@ -39,7 +39,6 @@ class WorkflowNodeContextTest {
         graph.addEdge(WorkflowGraph.START, "review");
         graph.addEdge("review", "review");
         AgentLoopState oldAgent = new AgentLoopState(List.of(new UserMessage("旧消息")));
-        oldAgent.setLoopIteration(100);
         WorkflowSnapshot previous = graph.start(Map.of()).withPausedAgent("planner", oldAgent, Map.of());
 
         WorkflowSnapshot next = graph.step(previous, null, null);

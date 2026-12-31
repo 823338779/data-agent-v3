@@ -64,7 +64,8 @@ class AgentPromptTest {
         String system = request.getInstructions().get(0).getText();
         assertTrue(system.startsWith("规则"));
         assertTrue(system.contains("demo-skill"));
-        assertTrue(system.contains("reference"));
+        assertTrue(system.contains("可用技能目录"));
+        assertTrue(system.contains("SKILL.md"));
         assertFalse(system.contains("这里是技能正文"));
         assertFalse(system.contains("财务口径"));
         assertFalse(system.contains("可用知识库目录"));

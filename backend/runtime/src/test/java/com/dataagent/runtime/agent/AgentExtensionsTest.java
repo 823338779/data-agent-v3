@@ -75,8 +75,9 @@ class AgentExtensionsTest {
     @Test
     void modelAndToolCanShortCircuitWithoutLosingTheOriginalCallId() {
         ToolCall original = new ToolCall("model-id", "function", "echo", "{}");
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
         ModelInterceptor cached = (identity, state, tools, attributes, prompt, next) -> {
-            if (state.getLoopIteration() == 1) {
+            if (calls.incrementAndGet() == 1) {
                 AssistantMessage batch = AssistantMessage.builder().toolCalls(List.of(original)).build();
                 return Flux.just(new ChatResponse(List.of(new Generation(batch))));
             }
@@ -153,7 +154,7 @@ class AgentExtensionsTest {
                     spring.getBean(AgentHooks.class), spring.getBean(ToolExecutor.class), () -> Stream.of(echo, new AskUserTool()));
             ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
             AcceptedRun accepted = new AcceptedRun(
-                    new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null, null);
+                    new RunContext(new AccountIdentity(UUID.randomUUID()), "s", "r", Map.of()), null);
             runtime.run(accepted, "开始", event -> {});
         }
     }

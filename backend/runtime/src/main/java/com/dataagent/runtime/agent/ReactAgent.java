@@ -26,7 +26,7 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.util.Assert;
 
-/** 聊天和工作流节点共用的纯净 ReAct 循环。不依赖 WorkflowRunner，通过只读 ReactRunScope 区分作用域。 */
+/** 聊天和工作流节点共用的纯净 ReAct 循环。每次执行均在内存中从 0 开始计数轮次，不跨快照持久化。 */
 @RequiredArgsConstructor
 @Accessors(fluent = true)
 public final class ReactAgent {
@@ -77,7 +77,10 @@ public final class ReactAgent {
         return executeWithHooks(runExecution, state, (tools, attributes) -> {
             ToolBatchExecutor batches = new ToolBatchExecutor(runExecution, state, tools, executor, scope);
             if (state.getPendingToolBatch() != null) {
-                batches.resumeChatAnswer(answerText);
+                ReactRunResult resumed = batches.resumePausedBatch(answerText);
+                if (resumed.isWorkflowHandoff()) {
+                    return resumed;
+                }
             }
             return reactLoop(runExecution, state, tools, attributes, scope, batches);
         });
@@ -113,11 +116,12 @@ public final class ReactAgent {
     private ReactRunResult reactLoop(RunExecution runExecution, AgentLoopState state, Map<String, AgentTool> tools,
             Map<String, Object> attributes, ReactRunScope scope, ToolBatchExecutor batches) {
         RunProgress progress = runExecution.progress();
+        int iterations = 0;
         while (state.getPendingToolBatch() == null && state.getStopCode() == null) {
-            if (state.getLoopIteration() >= MAX_MODEL_ITERATIONS) {
+            if (iterations >= MAX_MODEL_ITERATIONS) {
                 throw new ReactIterationLimitException();
             }
-            state.setLoopIteration(state.getLoopIteration() + 1);
+            iterations++;
             // 若批次中止信号禁用了主 Agent 工具，则主 Agent 仅生成最终说明，不再调用工具。
             Map<String, AgentTool> available = scope.isRoot() && progress.rootToolsDisabled() ? Map.of() : tools;
             ToolCallingChatOptions options = model.options(runExecution, agentName, available);
@@ -134,10 +138,7 @@ public final class ReactAgent {
             if (!reply.hasToolCalls()) {
                 return ReactRunResult.finished();
             }
-            ReactRunResult batchResult = batches.execute(reply, result.options());
-            if (batchResult.isWorkflowHandoff()) {
-                return batchResult;
-            }
+            batches.execute(reply, result.options());
         }
         return ReactRunResult.finished();
     }

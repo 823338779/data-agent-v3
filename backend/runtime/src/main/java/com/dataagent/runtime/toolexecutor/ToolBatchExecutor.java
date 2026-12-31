@@ -16,6 +16,7 @@ import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.agent.RunProgress;
 import com.dataagent.runtime.helper.ConversationTranscript;
+import com.dataagent.tool.workflow.StartWorkflowTool;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -33,7 +34,7 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.util.Assert;
 
-/** 按原调用顺序执行工具批次。遇到中断型工具（ask_user 或 startWorkFlow）即挂起，恢复后跳过同批尾部调用交回模型重决策。 */
+/** 按原调用顺序执行工具批次。遇到中断型工具（ask_user 或 startWorkFlow）即挂起等待用户答复，确认后交接工作流或回填回执跳过同批尾部调用。 */
 @RequiredArgsConstructor
 public final class ToolBatchExecutor {
     public static final String INTERRUPTED_SKIP_REASON = "因前序工具中断了本批次，本调用未执行，请结合最新结果决定是否重新调用";
@@ -69,13 +70,31 @@ public final class ToolBatchExecutor {
         return executeCalls(origin, options, allowed);
     }
 
-    /** 恢复 ask_user 暂停：提交用户答复并跳过同批尾部未执行工具，交回模型重决策。 */
-    public void resumeChatAnswer(String answerText) {
+    /** 恢复待用户回复的工具批次：startWorkFlow 确认则交接工作流，未确认或普通 ask_user 则回填回执并跳过同批尾部调用。 */
+    public ReactRunResult resumePausedBatch(String answerText) {
         PendingToolBatch pending = state.getPendingToolBatch();
         ToolCall pausedCall = pending.pausedToolCall(state.lastAssistant());
+        int modelIteration = runExecution.progress().modelCallCount();
+        if (StartWorkflowTool.NAME.equals(pausedCall.name())) {
+            if (StartWorkflowTool.isConfirmed(answerText)) {
+                AgentTool registered = tools.get(StartWorkflowTool.NAME);
+                if (!(registered instanceof StartWorkflowTool startTool)) {
+                    ToolResultPart error = new ToolResultPart(pausedCall.id(), pausedCall.name(),
+                            List.of(TextPart.of("Error: 工具未提供或无权调用：" + pausedCall.name())), true, null, Map.of());
+                    finishPausedBatch(pending, pausedCall, error, 0L, true, modelIteration);
+                    return ReactRunResult.finished();
+                }
+                StartWorkflowResult handoff = startTool.resolveConfirmed(pausedCall.arguments());
+                state.setPendingToolBatch(PendingToolBatch.awaitingToolResult(pending.completedReceipts(), pending.origin()));
+                return ReactRunResult.handoff(handoff);
+            }
+            ToolResultPart rejected = ConversationTranscript.toolResult(pausedCall, "用户未允许进入工作流，用户回复：" + answerText);
+            finishPausedBatch(pending, pausedCall, rejected, 0L, true, modelIteration);
+            return ReactRunResult.finished();
+        }
         ToolResultPart reply = ConversationTranscript.toolResult(pausedCall, answerText);
-        finishPausedBatch(pending, pausedCall, reply, 0L, scope.inWorkflow(),
-                runExecution.progress().modelCallCount());
+        finishPausedBatch(pending, pausedCall, reply, 0L, scope.inWorkflow(), modelIteration);
+        return ReactRunResult.finished();
     }
 
     /** 完成工作流交接：回填 startWorkFlow 工具回执并跳过同批尾部未执行工具，交回主模型总结。 */
@@ -112,10 +131,6 @@ public final class ToolBatchExecutor {
             if (result instanceof AwaitUserInputResult waiting) {
                 state.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(waiting.pendingQuestion(), receipts, origin));
                 return ReactRunResult.finished();
-            }
-            if (result instanceof StartWorkflowResult start) {
-                state.setPendingToolBatch(PendingToolBatch.awaitingWorkflow(receipts, origin, null));
-                return ReactRunResult.handoff(start);
             }
             if (result instanceof StopBatchResult stopped) {
                 ToolResultPart receipt = stopped.receipt();

@@ -67,7 +67,7 @@ class MemoryBatchTest {
 
     private void chat(String runId, QuestionReply reply) {
         AcceptedRun accepted = new AcceptedRun(
-                new RunContext(identity, "s", runId, toolContext), store.restoreChat(), null);
+                new RunContext(identity, "s", runId, toolContext), store.restoreChat());
         ChatRuntime runtime = new ChatRuntime(Optional.of(agent), new WorkflowRunner(store, List.of()), store);
         runtime.run(accepted, reply == null ? "开始" : "确认", event -> {});
     }
@@ -83,7 +83,7 @@ class MemoryBatchTest {
 
     @Test
     void pendingQuestionAndReplyCarryNoMemoryConfirmationSnapshot() {
-        assertEquals(List.of("mode", "pendingQuestion", "completedReceipts", "origin", "fromWorkflowInstanceId"),
+        assertEquals(List.of("origin", "completedReceipts", "pendingQuestion"),
                 java.util.Arrays.stream(PendingToolBatch.class.getRecordComponents())
                         .map(java.lang.reflect.RecordComponent::getName).toList());
         assertEquals(List.of("toolCallId", "selectedAction"),
@@ -152,19 +152,26 @@ class MemoryBatchTest {
                 "{\"workflow\":\"demo\",\"request\":\"开发\"}");
         ToolCall ask = new ToolCall("ask", "function", AskUserTool.NAME, "{\"question\":\"继续吗？\"}");
         model.reply(AssistantMessage.builder().toolCalls(List.of(handoff)).build());
-        model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
         AcceptedRun firstRun = new AcceptedRun(
-                new RunContext(identity, "s", "r1", toolContext), null, null);
+                new RunContext(identity, "s", "r1", toolContext), null);
         runtime.run(firstRun, "开发", event -> {});
+        assertNull(store.workflow);
+        assertEquals("start", store.checkpoint.pendingQuestion().toolCallId());
+
+        model.reply(AssistantMessage.builder().toolCalls(List.of(search, ask, update)).build());
+        AcceptedRun confirmRun = new AcceptedRun(
+                new RunContext(identity, "s", "r2", toolContext), store.restoreChat());
+        runtime.run(confirmRun, StartWorkflowTool.CONFIRM_REPLY, event -> {});
         assertEquals("ask", store.workflow.pendingQuestion().toolCallId());
-        WorkflowSnapshot claimed = store.workflow.withVersion(store.workflow.instanceVersion() + 1);
+        assertEquals("ask", store.checkpoint.pendingQuestion().toolCallId());
+
         model.reply(new AssistantMessage("计划"));
         model.reply(AssistantMessage.builder().toolCalls(List.of(delete, search)).build());
         model.reply(new AssistantMessage("完成"));
         model.reply(new AssistantMessage("主助手汇总完成"));
-        AcceptedRun secondRun = new AcceptedRun(
-                new RunContext(identity, "s", "r2", toolContext), store.restoreChat(), claimed);
-        runtime.run(secondRun, "继续", event -> {});
+        AcceptedRun resumeRun = new AcceptedRun(
+                new RunContext(identity, "s", "r3", toolContext), store.claimWaitingChat());
+        runtime.run(resumeRun, "继续", event -> {});
         assertEquals("主助手汇总完成", store.answer.getText());
         assertEquals(2, userMemoryService.searchCount);
         for (int index = 1; index <= 4; index++) {
@@ -184,7 +191,7 @@ class MemoryBatchTest {
         assertEquals(0, userMemoryService.deleteCount);
         model.reply(AssistantMessage.builder().toolCalls(List.of(update)).build());
         model.reply(new AssistantMessage("已更新"));
-        chat("r3", null);
+        chat("r4", null);
         assertEquals(List.of("memory_search", "memory_upsert", "memory_delete"), memoryTools(6));
         assertNull(pending());
         assertEquals(1, userMemoryService.updateCount);

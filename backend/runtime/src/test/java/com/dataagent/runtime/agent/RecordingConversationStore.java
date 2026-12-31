@@ -5,8 +5,8 @@ import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.persistence.ConversationRunStatus;
 import com.dataagent.model.workflow.PausedAgentNode;
-import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
 import com.dataagent.runtime.persistence.ConversationStore;
@@ -30,7 +30,20 @@ public final class RecordingConversationStore implements ConversationStore {
     String workflowStatus;
 
     AgentLoopState restoreChat() {
-        return checkpoint == null ? null : ConversationTranscript.copyChatState(checkpoint);
+        return checkpoint == null ? null : ConversationTranscript.copyState(checkpoint);
+    }
+
+    AgentLoopState claimWaitingChat() {
+        if (checkpoint == null) {
+            return null;
+        }
+        AgentLoopState restored = ConversationTranscript.copyState(checkpoint);
+        if (restored.getActiveWorkflow() != null && workflow != null) {
+            workflow = workflow.withVersion(workflow.instanceVersion() + 1);
+            restored.setActiveWorkflow(copySnapshot(workflow));
+            workflowStatus = "RUNNING";
+        }
+        return restored;
     }
 
     @Override
@@ -81,10 +94,11 @@ public final class RecordingConversationStore implements ConversationStore {
         if (workflowPause != null) {
             writes.add("wf-pause/" + workflowPause.next().instanceId());
             workflow = copySnapshot(workflowPause.next()).withVersion(workflowPause.current().instanceVersion() + 1);
+            state.setActiveWorkflow(workflow);
             workflowStatus = "WAITING";
         }
         writes.add("finish/" + messageSequence + "/" + modelIteration);
-        this.checkpoint = ConversationTranscript.copyChatState(state);
+        this.checkpoint = ConversationTranscript.copyState(state);
         this.answer = answer;
         status = ConversationRunStatus.COMPLETED;
     }
