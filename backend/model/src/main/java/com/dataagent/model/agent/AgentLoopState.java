@@ -2,6 +2,7 @@ package com.dataagent.model.agent;
 
 import com.dataagent.model.chat.PendingQuestion;
 import com.dataagent.model.chat.PendingToolBatch;
+import com.dataagent.model.workflow.WorkflowSnapshot;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.Getter;
@@ -12,11 +13,11 @@ import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.part.MessagePart;
 import org.springframework.ai.chat.messages.part.ToolCallPart;
 
-/** 单个 ReAct Agent（主聊天或工作流 Agent 节点）的推理循环与断点状态。节点轮次跨待答恢复，聊天新 Run 重置。 */
+/** 单个 ReAct Agent（主聊天或工作流 Agent 节点）的消息上下文、待执行工具批次与下一跳活动工作流快照链表指针。 */
 public final class AgentLoopState {
     private List<Message> messages;
     @Getter @Setter private PendingToolBatch pendingToolBatch;
-    @Getter @Setter private int loopIteration;
+    @Getter @Setter private WorkflowSnapshot activeWorkflow;
     @Getter @Setter private String stopCode;
 
     public AgentLoopState(List<Message> messages) {
@@ -66,25 +67,18 @@ public final class AgentLoopState {
         throw new IllegalStateException("当前状态缺少助手消息");
     }
 
-    public PendingQuestion pendingQuestion() {
-        return pendingToolBatch == null ? null : pendingToolBatch.pendingQuestion();
-    }
-
     public boolean inWorkflow() {
-        return pendingToolBatch != null && pendingToolBatch.isWorkflowPause();
+        return activeWorkflow != null;
     }
 
     public String activeWorkflowInstanceId() {
-        return inWorkflow() ? pendingToolBatch.fromWorkflowInstanceId() : null;
+        return activeWorkflow == null ? null : activeWorkflow.instanceId();
     }
 
-    public void bindWorkflowInstanceId(String workflowInstanceId) {
-        if (!inWorkflow()) {
-            throw new IllegalStateException("当前状态未进入工作流");
+    public PendingQuestion pendingQuestion() {
+        if (activeWorkflow != null) {
+            return activeWorkflow.pendingQuestion();
         }
-        if (workflowInstanceId == null || workflowInstanceId.isBlank()) {
-            throw new IllegalArgumentException("工作流实例 ID 不能为空");
-        }
-        pendingToolBatch = pendingToolBatch.withWorkflowInstanceId(workflowInstanceId);
+        return pendingToolBatch == null ? null : pendingToolBatch.pendingQuestion();
     }
 }

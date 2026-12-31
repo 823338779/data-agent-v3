@@ -10,29 +10,29 @@ import org.springframework.ai.chat.messages.part.TextPart;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PendingToolBatchTest {
 
     @Test
-    void workflowPauseMatchesStartWorkflowCall() {
-        PendingToolBatch batch = PendingToolBatch.awaitingWorkflow(List.of(), new ToolBatchOrigin("run-1", 2), "wf-1");
+    void pendingBatchModeIsRemovedAndAwaitingToolResultMatchesNonAskUserCall() {
+        assertThrows(ClassNotFoundException.class, () -> Class.forName("com.dataagent.model.chat.PendingBatchMode"));
+
+        PendingToolBatch batch = PendingToolBatch.awaitingToolResult(List.of(), new ToolBatchOrigin("run-1", 2));
         AssistantMessage assistant = AssistantMessage.builder()
                 .toolCalls(List.of(new ToolCall("call-wf-1", "function", "startWorkFlow", "{\"workflow\":\"dbt\",\"request\":\"改模型\"}")))
                 .build();
 
-        assertTrue(batch.isWorkflowPause());
-        assertEquals(PendingBatchMode.AWAITING_WORKFLOW, batch.mode());
+        assertNull(batch.pendingQuestion());
         assertEquals("run-1", batch.origin().runId());
         assertEquals(2, batch.origin().assistantMessageSequence());
         assertEquals("call-wf-1", batch.pausedToolCall(assistant).id());
     }
 
     @Test
-    void workflowPauseRejectsAskUserCall() {
-        PendingToolBatch batch = PendingToolBatch.awaitingWorkflow(List.of(), new ToolBatchOrigin("run-1", 2), "wf-1");
+    void awaitingToolResultRejectsAskUserWithoutPendingQuestion() {
+        PendingToolBatch batch = PendingToolBatch.awaitingToolResult(List.of(), new ToolBatchOrigin("run-1", 2));
         AssistantMessage assistant = AssistantMessage.builder()
                 .toolCalls(List.of(new ToolCall("call-ask-1", "function", "ask_user", "{\"question\":\"请确认\"}")))
                 .build();
@@ -41,16 +41,21 @@ class PendingToolBatchTest {
     }
 
     @Test
-    void pendingAskUserMatchesExpectedAskUserCall() {
-        PendingQuestion question = new PendingQuestion("call-ask-1", "请确认", List.of());
-        PendingToolBatch batch = PendingToolBatch.awaitingUserAnswer(question, List.of(), new ToolBatchOrigin("run-1", 2));
-        AssistantMessage assistant = AssistantMessage.builder()
+    void awaitingUserAnswerMatchesBothAskUserAndStartWorkflowConfirmationByToolCallId() {
+        PendingQuestion askQuestion = new PendingQuestion("call-ask-1", "请确认", List.of());
+        PendingToolBatch askBatch = PendingToolBatch.awaitingUserAnswer(askQuestion, List.of(), new ToolBatchOrigin("run-1", 2));
+        AssistantMessage askAssistant = AssistantMessage.builder()
                 .toolCalls(List.of(new ToolCall("call-ask-1", "function", "ask_user", "{\"question\":\"请确认\"}")))
                 .build();
+        assertEquals("call-ask-1", askBatch.pausedToolCall(askAssistant).id());
 
-        assertFalse(batch.isWorkflowPause());
-        assertEquals(PendingBatchMode.AWAITING_USER_ANSWER, batch.mode());
-        assertEquals("call-ask-1", batch.pausedToolCall(assistant).id());
+        PendingQuestion confirmQuestion = new PendingQuestion("call-wf-1", "确认启动工作流？", List.of(),
+                "startWorkflow", List.of("confirmWorkflow", "cancelWorkflow"));
+        PendingToolBatch confirmBatch = PendingToolBatch.awaitingUserAnswer(confirmQuestion, List.of(), new ToolBatchOrigin("run-1", 3));
+        AssistantMessage wfAssistant = AssistantMessage.builder()
+                .toolCalls(List.of(new ToolCall("call-wf-1", "function", "startWorkFlow", "{\"workflow\":\"dbt\",\"request\":\"改模型\"}")))
+                .build();
+        assertEquals("call-wf-1", confirmBatch.pausedToolCall(wfAssistant).id());
     }
 
     @Test
@@ -73,18 +78,6 @@ class PendingToolBatchTest {
 
         assertThrows(IllegalStateException.class, () -> withPrefix.pausedToolCall(mismatchPrefix));
         assertThrows(IllegalStateException.class, () -> withPrefix.pausedToolCall(exhausted));
-    }
-
-    @Test
-    void withOriginSequenceAndWithWorkflowInstanceIdPreserveBatchFields() {
-        PendingQuestion question = new PendingQuestion("call-ask-1", "请确认", List.of());
-        PendingToolBatch original = PendingToolBatch.awaitingUserAnswer(question, List.of(), new ToolBatchOrigin("run-1", 2));
-        PendingToolBatch updated = original.withOriginSequence(5);
-        assertEquals(new ToolBatchOrigin("run-1", 5), updated.origin());
-
-        PendingToolBatch wf = PendingToolBatch.awaitingWorkflow(List.of(), new ToolBatchOrigin("run-1", 2), null)
-                .withWorkflowInstanceId("wf-9");
-        assertEquals("wf-9", wf.fromWorkflowInstanceId());
-        assertTrue(wf.isWorkflowPause());
+        assertThrows(NullPointerException.class, () -> PendingToolBatch.awaitingToolResult(List.of(), null));
     }
 }

@@ -1,9 +1,6 @@
 package com.dataagent.model.agent;
 
-import com.dataagent.model.workflow.WorkflowSnapshot;
-
-/** 受理事务提交后的纯数据结果：本次 Run 上下文、恢复出的主对话状态，以及领取的待恢复工作流快照。 */
+/** 受理事务提交后的纯数据结果：本次 Run 上下文，以及作为快照链表头节点的主对话状态。 */
 public record AcceptedRun(
         RunContext context,
-        AgentLoopState restoredChatState,
-        WorkflowSnapshot claimedWorkflow) {}
+        AgentLoopState restoredChatState) {}

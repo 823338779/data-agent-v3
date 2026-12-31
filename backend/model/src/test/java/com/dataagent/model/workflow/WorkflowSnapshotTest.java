@@ -62,12 +62,17 @@ class WorkflowSnapshotTest {
     }
 
     @Test
-    void snapshotHasNineComponentsWithoutPendingAnswerAndModelsExposeFlatContracts() {
-        assertEquals(List.of("context", "restoredChatState", "claimedWorkflow"),
+    void modelsExposeLinkedSnapshotContractsWithoutLoopIterationOrClaimedWorkflowDuplication() {
+        assertEquals(List.of("context", "restoredChatState"),
                 Arrays.stream(AcceptedRun.class.getRecordComponents()).map(RecordComponent::getName).toList());
+        assertEquals(List.of("pauseCommit"),
+                Arrays.stream(ChatTurnResult.class.getRecordComponents()).map(RecordComponent::getName).toList());
+        assertTrue(Arrays.stream(AgentLoopState.class.getDeclaredFields())
+                .noneMatch(field -> "loopIteration".equals(field.getName())));
         assertThrows(ClassNotFoundException.class, () -> Class.forName("com.dataagent.model.chat.UserAnswer"));
+        assertThrows(ClassNotFoundException.class, () -> Class.forName("com.dataagent.model.chat.PendingBatchMode"));
+
         WorkflowSnapshot started = WorkflowSnapshot.start("demo", 1, "spec", Map.of("k", "v"));
-        assertEquals(9, WorkflowSnapshot.class.getRecordComponents().length);
         ReactRunScope rootScope = ReactRunScope.root();
         assertTrue(rootScope.isRoot());
         assertFalse(rootScope.inWorkflow());
@@ -86,16 +91,15 @@ class WorkflowSnapshotTest {
         WorkflowExecutionResult paused = WorkflowExecutionResult.paused(pause);
         assertTrue(paused.isPaused());
         assertEquals(started.instanceId(), paused.workflowInstanceId());
-        assertSame(reviewQ, ChatTurnResult.awaitingWorkflow(pause).pendingQuestion());
+        assertNull(ChatTurnResult.completed().pauseCommit());
+        assertSame(pause, ChatTurnResult.awaitingWorkflow(pause).pauseCommit());
 
         AssistantMessage batchMsg = AssistantMessage.builder().toolCalls(List.of(
                 new AssistantMessage.ToolCall("c1", "function", "echo", "{}"),
                 new AssistantMessage.ToolCall("c2", "function", "startWorkFlow", "{}"))).build();
         ToolResultPart c1Receipt = new ToolResultPart("c1", "echo", List.of(TextPart.of("ok")), false, null, Map.of());
-        PendingToolBatch wfBatch = PendingToolBatch.awaitingWorkflow(List.of(c1Receipt), new ToolBatchOrigin("run-1", 1), null)
-                .withWorkflowInstanceId(started.instanceId());
-        assertTrue(wfBatch.isWorkflowPause());
-        assertEquals(started.instanceId(), wfBatch.fromWorkflowInstanceId());
+        PendingToolBatch wfBatch = PendingToolBatch.awaitingToolResult(List.of(c1Receipt), new ToolBatchOrigin("run-1", 1));
+        assertNull(wfBatch.pendingQuestion());
         assertEquals("c2", wfBatch.pausedToolCall(batchMsg).id());
     }
 
@@ -113,30 +117,44 @@ class WorkflowSnapshotTest {
     }
 
     @Test
-    void agentLoopStateTracksActiveWorkflowSnapshotLifecycle() {
+    void agentLoopStateTraversesActiveWorkflowSnapshotChainForPendingQuestion() {
         AgentLoopState state = new AgentLoopState(List.of());
         assertFalse(state.inWorkflow());
+        assertNull(state.getActiveWorkflow());
         assertNull(state.activeWorkflowInstanceId());
-        assertThrows(IllegalStateException.class, () -> state.bindWorkflowInstanceId("wf-1"));
+        assertNull(state.pendingQuestion());
 
-        PendingQuestion ask = new PendingQuestion("ask-1", "确认？", List.of());
-        state.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(ask, List.of(), new ToolBatchOrigin("run-1", 1)));
+        PendingQuestion confirm = new PendingQuestion("wf-call-1", "确认启动？", List.of(),
+                "startWorkflow", List.of("confirmWorkflow", "cancelWorkflow"));
+        state.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(confirm, List.of(), new ToolBatchOrigin("run-1", 1)));
         assertFalse(state.inWorkflow());
         assertNull(state.activeWorkflowInstanceId());
-        assertThrows(IllegalStateException.class, () -> state.bindWorkflowInstanceId("wf-1"));
+        assertEquals(confirm, state.pendingQuestion());
 
-        state.setPendingToolBatch(PendingToolBatch.awaitingWorkflow(List.of(), new ToolBatchOrigin("run-1", 2), null));
+        WorkflowSnapshot running = WorkflowSnapshot.start("demo", 1, "explore", Map.of("request", "查口径"));
+        state.setPendingToolBatch(PendingToolBatch.awaitingToolResult(List.of(), new ToolBatchOrigin("run-1", 1)));
+        state.setActiveWorkflow(running);
         assertTrue(state.inWorkflow());
-        assertNull(state.activeWorkflowInstanceId());
-        assertThrows(IllegalArgumentException.class, () -> state.bindWorkflowInstanceId(" "));
+        assertSame(running, state.getActiveWorkflow());
+        assertEquals(running.instanceId(), state.activeWorkflowInstanceId());
+        assertNull(state.pendingQuestion());
 
-        state.bindWorkflowInstanceId("wf-42");
-        assertTrue(state.inWorkflow());
-        assertEquals("wf-42", state.activeWorkflowInstanceId());
-        assertEquals("wf-42", state.getPendingToolBatch().fromWorkflowInstanceId());
+        PendingQuestion subAgentQuestion = new PendingQuestion("sub-ask-1", "选择时间字段？", List.of("a", "b"));
+        AgentLoopState subAgentState = new AgentLoopState(List.of());
+        subAgentState.setPendingToolBatch(PendingToolBatch.awaitingUserAnswer(subAgentQuestion, List.of(), new ToolBatchOrigin("run-2", 1)));
+        WorkflowSnapshot pausedOnSubAgent = running.withPausedAgent("explorer", subAgentState, running.variables());
+        state.setActiveWorkflow(pausedOnSubAgent);
+        assertEquals(subAgentQuestion, state.pendingQuestion());
 
+        PendingQuestion humanReview = new PendingQuestion("rev-1", "请审阅草稿", List.of(), "review", List.of("commit"));
+        WorkflowSnapshot pausedOnHuman = running.withHumanQuestion(humanReview, running.variables());
+        state.setActiveWorkflow(pausedOnHuman);
+        assertEquals(humanReview, state.pendingQuestion());
+
+        state.setActiveWorkflow(null);
         state.setPendingToolBatch(null);
         assertFalse(state.inWorkflow());
         assertNull(state.activeWorkflowInstanceId());
+        assertNull(state.pendingQuestion());
     }
 }
