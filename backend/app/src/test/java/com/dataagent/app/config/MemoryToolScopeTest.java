@@ -9,7 +9,7 @@ import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.agent.RunExecution;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.tool.memory.MemoryDeleteTool;
 import com.dataagent.tool.memory.MemorySearchTool;
@@ -69,9 +69,9 @@ class MemoryToolScopeTest {
     }
 
     private void run(ReactAgent agent, UUID userId) {
-        ConversationStore store = (ConversationStore) Proxy.newProxyInstance(ConversationStore.class.getClassLoader(),
-                new Class<?>[]{ConversationStore.class}, (proxy, method, args) -> {
-                    assertTrue(List.of("appendAssistant", "appendToolResult").contains(method.getName()));
+        RunExecutionStore store = (RunExecutionStore) Proxy.newProxyInstance(RunExecutionStore.class.getClassLoader(),
+                new Class<?>[]{RunExecutionStore.class}, (proxy, method, args) -> {
+                    assertTrue(List.of("recordAssistantToolRequest", "recordToolResultReceipt").contains(method.getName()));
                     return null;
                 });
         AccountToolContext account = new AccountToolContext(userId, null, null, 1L, null);

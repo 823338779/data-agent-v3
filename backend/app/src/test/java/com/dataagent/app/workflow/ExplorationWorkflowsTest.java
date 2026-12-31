@@ -99,7 +99,7 @@ class ExplorationWorkflowsTest {
         ReactAgent main = new ReactAgent("runtime-assistant", "主提示词包含 startWorkFlow 指引",
                 new ModelStreamCaller(prompt -> fail("模型请求已由拦截器接管"), List.of(inspector)),
                 hooks, executor, allTools::stream);
-        WorkflowTestConversationStore store = new WorkflowTestConversationStore();
+        WorkflowTestRunExecutionStore store = new WorkflowTestRunExecutionStore();
         List<WorkflowGraph> graphs = definitions.stream().map(definition -> definition.build(main)).toList();
         ChatRuntime runtime = new ChatRuntime(Optional.of(main), new WorkflowRunner(store, graphs), store);
 

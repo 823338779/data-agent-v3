@@ -69,7 +69,7 @@ class DbtModelingWorkflowTest {
     private final AccountIdentity identity = new AccountIdentity(userId);
     private final String sessionId = "dbt-session";
     private final InMemoryGitChangeSetRepository repository = new InMemoryGitChangeSetRepository();
-    private final WorkflowTestConversationStore store = new WorkflowTestConversationStore();
+    private final WorkflowTestRunExecutionStore store = new WorkflowTestRunExecutionStore();
     private final List<AgentEvent> events = new ArrayList<>();
     private final List<List<String>> availableTools = new ArrayList<>();
     private final List<Prompt> prompts = new ArrayList<>();

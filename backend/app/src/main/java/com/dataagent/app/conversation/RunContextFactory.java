@@ -1,4 +1,4 @@
-package com.dataagent.app;
+package com.dataagent.app.conversation;
 
 import com.dataagent.app.account.AccountService;
 import com.dataagent.app.ods.OdsBindingService;

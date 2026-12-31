@@ -9,7 +9,7 @@ import com.dataagent.runtime.agent.ModelStreamCaller;
 import com.dataagent.runtime.agent.ReactAgent;
 import com.dataagent.runtime.hook.AgentHooks;
 import com.dataagent.runtime.interceptor.ModelInterceptor;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import com.dataagent.runtime.hookImpl.ConversationSummarizerHook;
 import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
@@ -111,7 +111,7 @@ public class ChatConfiguration {
     }
 
     @Bean
-    WorkflowRunner workflowRunner(ConversationStore store, List<AbstractWorkflowDefinition> definitions,
+    WorkflowRunner workflowRunner(RunExecutionStore store, List<AbstractWorkflowDefinition> definitions,
             Optional<ReactAgent> chatAgent) {
         List<WorkflowGraph> graphs = chatAgent.stream()
                 .flatMap(agent -> definitions.stream().map(definition -> definition.build(agent))).toList();

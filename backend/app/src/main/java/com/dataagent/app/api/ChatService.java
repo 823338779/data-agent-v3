@@ -1,6 +1,7 @@
 package com.dataagent.app.api;
 
-import com.dataagent.app.PostgresConversationStore;
+import com.dataagent.app.conversation.ConversationHistoryQueryService;
+import com.dataagent.app.conversation.ConversationSessionService;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AcceptedRun;
 import com.dataagent.model.agent.AgentEvent;
@@ -35,14 +36,13 @@ public class ChatService {
 
     /** 供配置端点生成公开模型配置的服务端设置。 */
     private final ChatProperties properties;
-
-    /** 在多次提问间共享的持久化会话历史。 */
-    private final PostgresConversationStore conversationStore;
+    private final ConversationSessionService sessionService;
+    private final ConversationHistoryQueryService historyQueryService;
     private final ChatRuntime runtime;
 
     @PostConstruct
     void interruptPreviousRuns() {
-        conversationStore.interruptActive();
+        sessionService.interruptLeftoverRunsOnStartup();
     }
 
     public ChatConfigResponse configuration() {
@@ -70,7 +70,7 @@ public class ChatService {
         String message = request.getMessage();
         // 第一步：在短事务内锁定账号、读取本轮工具凭据并登记 Run，避免后台线程读到未提交的记录。
         Sinks.Many<AgentEvent> eventSink = Sinks.many().unicast().onBackpressureBuffer();
-        AcceptedRun acceptedRun = conversationStore.begin(identity, request);
+        AcceptedRun acceptedRun = sessionService.acceptChatTurn(identity, request);
         // 受理事务提交后，才在后台驱动对话或恢复工作流。
         Schedulers.boundedElastic().schedule(() -> {
             try {
@@ -83,18 +83,18 @@ public class ChatService {
     }
 
     public List<ConversationSummary> recent(AccountIdentity identity) {
-        return this.conversationStore.recent(identity);
+        return sessionService.listRecentConversations(identity);
     }
 
     public Optional<ConversationHistoryResponse> history(AccountIdentity identity, String sessionId) {
-        return this.conversationStore.getConversationHistoryView(identity, sessionId).map(ConversationViewMapper::from);
+        return historyQueryService.findConversationHistoryView(identity, sessionId).map(ConversationViewMapper::from);
     }
 
     public void rename(AccountIdentity identity, String sessionId, String title) {
-        this.conversationStore.rename(identity, sessionId, title);
+        sessionService.renameConversation(identity, sessionId, title);
     }
 
     public void clearMemory(AccountIdentity identity, String sessionId) {
-        this.conversationStore.clear(identity, sessionId);
+        sessionService.deleteIdleConversation(identity, sessionId);
     }
 }

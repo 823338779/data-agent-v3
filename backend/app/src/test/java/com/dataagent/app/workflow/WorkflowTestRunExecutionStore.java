@@ -4,16 +4,17 @@ import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AgentLoopState;
 import com.dataagent.model.agent.ContextCompression;
 import com.dataagent.model.persistence.ConversationRunStatus;
+import com.dataagent.model.persistence.RunMessageCursor;
 import com.dataagent.model.workflow.PausedAgentNode;
-import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowNodeProgress;
+import com.dataagent.model.workflow.WorkflowPauseCommit;
 import com.dataagent.model.workflow.WorkflowSnapshot;
 import com.dataagent.runtime.helper.ConversationTranscript;
-import com.dataagent.runtime.persistence.ConversationStore;
+import com.dataagent.runtime.persistence.RunExecutionStore;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.part.ToolResultPart;
 
-final class WorkflowTestConversationStore implements ConversationStore {
+final class WorkflowTestRunExecutionStore implements RunExecutionStore {
     AgentLoopState checkpoint;
     WorkflowSnapshot workflow;
     String workflowStatus;
@@ -36,49 +37,52 @@ final class WorkflowTestConversationStore implements ConversationStore {
     }
 
     @Override
-    public void startWorkflow(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot) {
+    public void startWorkflowAndRecordRunningNode(AccountIdentity identity, String sessionId, String runId, WorkflowSnapshot snapshot) {
         workflow = snapshot;
         workflowStatus = "RUNNING";
     }
 
     @Override
-    public WorkflowSnapshot advanceWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
-            WorkflowNodeProgress completed) {
+    public WorkflowSnapshot advanceWorkflowAndRecordNodeEvents(AccountIdentity identity, String runId,
+            WorkflowSnapshot current, WorkflowSnapshot next, WorkflowNodeProgress completedNode) {
         workflow = next.withVersion(current.instanceVersion() + 1);
         return workflow;
     }
 
     @Override
-    public void completeWorkflow(AccountIdentity identity, String runId, WorkflowSnapshot current, WorkflowSnapshot next,
-            WorkflowNodeProgress completed) {
+    public void completeWorkflowAndRecordNodeEvent(AccountIdentity identity, String runId,
+            WorkflowSnapshot current, WorkflowSnapshot next, WorkflowNodeProgress completedNode) {
         workflow = copySnapshot(next).withVersion(current.instanceVersion() + 1);
         workflowStatus = "COMPLETED";
     }
 
     @Override
-    public void appendCompression(AccountIdentity identity, String runId, int iteration, ContextCompression compression) {
+    public void recordCompressionEvent(AccountIdentity identity, String runId, int modelIteration, ContextCompression compression) {
     }
 
     @Override
-    public void appendAssistant(AccountIdentity identity, String runId, int messageSequence, int modelIteration, AssistantMessage message) {
+    public void recordAssistantToolRequest(RunMessageCursor cursor, AssistantMessage message) {
     }
 
     @Override
-    public void appendToolResult(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            int assistantMessageSequence, ToolResultPart result, long durationMs) {
+    public void recordToolResultReceipt(RunMessageCursor cursor, int originAssistantSequence,
+            ToolResultPart receipt, long durationMs) {
     }
 
     @Override
-    public void finishCompleted(AccountIdentity identity, String runId, int messageSequence, int modelIteration,
-            AgentLoopState state, AssistantMessage answer, WorkflowPauseCommit workflowPause) {
-        if (workflowPause != null) {
-            workflow = copySnapshot(workflowPause.next()).withVersion(workflowPause.current().instanceVersion() + 1);
-            workflowStatus = "WAITING";
-            state.setActiveWorkflow(workflow);
-        }
-        this.checkpoint = ConversationTranscript.copyState(state);
-        this.answer = answer;
+    public void completeRunWithCheckpoint(RunMessageCursor cursor, AgentLoopState checkpoint, AssistantMessage visibleReply) {
+        this.checkpoint = ConversationTranscript.copyState(checkpoint);
+        this.answer = visibleReply;
         status = ConversationRunStatus.COMPLETED;
+    }
+
+    @Override
+    public void pauseWorkflowAndCompleteRunWithCheckpoint(RunMessageCursor cursor, AgentLoopState checkpoint,
+            AssistantMessage visibleReply, WorkflowPauseCommit workflowPause) {
+        workflow = copySnapshot(workflowPause.next()).withVersion(workflowPause.current().instanceVersion() + 1);
+        workflowStatus = "WAITING";
+        checkpoint.setActiveWorkflow(workflow);
+        completeRunWithCheckpoint(cursor, checkpoint, visibleReply);
     }
 
     private static WorkflowSnapshot copySnapshot(WorkflowSnapshot source) {
@@ -92,12 +96,12 @@ final class WorkflowTestConversationStore implements ConversationStore {
     }
 
     @Override
-    public void finishIncomplete(AccountIdentity identity, String runId, ConversationRunStatus status, String note,
-            int messageSequence, int modelIteration, AssistantMessage partialMessage) {
-        this.status = status;
+    public void abortRunWithoutCheckpoint(RunMessageCursor cursor, ConversationRunStatus terminalStatus,
+            String statusNote, AssistantMessage partialReply) {
+        this.status = terminalStatus;
         if ("RUNNING".equals(workflowStatus)) {
-            workflowStatus = status == ConversationRunStatus.ITERATION_LIMIT ? status.name() : "FAILED";
+            workflowStatus = terminalStatus == ConversationRunStatus.ITERATION_LIMIT ? terminalStatus.name() : "FAILED";
         }
-        answer = partialMessage;
+        answer = partialReply;
     }
 }
