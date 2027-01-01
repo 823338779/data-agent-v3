@@ -31,17 +31,37 @@ public class SandboxConfiguration {
         if (!"https".equals(host.getScheme())) {
             throw new IllegalArgumentException("远程 Docker Engine 必须使用 HTTPS 双向 TLS");
         }
-        KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        keys.init(store(properties.getKeyStore(), properties.getKeyStorePassword()),
-                properties.getKeyStorePassword().toCharArray());
-        TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        trust.init(store(properties.getTrustStore(), properties.getTrustStorePassword()));
-        SSLContext tls = SSLContext.getInstance("TLS");
-        tls.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
+        SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
+                properties.getTrustStore(), properties.getTrustStorePassword());
         HttpClient http = HttpClient.newBuilder().sslContext(tls)
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds())).build();
         return new DockerEngineClient(http, host, properties);
+    }
+
+    @Bean
+    WorkspaceMountClient sandboxWorkspaceMountClient(SandboxMountProperties properties) throws Exception {
+        URI endpoint = URI.create(properties.getEndpoint());
+        if (!"https".equals(endpoint.getScheme())) {
+            throw new IllegalArgumentException("工作区挂载服务必须使用 HTTPS 双向 TLS");
+        }
+        SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
+                properties.getTrustStore(), properties.getTrustStorePassword());
+        HttpClient http = HttpClient.newBuilder().sslContext(tls)
+                .version(HttpClient.Version.HTTP_1_1)
+                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds())).build();
+        return new WorkspaceMountClient(http, endpoint, properties);
+    }
+
+    private SSLContext mutualTls(String keyStorePath, String keyStorePassword,
+            String trustStorePath, String trustStorePassword) throws Exception {
+        KeyManagerFactory keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store(keyStorePath, keyStorePassword), keyStorePassword.toCharArray());
+        TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trust.init(store(trustStorePath, trustStorePassword));
+        SSLContext tls = SSLContext.getInstance("TLS");
+        tls.init(keys.getKeyManagers(), trust.getTrustManagers(), null);
+        return tls;
     }
 
     private KeyStore store(String path, String password) throws Exception {

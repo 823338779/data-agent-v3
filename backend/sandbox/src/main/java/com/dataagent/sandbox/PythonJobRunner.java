@@ -1,8 +1,8 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.PythonOutput;
-import java.util.UUID;
+import com.dataagent.model.sandbox.SandboxRunRequest;
 
 public interface PythonJobRunner {
-    PythonOutput run(UUID runId, String code, String outputPrefix);
+    PythonOutput run(SandboxRunRequest request);
 }

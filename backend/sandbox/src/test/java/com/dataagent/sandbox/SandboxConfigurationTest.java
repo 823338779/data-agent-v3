@@ -79,6 +79,7 @@ class SandboxConfigurationTest {
     void enabledSandboxBindsPropertiesAndCreatesRunner() {
         try (AnnotationConfigApplicationContext context = context(properties("https://localhost:2376", identity))) {
             assertEquals(1, context.getBeansOfType(DockerEngineClient.class).size());
+            assertEquals(1, context.getBeansOfType(WorkspaceMountClient.class).size());
             assertEquals("https://localhost:2376", context.getBean(SandboxDockerProperties.class).getHost());
             assertEquals("sandbox-exports", context.getBean(SandboxStorageProperties.class).getBucket());
             assertInstanceOf(DockerPythonJobRunner.class, context.getBean(PythonJobRunner.class));
@@ -152,12 +153,20 @@ class SandboxConfigurationTest {
     }
 
     private Map<String, Object> properties(String host, Path trustStore) {
-        return Map.of("app.sandbox.enabled", "true", "app.sandbox.docker.host", host,
-                "app.sandbox.docker.key-store", identity.toString(),
-                "app.sandbox.docker.key-store-password", "test-password",
-                "app.sandbox.docker.trust-store", trustStore.toString(),
-                "app.sandbox.docker.trust-store-password", "test-password",
-                "app.sandbox.storage.bucket", "sandbox-exports");
+        java.util.LinkedHashMap<String, Object> map = new java.util.LinkedHashMap<>();
+        map.put("app.sandbox.enabled", "true");
+        map.put("app.sandbox.docker.host", host);
+        map.put("app.sandbox.docker.key-store", identity.toString());
+        map.put("app.sandbox.docker.key-store-password", "test-password");
+        map.put("app.sandbox.docker.trust-store", trustStore.toString());
+        map.put("app.sandbox.docker.trust-store-password", "test-password");
+        map.put("app.sandbox.mount.endpoint", "https://localhost:8443");
+        map.put("app.sandbox.mount.key-store", identity.toString());
+        map.put("app.sandbox.mount.key-store-password", "test-password");
+        map.put("app.sandbox.mount.trust-store", trustStore.toString());
+        map.put("app.sandbox.mount.trust-store-password", "test-password");
+        map.put("app.sandbox.storage.bucket", "sandbox-exports");
+        return map;
     }
 
     private static AnnotationConfigApplicationContext context(Map<String, Object> properties) {
