@@ -1,6 +1,9 @@
 FROM python:3.12-slim
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLCONFIGDIR=/tmp/matplotlib
-RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk \
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp MPLCONFIGDIR=/tmp/matplotlib
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        fonts-noto-cjk \
+        pandoc \
+        libreoffice-writer-nogui \
     && rm -rf /var/lib/apt/lists/* \
     && pip install --no-cache-dir \
         boto3==1.37.18 \
@@ -11,7 +14,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk 
         matplotlib \
         scipy \
         Pillow \
-        pyarrow
+        pyarrow \
+        python-docx \
+        python-pptx \
+        reportlab
 WORKDIR /work
 RUN mkdir -p /workspace && chown 10001:10001 /workspace && chmod 0777 /workspace
 COPY --chmod=555 runner.py uploader.py /opt/sandbox/
