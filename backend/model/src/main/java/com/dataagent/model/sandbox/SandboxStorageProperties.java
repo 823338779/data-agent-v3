@@ -14,6 +14,11 @@ public class SandboxStorageProperties {
     private String bucket = "data-agent-exports";
     private String accessKey = "minioadmin";
     private String secretKey = "minioadmin";
+    private String stsEndpoint;
+    private String stsAccessKey;
+    private String stsSecretKey;
+    private String stsRoleArn = "arn:aws:iam:::role/data-agent-sandbox";
+    private long stsDurationSeconds = 3600L;
     private boolean pathStyleAccess = true;
     private long retentionDays = 7L;
 }
