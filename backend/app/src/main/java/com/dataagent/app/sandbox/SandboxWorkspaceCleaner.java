@@ -7,14 +7,12 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
 
 /** 删除空闲会话前同步校验挂载锁（若启用了宿主机挂载服务）并清空 MinIO 会话工作区。 */
 @Component
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class SandboxWorkspaceCleaner {
     private static final Logger LOG = LoggerFactory.getLogger(SandboxWorkspaceCleaner.class);

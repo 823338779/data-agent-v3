@@ -8,7 +8,6 @@ import com.dataagent.model.sandbox.SandboxStsCredentials;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -23,7 +22,6 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 public class DockerPythonJobRunner implements PythonJobRunner {
     private static final Logger LOG = LoggerFactory.getLogger(DockerPythonJobRunner.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();

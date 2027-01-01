@@ -44,7 +44,6 @@ class OneShotSandboxIT {
     void retrievesFileAfterContainerRemovalAndStartsFresh() throws Exception {
         String host = required("SANDBOX_TEST_DOCKER_HOST");
         Map<String, Object> properties = new LinkedHashMap<>();
-        properties.put("app.sandbox.enabled", "true");
         properties.put("app.sandbox.docker.host", host);
         properties.put("app.sandbox.docker.key-store", required("SANDBOX_TEST_DOCKER_KEY_STORE"));
         properties.put("app.sandbox.docker.key-store-password", required("SANDBOX_TEST_DOCKER_KEY_STORE_PASSWORD"));

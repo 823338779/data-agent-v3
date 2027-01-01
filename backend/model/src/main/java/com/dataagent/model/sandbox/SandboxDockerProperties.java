@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @Setter
 @ConfigurationProperties(prefix = "app.sandbox.docker")
 public class SandboxDockerProperties {
-    private String host = "https://docker-host:2376";
+    private String host = "http://127.0.0.1:2375";
     private String keyStore;
     private String keyStorePassword;
     private String trustStore;

@@ -42,7 +42,6 @@ class WorkspaceSandboxIT {
     @Test
     void persistsWorkspaceAcrossTurnsIsolatesSessionsAndCleansOnDelete() {
         Map<String, Object> properties = new LinkedHashMap<>();
-        properties.put("app.sandbox.enabled", "true");
         properties.put("app.sandbox.docker.host", required("SANDBOX_TEST_DOCKER_HOST"));
         putIfPresent(properties, "app.sandbox.docker.key-store", "SANDBOX_TEST_DOCKER_KEY_STORE");
         putIfPresent(properties, "app.sandbox.docker.key-store-password", "SANDBOX_TEST_DOCKER_KEY_STORE_PASSWORD");

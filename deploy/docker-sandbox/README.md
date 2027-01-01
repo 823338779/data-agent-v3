@@ -1,7 +1,7 @@
 # 远程 Docker Python 沙箱
 
 后端通过双向 TLS 连接独立的 Linux Docker Engine，直接创建一次性容器，不依赖 Kubernetes。
-要求 Docker Engine 26+（支持 API v1.45），后端 Java 17+。沙箱默认关闭。
+要求 Docker Engine 26+（支持 API v1.45），后端 Java 17+。沙箱默认始终开启。
 
 ## 1. 准备远程 Engine 和客户端证书
 
@@ -49,7 +49,6 @@ MinIO API 默认只监听 Docker 主机的 `127.0.0.1:9000`。后端在另一台
 在运行后端的机器上设置环境变量（以下为 shell 示例，替换地址和路径）：
 
 ```sh
-export APP_SANDBOX_ENABLED=true
 export SANDBOX_DOCKER_HOST=https://docker.example.internal:2376
 export SANDBOX_DOCKER_KEY_STORE=/run/secrets/docker/client.p12
 export SANDBOX_DOCKER_TRUST_STORE=/run/secrets/docker/trust.p12

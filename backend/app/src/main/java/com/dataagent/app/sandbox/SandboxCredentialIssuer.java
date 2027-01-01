@@ -5,7 +5,6 @@ import com.dataagent.model.sandbox.SandboxStorageProperties;
 import com.dataagent.model.sandbox.SandboxStsCredentials;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
@@ -20,7 +19,6 @@ import java.util.regex.Pattern;
 
 /** 向 MinIO STS 签发严格限定到单会话工作区或单次导出前缀的临时凭证。 */
 @Component
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class SandboxCredentialIssuer {
     private static final Pattern SESSION_ID_PATTERN = Pattern.compile("[a-zA-Z0-9_-]{1,100}");

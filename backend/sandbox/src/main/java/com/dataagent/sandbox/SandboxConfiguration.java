@@ -22,7 +22,6 @@ import java.time.Duration;
 /** 远程 Docker Engine 客户端装配，使用双向 TLS。 */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({SandboxStorageProperties.class, SandboxDockerProperties.class, SandboxMountProperties.class})
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 public class SandboxConfiguration {
 
     @Bean

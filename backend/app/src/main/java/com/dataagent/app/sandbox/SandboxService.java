@@ -14,14 +14,12 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 @Component
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class SandboxService implements SandboxExecutor {
     private static final Logger LOG = LoggerFactory.getLogger(SandboxService.class);

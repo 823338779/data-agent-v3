@@ -3,7 +3,6 @@ package com.dataagent.app.sandbox;
 import com.dataagent.model.sandbox.SandboxFile;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -27,7 +26,6 @@ import java.util.List;
 import java.util.UUID;
 
 @Component
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 @RequiredArgsConstructor
 public class SandboxFileStore {
     private final S3Client client;

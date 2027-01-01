@@ -4,7 +4,6 @@ import com.dataagent.app.sandbox.SandboxFileStore;
 import com.dataagent.model.account.AccountPrincipal;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -28,7 +27,6 @@ import java.util.UUID;
 
 @RestController
 @RequiredArgsConstructor
-@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
 public class SandboxFileController {
     private final SandboxFileStore store;
     private final SandboxStorageProperties storage;

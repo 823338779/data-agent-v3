@@ -64,18 +64,6 @@ class SandboxConfigurationTest {
     }
 
     @Test
-    void disabledSandboxDoesNotReadCertificates() {
-        for (Map<String, Object> properties : List.<Map<String, Object>>of(
-                Map.of("app.sandbox.docker.key-store", "missing.p12"),
-                Map.of("app.sandbox.enabled", "false", "app.sandbox.docker.key-store", "missing.p12"))) {
-            try (AnnotationConfigApplicationContext context = context(properties)) {
-                assertTrue(context.getBeansOfType(DockerEngineClient.class).isEmpty());
-                assertTrue(context.getBeansOfType(PythonJobRunner.class).isEmpty());
-            }
-        }
-    }
-
-    @Test
     void enabledSandboxBindsPropertiesAndCreatesRunner() {
         try (AnnotationConfigApplicationContext context = context(properties("https://localhost:2376", identity))) {
             assertEquals(1, context.getBeansOfType(DockerEngineClient.class).size());
@@ -108,7 +96,6 @@ class SandboxConfigurationTest {
     @Test
     void allowsPlaintextHttpEngineAndRejectsUnsupportedScheme() {
         try (AnnotationConfigApplicationContext httpCtx = context(Map.of(
-                "app.sandbox.enabled", "true",
                 "app.sandbox.docker.host", "http://127.0.0.1:2375",
                 "app.sandbox.storage.bucket", "sandbox-exports"))) {
             assertEquals(1, httpCtx.getBeansOfType(DockerEngineClient.class).size());
@@ -161,7 +148,6 @@ class SandboxConfigurationTest {
 
     private Map<String, Object> properties(String host, Path trustStore) {
         java.util.LinkedHashMap<String, Object> map = new java.util.LinkedHashMap<>();
-        map.put("app.sandbox.enabled", "true");
         map.put("app.sandbox.docker.host", host);
         map.put("app.sandbox.docker.key-store", identity.toString());
         map.put("app.sandbox.docker.key-store-password", "test-password");
