@@ -4,6 +4,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import runner
 
 ENTRY = Path(__file__).resolve().parents[1] / "runner.py"
 
@@ -12,17 +16,19 @@ class RunnerTest(unittest.TestCase):
     def run_code(self, code, exit_code=0):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
-            for name in ("script", "output"):
+            workspace = work / "workspace"
+            for name in ("script", "output", "workspace"):
                 (work / name).mkdir()
-            (work / "script/main.py").write_text(code, encoding="utf8")
-            proc = subprocess.run([sys.executable, ENTRY], cwd=work, capture_output=True, timeout=8)
+            script = work / "script/main.py"
+            script.write_text(code, encoding="utf8")
+            proc = subprocess.run([sys.executable, str(ENTRY), str(script)], cwd=workspace, capture_output=True, timeout=8)
             self.assertEqual(exit_code, proc.returncode, proc.stderr)
             result = json.loads(proc.stdout)
             self.assertEqual(exit_code, result["exitCode"])
             return result
 
     def test_output_and_exit(self):
-        result = self.run_code("open('output/ok', 'w').write('yes'); print('成功')")
+        result = self.run_code("import os; open('../output/ok', 'w').write(os.getcwd()); print('成功')")
         self.assertEqual("成功\n", result["stdout"])
         result = self.run_code("import sys; print('error', file=sys.stderr); sys.exit(3)", 3)
         self.assertEqual("error\n", result["stderr"])
@@ -33,3 +39,19 @@ class RunnerTest(unittest.TestCase):
             self.assertLessEqual(len(text.encode("utf8")), 8192)
             self.assertTrue(text.endswith("[已截断]"))
             self.assertNotIn("\ufffd", text)
+
+    def test_runs_absolute_script_path_from_workspace_cwd(self):
+        child = MagicMock()
+        child.__enter__.return_value = child
+        child.stdout.read.return_value = b""
+        child.stderr.read.return_value = b""
+        child.wait.return_value = 0
+        with patch.object(sys, "argv", [str(ENTRY)]):
+            with patch("runner.subprocess.Popen", return_value=child) as popen:
+                with patch("builtins.print"):
+                    self.assertEqual(0, runner.main())
+        popen.assert_called_once_with(
+            [sys.executable, "-I", "/work/script/main.py"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )

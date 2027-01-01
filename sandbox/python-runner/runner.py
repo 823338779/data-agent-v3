@@ -16,8 +16,12 @@ def capture(pipe):
     return data.decode(errors="ignore")
 
 
+DEFAULT_SCRIPT = "/work/script/main.py"
+
+
 def main() -> int:
-    with subprocess.Popen([sys.executable, "-I", "script/main.py"],
+    script = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SCRIPT
+    with subprocess.Popen([sys.executable, "-I", script],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         with ThreadPoolExecutor(max_workers=2) as readers:
             out = readers.submit(capture, child.stdout)

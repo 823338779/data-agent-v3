@@ -41,15 +41,22 @@ def storage():
     from botocore.config import Config
 
     style = "path" if os.environ["S3_PATH_STYLE"] == "true" else "virtual"
-    return boto3.client("s3", endpoint_url=os.environ["S3_ENDPOINT"], region_name=os.environ["S3_REGION"],
-                        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
-                        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
-                        config=Config(s3={"addressing_style": style}))
+    kwargs = dict(
+        endpoint_url=os.environ["S3_ENDPOINT"],
+        region_name=os.environ["S3_REGION"],
+        aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+        aws_secret_access_key=os.environ["S3_SECRET_KEY"],
+        config=Config(s3={"addressing_style": style}),
+    )
+    token = os.environ.get("S3_SESSION_TOKEN")
+    if token:
+        kwargs["aws_session_token"] = token
+    return boto3.client("s3", **kwargs)
 
 
 def main():
     try:
-        upload(storage(), os.environ["S3_BUCKET"], os.environ["S3_OUTPUT_PREFIX"], Path("output"))
+        upload(storage(), os.environ["S3_BUCKET"], os.environ["S3_OUTPUT_PREFIX"], Path("/work/output"))
         return 0
     except InvalidOutput as error:
         print(str(error))

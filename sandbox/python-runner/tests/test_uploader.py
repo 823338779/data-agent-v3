@@ -71,3 +71,27 @@ class UploadTest(unittest.TestCase):
             with patch("builtins.print") as output:
                 self.assertNotEqual(0, main())
                 output.assert_called_once_with("UPLOAD_FAILED")
+
+    def test_storage_passes_session_token_and_uploads_work_output(self):
+        import uploader
+        fake_boto3 = Mock()
+        fake_config_cls = Mock()
+        env = {
+            "S3_PATH_STYLE": "true",
+            "S3_ENDPOINT": "http://minio:9000",
+            "S3_REGION": "us-east-1",
+            "S3_ACCESS_KEY": "ak",
+            "S3_SECRET_KEY": "sk",
+            "S3_SESSION_TOKEN": "tok-123",
+            "S3_BUCKET": "data-agent-exports",
+            "S3_OUTPUT_PREFIX": "sandbox/u/r/",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            with patch.dict("sys.modules", {"boto3": fake_boto3, "botocore.config": Mock(Config=fake_config_cls)}):
+                uploader.storage()
+                _, kwargs = fake_boto3.client.call_args
+                self.assertEqual("tok-123", kwargs["aws_session_token"])
+            with patch("uploader.storage", return_value=self.client):
+                with patch("uploader.upload") as mock_upload:
+                    self.assertEqual(0, main())
+                    mock_upload.assert_called_once_with(self.client, "data-agent-exports", "sandbox/u/r/", Path("/work/output"))
