@@ -41,6 +41,8 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         String uploader = volume + "-uploader";
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getActiveDeadlineSeconds());
         Map<String, String> labels = Map.of("app", "data-agent-python-sandbox", "sandbox-run-id", runId.toString());
+        boolean runnerStopped = false;
+        RuntimeException primaryFailure = null;
         try {
             engine.command("POST", "/volumes/create", Map.of("Name", volume, "Labels", labels), deadline);
             engine.command("POST", "/containers/create?name=" + runner, container(volume, labels, false, request), deadline);
@@ -60,15 +62,29 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             return output;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("沙箱执行中断", interrupted);
+            primaryFailure = new IllegalStateException("沙箱执行中断", interrupted);
+            throw primaryFailure;
+        } catch (RuntimeException failure) {
+            primaryFailure = failure;
+            throw failure;
         } finally {
             boolean interrupted = Thread.interrupted();
             try {
                 interrupted |= cleanup("/containers/" + uploader + "?force=true");
-                interrupted |= cleanup("/containers/" + runner + "?force=true");
+                runnerStopped = deleteRequired("/containers/" + runner + "?force=true");
                 interrupted |= cleanup("/volumes/" + volume);
+            } catch (InterruptedException stopInterrupted) {
+                interrupted = true;
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
+            }
+            if (!runnerStopped) {
+                SandboxRunnerNotStoppedException notStopped = new SandboxRunnerNotStoppedException(
+                        "无法确认 Python 容器已停止，禁止卸载工作区：" + runner);
+                if (primaryFailure != null) {
+                    notStopped.addSuppressed(primaryFailure);
+                }
+                throw notStopped;
             }
         }
     }
@@ -148,6 +164,17 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             default -> "请检查存储服务";
         };
         return new IllegalStateException("文件上传失败：" + message);
+    }
+
+    private boolean deleteRequired(String path) throws InterruptedException {
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getRequestTimeoutSeconds());
+            engine.command("DELETE", path, null, deadline);
+            return true;
+        } catch (RuntimeException failure) {
+            LOG.warn("Docker 容器强停清理失败：{}", path);
+            return false;
+        }
     }
 
     /** 清理期间收到的中断由调用方最后统一恢复，保证后续删除仍能发送。 */

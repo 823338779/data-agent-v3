@@ -152,6 +152,12 @@ class DockerPythonJobRunnerTest {
     }
 
     @Test
+    void throwsRunnerNotStoppedWhenRunnerForceDeleteFails() {
+        scenario = "runner-delete-fail";
+        assertThrows(SandboxRunnerNotStoppedException.class, this::run);
+    }
+
+    @Test
     void rejectsLogResponseAfterDeadline() {
         scenario = "slow-log";
         properties.setActiveDeadlineSeconds(1);
@@ -221,7 +227,11 @@ class DockerPythonJobRunnerTest {
                     Thread.currentThread().interrupt();
                 }
             }
-            status = 204;
+            if (!upload && !path.startsWith("/volumes/") && "runner-delete-fail".equals(scenario)) {
+                status = 500;
+            } else {
+                status = 204;
+            }
         } else if (path.equals("/volumes/create")) {
             events.add("volume");
             volumeConfig = json.readTree(body);
@@ -241,7 +251,11 @@ class DockerPythonJobRunnerTest {
             if ("archive-error".equals(scenario)) status = 500;
         } else if (path.endsWith("/start")) {
             events.add("start-" + container);
-            status = 204;
+            if (!upload && !path.startsWith("/volumes/") && "runner-delete-fail".equals(scenario)) {
+                status = 500;
+            } else {
+                status = 204;
+            }
         } else if (path.endsWith("/json")) {
             events.add("inspect-" + container);
             polling.countDown();

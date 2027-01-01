@@ -19,10 +19,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /** Docker 宿主机受信任挂载服务客户端（双向 TLS）。 */
 @RequiredArgsConstructor
 public class WorkspaceMountClient {
+    private static final Pattern SESSION_ID_PATTERN = Pattern.compile("[a-zA-Z0-9_-]{1,100}");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private final HttpClient http;
     private final URI endpoint;
@@ -30,6 +32,7 @@ public class WorkspaceMountClient {
 
     public WorkspaceMountLease mount(UUID userId, String sessionId, UUID runId,
             SandboxStsCredentials credentials, long deadline) throws InterruptedException {
+        validateSessionId(sessionId);
         Map<String, Object> credsBody = new LinkedHashMap<>();
         credsBody.put("accessKeyId", credentials.accessKeyId());
         credsBody.put("secretAccessKey", credentials.secretAccessKey());
@@ -54,20 +57,17 @@ public class WorkspaceMountClient {
     }
 
     public void unmount(UUID runId, long deadline) throws InterruptedException {
-        long flushNanos = TimeUnit.SECONDS.toNanos(properties.getFlushTimeoutSeconds());
-        long remaining = deadline - System.nanoTime();
-        long timeoutNanos = remaining > 0 ? Math.max(remaining, flushNanos) : flushNanos;
+        long timeoutNanos = TimeUnit.SECONDS.toNanos(
+                (long) properties.getFlushTimeoutSeconds() + properties.getRequestTimeoutSeconds());
         HttpResponse<byte[]> response = send("POST", "/v1/mounts/" + runId + "/unmount", new byte[0], timeoutNanos);
         int status = response.statusCode();
-        if (status == 404) {
-            return;
-        }
         if (status < 200 || status >= 300) {
             throw new IllegalStateException("工作区回写或卸载失败，状态码 " + status);
         }
     }
 
     public WorkspaceSessionLockState sessionStatus(UUID userId, String sessionId) {
+        validateSessionId(sessionId);
         try {
             long timeoutNanos = TimeUnit.SECONDS.toNanos(properties.getRequestTimeoutSeconds());
             HttpResponse<byte[]> response = send("GET", "/v1/sessions/" + userId + "/" + sessionId + "/status",
@@ -81,6 +81,12 @@ public class WorkspaceMountClient {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("查询工作区状态中断", interrupted);
+        }
+    }
+
+    private void validateSessionId(String sessionId) {
+        if (sessionId == null || !SESSION_ID_PATTERN.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("无效的会话标识");
         }
     }
 

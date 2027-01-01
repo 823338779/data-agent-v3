@@ -14,6 +14,6 @@ public class SandboxMountProperties {
     private String keyStorePassword;
     private String trustStore;
     private String trustStorePassword;
-    private int requestTimeoutSeconds = 10;
+    private int requestTimeoutSeconds = 25;
     private int flushTimeoutSeconds = 120;
 }

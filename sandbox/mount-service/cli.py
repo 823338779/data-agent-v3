@@ -3,9 +3,10 @@ import json
 import os
 import shutil
 import sys
+import uuid
 from dataclasses import asdict
 from pathlib import Path
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List, Tuple
 
 from rclone_manager import RcloneConfig, RcloneManager
 from state import MountStateStore
@@ -20,6 +21,20 @@ def _default_manager() -> RcloneManager:
             path_style=os.environ.get("S3_PATH_STYLE", "true").lower() == "true",
         )
     )
+
+
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def _validate_run_id(run_id: str) -> str:
+    return str(uuid.UUID(run_id))
 
 
 def run_cli(
@@ -42,27 +57,47 @@ def run_cli(
     unlock_cmd.add_argument("--run-id", required=True)
 
     args = parser.parse_args(argv)
-    store = MountStateStore(Path(args.state_dir), Path(args.mount_base_dir))
+    store = MountStateStore(Path(args.state_dir), Path(args.mount_base_dir), reconcile_on_load=False)
 
     if args.command == "inspect":
-        return 0, json.dumps([asdict(rec) for rec in store.list_all()], ensure_ascii=False, indent=2)
+        items = []
+        for rec in store.list_all():
+            item = asdict(rec)
+            item.pop("rc_pass", None)
+            items.append(item)
+        return 0, json.dumps(items, ensure_ascii=False, indent=2)
+
+    try:
+        run_id = _validate_run_id(args.run_id)
+    except ValueError:
+        return 2, json.dumps({"error": f"invalid run-id: {args.run_id}"})
 
     if args.command == "flush":
-        record = store.get(args.run_id)
+        record = store.get(run_id)
+        if record.status != "RECOVERY_REQUIRED":
+            return 1, json.dumps({"error": f"run {run_id} is in state {record.status}, expected RECOVERY_REQUIRED"})
+        if _is_pid_alive(record.pid):
+            return 1, json.dumps({"error": f"previous rclone pid {record.pid} is still alive"})
         creds = json.loads(Path(args.credentials_file).read_text(encoding="utf-8"))
         manager = manager_factory()
-        pid, rc_port = manager.mount(record, creds)
-        record = store.mark_mounted(record.run_id, pid, rc_port)
-        manager.unmount(record, flush_timeout_seconds=args.flush_timeout_seconds)
-        store.release(record.run_id)
-        return 0, json.dumps({"status": "FLUSHED", "runId": record.run_id})
+        try:
+            pid, rc_port = manager.mount(record, creds, skip_probe=True)
+            record = store.mark_mounted(record.run_id, pid, rc_port, record.rc_user, record.rc_pass)
+            manager.unmount(record, flush_timeout_seconds=args.flush_timeout_seconds)
+            store.release(record.run_id)
+            return 0, json.dumps({"status": "FLUSHED", "runId": record.run_id})
+        except Exception as exc:
+            store.mark_recovery_required(record.run_id, f"recovery flush failed: {exc}")
+            return 1, json.dumps({"error": str(exc)})
 
     if args.command == "unlock":
-        record = store.release(args.run_id)
-        for path_str in (record.config_file,):
-            path = Path(path_str)
-            if path.exists():
-                path.unlink()
+        record = store.get(run_id)
+        if _is_pid_alive(record.pid):
+            return 1, json.dumps({"error": f"rclone pid {record.pid} is still alive; stop it before unlock"})
+        store.release(run_id)
+        config_path = Path(record.config_file)
+        if config_path.exists():
+            config_path.unlink()
         cache = Path(record.cache_dir)
         if cache.exists():
             shutil.rmtree(cache)

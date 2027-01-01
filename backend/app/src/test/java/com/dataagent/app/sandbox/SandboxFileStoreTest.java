@@ -52,5 +52,6 @@ class SandboxFileStoreTest {
         assertEquals(1, backend.versions.size());
         assertEquals(otherSessionPrefix + "keep.csv", backend.versions.get(0).key());
         assertTrue(backend.deleteMarkers.isEmpty());
+        assertFalse(backend.seenKeyMarkers.isEmpty());
     }
 }

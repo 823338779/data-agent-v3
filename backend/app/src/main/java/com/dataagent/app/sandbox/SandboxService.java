@@ -7,6 +7,7 @@ import com.dataagent.model.sandbox.SandboxRunRequest;
 import com.dataagent.model.sandbox.SandboxStsCredentials;
 import com.dataagent.model.sandbox.WorkspaceMountLease;
 import com.dataagent.sandbox.PythonJobRunner;
+import com.dataagent.sandbox.SandboxRunnerNotStoppedException;
 import com.dataagent.sandbox.WorkspaceMountClient;
 import com.dataagent.tool.sandbox.SandboxExecutor;
 import lombok.RequiredArgsConstructor;
@@ -35,14 +36,21 @@ public class SandboxService implements SandboxExecutor {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getActiveDeadlineSeconds());
         boolean mounted = false;
         boolean unmountAttempted = false;
+        boolean runnerConfirmedStopped = true;
         boolean completed = false;
         try {
             SandboxStsCredentials workspaceCreds = credentials.issueWorkspaceCredentials(userId, sessionId);
             SandboxStsCredentials uploadCreds = credentials.issueUploadCredentials(userId, runId);
             WorkspaceMountLease lease = mountClient.mount(userId, sessionId, runId, workspaceCreds, deadline);
             mounted = true;
-            PythonOutput output = runner.run(new SandboxRunRequest(
-                    runId, code, files.prefix(userId, runId), lease.hostPath(), uploadCreds));
+            PythonOutput output;
+            try {
+                output = runner.run(new SandboxRunRequest(
+                        runId, code, files.prefix(userId, runId), lease.hostPath(), uploadCreds));
+            } catch (SandboxRunnerNotStoppedException notStopped) {
+                runnerConfirmedStopped = false;
+                throw notStopped;
+            }
             unmountAttempted = true;
             mountClient.unmount(runId, deadline);
             try {
@@ -57,7 +65,7 @@ public class SandboxService implements SandboxExecutor {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("沙箱执行中断", interrupted);
         } finally {
-            if (mounted && !unmountAttempted) {
+            if (mounted && !unmountAttempted && runnerConfirmedStopped) {
                 boolean interrupted = Thread.interrupted();
                 try {
                     mountClient.unmount(runId, deadline);

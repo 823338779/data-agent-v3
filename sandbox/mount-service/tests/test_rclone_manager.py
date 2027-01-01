@@ -66,6 +66,11 @@ class RcloneManagerTest(unittest.TestCase):
         self.assertIn("--gid", cmd)
         self.assertIn("--allow-other", cmd)
         self.assertIn("--s3-no-check-bucket", cmd)
+        self.assertNotIn("--rc-no-auth", cmd)
+        popen_kwargs = mgr.popen.call_args[1]
+        self.assertIn("RCLONE_RC_USER", popen_kwargs["env"])
+        self.assertIn("RCLONE_RC_PASS", popen_kwargs["env"])
+        self.assertNotEqual(-1, popen_kwargs["stderr"])
         conf_text = Path(self.record.config_file).read_text(encoding="utf-8")
         self.assertIn("session_token = TOKEN-TEST", conf_text)
         self.assertIn("force_path_style = true", conf_text)
@@ -84,6 +89,7 @@ class RcloneManagerTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             mgr.mount(self.record, self.creds)
         proc.terminate.assert_called_once()
+        proc.wait.assert_called()
         self.assertFalse(Path(self.record.config_file).exists())
 
     def test_unmount_waits_for_delayed_vfs_writeback(self):
@@ -94,8 +100,9 @@ class RcloneManagerTest(unittest.TestCase):
         Path(self.record.config_file).write_text("[remote]\n", encoding="utf-8")
 
         responses = [
-            {"diskCache": {"uploadsInProgress": 1, "uploadsQueued": 1}, "errors": 0},
-            {"diskCache": {"uploadsInProgress": 0, "uploadsQueued": 0}, "errors": 0},
+            {"diskCache": {"uploadsInProgress": 1, "uploadsQueued": 1, "erroredFiles": 0, "outOfSpace": False}},
+            {"diskCache": {"uploadsInProgress": 0, "uploadsQueued": 0, "erroredFiles": 0, "outOfSpace": False}},
+            {"errors": 0, "fatalError": False, "lastError": ""},
         ]
         rc_call = MagicMock(side_effect=responses)
         unmount_cmd = MagicMock()
@@ -106,19 +113,19 @@ class RcloneManagerTest(unittest.TestCase):
             sleep_fn=lambda _: None,
         )
         mgr.unmount(self.record, flush_timeout_seconds=10)
-        self.assertEqual(2, rc_call.call_count)
+        self.assertEqual(3, rc_call.call_count)
         unmount_cmd.assert_called_once_with(self.record.mount_point)
         self.assertFalse(Path(self.record.cache_dir).exists())
         self.assertFalse(Path(self.record.config_file).exists())
 
-    def test_unmount_preserves_cache_on_vfs_error_or_timeout(self):
+    def test_unmount_preserves_cache_on_vfs_errored_files_or_core_stats_errors(self):
         self.record.status = "MOUNTED"
         self.record.rc_port = 18080
         Path(self.record.cache_dir).mkdir(parents=True, exist_ok=True)
         cached = Path(self.record.cache_dir) / "dirty.csv"
         cached.write_text("important", encoding="utf-8")
 
-        rc_call = MagicMock(return_value={"diskCache": {"uploadsInProgress": 0, "uploadsQueued": 0}, "errors": 1})
+        rc_call = MagicMock(return_value={"diskCache": {"uploadsInProgress": 0, "uploadsQueued": 0, "erroredFiles": 1}})
         unmount_cmd = MagicMock()
         mgr = RcloneManager(
             self.config,
@@ -126,6 +133,15 @@ class RcloneManagerTest(unittest.TestCase):
             unmount_cmd=unmount_cmd,
             sleep_fn=lambda _: None,
         )
+        with self.assertRaises(WritebackError):
+            mgr.unmount(self.record, flush_timeout_seconds=5)
+        unmount_cmd.assert_not_called()
+        self.assertTrue(cached.exists())
+
+        rc_call.side_effect = [
+            {"diskCache": {"uploadsInProgress": 0, "uploadsQueued": 0, "erroredFiles": 0}},
+            {"errors": 1, "fatalError": False, "lastError": "403 Forbidden"},
+        ]
         with self.assertRaises(WritebackError):
             mgr.unmount(self.record, flush_timeout_seconds=5)
         unmount_cmd.assert_not_called()

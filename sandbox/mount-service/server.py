@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import ssl
@@ -10,7 +11,9 @@ from typing import Any, Dict, Tuple
 from rclone_manager import RcloneConfig, RcloneManager, WritebackError, WritebackTimeoutError
 from state import MountNotFoundError, MountStateStore, SessionConflictError
 
-SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,100}$")
+LOG = logging.getLogger("mount-service")
+SESSION_ID_RE = re.compile(r"[a-zA-Z0-9_-]{1,100}")
+MAX_BODY_BYTES = 65536
 
 
 def _validate_uuid(value: Any, field: str) -> str:
@@ -20,8 +23,14 @@ def _validate_uuid(value: Any, field: str) -> str:
 
 
 def _validate_session_id(value: Any) -> str:
-    if not isinstance(value, str) or not SESSION_ID_RE.match(value):
+    if not isinstance(value, str) or not SESSION_ID_RE.fullmatch(value):
         raise ValueError("invalid sessionId")
+    return value
+
+
+def _validate_cred_field(value: Any, name: str) -> str:
+    if not isinstance(value, str) or not value or any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError(f"invalid {name}")
     return value
 
 
@@ -37,8 +46,13 @@ class MountServiceApp:
             session_id = _validate_session_id(payload.get("sessionId"))
             run_id = _validate_uuid(payload.get("runId"), "runId")
             creds = payload.get("credentials")
-            if not isinstance(creds, dict) or not creds.get("accessKeyId") or not creds.get("secretAccessKey"):
+            if not isinstance(creds, dict):
                 raise ValueError("missing credentials")
+            _validate_cred_field(creds.get("accessKeyId"), "accessKeyId")
+            _validate_cred_field(creds.get("secretAccessKey"), "secretAccessKey")
+            token = creds.get("sessionToken")
+            if token is not None and token != "":
+                _validate_cred_field(token, "sessionToken")
         except ValueError as exc:
             return 400, {"error": str(exc)}
 
@@ -54,10 +68,12 @@ class MountServiceApp:
 
         try:
             pid, rc_port = self.manager.mount(record, creds)
-            self.store.mark_mounted(run_id, pid, rc_port)
+            self.store.mark_mounted(run_id, pid, rc_port, record.rc_user, record.rc_pass)
+            LOG.info("mounted run=%s user=%s session=%s", run_id, user_id, session_id)
             return 200, {"runId": record.run_id, "hostPath": record.mount_point}
         except Exception as exc:
             self.store.release(run_id)
+            LOG.warning("mount failed run=%s user=%s session=%s: %s", run_id, user_id, session_id, exc)
             return 500, {"error": f"mount failed: {exc}"}
 
     def handle_unmount(self, run_id: str) -> Tuple[int, Dict[str, Any]]:
@@ -70,19 +86,25 @@ class MountServiceApp:
             record = self.store.mark_flushing(run_id)
         except MountNotFoundError:
             return 404, {"error": f"unknown runId {run_id}"}
+        except SessionConflictError as exc:
+            return 409, {"error": str(exc)}
 
         try:
             self.manager.unmount(record, flush_timeout_seconds=self.flush_timeout_seconds)
             self.store.release(run_id)
+            LOG.info("unmounted run=%s", run_id)
             return 200, {"status": "UNMOUNTED"}
         except WritebackTimeoutError as exc:
             self.store.mark_recovery_required(run_id, str(exc))
+            LOG.error("writeback timeout run=%s: %s", run_id, exc)
             return 504, {"error": str(exc)}
         except WritebackError as exc:
             self.store.mark_recovery_required(run_id, str(exc))
+            LOG.error("writeback error run=%s: %s", run_id, exc)
             return 500, {"error": str(exc)}
         except Exception as exc:
             self.store.mark_recovery_required(run_id, str(exc))
+            LOG.error("unmount failed run=%s: %s", run_id, exc)
             return 500, {"error": f"unmount failed: {exc}"}
 
     def handle_session_status(self, user_id: str, session_id: str) -> Tuple[int, Dict[str, Any]]:
@@ -95,6 +117,21 @@ class MountServiceApp:
         return 200, {"state": state, "runId": run_id}
 
 
+class MutualTlsHTTPServer(ThreadingHTTPServer):
+    def __init__(self, server_address: Tuple[str, int], handler_cls: Any, tls_context: ssl.SSLContext) -> None:
+        super().__init__(server_address, handler_cls)
+        self._tls_context = tls_context
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            request.settimeout(15.0)
+            tls_conn = self._tls_context.wrap_socket(request, server_side=True)
+            super().process_request_thread(tls_conn, client_address)
+        except OSError as exc:
+            LOG.warning("TLS handshake failed from %s: %s", client_address, exc)
+            self.close_request(request)
+
+
 def build_server(app: MountServiceApp, host: str, port: int, cert: str, key: str, client_ca: str) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: Dict[str, Any]) -> None:
@@ -105,11 +142,25 @@ def build_server(app: MountServiceApp, host: str, port: int, cert: str, key: str
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_POST(self) -> None:
-            length = int(self.headers.get("Content-Length", "0"))
+        def _read_json(self) -> Dict[str, Any]:
+            raw_len = self.headers.get("Content-Length", "0")
+            length = int(raw_len)
+            if length < 0 or length > MAX_BODY_BYTES:
+                raise ValueError("invalid Content-Length")
             raw = self.rfile.read(length) if length > 0 else b"{}"
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("request body must be a JSON object")
+            return data
+
+        def do_POST(self) -> None:
             if self.path == "/v1/mounts":
-                code, body = app.handle_mount(json.loads(raw.decode("utf-8")))
+                try:
+                    payload = self._read_json()
+                except (ValueError, json.JSONDecodeError) as exc:
+                    self._send(400, {"error": str(exc)})
+                    return
+                code, body = app.handle_mount(payload)
                 self._send(code, body)
                 return
             if self.path.startswith("/v1/mounts/") and self.path.endswith("/unmount"):
@@ -130,19 +181,18 @@ def build_server(app: MountServiceApp, host: str, port: int, cert: str, key: str
             self._send(404, {"error": "not found"})
 
         def log_message(self, fmt: str, *args: Any) -> None:
-            pass
+            LOG.info("http %s %s", self.client_address[0], fmt % args)
 
-    server = ThreadingHTTPServer((host, port), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(certfile=cert, keyfile=key)
     ctx.load_verify_locations(cafile=client_ca)
     ctx.verify_mode = ssl.CERT_REQUIRED
-    server.socket = ctx.wrap_socket(server.socket, server_side=True)
-    return server
+    return MutualTlsHTTPServer((host, port), Handler, ctx)
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     store = MountStateStore(
         Path(os.environ.get("STATE_DIR", "/var/lib/sandbox-mount/state")),
         Path(os.environ.get("MOUNT_BASE_DIR", "/var/lib/sandbox-mount/runs")),

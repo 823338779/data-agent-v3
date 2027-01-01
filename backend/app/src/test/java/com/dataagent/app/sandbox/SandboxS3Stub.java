@@ -18,6 +18,8 @@ public final class SandboxS3Stub {
     public final List<ObjectVersion> versions = new ArrayList<>();
     public final List<DeleteMarkerEntry> deleteMarkers = new ArrayList<>();
     public int listVersionsPageSize = 1000;
+    public int listObjectVersionsCalls;
+    public final List<String> seenKeyMarkers = new ArrayList<>();
     public boolean failDeleteObjects;
     public Instant modified = Instant.parse("2026-12-12T00:00:00Z");
     public boolean closed;
@@ -60,24 +62,31 @@ public final class SandboxS3Stub {
     }
 
     private ListObjectVersionsResponse listObjectVersions(ListObjectVersionsRequest request) {
+        listObjectVersionsCalls++;
+        if (request.keyMarker() != null) {
+            seenKeyMarkers.add(request.keyMarker());
+        }
         String prefix = request.prefix();
         List<ObjectVersion> matchingVersions = versions.stream()
-                .filter(v -> v.key().startsWith(prefix)).toList();
+                .filter(v -> v.key().startsWith(prefix))
+                .sorted(java.util.Comparator.comparing(ObjectVersion::key).thenComparing(ObjectVersion::versionId))
+                .toList();
         List<DeleteMarkerEntry> matchingMarkers = deleteMarkers.stream()
                 .filter(m -> m.key().startsWith(prefix)).toList();
-        int start = request.keyMarker() == null ? 0 : Integer.parseInt(request.keyMarker());
-        List<ObjectVersion> pageVersions = start < matchingVersions.size()
-                ? matchingVersions.subList(start, Math.min(matchingVersions.size(), start + listVersionsPageSize))
-                : List.of();
-        List<DeleteMarkerEntry> pageMarkers = start == 0 ? matchingMarkers : List.of();
-        boolean truncated = start + listVersionsPageSize < matchingVersions.size();
+        List<ObjectVersion> filtered = request.keyMarker() == null ? matchingVersions
+                : matchingVersions.stream().filter(v -> v.key().compareTo(request.keyMarker()) > 0
+                        || (v.key().equals(request.keyMarker()) && v.versionId().compareTo(request.versionIdMarker()) > 0)).toList();
+        List<ObjectVersion> pageVersions = filtered.subList(0, Math.min(filtered.size(), listVersionsPageSize));
+        List<DeleteMarkerEntry> pageMarkers = request.keyMarker() == null ? matchingMarkers : List.of();
+        boolean truncated = filtered.size() > listVersionsPageSize;
         ListObjectVersionsResponse.Builder builder = ListObjectVersionsResponse.builder()
                 .versions(pageVersions)
                 .deleteMarkers(pageMarkers)
                 .isTruncated(truncated);
         if (truncated) {
-            builder.nextKeyMarker(String.valueOf(start + listVersionsPageSize));
-            builder.nextVersionIdMarker("v-next");
+            ObjectVersion last = pageVersions.get(pageVersions.size() - 1);
+            builder.nextKeyMarker(last.key());
+            builder.nextVersionIdMarker(last.versionId());
         }
         return builder.build();
     }

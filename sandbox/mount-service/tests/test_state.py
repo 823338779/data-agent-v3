@@ -54,3 +54,21 @@ class StateStoreTest(unittest.TestCase):
         self.assertEqual(rec.cache_dir, loaded.cache_dir)
         with self.assertRaises(SessionConflictError):
             restarted.acquire("u1", "s1", "r2")
+
+    def test_non_reconciling_load_does_not_mutate_active_records(self):
+        self.store.acquire("u1", "s1", "r1")
+        self.store.mark_mounted("r1", 999, 5572)
+        reader = MountStateStore(self.state_dir, self.base_dir, reconcile_on_load=False)
+        self.assertEqual("MOUNTED", reader.get("r1").status)
+        self.assertEqual(("ACTIVE", "r1"), reader.session_status("u1", "s1"))
+
+    def test_mark_flushing_only_allowed_from_mounted(self):
+        self.store.acquire("u1", "s1", "r1")
+        with self.assertRaises(SessionConflictError):
+            self.store.mark_flushing("r1")
+        self.store.mark_mounted("r1", 999, 5572)
+        self.store.mark_recovery_required("r1", "err")
+        with self.assertRaises(SessionConflictError):
+            self.store.mark_flushing("r1")
+        self.assertEqual("RECOVERY_REQUIRED", self.store.get("r1").status)
+

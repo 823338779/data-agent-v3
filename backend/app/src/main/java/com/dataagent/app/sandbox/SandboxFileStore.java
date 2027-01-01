@@ -65,20 +65,25 @@ public class SandboxFileStore {
 
     public void deleteWorkspace(UUID userId, String sessionId) {
         String prefix = SandboxCredentialIssuer.workspacePrefix(userId, sessionId);
+        String keyMarker = null;
+        String versionIdMarker = null;
         while (true) {
-            ListObjectVersionsResponse page = client.listObjectVersions(ListObjectVersionsRequest.builder()
+            ListObjectVersionsRequest.Builder request = ListObjectVersionsRequest.builder()
                     .bucket(storage.getBucket())
-                    .prefix(prefix)
-                    .build());
+                    .prefix(prefix);
+            if (keyMarker != null) {
+                request.keyMarker(keyMarker);
+            }
+            if (versionIdMarker != null) {
+                request.versionIdMarker(versionIdMarker);
+            }
+            ListObjectVersionsResponse page = client.listObjectVersions(request.build());
             List<ObjectIdentifier> batch = new ArrayList<>();
             for (ObjectVersion version : page.versions()) {
                 batch.add(ObjectIdentifier.builder().key(version.key()).versionId(version.versionId()).build());
             }
             for (DeleteMarkerEntry marker : page.deleteMarkers()) {
                 batch.add(ObjectIdentifier.builder().key(marker.key()).versionId(marker.versionId()).build());
-            }
-            if (batch.isEmpty()) {
-                break;
             }
             for (int start = 0; start < batch.size(); start += 1000) {
                 List<ObjectIdentifier> slice = batch.subList(start, Math.min(batch.size(), start + 1000));
@@ -89,6 +94,16 @@ public class SandboxFileStore {
                     throw new IllegalStateException("会话工作区清理失败");
                 }
             }
+            if (!Boolean.TRUE.equals(page.isTruncated())) {
+                break;
+            }
+            String nextKey = page.nextKeyMarker();
+            String nextVersion = page.nextVersionIdMarker();
+            if (nextKey == null || (nextKey.equals(keyMarker) && java.util.Objects.equals(nextVersion, versionIdMarker))) {
+                throw new IllegalStateException("会话工作区分页标记未推进，中止清理");
+            }
+            keyMarker = nextKey;
+            versionIdMarker = nextVersion;
         }
     }
 

@@ -90,6 +90,19 @@ class WorkspaceMountClientTest {
         nextStatus = 500;
         nextBody = "{\"error\":\"vfs writeback failed\"}";
         assertThrows(IllegalStateException.class, () -> client.unmount(runId, deadline()));
+
+        nextStatus = 404;
+        nextBody = "{\"error\":\"unknown runId\"}";
+        assertThrows(IllegalStateException.class, () -> client.unmount(runId, deadline()));
+    }
+
+    @Test
+    void rejectsInvalidSessionId() {
+        SandboxStsCredentials creds = new SandboxStsCredentials("AKIA", "SECRET", "TOKEN", Instant.now().plusSeconds(3600));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.mount(UUID.randomUUID(), "../escape", UUID.randomUUID(), creds, deadline()));
+        assertThrows(IllegalArgumentException.class,
+                () -> client.sessionStatus(UUID.randomUUID(), "bad/session"));
     }
 
     @Test

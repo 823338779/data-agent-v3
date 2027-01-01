@@ -143,6 +143,16 @@ class SandboxServiceTest {
         assertEquals(List.of("mount"), mountEvents);
     }
 
+    @Test
+    void skipsUnmountWhenRunnerCouldNotBeStopped() {
+        SandboxService service = new SandboxService(request -> {
+            throw new com.dataagent.sandbox.SandboxRunnerNotStoppedException("runner still running");
+        }, store, issuer, mountClient, docker);
+        assertThrows(com.dataagent.sandbox.SandboxRunnerNotStoppedException.class,
+                () -> service.execute(owner, "chat_01", "print(1)"));
+        assertEquals(List.of("mount"), mountEvents);
+    }
+
     private void serveMount(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath();
         byte[] req = exchange.getRequestBody().readAllBytes();

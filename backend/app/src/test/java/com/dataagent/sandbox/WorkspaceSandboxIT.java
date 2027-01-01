@@ -18,8 +18,14 @@ import software.amazon.awssdk.auth.credentials.AwsSessionCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.core.sync.RequestBody;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.net.URI;
@@ -90,12 +96,16 @@ class WorkspaceSandboxIT {
                         "from pathlib import Path; print(Path('report.csv').read_text().strip())");
                 assertEquals("a,3\n", afterFail.stdout());
 
-                // Isolation: another user with same sessionId cannot see userA's file
+                // Isolation: same user different session & another user same session cannot see userA's file
+                SandboxResult otherSession = run(tool, userA, session + "-other",
+                        "from pathlib import Path; print(Path('report.csv').exists())");
+                assertEquals("False\n", otherSession.stdout());
                 SandboxResult otherUser = run(tool, userB, session,
                         "from pathlib import Path; print(Path('report.csv').exists())");
                 assertEquals("False\n", otherUser.stdout());
 
-                // STS prefix isolation: scoped credentials for userB cannot list userA's prefix
+                // STS prefix isolation: scoped credentials for userB cannot list/get/put/delete userA's prefix
+                String userAKey = userA + "/" + session + "/workspaces/report.csv";
                 SandboxStsCredentials scoped = issuer.issueWorkspaceCredentials(userB, session);
                 try (S3Client restricted = S3Client.builder()
                         .endpointOverride(URI.create(required("SANDBOX_TEST_S3_ENDPOINT")))
@@ -104,16 +114,28 @@ class WorkspaceSandboxIT {
                         .credentialsProvider(StaticCredentialsProvider.create(AwsSessionCredentials.create(
                                 scoped.accessKeyId(), scoped.secretAccessKey(), scoped.sessionToken())))
                         .build()) {
+                    String bucket = required("SANDBOX_TEST_S3_BUCKET");
                     assertThrows(S3Exception.class, () -> restricted.listObjectsV2(ListObjectsV2Request.builder()
-                            .bucket(required("SANDBOX_TEST_S3_BUCKET"))
-                            .prefix(userA + "/" + session + "/workspaces/")
-                            .build()));
+                            .bucket(bucket).prefix(userA + "/" + session + "/workspaces/").build()));
+                    assertThrows(S3Exception.class, () -> restricted.getObject(GetObjectRequest.builder()
+                            .bucket(bucket).key(userAKey).build()));
+                    assertThrows(S3Exception.class, () -> restricted.putObject(PutObjectRequest.builder()
+                            .bucket(bucket).key(userAKey).build(), RequestBody.fromString("hack")));
+                    assertThrows(S3Exception.class, () -> restricted.deleteObject(DeleteObjectRequest.builder()
+                            .bucket(bucket).key(userAKey).build()));
                 }
             } finally {
                 cleaner.cleanBeforeSessionDelete(userA, session);
+                cleaner.cleanBeforeSessionDelete(userA, session + "-other");
                 cleaner.cleanBeforeSessionDelete(userB, session);
             }
-            assertTrue(context.getBean(SandboxFileStore.class).list(userA, UUID.randomUUID()).isEmpty());
+            ListObjectVersionsResponse remaining = context.getBean(S3Client.class).listObjectVersions(
+                    ListObjectVersionsRequest.builder()
+                            .bucket(required("SANDBOX_TEST_S3_BUCKET"))
+                            .prefix(userA + "/" + session + "/workspaces/")
+                            .build());
+            assertTrue(remaining.versions().isEmpty());
+            assertTrue(remaining.deleteMarkers().isEmpty());
         }
     }
 
