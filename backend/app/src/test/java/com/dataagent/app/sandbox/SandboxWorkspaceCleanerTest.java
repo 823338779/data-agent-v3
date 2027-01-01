@@ -39,9 +39,7 @@ class SandboxWorkspaceCleanerTest {
                 HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + mountServer.getAddress().getPort()),
                 props);
-        StaticListableBeanFactory factory = new StaticListableBeanFactory();
-        factory.addBean("mountClient", client);
-        cleaner = new SandboxWorkspaceCleaner(factory.getBeanProvider(WorkspaceMountClient.class), store);
+        cleaner = new SandboxWorkspaceCleaner(client, store);
     }
 
     @AfterEach

@@ -51,7 +51,7 @@ class SandboxServiceTest {
     private final SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stsProvider(stsStub.client()), storage, docker);
     private final List<String> mountEvents = new CopyOnWriteArrayList<>();
     private HttpServer mountServer;
-    private ObjectProvider<WorkspaceMountClient> mountClient;
+    private WorkspaceMountClient mountClient;
     private volatile int unmountStatus = 200;
     private volatile int mountStatus = 200;
 
@@ -59,14 +59,6 @@ class SandboxServiceTest {
         StaticListableBeanFactory factory = new StaticListableBeanFactory();
         factory.addBean("sts", client);
         return factory.getBeanProvider(StsClient.class);
-    }
-
-    private static ObjectProvider<WorkspaceMountClient> mountProvider(WorkspaceMountClient client) {
-        StaticListableBeanFactory factory = new StaticListableBeanFactory();
-        if (client != null) {
-            factory.addBean("mount", client);
-        }
-        return factory.getBeanProvider(WorkspaceMountClient.class);
     }
 
     @BeforeEach
@@ -77,10 +69,10 @@ class SandboxServiceTest {
         SandboxMountProperties mountProps = new SandboxMountProperties();
         mountProps.setRequestTimeoutSeconds(5);
         mountProps.setFlushTimeoutSeconds(5);
-        mountClient = mountProvider(new WorkspaceMountClient(
+        mountClient = new WorkspaceMountClient(
                 HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + mountServer.getAddress().getPort()),
-                mountProps));
+                mountProps);
     }
 
     @AfterEach

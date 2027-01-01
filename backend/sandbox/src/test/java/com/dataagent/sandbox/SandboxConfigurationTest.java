@@ -97,9 +97,10 @@ class SandboxConfigurationTest {
     void allowsPlaintextHttpEngineAndRejectsUnsupportedScheme() {
         try (AnnotationConfigApplicationContext httpCtx = context(Map.of(
                 "app.sandbox.docker.host", "http://127.0.0.1:2375",
+                "app.sandbox.mount.endpoint", "http://127.0.0.1:8443",
                 "app.sandbox.storage.bucket", "sandbox-exports"))) {
             assertEquals(1, httpCtx.getBeansOfType(DockerEngineClient.class).size());
-            assertTrue(httpCtx.getBeansOfType(WorkspaceMountClient.class).isEmpty());
+            assertEquals(1, httpCtx.getBeansOfType(WorkspaceMountClient.class).size());
         }
         assertThrows(org.springframework.beans.BeansException.class,
                 () -> context(properties("ftp://localhost:2375", identity)));

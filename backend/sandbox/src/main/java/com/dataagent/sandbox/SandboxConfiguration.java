@@ -3,7 +3,6 @@ package com.dataagent.sandbox;
 import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxMountProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,18 +40,19 @@ public class SandboxConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "app.sandbox.mount", name = "enabled", havingValue = "true")
     WorkspaceMountClient sandboxWorkspaceMountClient(SandboxMountProperties properties) throws Exception {
         URI endpoint = URI.create(properties.getEndpoint());
-        if (!"https".equals(endpoint.getScheme())) {
-            throw new IllegalArgumentException("工作区挂载服务必须使用 HTTPS 双向 TLS");
-        }
-        SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
-                properties.getTrustStore(), properties.getTrustStorePassword());
-        HttpClient http = HttpClient.newBuilder().sslContext(tls)
+        HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds())).build();
-        return new WorkspaceMountClient(http, endpoint, properties);
+                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds()));
+        if ("https".equals(endpoint.getScheme())) {
+            SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
+                    properties.getTrustStore(), properties.getTrustStorePassword());
+            builder.sslContext(tls);
+        } else if (!"http".equals(endpoint.getScheme())) {
+            throw new IllegalArgumentException("工作区挂载服务地址仅支持 http 或 https");
+        }
+        return new WorkspaceMountClient(builder.build(), endpoint, properties);
     }
 
     private SSLContext mutualTls(String keyStorePath, String keyStorePassword,

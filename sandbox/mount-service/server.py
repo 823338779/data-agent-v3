@@ -132,7 +132,14 @@ class MutualTlsHTTPServer(ThreadingHTTPServer):
             self.close_request(request)
 
 
-def build_server(app: MountServiceApp, host: str, port: int, cert: str, key: str, client_ca: str) -> ThreadingHTTPServer:
+def build_server(
+    app: MountServiceApp,
+    host: str,
+    port: int,
+    cert: str = "",
+    key: str = "",
+    client_ca: str = "",
+) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: Dict[str, Any]) -> None:
             raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -183,12 +190,14 @@ def build_server(app: MountServiceApp, host: str, port: int, cert: str, key: str
         def log_message(self, fmt: str, *args: Any) -> None:
             LOG.info("http %s %s", self.client_address[0], fmt % args)
 
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.load_cert_chain(certfile=cert, keyfile=key)
-    ctx.load_verify_locations(cafile=client_ca)
-    ctx.verify_mode = ssl.CERT_REQUIRED
-    return MutualTlsHTTPServer((host, port), Handler, ctx)
+    if cert and key and client_ca:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile=cert, keyfile=key)
+        ctx.load_verify_locations(cafile=client_ca)
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        return MutualTlsHTTPServer((host, port), Handler, ctx)
+    return ThreadingHTTPServer((host, port), Handler)
 
 
 def main() -> None:
@@ -212,9 +221,9 @@ def main() -> None:
         app,
         os.environ.get("BIND_HOST", "0.0.0.0"),
         int(os.environ.get("BIND_PORT", "8443")),
-        os.environ["TLS_CERT"],
-        os.environ["TLS_KEY"],
-        os.environ["TLS_CLIENT_CA"],
+        os.environ.get("TLS_CERT", ""),
+        os.environ.get("TLS_KEY", ""),
+        os.environ.get("TLS_CLIENT_CA", ""),
     )
     server.serve_forever()
 

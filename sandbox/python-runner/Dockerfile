@@ -14,6 +14,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk 
         pyarrow
 WORKDIR /work
 RUN mkdir -p /workspace && chown 10001:10001 /workspace && chmod 0777 /workspace
-COPY --chmod=555 runner.py uploader.py workspace_sync.py /opt/sandbox/
+COPY --chmod=555 runner.py uploader.py /opt/sandbox/
 USER 10001:10001
 ENTRYPOINT ["python3", "/opt/sandbox/runner.py"]

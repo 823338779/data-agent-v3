@@ -57,15 +57,11 @@ class WorkspaceSandboxIT {
         properties.put("app.sandbox.storage.secret-key", required("SANDBOX_TEST_S3_SECRET_KEY"));
         boolean hasSts = putIfPresent(properties, "app.sandbox.storage.sts-access-key", "SANDBOX_TEST_S3_STS_ACCESS_KEY")
                 & putIfPresent(properties, "app.sandbox.storage.sts-secret-key", "SANDBOX_TEST_S3_STS_SECRET_KEY");
-        if (putIfPresent(properties, "app.sandbox.mount.endpoint", "SANDBOX_TEST_MOUNT_ENDPOINT")) {
-            properties.put("app.sandbox.mount.enabled", "true");
-            putIfPresent(properties, "app.sandbox.mount.key-store", "SANDBOX_TEST_MOUNT_KEY_STORE");
-            putIfPresent(properties, "app.sandbox.mount.key-store-password", "SANDBOX_TEST_MOUNT_KEY_STORE_PASSWORD");
-            putIfPresent(properties, "app.sandbox.mount.trust-store", "SANDBOX_TEST_MOUNT_TRUST_STORE");
-            putIfPresent(properties, "app.sandbox.mount.trust-store-password", "SANDBOX_TEST_MOUNT_TRUST_STORE_PASSWORD");
-        } else {
-            properties.put("app.sandbox.mount.enabled", "false");
-        }
+        properties.put("app.sandbox.mount.endpoint", required("SANDBOX_TEST_MOUNT_ENDPOINT"));
+        putIfPresent(properties, "app.sandbox.mount.key-store", "SANDBOX_TEST_MOUNT_KEY_STORE");
+        putIfPresent(properties, "app.sandbox.mount.key-store-password", "SANDBOX_TEST_MOUNT_KEY_STORE_PASSWORD");
+        putIfPresent(properties, "app.sandbox.mount.trust-store", "SANDBOX_TEST_MOUNT_TRUST_STORE");
+        putIfPresent(properties, "app.sandbox.mount.trust-store-password", "SANDBOX_TEST_MOUNT_TRUST_STORE_PASSWORD");
 
         UUID userA = UUID.randomUUID();
         UUID userB = UUID.randomUUID();

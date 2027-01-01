@@ -9,7 +9,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @Setter
 @ConfigurationProperties(prefix = "app.sandbox.mount")
 public class SandboxMountProperties {
-    private String endpoint = "https://docker-host:8443";
+    private String endpoint = "http://127.0.0.1:8443";
     private String keyStore;
     private String keyStorePassword;
     private String trustStore;

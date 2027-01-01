@@ -77,8 +77,8 @@ class DockerPythonJobRunnerTest {
         SandboxStsCredentials uploadCreds = new SandboxStsCredentials(
                 "ASIA-UPLOAD", "private-secret", "upload-session-token", Instant.now().plusSeconds(3600));
         return runner.run(new SandboxRunRequest(
-                runId, "print('中文')", "sandbox/user/run/", "user/s1/workspaces/",
-                "/var/lib/sandbox-mount/runs/" + runId + "/mnt", uploadCreds, uploadCreds));
+                runId, "print('中文')", "sandbox/user/run/",
+                "/var/lib/sandbox-mount/runs/" + runId + "/mnt", uploadCreds));
     }
 
     @Test
