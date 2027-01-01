@@ -100,7 +100,7 @@ class ToolSchemaContractTest {
         AbstractTool<SearchKnowledgeArguments, SearchKnowledgeResponse> search = new SearchKnowledgeTool(
                 (id, query, kb, limit) -> List.of(), 5);
         check(search, "search_knowledge", Set.of("query", "knowledgeBaseId", "topK"), Set.of("query"));
-        AbstractTool<RunPythonArguments, SandboxResult> python = new RunPythonTool((owner, script) -> fail());
+        AbstractTool<RunPythonArguments, SandboxResult> python = new RunPythonTool((owner, session, script) -> fail());
         check(python, "run_python", Set.of("code"), Set.of("code"));
         String url = "http://127.0.0.1:1";
         AbstractTool<QuerySqlArguments, QuerySqlResponse> sql = new QuerySqlTool(url, id -> fail(), new GiteaClient(url + "/api/v1"));
@@ -112,7 +112,7 @@ class ToolSchemaContractTest {
 
     @Test void pythonAndKnowledgeUseTheirDeclaredArgumentTypes() throws Exception {
         ObjectMapper json = new ObjectMapper();
-        RunPythonTool python = new RunPythonTool((owner, script) -> fail());
+        RunPythonTool python = new RunPythonTool((owner, session, script) -> fail());
         JsonNode pythonSchema = json.readTree(python.getToolDefinition().inputSchema());
         assertEquals(json.readTree(JsonSchemaGenerator.generateForType(RunPythonArguments.class)), pythonSchema);
         assertTrue("x = 1\nprint(x)\n".matches(pythonSchema.at("/properties/code/pattern").asText()));

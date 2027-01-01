@@ -1,0 +1,36 @@
+package com.dataagent.app.sandbox;
+
+import com.dataagent.model.account.AccountException;
+import com.dataagent.model.sandbox.WorkspaceSessionLockState;
+import com.dataagent.sandbox.WorkspaceMountClient;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+
+import java.util.UUID;
+
+/** 删除空闲会话前同步校验挂载锁并清空 MinIO 会话工作区（无新表同步清理）。 */
+@Component
+@ConditionalOnProperty(prefix = "app.sandbox", name = "enabled", havingValue = "true")
+@RequiredArgsConstructor
+public class SandboxWorkspaceCleaner {
+    private final WorkspaceMountClient mountClient;
+    private final SandboxFileStore fileStore;
+
+    public void cleanBeforeSessionDelete(UUID userId, String sessionId) {
+        WorkspaceSessionLockState lockState;
+        try {
+            lockState = mountClient.sessionStatus(userId, sessionId);
+        } catch (RuntimeException failure) {
+            throw new AccountException(503, "WORKSPACE_CLEANUP_FAILED", "无法确认会话工作区挂载状态，请稍后重试");
+        }
+        if (lockState != WorkspaceSessionLockState.FREE) {
+            throw new AccountException(409, "WORKSPACE_LOCKED", "会话工作区正在使用或存在待恢复缓存，请先完成处理后再删除");
+        }
+        try {
+            fileStore.deleteWorkspace(userId, sessionId);
+        } catch (RuntimeException failure) {
+            throw new AccountException(503, "WORKSPACE_CLEANUP_FAILED", "会话工作区清理失败，请稍后重试");
+        }
+    }
+}

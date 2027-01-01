@@ -4,5 +4,5 @@ import com.dataagent.model.sandbox.SandboxResult;
 import java.util.UUID;
 
 public interface SandboxExecutor {
-    SandboxResult execute(UUID userId, String code);
+    SandboxResult execute(UUID userId, String sessionId, String code);
 }

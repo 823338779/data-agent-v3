@@ -1,5 +1,6 @@
 package com.dataagent.app.conversation;
 
+import com.dataagent.app.sandbox.SandboxWorkspaceCleaner;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AcceptedRun;
@@ -28,6 +29,7 @@ import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,6 +46,7 @@ public class ConversationSessionService {
     private final HistoryMessagePersistenceService historyMessagePersistenceService;
     private final GitChangeSetPersistenceService gitChangeSetPersistenceService;
     private final RunContextFactory runContextFactory;
+    private final ObjectProvider<SandboxWorkspaceCleaner> sandboxWorkspaceCleaner;
 
     @Transactional
     public AcceptedRun acceptChatTurn(AccountIdentity identity, ChatRequest request) {
@@ -86,6 +89,10 @@ public class ConversationSessionService {
         }
         if (gitChangeSetPersistenceService.hasSubmitting(userId, sessionId)) {
             throw new AccountException(409, "COMMIT_PENDING", "提交结果尚未确认");
+        }
+        SandboxWorkspaceCleaner cleaner = sandboxWorkspaceCleaner.getIfAvailable();
+        if (cleaner != null) {
+            cleaner.cleanBeforeSessionDelete(userId, sessionId);
         }
         chatSessionPersistenceService.delete(userId, sessionId);
     }

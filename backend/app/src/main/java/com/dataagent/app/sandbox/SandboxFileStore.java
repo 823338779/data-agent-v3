@@ -8,14 +8,19 @@ import org.springframework.stereotype.Component;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.model.Delete;
+import software.amazon.awssdk.services.s3.model.DeleteMarkerEntry;
 import software.amazon.awssdk.services.s3.model.DeleteObjectsRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsRequest;
+import software.amazon.awssdk.services.s3.model.ListObjectVersionsResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ObjectIdentifier;
+import software.amazon.awssdk.services.s3.model.ObjectVersion;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
@@ -55,6 +60,35 @@ public class SandboxFileStore {
         if (client.deleteObjects(DeleteObjectsRequest.builder().bucket(storage.getBucket())
                 .delete(Delete.builder().objects(keys).build()).build()).hasErrors()) {
             throw new IllegalStateException("沙箱文件清理失败");
+        }
+    }
+
+    public void deleteWorkspace(UUID userId, String sessionId) {
+        String prefix = SandboxCredentialIssuer.workspacePrefix(userId, sessionId);
+        while (true) {
+            ListObjectVersionsResponse page = client.listObjectVersions(ListObjectVersionsRequest.builder()
+                    .bucket(storage.getBucket())
+                    .prefix(prefix)
+                    .build());
+            List<ObjectIdentifier> batch = new ArrayList<>();
+            for (ObjectVersion version : page.versions()) {
+                batch.add(ObjectIdentifier.builder().key(version.key()).versionId(version.versionId()).build());
+            }
+            for (DeleteMarkerEntry marker : page.deleteMarkers()) {
+                batch.add(ObjectIdentifier.builder().key(marker.key()).versionId(marker.versionId()).build());
+            }
+            if (batch.isEmpty()) {
+                break;
+            }
+            for (int start = 0; start < batch.size(); start += 1000) {
+                List<ObjectIdentifier> slice = batch.subList(start, Math.min(batch.size(), start + 1000));
+                if (client.deleteObjects(DeleteObjectsRequest.builder()
+                        .bucket(storage.getBucket())
+                        .delete(Delete.builder().objects(slice).build())
+                        .build()).hasErrors()) {
+                    throw new IllegalStateException("会话工作区清理失败");
+                }
+            }
         }
     }
 
