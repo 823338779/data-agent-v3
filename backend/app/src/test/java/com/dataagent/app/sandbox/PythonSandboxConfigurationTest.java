@@ -3,13 +3,19 @@ package com.dataagent.app.sandbox;
 import com.dataagent.app.api.SandboxFileController;
 import com.dataagent.app.config.PythonSandboxConfiguration;
 import com.dataagent.sandbox.SandboxConfiguration;
-import io.fabric8.kubernetes.client.KubernetesClient;
+import com.dataagent.sandbox.DockerEngineClient;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sts.StsClient;
 
 import java.util.List;
 import java.util.Map;
@@ -20,10 +26,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class PythonSandboxConfigurationTest {
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
-    void sandboxSwitchControlsToolAndDownloads(boolean enabled) {
+    void sandboxSwitchControlsToolAndDownloads(boolean enabled, @TempDir Path directory) throws Exception {
+        Path certificates = directory.resolve("test.p12");
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        store.load(null, "test-password".toCharArray());
+        try (OutputStream target = Files.newOutputStream(certificates)) {
+            store.store(target, "test-password".toCharArray());
+        }
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test",
-                    Map.of("app.sandbox.enabled", String.valueOf(enabled))));
+                    Map.of("app.sandbox.enabled", String.valueOf(enabled),
+                            "app.sandbox.docker.key-store", certificates.toString(),
+                            "app.sandbox.docker.key-store-password", "test-password",
+                            "app.sandbox.docker.trust-store", certificates.toString(),
+                            "app.sandbox.docker.trust-store-password", "test-password",
+                            "app.sandbox.storage.sts-access-key", "sts-user",
+                            "app.sandbox.storage.sts-secret-key", "sts-secret")));
             context.register(PythonSandboxConfiguration.class, SandboxConfiguration.class, SandboxFileController.class);
             context.scan("com.dataagent.sandbox", "com.dataagent.app.sandbox", "com.dataagent.tool.sandbox");
             context.refresh();
@@ -31,7 +49,8 @@ class PythonSandboxConfigurationTest {
                     .map(tool -> tool.getToolDefinition().name()).toList();
             assertFalse(names.contains("export_excel"));
             assertEquals(enabled ? List.of("run_python") : List.of(), names);
-            for (Class<?> bean : List.of(SandboxFileController.class, KubernetesClient.class, S3Client.class)) {
+            for (Class<?> bean : List.of(SandboxFileController.class, DockerEngineClient.class,
+                    S3Client.class, StsClient.class, SandboxCredentialIssuer.class)) {
                 assertEquals(enabled ? 1 : 0, context.getBeansOfType(bean).size());
             }
         }
