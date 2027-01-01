@@ -106,9 +106,16 @@ class SandboxConfigurationTest {
     }
 
     @Test
-    void rejectsPlaintextRemoteEngine() {
+    void allowsPlaintextHttpEngineAndRejectsUnsupportedScheme() {
+        try (AnnotationConfigApplicationContext httpCtx = context(Map.of(
+                "app.sandbox.enabled", "true",
+                "app.sandbox.docker.host", "http://127.0.0.1:2375",
+                "app.sandbox.storage.bucket", "sandbox-exports"))) {
+            assertEquals(1, httpCtx.getBeansOfType(DockerEngineClient.class).size());
+            assertTrue(httpCtx.getBeansOfType(WorkspaceMountClient.class).isEmpty());
+        }
         assertThrows(org.springframework.beans.BeansException.class,
-                () -> context(properties("http://localhost:2375", identity)));
+                () -> context(properties("ftp://localhost:2375", identity)));
     }
 
     @Test
@@ -160,6 +167,7 @@ class SandboxConfigurationTest {
         map.put("app.sandbox.docker.key-store-password", "test-password");
         map.put("app.sandbox.docker.trust-store", trustStore.toString());
         map.put("app.sandbox.docker.trust-store-password", "test-password");
+        map.put("app.sandbox.mount.enabled", "true");
         map.put("app.sandbox.mount.endpoint", "https://localhost:8443");
         map.put("app.sandbox.mount.key-store", identity.toString());
         map.put("app.sandbox.mount.key-store-password", "test-password");

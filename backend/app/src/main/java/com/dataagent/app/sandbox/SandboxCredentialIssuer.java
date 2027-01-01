@@ -4,6 +4,7 @@ import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import com.dataagent.model.sandbox.SandboxStsCredentials;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import software.amazon.awssdk.services.sts.StsClient;
@@ -26,7 +27,7 @@ public class SandboxCredentialIssuer {
     private static final long CLEANUP_MARGIN_SECONDS = 1800L;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    private final StsClient stsClient;
+    private final ObjectProvider<StsClient> stsClientProvider;
     private final SandboxStorageProperties storage;
     private final SandboxDockerProperties docker;
 
@@ -77,6 +78,10 @@ public class SandboxCredentialIssuer {
     }
 
     private SandboxStsCredentials assume(String sessionName, String policy) {
+        StsClient stsClient = stsClientProvider.getIfAvailable();
+        if (stsClient == null) {
+            return new SandboxStsCredentials(storage.getAccessKey(), storage.getSecretKey(), null, null);
+        }
         int duration = (int) Math.max(storage.getStsDurationSeconds(),
                 docker.getActiveDeadlineSeconds() + CLEANUP_MARGIN_SECONDS);
         Credentials credentials = stsClient.assumeRole(AssumeRoleRequest.builder()

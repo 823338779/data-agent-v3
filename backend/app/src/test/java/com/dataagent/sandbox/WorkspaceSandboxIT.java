@@ -44,10 +44,10 @@ class WorkspaceSandboxIT {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("app.sandbox.enabled", "true");
         properties.put("app.sandbox.docker.host", required("SANDBOX_TEST_DOCKER_HOST"));
-        properties.put("app.sandbox.docker.key-store", required("SANDBOX_TEST_DOCKER_KEY_STORE"));
-        properties.put("app.sandbox.docker.key-store-password", required("SANDBOX_TEST_DOCKER_KEY_STORE_PASSWORD"));
-        properties.put("app.sandbox.docker.trust-store", required("SANDBOX_TEST_DOCKER_TRUST_STORE"));
-        properties.put("app.sandbox.docker.trust-store-password", required("SANDBOX_TEST_DOCKER_TRUST_STORE_PASSWORD"));
+        putIfPresent(properties, "app.sandbox.docker.key-store", "SANDBOX_TEST_DOCKER_KEY_STORE");
+        putIfPresent(properties, "app.sandbox.docker.key-store-password", "SANDBOX_TEST_DOCKER_KEY_STORE_PASSWORD");
+        putIfPresent(properties, "app.sandbox.docker.trust-store", "SANDBOX_TEST_DOCKER_TRUST_STORE");
+        putIfPresent(properties, "app.sandbox.docker.trust-store-password", "SANDBOX_TEST_DOCKER_TRUST_STORE_PASSWORD");
         properties.put("app.sandbox.docker.active-deadline-seconds", "60");
         properties.put("app.sandbox.docker.image", required("SANDBOX_TEST_DOCKER_IMAGE"));
         properties.put("app.sandbox.docker.storage-endpoint", required("SANDBOX_TEST_DOCKER_STORAGE_ENDPOINT"));
@@ -56,13 +56,17 @@ class WorkspaceSandboxIT {
         properties.put("app.sandbox.storage.bucket", required("SANDBOX_TEST_S3_BUCKET"));
         properties.put("app.sandbox.storage.access-key", required("SANDBOX_TEST_S3_ACCESS_KEY"));
         properties.put("app.sandbox.storage.secret-key", required("SANDBOX_TEST_S3_SECRET_KEY"));
-        properties.put("app.sandbox.storage.sts-access-key", required("SANDBOX_TEST_S3_STS_ACCESS_KEY"));
-        properties.put("app.sandbox.storage.sts-secret-key", required("SANDBOX_TEST_S3_STS_SECRET_KEY"));
-        properties.put("app.sandbox.mount.endpoint", required("SANDBOX_TEST_MOUNT_ENDPOINT"));
-        properties.put("app.sandbox.mount.key-store", required("SANDBOX_TEST_MOUNT_KEY_STORE"));
-        properties.put("app.sandbox.mount.key-store-password", required("SANDBOX_TEST_MOUNT_KEY_STORE_PASSWORD"));
-        properties.put("app.sandbox.mount.trust-store", required("SANDBOX_TEST_MOUNT_TRUST_STORE"));
-        properties.put("app.sandbox.mount.trust-store-password", required("SANDBOX_TEST_MOUNT_TRUST_STORE_PASSWORD"));
+        boolean hasSts = putIfPresent(properties, "app.sandbox.storage.sts-access-key", "SANDBOX_TEST_S3_STS_ACCESS_KEY")
+                & putIfPresent(properties, "app.sandbox.storage.sts-secret-key", "SANDBOX_TEST_S3_STS_SECRET_KEY");
+        if (putIfPresent(properties, "app.sandbox.mount.endpoint", "SANDBOX_TEST_MOUNT_ENDPOINT")) {
+            properties.put("app.sandbox.mount.enabled", "true");
+            putIfPresent(properties, "app.sandbox.mount.key-store", "SANDBOX_TEST_MOUNT_KEY_STORE");
+            putIfPresent(properties, "app.sandbox.mount.key-store-password", "SANDBOX_TEST_MOUNT_KEY_STORE_PASSWORD");
+            putIfPresent(properties, "app.sandbox.mount.trust-store", "SANDBOX_TEST_MOUNT_TRUST_STORE");
+            putIfPresent(properties, "app.sandbox.mount.trust-store-password", "SANDBOX_TEST_MOUNT_TRUST_STORE_PASSWORD");
+        } else {
+            properties.put("app.sandbox.mount.enabled", "false");
+        }
 
         UUID userA = UUID.randomUUID();
         UUID userB = UUID.randomUUID();
@@ -104,25 +108,27 @@ class WorkspaceSandboxIT {
                         "from pathlib import Path; print(Path('report.csv').exists())");
                 assertEquals("False\n", otherUser.stdout());
 
-                // STS prefix isolation: scoped credentials for userB cannot list/get/put/delete userA's prefix
-                String userAKey = userA + "/" + session + "/workspaces/report.csv";
-                SandboxStsCredentials scoped = issuer.issueWorkspaceCredentials(userB, session);
-                try (S3Client restricted = S3Client.builder()
-                        .endpointOverride(URI.create(required("SANDBOX_TEST_S3_ENDPOINT")))
-                        .region(Region.US_EAST_1)
-                        .forcePathStyle(true)
-                        .credentialsProvider(StaticCredentialsProvider.create(AwsSessionCredentials.create(
-                                scoped.accessKeyId(), scoped.secretAccessKey(), scoped.sessionToken())))
-                        .build()) {
-                    String bucket = required("SANDBOX_TEST_S3_BUCKET");
-                    assertThrows(S3Exception.class, () -> restricted.listObjectsV2(ListObjectsV2Request.builder()
-                            .bucket(bucket).prefix(userA + "/" + session + "/workspaces/").build()));
-                    assertThrows(S3Exception.class, () -> restricted.getObject(GetObjectRequest.builder()
-                            .bucket(bucket).key(userAKey).build()));
-                    assertThrows(S3Exception.class, () -> restricted.putObject(PutObjectRequest.builder()
-                            .bucket(bucket).key(userAKey).build(), RequestBody.fromString("hack")));
-                    assertThrows(S3Exception.class, () -> restricted.deleteObject(DeleteObjectRequest.builder()
-                            .bucket(bucket).key(userAKey).build()));
+                // STS prefix isolation (when STS is configured): scoped credentials for userB cannot access userA's prefix
+                if (hasSts) {
+                    String userAKey = userA + "/" + session + "/workspaces/report.csv";
+                    SandboxStsCredentials scoped = issuer.issueWorkspaceCredentials(userB, session);
+                    try (S3Client restricted = S3Client.builder()
+                            .endpointOverride(URI.create(required("SANDBOX_TEST_S3_ENDPOINT")))
+                            .region(Region.US_EAST_1)
+                            .forcePathStyle(true)
+                            .credentialsProvider(StaticCredentialsProvider.create(AwsSessionCredentials.create(
+                                    scoped.accessKeyId(), scoped.secretAccessKey(), scoped.sessionToken())))
+                            .build()) {
+                        String bucket = required("SANDBOX_TEST_S3_BUCKET");
+                        assertThrows(S3Exception.class, () -> restricted.listObjectsV2(ListObjectsV2Request.builder()
+                                .bucket(bucket).prefix(userA + "/" + session + "/workspaces/").build()));
+                        assertThrows(S3Exception.class, () -> restricted.getObject(GetObjectRequest.builder()
+                                .bucket(bucket).key(userAKey).build()));
+                        assertThrows(S3Exception.class, () -> restricted.putObject(PutObjectRequest.builder()
+                                .bucket(bucket).key(userAKey).build(), RequestBody.fromString("hack")));
+                        assertThrows(S3Exception.class, () -> restricted.deleteObject(DeleteObjectRequest.builder()
+                                .bucket(bucket).key(userAKey).build()));
+                    }
                 }
             } finally {
                 cleaner.cleanBeforeSessionDelete(userA, session);
@@ -144,6 +150,15 @@ class WorkspaceSandboxIT {
                 AccountToolContext.TOOL_CONTEXT_KEY, new AccountToolContext(userId, "test", "unused", 1L, null),
                 AgentTool.SESSION_ID, sessionId));
         return json.readValue(tool.call(json.writeValueAsString(Map.of("code", code)), ctx), SandboxResult.class);
+    }
+
+    private boolean putIfPresent(Map<String, Object> properties, String key, String envName) {
+        String value = System.getenv(envName);
+        if (value != null && !value.isBlank()) {
+            properties.put(key, value);
+            return true;
+        }
+        return false;
     }
 
     private String required(String name) {

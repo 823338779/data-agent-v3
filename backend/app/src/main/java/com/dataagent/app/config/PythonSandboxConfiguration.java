@@ -3,6 +3,7 @@ package com.dataagent.app.config;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import java.net.URI;
 import java.time.Clock;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,13 +27,10 @@ public class PythonSandboxConfiguration {
     }
 
     @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("!'${app.sandbox.storage.sts-access-key:}'.isBlank() && !'${app.sandbox.storage.sts-secret-key:}'.isBlank()")
     StsClient sandboxStsClient(SandboxStorageProperties storage) {
         String endpoint = storage.getStsEndpoint() == null || storage.getStsEndpoint().isBlank()
                 ? storage.getEndpoint() : storage.getStsEndpoint();
-        if (storage.getStsAccessKey() == null || storage.getStsAccessKey().isBlank()
-                || storage.getStsSecretKey() == null || storage.getStsSecretKey().isBlank()) {
-            throw new IllegalArgumentException("启用沙箱必须配置非 root 的 STS 签发账号");
-        }
         return StsClient.builder().endpointOverride(URI.create(endpoint))
                 .region(Region.of(storage.getRegion()))
                 .credentialsProvider(StaticCredentialsProvider.create(

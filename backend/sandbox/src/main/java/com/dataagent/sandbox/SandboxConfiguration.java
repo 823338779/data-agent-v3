@@ -28,18 +28,21 @@ public class SandboxConfiguration {
     @Bean
     DockerEngineClient sandboxDockerClient(SandboxDockerProperties properties) throws Exception {
         URI host = URI.create(properties.getHost());
-        if (!"https".equals(host.getScheme())) {
-            throw new IllegalArgumentException("远程 Docker Engine 必须使用 HTTPS 双向 TLS");
-        }
-        SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
-                properties.getTrustStore(), properties.getTrustStorePassword());
-        HttpClient http = HttpClient.newBuilder().sslContext(tls)
+        HttpClient.Builder builder = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds())).build();
-        return new DockerEngineClient(http, host, properties);
+                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds()));
+        if ("https".equals(host.getScheme())) {
+            SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
+                    properties.getTrustStore(), properties.getTrustStorePassword());
+            builder.sslContext(tls);
+        } else if (!"http".equals(host.getScheme())) {
+            throw new IllegalArgumentException("Docker Engine 地址仅支持 http 或 https");
+        }
+        return new DockerEngineClient(builder.build(), host, properties);
     }
 
     @Bean
+    @ConditionalOnProperty(prefix = "app.sandbox.mount", name = "enabled", havingValue = "true")
     WorkspaceMountClient sandboxWorkspaceMountClient(SandboxMountProperties properties) throws Exception {
         URI endpoint = URI.create(properties.getEndpoint());
         if (!"https".equals(endpoint.getScheme())) {

@@ -44,8 +44,11 @@ class ConversationSessionServiceTest {
                 HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + mountServer.getAddress().getPort()),
                 mountProps);
+        StaticListableBeanFactory mountFactory = new StaticListableBeanFactory();
+        mountFactory.addBean("mountClient", mountClient);
         SandboxWorkspaceCleaner cleaner = new SandboxWorkspaceCleaner(
-                mountClient, new SandboxFileStore(s3.client(), new SandboxStorageProperties()));
+                mountFactory.getBeanProvider(WorkspaceMountClient.class),
+                new SandboxFileStore(s3.client(), new SandboxStorageProperties()));
         StaticListableBeanFactory beanFactory = new StaticListableBeanFactory();
         beanFactory.addBean("sandboxWorkspaceCleaner", cleaner);
         service = new ConversationSessionService(

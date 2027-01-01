@@ -35,25 +35,47 @@ public class DockerPythonJobRunner implements PythonJobRunner {
     public PythonOutput run(SandboxRunRequest request) {
         UUID runId = request.runId();
         String code = request.code();
-        String outputPrefix = request.outputPrefix();
+        boolean bindWorkspace = request.workspaceHostPath() != null && !request.workspaceHostPath().isBlank();
         String volume = "python-" + runId;
+        String workspaceVolume = volume + "-ws";
+        String puller = volume + "-pull";
         String runner = volume + "-runner";
+        String pusher = volume + "-push";
         String uploader = volume + "-uploader";
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getActiveDeadlineSeconds());
         Map<String, String> labels = Map.of("app", "data-agent-python-sandbox", "sandbox-run-id", runId.toString());
         boolean runnerStopped = false;
+        boolean workspacePulled = false;
         RuntimeException primaryFailure = null;
         try {
             engine.command("POST", "/volumes/create", Map.of("Name", volume, "Labels", labels), deadline);
-            engine.command("POST", "/containers/create?name=" + runner, container(volume, labels, false, request), deadline);
+            if (!bindWorkspace) {
+                engine.command("POST", "/volumes/create", Map.of("Name", workspaceVolume, "Labels", labels), deadline);
+                engine.command("POST", "/containers/create?name=" + puller,
+                        syncContainer(workspaceVolume, labels, "pull", request), deadline);
+                engine.initWorkspaceDir(puller, deadline);
+                engine.command("POST", "/containers/" + puller + "/start", null, deadline);
+                int pullExit = await(puller, deadline);
+                if (pullExit != 0) {
+                    throw new IllegalStateException("工作区拉取失败，请检查 MinIO 存储服务");
+                }
+                workspacePulled = true;
+            }
+            engine.command("POST", "/containers/create?name=" + runner,
+                    container(volume, workspaceVolume, labels, false, bindWorkspace, request), deadline);
             engine.uploadScript(runner, code, deadline);
             engine.command("POST", "/containers/" + runner + "/start", null, deadline);
             int exit = await(runner, deadline);
             PythonOutput output = readOutput(runner, exit, deadline);
+            if (!bindWorkspace) {
+                pushWorkspace(workspaceVolume, pusher, labels, request, deadline);
+                workspacePulled = false;
+            }
             if (exit != 0) {
                 throw new IllegalStateException("Python 退出码 " + exit + "\n" + output.stdout() + output.stderr());
             }
-            engine.command("POST", "/containers/create?name=" + uploader, container(volume, labels, true, request), deadline);
+            engine.command("POST", "/containers/create?name=" + uploader,
+                    container(volume, workspaceVolume, labels, true, bindWorkspace, request), deadline);
             engine.command("POST", "/containers/" + uploader + "/start", null, deadline);
             int uploadExit = await(uploader, deadline);
             String uploadLog = engine.logs(uploader, deadline);
@@ -72,7 +94,25 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             try {
                 interrupted |= cleanup("/containers/" + uploader + "?force=true");
                 runnerStopped = deleteRequired("/containers/" + runner + "?force=true");
+                if (!bindWorkspace && workspacePulled && runnerStopped) {
+                    try {
+                        long pushDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(Math.max(docker.getRequestTimeoutSeconds() * 3L, 30L));
+                        pushWorkspace(workspaceVolume, pusher, labels, request, pushDeadline);
+                    } catch (InterruptedException pushInterrupted) {
+                        interrupted = true;
+                        LOG.warn("工作区回写中断：{}", runId);
+                    } catch (RuntimeException pushFailure) {
+                        LOG.warn("工作区回写失败：{}", runId);
+                    }
+                }
+                if (!bindWorkspace) {
+                    interrupted |= cleanup("/containers/" + pusher + "?force=true");
+                    interrupted |= cleanup("/containers/" + puller + "?force=true");
+                }
                 interrupted |= cleanup("/volumes/" + volume);
+                if (!bindWorkspace) {
+                    interrupted |= cleanup("/volumes/" + workspaceVolume);
+                }
             } catch (InterruptedException stopInterrupted) {
                 interrupted = true;
             } finally {
@@ -89,24 +129,57 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         }
     }
 
-    private Map<String, Object> container(String volume, Map<String, String> labels, boolean uploader, SandboxRunRequest request) {
-        Map<String, Object> host = new LinkedHashMap<>();
-        host.put("NetworkMode", uploader ? docker.getUploaderNetwork() : "none");
-        host.put("ReadonlyRootfs", true);
-        host.put("CapDrop", List.of("ALL"));
-        host.put("SecurityOpt", List.of("no-new-privileges:true"));
-        host.put("NanoCpus", docker.getNanoCpus());
-        host.put("Memory", docker.getMemoryBytes());
-        host.put("MemorySwap", docker.getMemoryBytes());
-        host.put("PidsLimit", docker.getPidsLimit());
-        host.put("RestartPolicy", Map.of("Name", "no"));
-        host.put("Tmpfs", Map.of("/tmp", "rw,noexec,nosuid,nodev,size=" + docker.getTmpSizeBytes() + ",mode=1777"));
-        host.put("LogConfig", Map.of("Type", "local", "Config",
-                Map.of("max-size", "1m", "max-file", "1", "compress", "false")));
+    private void pushWorkspace(String workspaceVolume, String pusher, Map<String, String> labels,
+            SandboxRunRequest request, long deadline) throws InterruptedException {
+        engine.command("POST", "/containers/create?name=" + pusher,
+                syncContainer(workspaceVolume, labels, "push", request), deadline);
+        engine.command("POST", "/containers/" + pusher + "/start", null, deadline);
+        int pushExit = await(pusher, deadline);
+        if (pushExit != 0) {
+            throw new IllegalStateException("工作区回写 MinIO 失败");
+        }
+    }
+
+    private Map<String, Object> syncContainer(String workspaceVolume, Map<String, String> labels,
+            String mode, SandboxRunRequest request) {
+        boolean readOnly = "push".equals(mode);
+        Map<String, Object> host = baseHostConfig(docker.getUploaderNetwork());
+        host.put("Mounts", List.of(Map.of("Type", "volume", "Source", workspaceVolume, "Target", "/workspace", "ReadOnly", readOnly)));
+        Map<String, Object> config = new LinkedHashMap<>();
+        config.put("Image", docker.getImage());
+        config.put("User", "10001:10001");
+        config.put("WorkingDir", "/workspace");
+        config.put("Entrypoint", List.of("python3"));
+        config.put("Cmd", List.of("-I", "/opt/sandbox/workspace_sync.py", mode));
+        config.put("Labels", labels);
+        config.put("HostConfig", host);
+        SandboxStsCredentials creds = request.workspaceCredentials();
+        List<String> env = new ArrayList<>(List.of(
+                "S3_ENDPOINT=" + storageEndpoint(),
+                "S3_REGION=" + storage.getRegion(),
+                "S3_BUCKET=" + storage.getBucket(),
+                "S3_PATH_STYLE=" + storage.isPathStyleAccess(),
+                "S3_WORKSPACE_PREFIX=" + request.workspacePrefix(),
+                "S3_ACCESS_KEY=" + creds.accessKeyId(),
+                "S3_SECRET_KEY=" + creds.secretAccessKey()));
+        if (creds.sessionToken() != null && !creds.sessionToken().isBlank()) {
+            env.add("S3_SESSION_TOKEN=" + creds.sessionToken());
+        }
+        config.put("Env", env);
+        return config;
+    }
+
+    private Map<String, Object> container(String volume, String workspaceVolume, Map<String, String> labels,
+            boolean uploader, boolean bindWorkspace, SandboxRunRequest request) {
+        Map<String, Object> host = baseHostConfig(uploader ? docker.getUploaderNetwork() : "none");
         List<Map<String, Object>> mounts = new ArrayList<>();
         mounts.add(Map.of("Type", "volume", "Source", volume, "Target", "/work", "ReadOnly", uploader));
         if (!uploader) {
-            mounts.add(Map.of("Type", "bind", "Source", request.workspaceHostPath(), "Target", "/workspace", "ReadOnly", false));
+            if (bindWorkspace) {
+                mounts.add(Map.of("Type", "bind", "Source", request.workspaceHostPath(), "Target", "/workspace", "ReadOnly", false));
+            } else {
+                mounts.add(Map.of("Type", "volume", "Source", workspaceVolume, "Target", "/workspace", "ReadOnly", false));
+            }
         }
         host.put("Mounts", mounts);
         Map<String, Object> config = new LinkedHashMap<>();
@@ -118,10 +191,9 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         config.put("Labels", labels);
         config.put("HostConfig", host);
         if (uploader) {
-            String endpoint = docker.getStorageEndpoint() == null ? storage.getEndpoint() : docker.getStorageEndpoint();
             SandboxStsCredentials uploadCreds = request.uploadCredentials();
             List<String> env = new ArrayList<>(List.of(
-                    "S3_ENDPOINT=" + endpoint,
+                    "S3_ENDPOINT=" + storageEndpoint(),
                     "S3_REGION=" + storage.getRegion(),
                     "S3_BUCKET=" + storage.getBucket(),
                     "S3_PATH_STYLE=" + storage.isPathStyleAccess(),
@@ -134,6 +206,28 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             config.put("Env", env);
         }
         return config;
+    }
+
+    private Map<String, Object> baseHostConfig(String networkMode) {
+        Map<String, Object> host = new LinkedHashMap<>();
+        host.put("NetworkMode", networkMode);
+        host.put("ReadonlyRootfs", true);
+        host.put("CapDrop", List.of("ALL"));
+        host.put("SecurityOpt", List.of("no-new-privileges:true"));
+        host.put("NanoCpus", docker.getNanoCpus());
+        host.put("Memory", docker.getMemoryBytes());
+        host.put("MemorySwap", docker.getMemoryBytes());
+        host.put("PidsLimit", docker.getPidsLimit());
+        host.put("RestartPolicy", Map.of("Name", "no"));
+        host.put("Tmpfs", Map.of("/tmp", "rw,noexec,nosuid,nodev,size=" + docker.getTmpSizeBytes() + ",mode=1777"));
+        host.put("LogConfig", Map.of("Type", "local", "Config",
+                Map.of("max-size", "1m", "max-file", "1", "compress", "false")));
+        return host;
+    }
+
+    private String storageEndpoint() {
+        return docker.getStorageEndpoint() == null || docker.getStorageEndpoint().isBlank()
+                ? storage.getEndpoint() : docker.getStorageEndpoint();
     }
 
     private int await(String container, long deadline) throws InterruptedException {

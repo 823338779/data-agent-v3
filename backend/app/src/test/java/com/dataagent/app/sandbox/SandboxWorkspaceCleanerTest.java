@@ -9,6 +9,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import software.amazon.awssdk.services.s3.model.ObjectVersion;
 
 import java.io.IOException;
@@ -38,7 +39,9 @@ class SandboxWorkspaceCleanerTest {
                 HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + mountServer.getAddress().getPort()),
                 props);
-        cleaner = new SandboxWorkspaceCleaner(client, store);
+        StaticListableBeanFactory factory = new StaticListableBeanFactory();
+        factory.addBean("mountClient", client);
+        cleaner = new SandboxWorkspaceCleaner(factory.getBeanProvider(WorkspaceMountClient.class), store);
     }
 
     @AfterEach

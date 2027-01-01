@@ -21,6 +21,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.DefaultToolExecutionExceptionProcessor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import software.amazon.awssdk.services.sts.StsClient;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -45,12 +48,26 @@ class SandboxServiceTest {
     private final SandboxStorageProperties storage = new SandboxStorageProperties();
     private final SandboxDockerProperties docker = new SandboxDockerProperties();
     private final SandboxFileStore store = new SandboxFileStore(backend.client(), storage);
-    private final SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stsStub.client(), storage, docker);
+    private final SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stsProvider(stsStub.client()), storage, docker);
     private final List<String> mountEvents = new CopyOnWriteArrayList<>();
     private HttpServer mountServer;
-    private WorkspaceMountClient mountClient;
+    private ObjectProvider<WorkspaceMountClient> mountClient;
     private volatile int unmountStatus = 200;
     private volatile int mountStatus = 200;
+
+    private static ObjectProvider<StsClient> stsProvider(StsClient client) {
+        StaticListableBeanFactory factory = new StaticListableBeanFactory();
+        factory.addBean("sts", client);
+        return factory.getBeanProvider(StsClient.class);
+    }
+
+    private static ObjectProvider<WorkspaceMountClient> mountProvider(WorkspaceMountClient client) {
+        StaticListableBeanFactory factory = new StaticListableBeanFactory();
+        if (client != null) {
+            factory.addBean("mount", client);
+        }
+        return factory.getBeanProvider(WorkspaceMountClient.class);
+    }
 
     @BeforeEach
     void startMountServer() throws IOException {
@@ -60,10 +77,10 @@ class SandboxServiceTest {
         SandboxMountProperties mountProps = new SandboxMountProperties();
         mountProps.setRequestTimeoutSeconds(5);
         mountProps.setFlushTimeoutSeconds(5);
-        mountClient = new WorkspaceMountClient(
+        mountClient = mountProvider(new WorkspaceMountClient(
                 HttpClient.newHttpClient(),
                 URI.create("http://127.0.0.1:" + mountServer.getAddress().getPort()),
-                mountProps);
+                mountProps));
     }
 
     @AfterEach

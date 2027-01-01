@@ -4,6 +4,9 @@ import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import com.dataagent.model.sandbox.SandboxStsCredentials;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -17,12 +20,30 @@ import static org.junit.jupiter.api.Assertions.*;
 class SandboxCredentialIssuerTest {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    private static ObjectProvider<StsClient> providerOf(StsClient client) {
+        StaticListableBeanFactory factory = new StaticListableBeanFactory();
+        if (client != null) {
+            factory.addBean("stsClient", client);
+        }
+        return factory.getBeanProvider(StsClient.class);
+    }
+
+    @Test
+    void fallsBackToDirectStorageCredentialsWhenStsIsNotConfigured() {
+        SandboxStorageProperties storage = new SandboxStorageProperties();
+        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(providerOf(null), storage, new SandboxDockerProperties());
+        SandboxStsCredentials creds = issuer.issueWorkspaceCredentials(UUID.randomUUID(), "chat_01");
+        assertEquals("minioadmin", creds.accessKeyId());
+        assertEquals("minioadmin", creds.secretAccessKey());
+        assertNull(creds.sessionToken());
+    }
+
     @Test
     void issuesWorkspaceCredentialsScopedToUserSessionWorkspacesPrefix() {
         SandboxStsStub stub = new SandboxStsStub();
         SandboxStorageProperties storage = new SandboxStorageProperties();
         SandboxDockerProperties docker = new SandboxDockerProperties();
-        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stub.client(), storage, docker);
+        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(providerOf(stub.client()), storage, docker);
         UUID userId = UUID.fromString("11111111-1111-1111-1111-111111111111");
 
         SandboxStsCredentials creds = issuer.issueWorkspaceCredentials(userId, "chat_01");
@@ -68,7 +89,7 @@ class SandboxCredentialIssuerTest {
         storage.setStsDurationSeconds(3600L);
         SandboxDockerProperties docker = new SandboxDockerProperties();
         docker.setActiveDeadlineSeconds(3600L);
-        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stub.client(), storage, docker);
+        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(providerOf(stub.client()), storage, docker);
 
         issuer.issueWorkspaceCredentials(UUID.randomUUID(), "s-1");
 
@@ -80,7 +101,7 @@ class SandboxCredentialIssuerTest {
         SandboxStsStub stub = new SandboxStsStub();
         SandboxStorageProperties storage = new SandboxStorageProperties();
         SandboxDockerProperties docker = new SandboxDockerProperties();
-        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(stub.client(), storage, docker);
+        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(providerOf(stub.client()), storage, docker);
         UUID userId = UUID.fromString("11111111-1111-1111-1111-111111111111");
         UUID runId = UUID.fromString("22222222-2222-2222-2222-222222222222");
 
@@ -100,7 +121,7 @@ class SandboxCredentialIssuerTest {
     void rejectsInvalidSessionId() {
         SandboxStsStub stub = new SandboxStsStub();
         SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(
-                stub.client(), new SandboxStorageProperties(), new SandboxDockerProperties());
+                providerOf(stub.client()), new SandboxStorageProperties(), new SandboxDockerProperties());
         UUID userId = UUID.randomUUID();
         for (String invalid : List.of("", " ", "../other", "a/b", "a\\b", "x".repeat(101))) {
             assertThrows(IllegalArgumentException.class, () -> issuer.issueWorkspaceCredentials(userId, invalid));

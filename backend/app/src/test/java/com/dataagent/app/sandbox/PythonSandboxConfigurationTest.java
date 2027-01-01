@@ -41,6 +41,7 @@ class PythonSandboxConfigurationTest {
             props.put("app.sandbox.docker.key-store-password", "test-password");
             props.put("app.sandbox.docker.trust-store", certificates.toString());
             props.put("app.sandbox.docker.trust-store-password", "test-password");
+            props.put("app.sandbox.mount.enabled", "true");
             props.put("app.sandbox.mount.key-store", certificates.toString());
             props.put("app.sandbox.mount.key-store-password", "test-password");
             props.put("app.sandbox.mount.trust-store", certificates.toString());

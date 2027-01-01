@@ -36,6 +36,11 @@ public class DockerEngineClient {
                 "application/x-tar", deadline);
     }
 
+    void initWorkspaceDir(String container, long deadline) throws InterruptedException {
+        request("PUT", "/containers/" + container + "/archive?path=/workspace", PythonScriptArchive.createWorkspaceDir(),
+                "application/x-tar", deadline);
+    }
+
     String logs(String container, long deadline) throws InterruptedException {
         byte[] response = request("GET", "/containers/" + container + "/logs?stdout=true&stderr=true",
                 new byte[0], "application/json", deadline);

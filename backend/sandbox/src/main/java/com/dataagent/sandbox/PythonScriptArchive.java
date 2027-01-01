@@ -24,6 +24,21 @@ final class PythonScriptArchive {
         return bytes.toByteArray();
     }
 
+    static byte[] createWorkspaceDir() {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (TarArchiveOutputStream archive = new TarArchiveOutputStream(bytes)) {
+            TarArchiveEntry root = new TarArchiveEntry("./");
+            root.setMode(0777);
+            root.setUserId(10001);
+            root.setGroupId(10001);
+            archive.putArchiveEntry(root);
+            archive.closeArchiveEntry();
+        } catch (IOException failure) {
+            throw new IllegalStateException("无法创建工作区初始化归档", failure);
+        }
+        return bytes.toByteArray();
+    }
+
     private static void entry(TarArchiveOutputStream archive, String name, int mode, byte[] content) throws IOException {
         TarArchiveEntry entry = new TarArchiveEntry(name);
         entry.setMode(mode);
