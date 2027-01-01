@@ -57,13 +57,6 @@ class OneShotSandboxIT {
         properties.put("app.sandbox.storage.bucket", required("SANDBOX_TEST_S3_BUCKET"));
         properties.put("app.sandbox.storage.access-key", required("SANDBOX_TEST_S3_ACCESS_KEY"));
         properties.put("app.sandbox.storage.secret-key", required("SANDBOX_TEST_S3_SECRET_KEY"));
-        properties.put("app.sandbox.storage.sts-access-key", required("SANDBOX_TEST_S3_STS_ACCESS_KEY"));
-        properties.put("app.sandbox.storage.sts-secret-key", required("SANDBOX_TEST_S3_STS_SECRET_KEY"));
-        properties.put("app.sandbox.mount.endpoint", required("SANDBOX_TEST_MOUNT_ENDPOINT"));
-        properties.put("app.sandbox.mount.key-store", required("SANDBOX_TEST_MOUNT_KEY_STORE"));
-        properties.put("app.sandbox.mount.key-store-password", required("SANDBOX_TEST_MOUNT_KEY_STORE_PASSWORD"));
-        properties.put("app.sandbox.mount.trust-store", required("SANDBOX_TEST_MOUNT_TRUST_STORE"));
-        properties.put("app.sandbox.mount.trust-store-password", required("SANDBOX_TEST_MOUNT_TRUST_STORE_PASSWORD"));
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("it", properties));
             context.register(SandboxConfiguration.class, PythonSandboxConfiguration.class, SandboxFileController.class);

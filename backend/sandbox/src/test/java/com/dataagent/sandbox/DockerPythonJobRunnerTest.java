@@ -51,6 +51,7 @@ class DockerPythonJobRunnerTest {
     private volatile JsonNode runnerConfig;
     private volatile JsonNode uploaderConfig;
     private volatile JsonNode volumeConfig;
+    private volatile JsonNode workspaceVolumeConfig;
     private volatile byte[] archive;
 
     @BeforeEach
@@ -78,16 +79,21 @@ class DockerPythonJobRunnerTest {
                 "ASIA-UPLOAD", "private-secret", "upload-session-token", Instant.now().plusSeconds(3600));
         return runner.run(new SandboxRunRequest(
                 runId, "print('中文')", "sandbox/user/run/",
-                "/var/lib/sandbox-mount/runs/" + runId + "/mnt", uploadCreds));
+                "data-agent-exports/user/s1/workspaces", uploadCreds, uploadCreds));
     }
 
     @Test
     void runsOfflineThenUploadsAndCleansRemoteResources() throws Exception {
         assertEquals(new PythonOutput(0, "中文\n", ""), run());
-        assertEquals(List.of("volume", "create-runner", "archive", "start-runner", "inspect-runner",
+        assertEquals(List.of("volume", "volume-ws", "create-runner", "archive", "start-runner", "inspect-runner",
                 "log-runner", "create-uploader", "start-uploader", "inspect-uploader", "log-uploader",
-                "delete-uploader", "delete-runner", "delete-volume"), events);
+                "delete-uploader", "delete-runner", "delete-volume", "delete-volume-ws"), events);
         assertEquals("python-" + runId, volumeConfig.path("Name").asString());
+        assertEquals("rclone", workspaceVolumeConfig.path("Driver").asString());
+        assertEquals("data-agent-exports/user/s1/workspaces", workspaceVolumeConfig.at("/DriverOpts/path").asString());
+        assertEquals("full", workspaceVolumeConfig.at("/DriverOpts/vfs-cache-mode").asString());
+        assertEquals("16M", workspaceVolumeConfig.at("/DriverOpts/vfs-read-chunk-size").asString());
+        assertEquals("0s", workspaceVolumeConfig.at("/DriverOpts/vfs-write-back").asString());
         assertEquals(runId.toString(), volumeConfig.at("/Labels/sandbox-run-id").asString());
         assertEquals("none", runnerConfig.at("/HostConfig/NetworkMode").asString());
         assertEquals("10001:10001", runnerConfig.path("User").asString());
@@ -103,8 +109,8 @@ class DockerPythonJobRunnerTest {
         assertFalse(runnerConfig.toString().contains("docker.sock"));
         assertEquals("/workspace", runnerConfig.path("WorkingDir").asString());
         assertFalse(runnerConfig.at("/HostConfig/Mounts/0/ReadOnly").asBoolean());
-        assertEquals("bind", runnerConfig.at("/HostConfig/Mounts/1/Type").asString());
-        assertEquals("/var/lib/sandbox-mount/runs/" + runId + "/mnt", runnerConfig.at("/HostConfig/Mounts/1/Source").asString());
+        assertEquals("volume", runnerConfig.at("/HostConfig/Mounts/1/Type").asString());
+        assertEquals("python-" + runId + "-ws", runnerConfig.at("/HostConfig/Mounts/1/Source").asString());
         assertEquals("/workspace", runnerConfig.at("/HostConfig/Mounts/1/Target").asString());
         assertFalse(runnerConfig.at("/HostConfig/Mounts/1/ReadOnly").asBoolean());
         assertEquals(1, uploaderConfig.at("/HostConfig/Mounts").size());
@@ -140,8 +146,8 @@ class DockerPythonJobRunnerTest {
         if ("oom".equals(failure)) assertTrue(error.getMessage().contains("内存"));
         if ("upload".equals(failure)) assertTrue(error.getMessage().contains("最多 10 个文件"));
         if (!failure.startsWith("upload")) assertFalse(events.contains("create-uploader"));
-        assertEquals(List.of("delete-uploader", "delete-runner", "delete-volume"),
-                events.subList(events.size() - 3, events.size()));
+        assertEquals(List.of("delete-uploader", "delete-runner", "delete-volume", "delete-volume-ws"),
+                events.subList(events.size() - 4, events.size()));
     }
 
     @Test
@@ -150,12 +156,7 @@ class DockerPythonJobRunnerTest {
         properties.setActiveDeadlineSeconds(1);
         assertTrue(assertThrows(IllegalStateException.class, this::run).getMessage().contains("超时"));
         assertTrue(events.contains("delete-volume"));
-    }
-
-    @Test
-    void throwsRunnerNotStoppedWhenRunnerForceDeleteFails() {
-        scenario = "runner-delete-fail";
-        assertThrows(SandboxRunnerNotStoppedException.class, this::run);
+        assertTrue(events.contains("delete-volume-ws"));
     }
 
     @Test
@@ -219,7 +220,9 @@ class DockerPythonJobRunnerTest {
         int status = 200;
         byte[] result = "{}".getBytes(StandardCharsets.UTF_8);
         if ("DELETE".equals(method)) {
-            events.add(path.startsWith("/volumes/") ? "delete-volume" : "delete-" + container);
+            events.add(path.startsWith("/volumes/")
+                    ? (path.endsWith("-ws") ? "delete-volume-ws" : "delete-volume")
+                    : "delete-" + container);
             if (upload && "cleanup-wait".equals(scenario)) {
                 deleting.countDown();
                 try {
@@ -228,14 +231,16 @@ class DockerPythonJobRunnerTest {
                     Thread.currentThread().interrupt();
                 }
             }
-            if (!upload && !path.startsWith("/volumes/") && "runner-delete-fail".equals(scenario)) {
-                status = 500;
-            } else {
-                status = 204;
-            }
+            status = 204;
         } else if (path.equals("/volumes/create")) {
-            events.add("volume");
-            volumeConfig = json.readTree(body);
+            JsonNode vol = json.readTree(body);
+            if (vol.path("Name").asString().endsWith("-ws")) {
+                events.add("volume-ws");
+                workspaceVolumeConfig = vol;
+            } else {
+                events.add("volume");
+                volumeConfig = vol;
+            }
             status = 201;
         } else if (path.equals("/containers/create")) {
             upload = exchange.getRequestURI().getQuery().contains("uploader");

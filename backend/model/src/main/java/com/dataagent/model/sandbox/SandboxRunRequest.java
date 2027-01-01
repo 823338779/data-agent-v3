@@ -7,6 +7,7 @@ public record SandboxRunRequest(
         UUID runId,
         String code,
         String outputPrefix,
-        String workspaceHostPath,
+        String workspacePath,
+        SandboxStsCredentials workspaceCredentials,
         SandboxStsCredentials uploadCredentials) {
 }

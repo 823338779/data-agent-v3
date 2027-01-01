@@ -34,15 +34,16 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         UUID runId = request.runId();
         String code = request.code();
         String volume = "python-" + runId;
+        String workspaceVolume = volume + "-ws";
         String runner = volume + "-runner";
         String uploader = volume + "-uploader";
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getActiveDeadlineSeconds());
         Map<String, String> labels = Map.of("app", "data-agent-python-sandbox", "sandbox-run-id", runId.toString());
-        boolean runnerStopped = false;
-        RuntimeException primaryFailure = null;
         try {
             engine.command("POST", "/volumes/create", Map.of("Name", volume, "Labels", labels), deadline);
-            engine.command("POST", "/containers/create?name=" + runner, container(volume, labels, false, request), deadline);
+            engine.command("POST", "/volumes/create", rcloneWorkspaceVolume(workspaceVolume, labels, request), deadline);
+            engine.command("POST", "/containers/create?name=" + runner,
+                    container(volume, workspaceVolume, labels, false, request), deadline);
             engine.uploadScript(runner, code, deadline);
             engine.command("POST", "/containers/" + runner + "/start", null, deadline);
             int exit = await(runner, deadline);
@@ -50,7 +51,8 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             if (exit != 0) {
                 throw new IllegalStateException("Python 退出码 " + exit + "\n" + output.stdout() + output.stderr());
             }
-            engine.command("POST", "/containers/create?name=" + uploader, container(volume, labels, true, request), deadline);
+            engine.command("POST", "/containers/create?name=" + uploader,
+                    container(volume, workspaceVolume, labels, true, request), deadline);
             engine.command("POST", "/containers/" + uploader + "/start", null, deadline);
             int uploadExit = await(uploader, deadline);
             String uploadLog = engine.logs(uploader, deadline);
@@ -59,34 +61,52 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             return output;
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            primaryFailure = new IllegalStateException("沙箱执行中断", interrupted);
-            throw primaryFailure;
-        } catch (RuntimeException failure) {
-            primaryFailure = failure;
-            throw failure;
+            throw new IllegalStateException("沙箱执行中断", interrupted);
         } finally {
             boolean interrupted = Thread.interrupted();
             try {
                 interrupted |= cleanup("/containers/" + uploader + "?force=true");
-                runnerStopped = deleteRequired("/containers/" + runner + "?force=true");
+                interrupted |= cleanup("/containers/" + runner + "?force=true");
                 interrupted |= cleanup("/volumes/" + volume);
-            } catch (InterruptedException stopInterrupted) {
-                interrupted = true;
+                interrupted |= cleanup("/volumes/" + workspaceVolume);
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
-            }
-            if (!runnerStopped) {
-                SandboxRunnerNotStoppedException notStopped = new SandboxRunnerNotStoppedException(
-                        "无法确认 Python 容器已停止，禁止卸载工作区：" + runner);
-                if (primaryFailure != null) {
-                    notStopped.addSuppressed(primaryFailure);
-                }
-                throw notStopped;
             }
         }
     }
 
-    private Map<String, Object> container(String volume, Map<String, String> labels, boolean uploader, SandboxRunRequest request) {
+    private Map<String, Object> rcloneWorkspaceVolume(String name, Map<String, String> labels, SandboxRunRequest request) {
+        SandboxStsCredentials creds = request.workspaceCredentials();
+        Map<String, String> opts = new LinkedHashMap<>();
+        opts.put("type", "s3");
+        opts.put("s3-provider", "Minio");
+        opts.put("s3-endpoint", storageEndpoint());
+        opts.put("s3-region", storage.getRegion());
+        opts.put("s3-access-key-id", creds.accessKeyId());
+        opts.put("s3-secret-access-key", creds.secretAccessKey());
+        if (creds.sessionToken() != null && !creds.sessionToken().isBlank()) {
+            opts.put("s3-session-token", creds.sessionToken());
+        }
+        opts.put("s3-force-path-style", String.valueOf(storage.isPathStyleAccess()));
+        opts.put("s3-no-check-bucket", "true");
+        opts.put("path", request.workspacePath());
+        opts.put("vfs-cache-mode", "full");
+        opts.put("vfs-read-chunk-size", "16M");
+        opts.put("dir-cache-time", "5m");
+        opts.put("vfs-write-back", "0s");
+        opts.put("allow-other", "true");
+        opts.put("uid", "10001");
+        opts.put("gid", "10001");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("Name", name);
+        body.put("Driver", "rclone");
+        body.put("DriverOpts", opts);
+        body.put("Labels", labels);
+        return body;
+    }
+
+    private Map<String, Object> container(String volume, String workspaceVolume, Map<String, String> labels,
+            boolean uploader, SandboxRunRequest request) {
         Map<String, Object> host = new LinkedHashMap<>();
         host.put("NetworkMode", uploader ? docker.getUploaderNetwork() : "none");
         host.put("ReadonlyRootfs", true);
@@ -103,7 +123,7 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         List<Map<String, Object>> mounts = new ArrayList<>();
         mounts.add(Map.of("Type", "volume", "Source", volume, "Target", "/work", "ReadOnly", uploader));
         if (!uploader) {
-            mounts.add(Map.of("Type", "bind", "Source", request.workspaceHostPath(), "Target", "/workspace", "ReadOnly", false));
+            mounts.add(Map.of("Type", "volume", "Source", workspaceVolume, "Target", "/workspace", "ReadOnly", false));
         }
         host.put("Mounts", mounts);
         Map<String, Object> config = new LinkedHashMap<>();
@@ -115,11 +135,9 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         config.put("Labels", labels);
         config.put("HostConfig", host);
         if (uploader) {
-            String endpoint = docker.getStorageEndpoint() == null || docker.getStorageEndpoint().isBlank()
-                    ? storage.getEndpoint() : docker.getStorageEndpoint();
             SandboxStsCredentials uploadCreds = request.uploadCredentials();
             List<String> env = new ArrayList<>(List.of(
-                    "S3_ENDPOINT=" + endpoint,
+                    "S3_ENDPOINT=" + storageEndpoint(),
                     "S3_REGION=" + storage.getRegion(),
                     "S3_BUCKET=" + storage.getBucket(),
                     "S3_PATH_STYLE=" + storage.isPathStyleAccess(),
@@ -132,6 +150,11 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             config.put("Env", env);
         }
         return config;
+    }
+
+    private String storageEndpoint() {
+        return docker.getStorageEndpoint() == null || docker.getStorageEndpoint().isBlank()
+                ? storage.getEndpoint() : docker.getStorageEndpoint();
     }
 
     private int await(String container, long deadline) throws InterruptedException {
@@ -162,17 +185,6 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             default -> "请检查存储服务";
         };
         return new IllegalStateException("文件上传失败：" + message);
-    }
-
-    private boolean deleteRequired(String path) throws InterruptedException {
-        try {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getRequestTimeoutSeconds());
-            engine.command("DELETE", path, null, deadline);
-            return true;
-        } catch (RuntimeException failure) {
-            LOG.warn("Docker 容器强停清理失败：{}", path);
-            return false;
-        }
     }
 
     /** 清理期间收到的中断由调用方最后统一恢复，保证后续删除仍能发送。 */

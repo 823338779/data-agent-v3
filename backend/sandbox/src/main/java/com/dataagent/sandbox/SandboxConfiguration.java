@@ -1,7 +1,6 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxDockerProperties;
-import com.dataagent.model.sandbox.SandboxMountProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,9 +17,9 @@ import java.nio.file.Path;
 import java.security.KeyStore;
 import java.time.Duration;
 
-/** 远程 Docker Engine 客户端装配，使用双向 TLS。 */
+/** Docker Engine 客户端装配：本地支持 HTTP，远程生产环境支持 HTTPS 双向 TLS。 */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({SandboxStorageProperties.class, SandboxDockerProperties.class, SandboxMountProperties.class})
+@EnableConfigurationProperties({SandboxStorageProperties.class, SandboxDockerProperties.class})
 public class SandboxConfiguration {
 
     @Bean
@@ -37,22 +36,6 @@ public class SandboxConfiguration {
             throw new IllegalArgumentException("Docker Engine 地址仅支持 http 或 https");
         }
         return new DockerEngineClient(builder.build(), host, properties);
-    }
-
-    @Bean
-    WorkspaceMountClient sandboxWorkspaceMountClient(SandboxMountProperties properties) throws Exception {
-        URI endpoint = URI.create(properties.getEndpoint());
-        HttpClient.Builder builder = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_1_1)
-                .connectTimeout(Duration.ofSeconds(properties.getRequestTimeoutSeconds()));
-        if ("https".equals(endpoint.getScheme())) {
-            SSLContext tls = mutualTls(properties.getKeyStore(), properties.getKeyStorePassword(),
-                    properties.getTrustStore(), properties.getTrustStorePassword());
-            builder.sslContext(tls);
-        } else if (!"http".equals(endpoint.getScheme())) {
-            throw new IllegalArgumentException("工作区挂载服务地址仅支持 http 或 https");
-        }
-        return new WorkspaceMountClient(builder.build(), endpoint, properties);
     }
 
     private SSLContext mutualTls(String keyStorePath, String keyStorePassword,

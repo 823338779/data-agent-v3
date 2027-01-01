@@ -1,7 +1,6 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxDockerProperties;
-import com.dataagent.model.sandbox.SandboxMountProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
 import com.sun.net.httpserver.HttpsServer;
 import org.junit.jupiter.api.BeforeAll;
@@ -67,7 +66,6 @@ class SandboxConfigurationTest {
     void enabledSandboxBindsPropertiesAndCreatesRunner() {
         try (AnnotationConfigApplicationContext context = context(properties("https://localhost:2376", identity))) {
             assertEquals(1, context.getBeansOfType(DockerEngineClient.class).size());
-            assertEquals(1, context.getBeansOfType(WorkspaceMountClient.class).size());
             assertEquals("https://localhost:2376", context.getBean(SandboxDockerProperties.class).getHost());
             assertEquals("sandbox-exports", context.getBean(SandboxStorageProperties.class).getBucket());
             assertInstanceOf(DockerPythonJobRunner.class, context.getBean(PythonJobRunner.class));
@@ -75,18 +73,13 @@ class SandboxConfigurationTest {
     }
 
     @Test
-    void bindsMountAndStsProperties() {
+    void bindsStsProperties() {
         java.util.LinkedHashMap<String, Object> props = new java.util.LinkedHashMap<>(properties("https://localhost:2376", identity));
-        props.put("app.sandbox.mount.endpoint", "https://mount.internal:8443");
-        props.put("app.sandbox.mount.flush-timeout-seconds", "90");
         props.put("app.sandbox.storage.sts-access-key", "sts-user");
         props.put("app.sandbox.storage.sts-secret-key", "sts-secret");
         props.put("app.sandbox.storage.sts-duration-seconds", "4200");
         try (AnnotationConfigApplicationContext context = context(props)) {
-            SandboxMountProperties mount = context.getBean(SandboxMountProperties.class);
             SandboxStorageProperties storage = context.getBean(SandboxStorageProperties.class);
-            assertEquals("https://mount.internal:8443", mount.getEndpoint());
-            assertEquals(90, mount.getFlushTimeoutSeconds());
             assertEquals("sts-user", storage.getStsAccessKey());
             assertEquals("sts-secret", storage.getStsSecretKey());
             assertEquals(4200L, storage.getStsDurationSeconds());
@@ -97,10 +90,8 @@ class SandboxConfigurationTest {
     void allowsPlaintextHttpEngineAndRejectsUnsupportedScheme() {
         try (AnnotationConfigApplicationContext httpCtx = context(Map.of(
                 "app.sandbox.docker.host", "http://127.0.0.1:2375",
-                "app.sandbox.mount.endpoint", "http://127.0.0.1:8443",
                 "app.sandbox.storage.bucket", "sandbox-exports"))) {
             assertEquals(1, httpCtx.getBeansOfType(DockerEngineClient.class).size());
-            assertEquals(1, httpCtx.getBeansOfType(WorkspaceMountClient.class).size());
         }
         assertThrows(org.springframework.beans.BeansException.class,
                 () -> context(properties("ftp://localhost:2375", identity)));
@@ -154,12 +145,6 @@ class SandboxConfigurationTest {
         map.put("app.sandbox.docker.key-store-password", "test-password");
         map.put("app.sandbox.docker.trust-store", trustStore.toString());
         map.put("app.sandbox.docker.trust-store-password", "test-password");
-        map.put("app.sandbox.mount.enabled", "true");
-        map.put("app.sandbox.mount.endpoint", "https://localhost:8443");
-        map.put("app.sandbox.mount.key-store", identity.toString());
-        map.put("app.sandbox.mount.key-store-password", "test-password");
-        map.put("app.sandbox.mount.trust-store", trustStore.toString());
-        map.put("app.sandbox.mount.trust-store-password", "test-password");
         map.put("app.sandbox.storage.bucket", "sandbox-exports");
         return map;
     }
