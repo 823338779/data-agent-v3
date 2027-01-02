@@ -7,7 +7,7 @@ import com.dataagent.app.workflow.DbtModelingWorkflow;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.knowledge.KnowledgeSearchHit;
 import com.dataagent.tool.git.GitCommitTool;
-import com.dataagent.tool.git.GitToolContext;
+import com.dataagent.tool.git.helpers.GitToolContext;
 import com.dataagent.tool.git.GitDiscardTool;
 import com.dataagent.tool.git.GitCreateTool;
 import com.dataagent.tool.git.GitDeleteTool;
@@ -46,12 +46,11 @@ import com.dataagent.app.ods.OdsSourceService;
 
 import com.dataagent.app.ods.StarRocksFixture;
 import com.dataagent.tool.ods.OdsQueryTool;
-import com.dataagent.tool.git.GitChangeSetService;
+import com.dataagent.tool.git.helpers.GitChangeSetService;
 import com.dataagent.tool.git.GitListTool;
 import com.dataagent.tool.git.GitReadTool;
 import com.dataagent.tool.git.GitDiffTool;
-import com.dataagent.tool.git.GiteaClient;
-import com.dataagent.persistence.entity.UserAccountEntity;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import com.dataagent.persistence.entity.UserRepositoryConfigEntity;
 import com.dataagent.persistence.entity.WorkflowInstanceEntity;
 import com.dataagent.model.git.GitFileChange;
@@ -149,7 +148,7 @@ class PersistenceNamingIntegrationTest {
                 hooks, bean(ToolExecutor.class), () -> Stream.of(
                         bean(AskUserTool.class), bean(StartWorkflowTool.class), bean(GitCommitTool.class),
                         bean(GitCreateTool.class), bean(GitEditTool.class), bean(GitDeleteTool.class),
-                        bean(OdsQueryTool.class), bean(com.dataagent.tool.git.GitDiffTool.class)));
+                        bean(OdsQueryTool.class), bean(GitDiffTool.class)));
         RunExecutionStore store = bean(RunExecutionStore.class);
         return new ChatRuntime(Optional.of(root), new WorkflowRunner(store,
                 List.of(bean(DbtModelingWorkflow.class).build(root))), store);
@@ -514,7 +513,7 @@ class PersistenceNamingIntegrationTest {
     @Test void renamedServicesWireWithoutDuplicateBeans() {
         assertEquals(1, context.getBeansOfType(RunExecutionStore.class).size());
         assertEquals(1, context.getBeansOfType(GitChangeSetRepository.class).size());
-        assertNotNull(bean(com.dataagent.tool.git.GitChangeSetService.class));
+        assertNotNull(bean(GitChangeSetService.class));
         assertSame(bean(GitChangeSetPersistenceService.class), context.getBean("gitChangeSetPersistenceService"));
     }
 

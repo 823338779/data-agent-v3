@@ -1,7 +1,7 @@
 package com.dataagent.tool.metric;
 
 import com.dataagent.model.account.AccountToolContext;
-import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.execution.ToolExecutionException;

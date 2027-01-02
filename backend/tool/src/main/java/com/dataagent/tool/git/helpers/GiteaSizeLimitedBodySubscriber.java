@@ -1,6 +1,6 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
-import static com.dataagent.tool.git.GiteaClient.tooLarge;
+import static com.dataagent.tool.git.helpers.GiteaClient.tooLarge;
 
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;

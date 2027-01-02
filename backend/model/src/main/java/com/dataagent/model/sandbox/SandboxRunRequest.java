@@ -6,8 +6,6 @@ import java.util.UUID;
 public record SandboxRunRequest(
         UUID runId,
         String code,
-        String outputPrefix,
         String workspacePath,
-        SandboxStsCredentials workspaceCredentials,
-        SandboxStsCredentials uploadCredentials) {
+        SandboxStsCredentials workspaceCredentials) {
 }

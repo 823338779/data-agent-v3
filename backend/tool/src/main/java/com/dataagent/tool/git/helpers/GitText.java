@@ -1,4 +1,4 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
 import com.dataagent.model.git.GitReadData;
 import com.dataagent.model.git.GitReadLine;

@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.agent.AgentLoopState;
@@ -45,14 +45,15 @@ class SandboxServiceTest {
     }
 
     @Test
-    void passesWorkspacePathAndCredentialsAndListsFiles() throws Exception {
+    void passesWorkspacePathAndCredentialsAndListsChangedWorkspaceFiles() throws Exception {
+        String wsPrefix = SandboxCredentialIssuer.workspacePrefix(owner, "chat_01");
+        backend.objects.put(wsPrefix + "old.txt", new byte[]{9});
         CountDownLatch entered = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         AtomicReference<Thread> executing = new AtomicReference<>();
         SandboxService service = new SandboxService(request -> {
             assertEquals("data-agent-exports/" + owner + "/chat_01/workspaces", request.workspacePath());
             assertEquals("test-session-token", request.workspaceCredentials().sessionToken());
-            assertEquals("test-session-token", request.uploadCredentials().sessionToken());
             executing.set(Thread.currentThread());
             entered.countDown();
             try {
@@ -60,7 +61,7 @@ class SandboxServiceTest {
             } catch (InterruptedException ex) {
                 throw new AssertionError(ex);
             }
-            backend.objects.put(request.outputPrefix() + "result.txt", new byte[]{1});
+            backend.objects.put(wsPrefix + "result.txt", new byte[]{1});
             return new PythonOutput(0, request.code(), "");
         }, store, issuer, storage);
         FutureTask<SandboxResult> call = new FutureTask<>(() -> service.execute(owner, "chat_01", "first"));
@@ -72,15 +73,17 @@ class SandboxServiceTest {
         release.countDown();
         SandboxResult result = call.get(5, TimeUnit.SECONDS);
         assertEquals("first", result.stdout());
+        assertEquals(1, result.files().size());
         assertEquals("result.txt", result.files().get(0).name());
+        assertEquals("/api/sandbox/sessions/chat_01/files/result.txt", result.files().get(0).downloadUrl());
     }
 
     @Test
-    void runtimeMarksFailureAndRemovesOnlyThisRunsFiles() {
-        backend.objects.put("sandbox/other.txt", new byte[]{1});
+    void runtimeMarksFailureAndRetainsWorkspaceChanges() {
+        String wsPrefix = SandboxCredentialIssuer.workspacePrefix(owner, "chat_01");
         RunPythonTool tool = new RunPythonTool(new SandboxService(request -> {
-            backend.objects.put(request.outputPrefix() + "partial", new byte[]{2});
-            throw new IllegalStateException("文件上传失败");
+            backend.objects.put(wsPrefix + "partial.csv", new byte[]{2});
+            throw new IllegalStateException("Python 退出码 1");
         }, store, issuer, storage));
         AccountToolContext account = new AccountToolContext(owner, "repo", "token", 1L, null);
         ToolContext context = new ToolContext(Map.of(
@@ -92,8 +95,8 @@ class SandboxServiceTest {
         ToolReceiptResult result = assertInstanceOf(ToolReceiptResult.class,
                 executor.invoke(new AgentLoopState(List.of()), tool, call, context));
         assertTrue(result.receipt().isError());
-        assertTrue(result.receipt().toString().contains("文件上传失败"));
+        assertTrue(result.receipt().toString().contains("Python 退出码 1"));
         assertFalse(result.receipt().toString().contains("downloadUrl"));
-        assertEquals(List.of("sandbox/other.txt"), List.copyOf(backend.objects.keySet()));
+        assertTrue(backend.objects.containsKey(wsPrefix + "partial.csv"));
     }
 }

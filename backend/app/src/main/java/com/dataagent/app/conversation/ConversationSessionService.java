@@ -1,6 +1,6 @@
 package com.dataagent.app.conversation;
 
-import com.dataagent.app.sandbox.SandboxWorkspaceCleaner;
+import com.dataagent.sandbox.SandboxWorkspaceCleaner;
 import com.dataagent.model.account.AccountException;
 import com.dataagent.model.account.AccountIdentity;
 import com.dataagent.model.agent.AcceptedRun;

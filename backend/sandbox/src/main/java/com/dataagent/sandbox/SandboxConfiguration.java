@@ -2,9 +2,15 @@ package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.sts.StsClient;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
@@ -15,9 +21,10 @@ import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyStore;
+import java.time.Clock;
 import java.time.Duration;
 
-/** Docker Engine 客户端装配：本地支持 HTTP，远程生产环境支持 HTTPS 双向 TLS。 */
+/** Docker Engine、MinIO S3/STS 与时钟客户端装配。 */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties({SandboxStorageProperties.class, SandboxDockerProperties.class})
 public class SandboxConfiguration {
@@ -36,6 +43,32 @@ public class SandboxConfiguration {
             throw new IllegalArgumentException("Docker Engine 地址仅支持 http 或 https");
         }
         return new DockerEngineClient(builder.build(), host, properties);
+    }
+
+    @Bean(destroyMethod = "close")
+    S3Client sandboxS3Client(SandboxStorageProperties storage) {
+        return S3Client.builder().endpointOverride(URI.create(storage.getEndpoint()))
+                .region(Region.of(storage.getRegion())).forcePathStyle(storage.isPathStyleAccess())
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(storage.getAccessKey(), storage.getSecretKey())))
+                .build();
+    }
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnExpression("!'${app.sandbox.storage.sts-access-key:}'.isBlank() && !'${app.sandbox.storage.sts-secret-key:}'.isBlank()")
+    StsClient sandboxStsClient(SandboxStorageProperties storage) {
+        String endpoint = storage.getStsEndpoint() == null || storage.getStsEndpoint().isBlank()
+                ? storage.getEndpoint() : storage.getStsEndpoint();
+        return StsClient.builder().endpointOverride(URI.create(endpoint))
+                .region(Region.of(storage.getRegion()))
+                .credentialsProvider(StaticCredentialsProvider.create(
+                        AwsBasicCredentials.create(storage.getStsAccessKey(), storage.getStsSecretKey())))
+                .build();
+    }
+
+    @Bean
+    Clock sandboxClock() {
+        return Clock.systemUTC();
     }
 
     private SSLContext mutualTls(String keyStorePath, String keyStorePassword,

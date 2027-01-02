@@ -1,6 +1,6 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
-import static com.dataagent.tool.git.GitRepositorySnapshot.invalid;
+import static com.dataagent.tool.git.helpers.GitRepositorySnapshot.invalid;
 
 import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import java.util.*;

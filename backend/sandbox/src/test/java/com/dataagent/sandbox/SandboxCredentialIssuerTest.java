@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
@@ -94,27 +94,6 @@ class SandboxCredentialIssuerTest {
         issuer.issueWorkspaceCredentials(UUID.randomUUID(), "s-1");
 
         assertEquals(5400, stub.requests().get(0).durationSeconds());
-    }
-
-    @Test
-    void issuesUploadCredentialsScopedToRunOutputPrefix() {
-        SandboxStsStub stub = new SandboxStsStub();
-        SandboxStorageProperties storage = new SandboxStorageProperties();
-        SandboxDockerProperties docker = new SandboxDockerProperties();
-        SandboxCredentialIssuer issuer = new SandboxCredentialIssuer(providerOf(stub.client()), storage, docker);
-        UUID userId = UUID.fromString("11111111-1111-1111-1111-111111111111");
-        UUID runId = UUID.fromString("22222222-2222-2222-2222-222222222222");
-
-        issuer.issueUploadCredentials(userId, runId);
-
-        JsonNode policy = JSON.readTree(stub.requests().get(0).policy());
-        JsonNode statements = policy.path("Statement");
-        assertEquals(1, statements.size());
-        assertEquals("arn:aws:s3:::data-agent-exports/sandbox/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222/*",
-                statements.get(0).path("Resource").asString());
-        List<String> actions = new ArrayList<>();
-        statements.get(0).path("Action").forEach(node -> actions.add(node.asString()));
-        assertEquals(List.of("s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"), actions);
     }
 
     @Test

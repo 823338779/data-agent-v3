@@ -2,6 +2,8 @@ package com.dataagent.tool.git;
 
 import com.dataagent.model.git.GitDiscardArguments;
 import com.dataagent.model.git.GitDiscardResponse;
+import com.dataagent.tool.git.helpers.GitChangeSetService;
+import com.dataagent.tool.git.helpers.GitToolContext;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.stereotype.Component;
 

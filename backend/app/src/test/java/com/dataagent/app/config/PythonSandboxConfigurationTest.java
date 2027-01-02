@@ -1,9 +1,10 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.app.config;
 
 import com.dataagent.app.api.SandboxFileController;
-import com.dataagent.app.config.PythonSandboxConfiguration;
 import com.dataagent.sandbox.DockerEngineClient;
 import com.dataagent.sandbox.SandboxConfiguration;
+import com.dataagent.sandbox.SandboxCredentialIssuer;
+import com.dataagent.sandbox.SandboxWorkspaceCleaner;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
@@ -26,8 +27,8 @@ class PythonSandboxConfigurationTest {
             props.put("app.sandbox.storage.sts-access-key", "sts-user");
             props.put("app.sandbox.storage.sts-secret-key", "sts-secret");
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", props));
-            context.register(PythonSandboxConfiguration.class, SandboxConfiguration.class, SandboxFileController.class);
-            context.scan("com.dataagent.sandbox", "com.dataagent.app.sandbox", "com.dataagent.tool.sandbox");
+            context.register(SandboxConfiguration.class, SandboxFileController.class);
+            context.scan("com.dataagent.sandbox", "com.dataagent.tool.sandbox");
             context.refresh();
             List<String> names = context.getBeansOfType(ToolCallback.class).values().stream()
                     .map(tool -> tool.getToolDefinition().name()).toList();

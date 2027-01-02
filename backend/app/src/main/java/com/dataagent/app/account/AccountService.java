@@ -20,7 +20,7 @@ import com.dataagent.persistence.service.ChatSessionPersistenceService;
 import com.dataagent.persistence.service.GitChangeSetPersistenceService;
 import com.dataagent.persistence.service.UserAccountPersistenceService;
 import com.dataagent.persistence.service.UserRepositoryConfigPersistenceService;
-import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;

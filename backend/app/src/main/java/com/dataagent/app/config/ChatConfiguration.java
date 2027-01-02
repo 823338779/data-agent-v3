@@ -15,7 +15,7 @@ import com.dataagent.runtime.toolexecutor.ToolExecutor;
 import com.dataagent.runtime.workflow.AbstractWorkflowDefinition;
 import com.dataagent.runtime.workflow.WorkflowGraph;
 import com.dataagent.runtime.workflow.WorkflowRunner;
-import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;
 import com.dataagent.tool.workflow.StartWorkflowTool;

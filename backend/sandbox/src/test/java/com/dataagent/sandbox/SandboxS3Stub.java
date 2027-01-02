@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.http.AbortableInputStream;
@@ -38,7 +38,12 @@ public final class SandboxS3Stub {
                         String prefix = ((ListObjectsV2Request) args[0]).prefix();
                         yield ListObjectsV2Response.builder().contents(objects.entrySet().stream()
                                 .filter(item -> item.getKey().startsWith(prefix))
-                                .map(item -> S3Object.builder().key(item.getKey()).size((long) item.getValue().length).build())
+                                .map(item -> S3Object.builder()
+                                        .key(item.getKey())
+                                        .size((long) item.getValue().length)
+                                        .eTag("\"" + java.util.Arrays.hashCode(item.getValue()) + "\"")
+                                        .lastModified(modified)
+                                        .build())
                                 .toList()).build();
                     }
                     case "listObjectVersions" -> listObjectVersions((ListObjectVersionsRequest) args[0]);

@@ -1,10 +1,13 @@
 import json
+import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
 LIMIT = 8192
 MARK = "[已截断]"
+DEFAULT_SCRIPT = "/work/script/main.py"
+DEFAULT_WORKDIR = "/workspace"
 
 
 def capture(pipe):
@@ -16,12 +19,11 @@ def capture(pipe):
     return data.decode(errors="ignore")
 
 
-DEFAULT_SCRIPT = "/work/script/main.py"
-
-
 def main() -> int:
     script = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SCRIPT
+    workdir = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("SANDBOX_WORKDIR", DEFAULT_WORKDIR)
     with subprocess.Popen([sys.executable, "-I", script],
+                          cwd=workdir,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
         with ThreadPoolExecutor(max_workers=2) as readers:
             out = readers.submit(capture, child.stdout)

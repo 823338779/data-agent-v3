@@ -21,8 +21,8 @@ public final class RunPythonTool extends AbstractTool<RunPythonArguments, Sandbo
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final ToolDefinition DEFINITION = ToolDefinition.builder().name("run_python")
             .description("在独立 Python 3.12 沙箱中同步执行脚本，返回标准输出、错误输出和文件下载链接。"
-                    + "当前工作目录 /workspace 在同一会话内持久化保存，跨轮次共享文件；脚本中途失败时，已生效的文件修改或删除会保留。"
-                    + "写入 /work/output 顶层的文件会生成下载链接，最多 10 个，单个 10 MiB，合计 20 MiB。")
+                    + "同一会话内写入的文件会持久化保存并跨轮次共享，脚本中途失败时，已生效的文件修改或删除会保留。"
+                    + "本次执行新增或修改的文件会自动生成下载链接。")
             .inputSchema(JsonSchemaGenerator.generateForType(RunPythonArguments.class)).build();
     private final SandboxExecutor executor;
 

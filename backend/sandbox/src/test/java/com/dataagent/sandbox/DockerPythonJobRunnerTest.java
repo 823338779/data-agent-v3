@@ -49,7 +49,6 @@ class DockerPythonJobRunnerTest {
     private DockerPythonJobRunner runner;
     private volatile String scenario = "success";
     private volatile JsonNode runnerConfig;
-    private volatile JsonNode uploaderConfig;
     private volatile JsonNode volumeConfig;
     private volatile JsonNode workspaceVolumeConfig;
     private volatile byte[] archive;
@@ -75,19 +74,17 @@ class DockerPythonJobRunnerTest {
     }
 
     private PythonOutput run() {
-        SandboxStsCredentials uploadCreds = new SandboxStsCredentials(
-                "ASIA-UPLOAD", "private-secret", "upload-session-token", Instant.now().plusSeconds(3600));
+        SandboxStsCredentials workspaceCreds = new SandboxStsCredentials(
+                "ASIA-WORKSPACE", "private-secret", "ws-session-token", Instant.now().plusSeconds(3600));
         return runner.run(new SandboxRunRequest(
-                runId, "print('中文')", "sandbox/user/run/",
-                "data-agent-exports/user/s1/workspaces", uploadCreds, uploadCreds));
+                runId, "print('中文')", "data-agent-exports/user/s1/workspaces", workspaceCreds));
     }
 
     @Test
-    void runsOfflineThenUploadsAndCleansRemoteResources() throws Exception {
+    void runsOfflineWithWorkspaceVolumeAndCleansRemoteResources() throws Exception {
         assertEquals(new PythonOutput(0, "中文\n", ""), run());
         assertEquals(List.of("volume", "volume-ws", "create-runner", "archive", "start-runner", "inspect-runner",
-                "log-runner", "create-uploader", "start-uploader", "inspect-uploader", "log-uploader",
-                "delete-uploader", "delete-runner", "delete-volume", "delete-volume-ws"), events);
+                "log-runner", "delete-runner", "delete-volume", "delete-volume-ws"), events);
         assertEquals("python-" + runId, volumeConfig.path("Name").asString());
         assertEquals("rclone", workspaceVolumeConfig.path("Driver").asString());
         assertEquals("data-agent-exports/user/s1/workspaces", workspaceVolumeConfig.at("/DriverOpts/path").asString());
@@ -108,18 +105,12 @@ class DockerPythonJobRunnerTest {
         assertFalse(runnerConfig.toString().contains("S3_"));
         assertFalse(runnerConfig.toString().contains("docker.sock"));
         assertEquals("/workspace", runnerConfig.path("WorkingDir").asString());
+        assertEquals(2, runnerConfig.at("/HostConfig/Mounts").size());
         assertFalse(runnerConfig.at("/HostConfig/Mounts/0/ReadOnly").asBoolean());
         assertEquals("volume", runnerConfig.at("/HostConfig/Mounts/1/Type").asString());
         assertEquals("python-" + runId + "-ws", runnerConfig.at("/HostConfig/Mounts/1/Source").asString());
         assertEquals("/workspace", runnerConfig.at("/HostConfig/Mounts/1/Target").asString());
         assertFalse(runnerConfig.at("/HostConfig/Mounts/1/ReadOnly").asBoolean());
-        assertEquals(1, uploaderConfig.at("/HostConfig/Mounts").size());
-        assertTrue(uploaderConfig.at("/HostConfig/Mounts/0/ReadOnly").asBoolean());
-        assertEquals("10002:10002", uploaderConfig.path("User").asString());
-        assertTrue(uploaderConfig.path("Env").toString().contains("S3_ACCESS_KEY=ASIA-UPLOAD"));
-        assertTrue(uploaderConfig.path("Env").toString().contains("S3_SECRET_KEY=private-secret"));
-        assertTrue(uploaderConfig.path("Env").toString().contains("S3_SESSION_TOKEN=upload-session-token"));
-        assertEquals("/opt/sandbox/uploader.py", uploaderConfig.at("/Cmd/1").asString());
         try (TarArchiveInputStream tar = new TarArchiveInputStream(new ByteArrayInputStream(archive))) {
             TarArchiveEntry scriptDirectory = tar.getNextEntry();
             assertEquals("script/", scriptDirectory.getName());
@@ -129,25 +120,20 @@ class DockerPythonJobRunnerTest {
             assertEquals("script/main.py", script.getName());
             assertEquals(0444, script.getMode());
             assertEquals("print('中文')", new String(tar.readAllBytes(), StandardCharsets.UTF_8));
-            TarArchiveEntry output = tar.getNextEntry();
-            assertEquals("output/", output.getName());
-            assertEquals(0777, output.getMode());
             assertNull(tar.getNextEntry());
         }
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"oom", "exit", "invalid", "upload", "upload-secret", "create-error", "archive-error"})
+    @ValueSource(strings = {"oom", "exit", "invalid", "create-error", "archive-error"})
     void cleansUpOnEveryFailureWithoutExposingSecrets(String failure) {
         scenario = failure;
         IllegalStateException error = assertThrows(IllegalStateException.class, this::run);
         assertFalse(error.getMessage().contains("private-secret"));
         if ("exit".equals(failure)) assertTrue(error.getMessage().contains("bad script"));
         if ("oom".equals(failure)) assertTrue(error.getMessage().contains("内存"));
-        if ("upload".equals(failure)) assertTrue(error.getMessage().contains("最多 10 个文件"));
-        if (!failure.startsWith("upload")) assertFalse(events.contains("create-uploader"));
-        assertEquals(List.of("delete-uploader", "delete-runner", "delete-volume", "delete-volume-ws"),
-                events.subList(events.size() - 4, events.size()));
+        assertEquals(List.of("delete-runner", "delete-volume", "delete-volume-ws"),
+                events.subList(events.size() - 3, events.size()));
     }
 
     @Test
@@ -164,8 +150,8 @@ class DockerPythonJobRunnerTest {
         scenario = "slow-log";
         properties.setActiveDeadlineSeconds(1);
         assertTrue(assertThrows(IllegalStateException.class, this::run).getMessage().contains("超时"));
-        assertFalse(events.contains("create-uploader"));
         assertTrue(events.contains("delete-volume"));
+        assertTrue(events.contains("delete-volume-ws"));
     }
 
     @Test
@@ -209,21 +195,19 @@ class DockerPythonJobRunnerTest {
         assertTrue(failures.isEmpty(), failures::toString);
         assertTrue(events.contains("delete-runner"), events::toString);
         assertTrue(events.contains("delete-volume"), events::toString);
+        assertTrue(events.contains("delete-volume-ws"), events::toString);
     }
 
     private void serve(HttpExchange exchange) throws IOException {
         String path = exchange.getRequestURI().getPath().replace("/v1.45", "");
         String method = exchange.getRequestMethod();
         byte[] body = exchange.getRequestBody().readAllBytes();
-        boolean upload = path.contains("uploader");
-        String container = upload ? "uploader" : "runner";
         int status = 200;
         byte[] result = "{}".getBytes(StandardCharsets.UTF_8);
         if ("DELETE".equals(method)) {
-            events.add(path.startsWith("/volumes/")
-                    ? (path.endsWith("-ws") ? "delete-volume-ws" : "delete-volume")
-                    : "delete-" + container);
-            if (upload && "cleanup-wait".equals(scenario)) {
+            boolean isRunner = !path.startsWith("/volumes/");
+            events.add(isRunner ? "delete-runner" : (path.endsWith("-ws") ? "delete-volume-ws" : "delete-volume"));
+            if (isRunner && "cleanup-wait".equals(scenario)) {
                 deleting.countDown();
                 try {
                     Thread.sleep(1500);
@@ -243,34 +227,26 @@ class DockerPythonJobRunnerTest {
             }
             status = 201;
         } else if (path.equals("/containers/create")) {
-            upload = exchange.getRequestURI().getQuery().contains("uploader");
-            container = upload ? "uploader" : "runner";
-            events.add("create-" + container);
-            if (upload) uploaderConfig = json.readTree(body);
-            else runnerConfig = json.readTree(body);
+            events.add("create-runner");
+            runnerConfig = json.readTree(body);
             status = "create-error".equals(scenario) ? 500 : 201;
-            result = json.writeValueAsBytes(Map.of("Id", "python-" + runId + "-" + container,
+            result = json.writeValueAsBytes(Map.of("Id", "python-" + runId + "-runner",
                     "message", "private-secret"));
         } else if (path.endsWith("/archive")) {
             events.add("archive");
             archive = body;
             if ("archive-error".equals(scenario)) status = 500;
         } else if (path.endsWith("/start")) {
-            events.add("start-" + container);
-            if (!upload && !path.startsWith("/volumes/") && "runner-delete-fail".equals(scenario)) {
-                status = 500;
-            } else {
-                status = 204;
-            }
+            events.add("start-runner");
+            status = 204;
         } else if (path.endsWith("/json")) {
-            events.add("inspect-" + container);
+            events.add("inspect-runner");
             polling.countDown();
-            int exit = upload ? (scenario.startsWith("upload") ? 1 : 0)
-                    : ("exit".equals(scenario) ? 3 : 0);
+            int exit = "exit".equals(scenario) ? 3 : 0;
             result = json.writeValueAsBytes(Map.of("State", Map.of("Running", "wait".equals(scenario),
                     "OOMKilled", "oom".equals(scenario), "ExitCode", exit)));
         } else if (path.endsWith("/logs")) {
-            events.add("log-" + container);
+            events.add("log-runner");
             if ("slow-log".equals(scenario)) {
                 try {
                     Thread.sleep(1500);
@@ -278,9 +254,7 @@ class DockerPythonJobRunnerTest {
                     Thread.currentThread().interrupt();
                 }
             }
-            String output = upload ? ("upload".equals(scenario) ? "FILE_COUNT\n"
-                    : "upload-secret".equals(scenario) ? "private-secret" : "")
-                    : "invalid".equals(scenario) ? "broken"
+            String output = "invalid".equals(scenario) ? "broken"
                     : json.writeValueAsString(new PythonOutput("exit".equals(scenario) ? 3 : 0,
                             "exit".equals(scenario) ? "bad script" : "中文\n", ""));
             byte[] payload = output.getBytes(StandardCharsets.UTF_8);

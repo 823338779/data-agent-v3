@@ -1,4 +1,4 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
 import com.dataagent.model.git.GitListData;
 import com.dataagent.model.git.GitListEntry;
@@ -12,15 +12,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import com.dataagent.model.git.GitFileChange;
 
-final class GitRepositorySnapshot {
-    final String baseCommitSha;
-    final GitRepositoryBranch target;
+public final class GitRepositorySnapshot {
+    public final String baseCommitSha;
+    public final GitRepositoryBranch target;
     private final GiteaClient giteaClient;
     private final GitTreeEntry root;
     private final Map<String, GitFileChange> fileChangesByPath;
     private final Map<String, List<GitTreeEntry>> directoryEntriesByPath;
 
-    GitRepositorySnapshot(GiteaClient client, GitRepositoryBranch target, String commitSha) {
+    public GitRepositorySnapshot(GiteaClient client, GitRepositoryBranch target, String commitSha) {
         this.giteaClient = client;
         this.target = target;
         this.baseCommitSha = commitSha;
@@ -30,7 +30,7 @@ final class GitRepositorySnapshot {
     }
 
     /** 草稿只覆盖当前文件，目录缓存始终保存同一版本的远端原始条目。 */
-    GitRepositorySnapshot(GitRepositorySnapshot base, Map<String, GitFileChange> changes) {
+    public GitRepositorySnapshot(GitRepositorySnapshot base, Map<String, GitFileChange> changes) {
         this.giteaClient = base.giteaClient;
         this.target = base.target;
         this.baseCommitSha = base.baseCommitSha;
@@ -132,7 +132,7 @@ final class GitRepositorySnapshot {
         return new GitRepositoryException("NOT_FOUND", "路径不存在。用 git_search 按 target=path 搜文件名，或用 git_list 核对目录。");
     }
 
-    GitSnapshotResponse<GitListData> list(String path, int offset) {
+    public GitSnapshotResponse<GitListData> list(String path, int offset) {
         GitResultPageAccumulator<GitListEntry> page = new GitResultPageAccumulator<>(offset, 50);
         long deadlineNanos = GiteaClient.deadline();
         GitTreeEntry directory = resolve(scope(path), "directory", deadlineNanos);
@@ -145,7 +145,7 @@ final class GitRepositorySnapshot {
         return result(new GitListData(page.items, page.nextOffset()));
     }
 
-    GitSnapshotResponse<GitSearchData> search(String query, String target, String path, int offset) {
+    public GitSnapshotResponse<GitSearchData> search(String query, String target, String path, int offset) {
         if (query == null || query.isEmpty() || query.length() > 256 || query.chars().anyMatch(c -> c == 0 || c == '\n' || c == '\r')) {
             throw invalid("query 必须是 1 到 256 个字符的单行字面文本");
         }
@@ -188,7 +188,7 @@ final class GitRepositorySnapshot {
         }
     }
 
-    GitSnapshotResponse<GitReadData> read(String path, int startLine, Integer endLine) {
+    public GitSnapshotResponse<GitReadData> read(String path, int startLine, Integer endLine) {
         if (scope(path).isEmpty()) {
             throw new GitRepositoryException("INVALID_PATH", "请指定仓库相对文件路径");
         }

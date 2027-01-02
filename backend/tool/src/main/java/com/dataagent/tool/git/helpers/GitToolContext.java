@@ -1,4 +1,4 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.git.GitRepositoryBranch;
@@ -28,7 +28,7 @@ public final class GitToolContext {
         this.branchName = branch == null ? DEFAULT_BRANCH : branch.branchName();
     }
 
-    static GitToolContext from(ToolContext context) {
+    public static GitToolContext from(ToolContext context) {
         if (context != null && context.getContext().get(CONTEXT_KEY) instanceof GitToolContext gitToolContext
                 && gitToolContext.account.equals(context.getContext().get(AccountToolContext.TOOL_CONTEXT_KEY))
                 && gitToolContext.sessionId.equals(context.getContext().get(AgentTool.SESSION_ID))

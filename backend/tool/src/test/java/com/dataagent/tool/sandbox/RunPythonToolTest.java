@@ -46,8 +46,9 @@ class RunPythonToolTest {
             return new SandboxResult(0, "ok", "", List.of(new SandboxFile("a.txt", 2, "/file")));
         });
         String description = python.getToolDefinition().description();
-        assertTrue(description.contains("/workspace"));
-        assertTrue(description.contains("/work/output"));
+        assertFalse(description.contains("工作目录"));
+        assertFalse(description.contains("/workspace"));
+        assertFalse(description.contains("/work/output"));
         ToolContext context = new ToolContext(Map.of(
                 AccountToolContext.TOOL_CONTEXT_KEY,
                 new AccountToolContext(UUID.randomUUID(), "repo", "hidden", 1L, null),

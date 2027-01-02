@@ -6,7 +6,7 @@ import com.dataagent.model.metric.MetricDimension;
 import com.dataagent.model.metric.QueryMetricsArguments;
 import com.dataagent.model.metric.QueryScope;
 import com.dataagent.model.metric.QuerySqlResponse;
-import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;

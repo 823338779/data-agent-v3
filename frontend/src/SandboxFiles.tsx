@@ -5,15 +5,20 @@ import { AlertBanner } from './components/ui/AlertBanner';
 import { ApiError, downloadSandboxFile } from './api';
 import type { SandboxFile } from './types';
 
+function isValidRelativePath(path: string): boolean {
+  if (!path || path.startsWith('/') || path.endsWith('/') || /[\\\x00-\x1f\x7f]/.test(path)) return false;
+  return path.split('/').every(part => part.length > 0 && part !== '.' && part !== '..');
+}
+
 function isSandboxFile(file: SandboxFile): boolean {
   if (typeof file?.name !== 'string' || typeof file.downloadUrl !== 'string' ||
       !Number.isSafeInteger(file.sizeBytes) || file.sizeBytes < 0) return false;
-  const match = /^\/api\/sandbox\/runs\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/files\/([^/?#\\]+)$/.exec(file.downloadUrl);
+  if (!isValidRelativePath(file.name)) return false;
+  const match = /^\/api\/sandbox\/sessions\/[a-zA-Z0-9_-]{1,100}\/files\/([^/?#\\]+)$/.exec(file.downloadUrl);
   const segment = /^[a-zA-Z0-9._-]+$/.test(file.name) ? file.name
     : '~' + btoa(String.fromCharCode(...new TextEncoder().encode(file.name)))
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  return !!match && !['.', '..'].includes(file.name) && !/[/\\\x00-\x1f\x7f]/.test(file.name)
-    && match[1] === segment;
+  return !!match && match[1] === segment;
 }
 
 function FileDownload({ file }: { file: SandboxFile }) {

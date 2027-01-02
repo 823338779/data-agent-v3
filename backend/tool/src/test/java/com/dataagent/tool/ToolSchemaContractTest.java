@@ -7,11 +7,12 @@ import com.dataagent.model.tool.ToolReceiptResult;
 import com.dataagent.model.tool.StartWorkflowResult;
 import com.dataagent.model.workflow.StartWorkflowArguments;
 import java.util.Map;
+
+import com.dataagent.tool.git.*;
+import com.dataagent.tool.git.helpers.GitChangeSetService;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.chat.messages.AssistantMessage.ToolCall;
-
-import com.dataagent.model.calculation.CalculateArguments;
-import com.dataagent.model.calculation.CalculateResponse;
 import com.dataagent.model.git.*;
 import com.dataagent.model.knowledge.SearchKnowledgeArguments;
 import com.dataagent.model.knowledge.SearchKnowledgeResponse;
@@ -22,7 +23,6 @@ import com.dataagent.model.skills.ReadSkillArguments;
 import com.dataagent.model.skills.ReadSkillResponse;
 import com.dataagent.model.time.*;
 import com.dataagent.tool.chat.AskUserTool;
-import com.dataagent.tool.git.*;
 import com.dataagent.tool.knowledge.SearchKnowledgeTool;
 import com.dataagent.tool.metric.QueryMetricsTool;
 import com.dataagent.tool.metric.QuerySqlTool;

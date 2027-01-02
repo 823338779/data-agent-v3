@@ -36,14 +36,13 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         String volume = "python-" + runId;
         String workspaceVolume = volume + "-ws";
         String runner = volume + "-runner";
-        String uploader = volume + "-uploader";
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(docker.getActiveDeadlineSeconds());
         Map<String, String> labels = Map.of("app", "data-agent-python-sandbox", "sandbox-run-id", runId.toString());
         try {
             engine.command("POST", "/volumes/create", Map.of("Name", volume, "Labels", labels), deadline);
             engine.command("POST", "/volumes/create", rcloneWorkspaceVolume(workspaceVolume, labels, request), deadline);
             engine.command("POST", "/containers/create?name=" + runner,
-                    container(volume, workspaceVolume, labels, false, request), deadline);
+                    container(volume, workspaceVolume, labels), deadline);
             engine.uploadScript(runner, code, deadline);
             engine.command("POST", "/containers/" + runner + "/start", null, deadline);
             int exit = await(runner, deadline);
@@ -51,12 +50,6 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             if (exit != 0) {
                 throw new IllegalStateException("Python 退出码 " + exit + "\n" + output.stdout() + output.stderr());
             }
-            engine.command("POST", "/containers/create?name=" + uploader,
-                    container(volume, workspaceVolume, labels, true, request), deadline);
-            engine.command("POST", "/containers/" + uploader + "/start", null, deadline);
-            int uploadExit = await(uploader, deadline);
-            String uploadLog = engine.logs(uploader, deadline);
-            if (uploadExit != 0) throw uploadError(uploadLog);
             engine.remainingNanos(deadline);
             return output;
         } catch (InterruptedException interrupted) {
@@ -65,7 +58,6 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         } finally {
             boolean interrupted = Thread.interrupted();
             try {
-                interrupted |= cleanup("/containers/" + uploader + "?force=true");
                 interrupted |= cleanup("/containers/" + runner + "?force=true");
                 interrupted |= cleanup("/volumes/" + volume);
                 interrupted |= cleanup("/volumes/" + workspaceVolume);
@@ -105,10 +97,9 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         return body;
     }
 
-    private Map<String, Object> container(String volume, String workspaceVolume, Map<String, String> labels,
-            boolean uploader, SandboxRunRequest request) {
+    private Map<String, Object> container(String volume, String workspaceVolume, Map<String, String> labels) {
         Map<String, Object> host = new LinkedHashMap<>();
-        host.put("NetworkMode", uploader ? docker.getUploaderNetwork() : "none");
+        host.put("NetworkMode", "none");
         host.put("ReadonlyRootfs", true);
         host.put("CapDrop", List.of("ALL"));
         host.put("SecurityOpt", List.of("no-new-privileges:true"));
@@ -121,34 +112,17 @@ public class DockerPythonJobRunner implements PythonJobRunner {
         host.put("LogConfig", Map.of("Type", "local", "Config",
                 Map.of("max-size", "1m", "max-file", "1", "compress", "false")));
         List<Map<String, Object>> mounts = new ArrayList<>();
-        mounts.add(Map.of("Type", "volume", "Source", volume, "Target", "/work", "ReadOnly", uploader));
-        if (!uploader) {
-            mounts.add(Map.of("Type", "volume", "Source", workspaceVolume, "Target", "/workspace", "ReadOnly", false));
-        }
+        mounts.add(Map.of("Type", "volume", "Source", volume, "Target", "/work", "ReadOnly", false));
+        mounts.add(Map.of("Type", "volume", "Source", workspaceVolume, "Target", "/workspace", "ReadOnly", false));
         host.put("Mounts", mounts);
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("Image", docker.getImage());
-        config.put("User", uploader ? "10002:10002" : "10001:10001");
-        config.put("WorkingDir", uploader ? "/work" : "/workspace");
+        config.put("User", "10001:10001");
+        config.put("WorkingDir", "/workspace");
         config.put("Entrypoint", List.of("python3"));
-        config.put("Cmd", List.of("-I", "/opt/sandbox/" + (uploader ? "uploader.py" : "runner.py")));
+        config.put("Cmd", List.of("-I", "/opt/sandbox/runner.py"));
         config.put("Labels", labels);
         config.put("HostConfig", host);
-        if (uploader) {
-            SandboxStsCredentials uploadCreds = request.uploadCredentials();
-            List<String> env = new ArrayList<>(List.of(
-                    "S3_ENDPOINT=" + storageEndpoint(),
-                    "S3_REGION=" + storage.getRegion(),
-                    "S3_BUCKET=" + storage.getBucket(),
-                    "S3_PATH_STYLE=" + storage.isPathStyleAccess(),
-                    "S3_OUTPUT_PREFIX=" + request.outputPrefix(),
-                    "S3_ACCESS_KEY=" + uploadCreds.accessKeyId(),
-                    "S3_SECRET_KEY=" + uploadCreds.secretAccessKey()));
-            if (uploadCreds.sessionToken() != null && !uploadCreds.sessionToken().isBlank()) {
-                env.add("S3_SESSION_TOKEN=" + uploadCreds.sessionToken());
-            }
-            config.put("Env", env);
-        }
         return config;
     }
 
@@ -160,7 +134,7 @@ public class DockerPythonJobRunner implements PythonJobRunner {
     private int await(String container, long deadline) throws InterruptedException {
         while (true) {
             JsonNode state = engine.command("GET", "/containers/" + container + "/json", null, deadline).path("State");
-            if (state.path("OOMKilled").asBoolean()) throw new IllegalStateException("Python 或文件上传超出内存上限");
+            if (state.path("OOMKilled").asBoolean()) throw new IllegalStateException("Python 执行超出内存上限");
             if (!state.path("Running").asBoolean()) return state.path("ExitCode").asInt();
             TimeUnit.NANOSECONDS.sleep(Math.min(engine.remainingNanos(deadline), TimeUnit.MILLISECONDS.toNanos(200)));
         }
@@ -174,17 +148,6 @@ public class DockerPythonJobRunner implements PythonJobRunner {
             throw new IllegalStateException("沙箱输出不可读，退出码 " + exit);
         }
         throw new IllegalStateException("沙箱输出与退出状态不符");
-    }
-
-    private IllegalStateException uploadError(String log) {
-        String message = switch (log) {
-            case "FILE_COUNT" -> "最多 10 个文件";
-            case "FILE_SIZE" -> "单文件最多 10 MiB";
-            case "TOTAL_SIZE" -> "文件总量最多 20 MiB";
-            case "FILE_NAME", "FILE_TYPE" -> "只支持输出目录顶层的普通文件";
-            default -> "请检查存储服务";
-        };
-        return new IllegalStateException("文件上传失败：" + message);
     }
 
     /** 清理期间收到的中断由调用方最后统一恢复，保证后续删除仍能发送。 */

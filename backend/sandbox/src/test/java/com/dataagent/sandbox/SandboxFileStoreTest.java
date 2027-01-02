@@ -1,31 +1,40 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxFile;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
+import com.dataagent.model.sandbox.WorkspaceFileSnapshot;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class SandboxFileStoreTest {
     @Test
-    void onlyListsAndDeletesOneRun() {
+    void listsOnlyAddedOrModifiedWorkspaceFilesForTargetSession() {
         SandboxS3Stub backend = new SandboxS3Stub();
         SandboxFileStore store = new SandboxFileStore(backend.client(), new SandboxStorageProperties());
         UUID user = UUID.randomUUID();
-        UUID run = UUID.randomUUID();
-        String prefix = "sandbox/" + user + "/" + run + "/";
-        assertEquals(prefix, store.prefix(user, run));
-        backend.objects.put(prefix + "中 +%.txt", new byte[]{1, 2});
-        backend.objects.put(store.prefix(user, UUID.randomUUID()) + "中 +%.txt", new byte[]{3});
-        backend.objects.put(store.prefix(UUID.randomUUID(), run) + "中 +%.txt", new byte[]{4});
-        assertEquals(List.of(new SandboxFile("中 +%.txt", 2, "/api/sandbox/runs/" + run
-                + "/files/~5LitICslLnR4dA")), store.list(user, run));
-        store.deleteRun(user, run);
-        assertTrue(store.list(user, run).isEmpty());
-        assertEquals(2, backend.objects.size());
+        String prefix = SandboxCredentialIssuer.workspacePrefix(user, "chat_01");
+        backend.objects.put(prefix + "existing.csv", new byte[]{1, 2});
+        backend.objects.put(prefix + "unchanged.txt", new byte[]{3});
+        backend.objects.put(SandboxCredentialIssuer.workspacePrefix(user, "chat_02") + "other.txt", new byte[]{4});
+        backend.objects.put(SandboxCredentialIssuer.workspacePrefix(UUID.randomUUID(), "chat_01") + "other.txt", new byte[]{5});
+
+        Map<String, WorkspaceFileSnapshot> before = store.snapshotWorkspace(user, "chat_01");
+        backend.objects.put(prefix + "existing.csv", new byte[]{1, 9});
+        backend.objects.put(prefix + "charts/中 +%.png", new byte[]{1, 2, 3});
+        backend.objects.put(prefix + "report.csv", new byte[]{7});
+
+        List<SandboxFile> changed = store.listChangedWorkspaceFiles(user, "chat_01", before);
+        assertEquals(List.of(
+                new SandboxFile("charts/中 +%.png", 3,
+                        "/api/sandbox/sessions/chat_01/files/" + SandboxFileStore.encodePathSegment("charts/中 +%.png")),
+                new SandboxFile("existing.csv", 2, "/api/sandbox/sessions/chat_01/files/existing.csv"),
+                new SandboxFile("report.csv", 1, "/api/sandbox/sessions/chat_01/files/report.csv")),
+                changed);
     }
 
     @Test

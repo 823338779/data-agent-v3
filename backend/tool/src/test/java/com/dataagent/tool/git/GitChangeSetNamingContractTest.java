@@ -8,6 +8,10 @@ import com.dataagent.model.git.GitFileChange;
 
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
+import com.dataagent.tool.git.helpers.GitChangeSetService;
+import com.dataagent.tool.git.helpers.GitRepositorySnapshot;
+import com.dataagent.tool.git.helpers.GitToolContext;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;

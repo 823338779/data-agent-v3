@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import com.dataagent.model.account.AccountException;
 import lombok.RequiredArgsConstructor;

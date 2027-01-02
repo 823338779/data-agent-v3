@@ -1,4 +1,4 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
 import com.dataagent.model.git.GitChangeSet;
 import com.dataagent.model.git.GitChangeSetRepository;
@@ -37,7 +37,7 @@ public class GitChangeSetService {
                 .filter(change -> change.getStatus() != GitChangeSetStatus.COMMITTED).orElse(null);
     }
 
-    GitRepositorySnapshot snapshot(GitToolContext turn) {
+    public GitRepositorySnapshot snapshot(GitToolContext turn) {
         GitChangeSet draft = activeDraft(turn);
         if (draft == null) return turn.base(gitea, null);
         return new GitRepositorySnapshot(turn.base(gitea, draft.getBaseCommitSha()), draft.getFileChangesByPath());
@@ -54,7 +54,7 @@ public class GitChangeSetService {
         return changeSet;
     }
 
-    GitChangeSetResponse create(GitToolContext turn, GitCreateArguments input) {
+    public GitChangeSetResponse create(GitToolContext turn, GitCreateArguments input) {
         requirePath(input.path());
         if (input.content() == null) {
             throw new GitRepositoryException("INVALID_ARGUMENT", "请提供完整文件内容，空文件传空字符串。", List.of("content"));
@@ -70,7 +70,7 @@ public class GitChangeSetService {
         return saveFile(turn, draft, input.path(), new GitFileChange(null, null, input.content()));
     }
 
-    GitChangeSetResponse edit(GitToolContext turn, GitEditArguments input) {
+    public GitChangeSetResponse edit(GitToolContext turn, GitEditArguments input) {
         requirePath(input.path());
         if (input.edits() == null || input.edits().isEmpty()) {
             throw new GitRepositoryException("INVALID_ARGUMENT", "请提供至少一项行编辑。", List.of("edits"));
@@ -78,7 +78,7 @@ public class GitChangeSetService {
         return changeExistingFile(turn, input.path(), content -> GitLineEditor.apply(content, input.edits()));
     }
 
-    GitChangeSetResponse delete(GitToolContext turn, GitDeleteArguments input) {
+    public GitChangeSetResponse delete(GitToolContext turn, GitDeleteArguments input) {
         requirePath(input.path());
         return changeExistingFile(turn, input.path(), content -> null);
     }
@@ -114,7 +114,7 @@ public class GitChangeSetService {
         return describe(draft);
     }
 
-    GitDiffResponse diff(GitToolContext turn, String path) {
+    public GitDiffResponse diff(GitToolContext turn, String path) {
         GitChangeSet changeSet = current(turn);
         if (path != null) requirePath(path);
         List<GitDiffEntry> diffs = new ArrayList<>();
@@ -129,7 +129,7 @@ public class GitChangeSetService {
         return new GitDiffResponse(describe(changeSet), diffs);
     }
 
-    GitDiscardResponse discard(GitToolContext turn, String path) {
+    public GitDiscardResponse discard(GitToolContext turn, String path) {
         GitChangeSet changeSet = current(turn);
         requireEditable(changeSet);
         if (path == null) {
@@ -147,7 +147,7 @@ public class GitChangeSetService {
      * 将整个草稿提交到远端。重复调用时，已确认成功的提交直接返回原结果，
      * 结果未知的提交只按变更集 ID 查询远端，避免重复创建 Git 提交。
      */
-    GitChangeSetResponse commit(GitToolContext turn, String commitMessage) {
+    public GitChangeSetResponse commit(GitToolContext turn, String commitMessage) {
         GitChangeSet changeSet = current(turn);
         if (changeSet.getStatus() == GitChangeSetStatus.COMMITTED) {
             turn.base(gitea, changeSet.getCommittedCommitSha());

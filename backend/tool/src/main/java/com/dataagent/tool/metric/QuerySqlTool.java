@@ -4,7 +4,7 @@ import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.git.GitRepositoryException;
 import com.dataagent.model.metric.QuerySqlArguments;
 import com.dataagent.model.metric.QuerySqlResponse;
-import com.dataagent.tool.git.GiteaClient;
+import com.dataagent.tool.git.helpers.GiteaClient;
 import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.definition.ToolDefinition;
 import org.springframework.ai.util.json.schema.JsonSchemaGenerator;

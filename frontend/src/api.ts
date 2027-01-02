@@ -106,7 +106,7 @@ export async function downloadSandboxFile(file: SandboxFile): Promise<void> {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = file.name;
+  link.download = file.name.slice(file.name.lastIndexOf('/') + 1);
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

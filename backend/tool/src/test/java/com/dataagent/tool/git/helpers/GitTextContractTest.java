@@ -1,8 +1,9 @@
-package com.dataagent.tool.git;
+package com.dataagent.tool.git.helpers;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 

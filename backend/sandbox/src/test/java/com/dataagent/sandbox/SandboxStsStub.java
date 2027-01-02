@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import software.amazon.awssdk.services.sts.StsClient;
 import software.amazon.awssdk.services.sts.model.AssumeRoleRequest;

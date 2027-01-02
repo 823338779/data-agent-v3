@@ -11,7 +11,7 @@ import com.dataagent.model.git.GitRepositoryBranch;
 import com.dataagent.model.ods.OdsBinding;
 import com.dataagent.persistence.entity.ChatSessionEntity;
 import com.dataagent.persistence.service.ChatSessionPersistenceService;
-import com.dataagent.tool.git.GitToolContext;
+import com.dataagent.tool.git.helpers.GitToolContext;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;

@@ -1,10 +1,6 @@
 package com.dataagent.sandbox;
 
 import com.dataagent.app.api.SandboxFileController;
-import com.dataagent.app.config.PythonSandboxConfiguration;
-import com.dataagent.app.sandbox.SandboxCredentialIssuer;
-import com.dataagent.app.sandbox.SandboxFileStore;
-import com.dataagent.app.sandbox.SandboxWorkspaceCleaner;
 import com.dataagent.model.account.AccountToolContext;
 import com.dataagent.model.sandbox.SandboxResult;
 import com.dataagent.model.sandbox.SandboxStsCredentials;
@@ -50,7 +46,6 @@ class WorkspaceSandboxIT {
         properties.put("app.sandbox.docker.active-deadline-seconds", "60");
         properties.put("app.sandbox.docker.image", required("SANDBOX_TEST_DOCKER_IMAGE"));
         properties.put("app.sandbox.docker.storage-endpoint", required("SANDBOX_TEST_DOCKER_STORAGE_ENDPOINT"));
-        properties.put("app.sandbox.docker.uploader-network", required("SANDBOX_TEST_DOCKER_UPLOADER_NETWORK"));
         properties.put("app.sandbox.storage.endpoint", required("SANDBOX_TEST_S3_ENDPOINT"));
         properties.put("app.sandbox.storage.bucket", required("SANDBOX_TEST_S3_BUCKET"));
         properties.put("app.sandbox.storage.access-key", required("SANDBOX_TEST_S3_ACCESS_KEY"));
@@ -64,8 +59,8 @@ class WorkspaceSandboxIT {
 
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("it", properties));
-            context.register(SandboxConfiguration.class, PythonSandboxConfiguration.class, SandboxFileController.class);
-            context.scan("com.dataagent.sandbox", "com.dataagent.app.sandbox", "com.dataagent.tool.sandbox");
+            context.register(SandboxConfiguration.class, SandboxFileController.class);
+            context.scan("com.dataagent.sandbox", "com.dataagent.tool.sandbox");
             context.refresh();
 
             RunPythonTool tool = context.getBean(RunPythonTool.class);

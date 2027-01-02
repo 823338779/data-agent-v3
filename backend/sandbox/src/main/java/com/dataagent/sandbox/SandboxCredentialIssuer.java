@@ -1,4 +1,4 @@
-package com.dataagent.app.sandbox;
+package com.dataagent.sandbox;
 
 import com.dataagent.model.sandbox.SandboxDockerProperties;
 import com.dataagent.model.sandbox.SandboxStorageProperties;
@@ -17,7 +17,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** 向 MinIO STS 签发严格限定到单会话工作区或单次导出前缀的临时凭证。 */
+/** 向 MinIO STS 签发严格限定到单会话工作区的临时凭证。 */
 @Component
 @RequiredArgsConstructor
 public class SandboxCredentialIssuer {
@@ -61,18 +61,6 @@ public class SandboxCredentialIssuer {
                                 "arn:aws:s3:::" + bucket,
                                 null))));
         return assume("ws-" + userId, policy);
-    }
-
-    public SandboxStsCredentials issueUploadCredentials(UUID userId, UUID runId) {
-        String bucket = storage.getBucket();
-        String policy = JSON.writeValueAsString(Map.of(
-                "Version", "2012-10-17",
-                "Statement", List.of(
-                        statement("Allow",
-                                List.of("s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"),
-                                "arn:aws:s3:::" + bucket + "/sandbox/" + userId + "/" + runId + "/*",
-                                null))));
-        return assume("up-" + runId, policy);
     }
 
     private SandboxStsCredentials assume(String sessionName, String policy) {

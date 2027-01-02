@@ -15,9 +15,8 @@ public class SandboxDockerProperties {
     private String trustStore;
     private String trustStorePassword;
     private String image = "data-agent/python-sandbox:local";
-    /** 上传容器访问对象存储的地址；未配置时使用后端存储地址。 */
+    /** rclone 卷驱动访问对象存储的地址；未配置时使用后端存储地址。 */
     private String storageEndpoint;
-    private String uploaderNetwork = "bridge";
     private long activeDeadlineSeconds = 1800;
     private int requestTimeoutSeconds = 10;
     private long nanoCpus = 2000000000L;
